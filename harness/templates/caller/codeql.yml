@@ -1,6 +1,6 @@
 # Security harness: CodeQL for C# (Tier 1, runs only when HARNESS_CODE_SECURITY is true), run by
 # the central harness at a pinned release. Copy to .github/workflows/codeql.yml.
-# Keep it on every pull request to the default branch (no paths filter): the ruleset's
+# Keep it on every pull request (no branches or paths filter): the ruleset's
 # code_scanning rule (repo-baseline, Tier 1) holds a merge until CodeQL has reported.
 name: CodeQL code scan
 # The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
@@ -11,7 +11,8 @@ on:
     # ready_for_review: a draft runs the quick checks only; marking it
     # ready runs CodeQL on its head commit. Work in drafts, mark ready to merge.
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]  # your default branch (repo-baseline init sets it)
+    # No branches: the harness analyses pull requests into the default branch and the branches in
+    # the repo variable HARNESS_GATE_BRANCHES, and skips the rest (4.0.0).
   push:
     branches: [main]  # your default branch (repo-baseline init sets it)
   schedule:

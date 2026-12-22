@@ -126,7 +126,10 @@ def test_the_mode_job_reads_only_the_event_payload_inputs_and_one_variable():
     for value in env.values():
         assert re.fullmatch(r"\$\{\{ (github\.event_name|github\.event\.pull_request\.(draft|base\.ref)|"
                             r"github\.event\.repository\.default_branch|inputs\.draft-quick-checks|"
-                            r"vars\.HARNESS_GATE_BRANCHES) \}\}", value), value
+                            r"vars\.HARNESS_GATE_BRANCHES|"
+                            # 4.0.0 (W2): an agent pull request's author, from the payload, and the two lists.
+                            r"github\.event\.pull_request\.user\.(login|type)|vars\.HARNESS_FULL_DRAFT_AUTHORS|"
+                            r"vars\.HARNESS_AGENT_LOGINS) \}\}", value), value
     assert "${{" not in _mode_step()["run"]                 # every input through env, none interpolated
     assert _mode_step()["shell"] == "python3 -I {0}"
 

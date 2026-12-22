@@ -85,6 +85,10 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("config-key", "version"): "schema version line of every settings file, never changed by hand",
     # 4.0.0 RB (beta releases): pending, like PENDING_GUIDE; Q1 writes the "Install and updates" channel
     # entry in wave 2 and removes this line.
+    # 4.0.0 W2 (pr-gate: agent pull requests always run the full gate; HX-BOTPR and PR-10 read the agent
+    # list): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2 and removes these two lines.
+    ("variable", "HARNESS_AGENT_LOGINS"): "4.0.0 agent logins (full gate, HX-BOTPR, PR-10); the guide entry is written by group Q1 in wave 2",
+    ("variable", "HARNESS_FULL_DRAFT_AUTHORS"): "4.0.0 draft authors that get the full gate; the guide entry is written by group Q1 in wave 2",
     ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
     # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
     # and removes these two lines.

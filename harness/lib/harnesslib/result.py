@@ -287,7 +287,7 @@ def seal(results_dir: Path, checks: list[str]) -> str:
 
 # Jobs that run app code more than once and seal their checks in stages, with the exact groups.
 # Their digest must be these seals; every other job's digest is one plain sha256.
-SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06"}}
+SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06", "PR-11"}}   # PR-11: 4.0.0 (N3, W2)
 DUPLICATE = "!duplicate"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SEAL = re.compile(r"(?P<checks>[A-Z0-9-]+(?:\+[A-Z0-9-]+)*):(?P<sha>[0-9a-f]{64})")
