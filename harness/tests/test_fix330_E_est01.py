@@ -9,11 +9,19 @@ def _st(seen=None, absorbed=None, version=2):
     return {"schema_version": version, "feeds": {"cisa_kev": {"seen": dict(seen or {}), "seen_baseline": dict(absorbed or {})}}}
 
 
+def _estate_keys(kev):
+    """The KEV keys of the manifest's scope: estate components (3.4.0: EST-01-ESTATE sweeps these;
+    the fixture's FortiGate matches are estate ones)."""
+    from advisory_watch.manifest import load_manifest
+    estate = {c.id for c in load_manifest(MANIFEST) if c.scope == "estate"}
+    return [k for k in _all_keys(kev) if k.rsplit(":", 1)[-1] in estate]
+
+
 def test_kev_match_absorbed_by_baseline_fails():
     kev = _kev()
-    keys = list(_all_keys(kev))
+    keys = _estate_keys(kev)
     assert keys
-    o = E.kev_sweep(kev, MANIFEST, _st(absorbed={k: "x" for k in keys}), NOW, {})
+    o = E.kev_sweep(kev, MANIFEST, _st(absorbed={k: "x" for k in keys}), NOW, {}, scope="estate")
     assert (o.status, o.reason) == ("FAIL", "kev_match_absorbed_by_baseline")
     assert o.new_findings == len(keys) and "absorbed by a baseline run" in o.detail
     assert "CVE-2025-68686 fortigate-vpn" in o.detail
@@ -21,9 +29,9 @@ def test_kev_match_absorbed_by_baseline_fails():
 
 def test_mixed_absorbed_and_missing_names_both():
     kev = _kev()
-    keys = sorted(_all_keys(kev))
+    keys = sorted(_estate_keys(kev))
     assert len(keys) >= 2, "the fixture must have two KEV matches, or this test checks nothing"
-    o = E.kev_sweep(kev, MANIFEST, _st(absorbed={keys[0]: "x"}), NOW, {})
+    o = E.kev_sweep(kev, MANIFEST, _st(absorbed={keys[0]: "x"}), NOW, {}, scope="estate")
     assert o.reason == "kev_match_absorbed_by_baseline" and o.new_findings == len(keys)
     assert f"{len(keys) - 1} never recorded" in o.detail
 
@@ -31,7 +39,9 @@ def test_mixed_absorbed_and_missing_names_both():
 def test_alerted_matches_pass():
     kev = _kev()
     o = E.kev_sweep(kev, MANIFEST, _st(seen={k: "x" for k in _all_keys(kev)}), NOW, {})
-    assert o.status == "PASS" and "alerted by the watch" in o.detail
+    assert o.status == "PASS" and "alerted by the advisory watch" in o.detail
+    o = E.kev_sweep(kev, MANIFEST, _st(seen={k: "x" for k in _all_keys(kev)}), NOW, {}, scope="estate")
+    assert o.status == "PASS" and "alerted by the estate advisory watch" in o.detail
 
 
 def test_schema_1_state_is_error_not_pass():
@@ -61,7 +71,7 @@ def test_canary_not_matched_is_error(tmp_path):
     fg["kev_canary"] = ["CVE-2099-99999"]
     p = tmp_path / "m.yml"
     p.write_text(yaml.safe_dump(m))
-    o = E.kev_sweep(_kev(), p, _st(seen={k: "x" for k in _all_keys(_kev())}), NOW, {})
+    o = E.kev_sweep(_kev(), p, _st(seen={k: "x" for k in _all_keys(_kev())}), NOW, {}, scope="estate")
     assert (o.status, o.reason) == ("ERROR", "kev_canary_not_matched") and "CVE-2099-99999 fortigate-vpn" in o.detail
 
 
@@ -106,8 +116,8 @@ def test_est07_kev_unreadable_without_open_alerts_still_passes():
 
 
 def test_est05_missing_expected_runtime_is_error():
-    cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg"}]}
-    o = E.deployed_runtime(cfg, lambda args: {}, lambda p: (200, []), "o/r", True)
+    cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg", "repo": "o/r"}]}
+    o = E.deployed_runtime(cfg, lambda args: {}, lambda p: (200, []), ["o/r"], True)
     assert (o.status, o.reason) == ("ERROR", "expected_runtime_missing") and "web" in o.detail
 
 

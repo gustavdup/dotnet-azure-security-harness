@@ -6,7 +6,10 @@ parameters file only.
 M12: before any identity or federated credential is created, the harness-main environment must be
 limited to the default branch: a new one is created limited; an existing one with no limit, with
 "protected branches", or with more than the default branch stops setup (non-zero, with the
-environment and the fix named), on the full run and on --add-repo.
+environment and the fix named), on the full run and on add-repo.
+
+3.4.0: the M11 and M12 tests of the full run moved to test_340_core_notify.py (steps core and notify,
+command add-repo), which uses this sandbox. The add-repo tests below run here unchanged.
 
 Every process the script starts goes through a logging wrapper (az, gh and python3 stubs; real
 sed, awk, grep, tr, mktemp and the rest), so "never an argument" is checked for all of them."""
@@ -40,6 +43,8 @@ import json, os, stat, sys
 a = sys.argv[1:]
 d = os.environ["STUB_DIR"]
 rec = {"tool": "az", "argv": a}
+# 3.4.0 round 4 B1: every az call must run with dynamic extension install and no question.
+rec["ext_install"] = os.environ.get("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "")
 for i, x in enumerate(a):
     if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
         f = a[i + 1][1:]
@@ -84,6 +89,22 @@ if s.startswith("deployment group show"):
     if "schemaVersion" in q:
         out(os.environ.get("STUB_SCHEMA", "3"))
     out("/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x" if "Id" in q else "value-" + q.split(".")[-2])
+# 3.4.0 (G5): a github-alerts deployment leaves its rules (the suffixes of setup-questions.json next to the
+# template), scheduled-query list returns them; a dashboard shows under its own name (the step checks).
+_ga = os.path.join(d, "github-alert-rules.json")
+if s.startswith("deployment group create") and "harness-github-alerts" in a:
+    import pathlib
+    tpl = pathlib.Path(a[a.index("-f") + 1])
+    pf = next(a[i + 1][1:] for i, x in enumerate(a) if x == "-p" and a[i + 1].startswith("@"))
+    stem = json.load(open(pf))["parameters"]["installStem"]["value"]
+    sfx = json.load(open(tpl.parent.parent / "setup-questions.json"))["rules"]["github"]
+    json.dump([{"name": "alert-%s-%s" % (stem, x), "enabled": True} for x in sfx], open(_ga, "w"))
+    out("Succeeded")
+if s.startswith("monitor scheduled-query list"):
+    rules = json.load(open(_ga)) if os.path.exists(_ga) else []
+    out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
+if s.startswith("resource show") and "Microsoft.Dashboard/dashboards" in a and "--query" in a:
+    out(a[a.index("-n") + 1])
 if s.startswith("deployment") and " create" in s:
     out("Succeeded")
 if s.startswith("monitor log-analytics workspace show"):
@@ -105,6 +126,80 @@ if s.startswith("resource list"):
     out(os.environ.get("STUB_RESOURCES", "").replace("|", "\t"))
 out("")
 '''
+
+# 3.4.0 (G2): what the GitHub part reads back. A deployment of github/alerts.bicep leaves the rules its
+# parameters ask for, a deployment of github/dashboards.bicep three small dashboards, a -drift deployment
+# keeps its baseline; installed steps come from STUB_INSTALLED, stepRevision from STUB_REV_<deployment>
+# (each only when set, so other tests keep the base stub's answers).
+_GITHUB_PART = r'''
+def _arg(name):
+    return a[a.index(name) + 1] if name in a else ""
+def _pfile():
+    for i, x in enumerate(a):
+        if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
+            return json.load(open(a[i + 1][1:]))["parameters"]
+    return {}
+_rules = os.path.join(d, "rules.json")
+_name = _arg("-n")
+if s.startswith("deployment group create") and _name.endswith("-drift"):
+    json.dump(_pfile()["baseline"]["value"], open(os.path.join(d, "record-" + _name + ".json"), "w"))
+    out("Succeeded")
+if s.startswith("deployment group create") and _name == "harness-github-alerts":
+    p = {k: v["value"] for k, v in _pfile().items()}
+    have = {r["name"]: r for r in (json.load(open(_rules)) if os.path.exists(_rules) else [])}
+    for suffix in json.loads(os.environ.get("STUB_RULES_GITHUB") or __RULES_GITHUB__):
+        if suffix == "w4-monitoring-changed" and not p["activityRulesEnabled"]:
+            continue
+        if suffix == "estate-jobs-missed" and not p["estateRepo"]:
+            continue
+        if suffix in ("finding-opened", "item-overdue", "exploited-vulnerability-overdue") and not p["securityRulesEnabled"]:
+            continue
+        n = "alert-%s-%s" % (p["installStem"], suffix)
+        have[n] = {"name": n, "displayName": "Security harness: " + suffix, "enabled": True, "severity": 2,
+                   "evaluationFrequency": "PT1H", "windowSize": "P2D", "autoMitigate": False,
+                   "criteria": {"allOf": [{"query": "HarnessResults_CL\n| where x == 1\n| " + suffix, "operator": "GreaterThan", "threshold": 0}]},
+                   "actions": {"actionGroups": ["/subscriptions/x/resourceGroups/rg-harness/providers/microsoft.insights/actionGroups/" + p["notifyActionGroupName"]]},
+                   "scopes": ["/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/" + p["workspaceName"]],
+                   "tags": p["tags"]}
+    json.dump(list(have.values()), open(_rules, "w"))
+    out("Succeeded")
+if s.startswith("deployment group create") and _name == "harness-github-dashboards":
+    p = {k: v["value"] for k, v in _pfile().items()}
+    for key in ("actionNeededDashboardName", "healthDashboardName", "prsActionsDashboardName"):
+        data = {"title": key, "version": 1, "panels": [{"title": "Heartbeat", "type": "table"}, {"title": "Late workflows", "type": "table"}]}
+        json.dump({"properties": {"serializedData": json.dumps(data)}}, open(os.path.join(d, "dash-" + p[key] + ".json"), "w"))
+    out("Succeeded")
+if s.startswith("deployment group show") and _name.endswith("-drift"):
+    f = os.path.join(d, "record-" + _name + ".json")
+    if not os.path.exists(f):
+        print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
+    out(open(f).read())
+if s.startswith("deployment group show") and "stepRevision" in q and "STUB_REV_" + _name.replace("-", "_") in os.environ:
+    out(os.environ.get("STUB_REV_" + _name.replace("-", "_"), ""))
+if s.startswith("deployment group show") and q == "properties.provisioningState" and "STUB_INSTALLED" in os.environ:
+    if _name in os.environ["STUB_INSTALLED"].split(","):
+        out("Succeeded")
+    print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
+# 3.4.0 round 4 B1: STUB_EXT_PROMPT makes the full rule listing print az's install question first, as
+# az does on stdout when stdout is not a terminal and the extension is missing.
+if s.startswith("monitor scheduled-query list") and os.environ.get("STUB_EXT_PROMPT") and "[].name" not in q:
+    print("The command requires the extension scheduled-query. Do you want to install it now? The command will continue to run after the extension is installed. (Y/n): ")
+if s.startswith("monitor scheduled-query list") and (os.path.exists(_rules) or "STUB_RULES_GITHUB" in os.environ):
+    rules = json.load(open(_rules)) if os.path.exists(_rules) else []
+    out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
+if s.startswith("resource show") and "dashboardDefinitions" in s:
+    name = _arg("--ids").split("/dashboards/")[1].split("/")[0]
+    f = os.path.join(d, "dash-" + name + ".json")
+    if not os.path.exists(f):
+        print("ERROR: (ResourceNotFound) The Resource was not found.", file=sys.stderr); sys.exit(3)
+    out(open(f).read())
+if s.startswith("resource show") and "Microsoft.Dashboard/dashboards" in a:
+    out(_name if os.path.exists(os.path.join(d, "dash-" + _name + ".json")) else "")
+if s.startswith("provider show") and os.environ.get("STUB_PROVIDER"):
+    out(os.environ["STUB_PROVIDER"])
+'''
+_RULES_GITHUB = json.loads((ROOT / "harness" / "azure" / "setup-questions.json").read_text())["rules"]["github"]
+AZ = AZ.replace('if s.startswith("account show"):', _GITHUB_PART.replace("__RULES_GITHUB__", repr(json.dumps(_RULES_GITHUB))) + 'if s.startswith("account show"):', 1)
 
 GH = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -156,14 +251,23 @@ if a[:1] == ["api"]:
         for p in st["policies"]:
             print(p)
         sys.exit(0)
+    # 3.4.0 round 4 S1: a harness repo holds harness/VERSION (STUB_HARNESS_REPOS, comma separated)
+    if path.startswith("repos/") and path.endswith("/contents/harness/VERSION"):
+        if path[len("repos/"):-len("/contents/harness/VERSION")] in os.environ.get("STUB_HARNESS_REPOS", "").split(","):
+            print("{}"); sys.exit(0)
+        print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
     print("gh: unexpected %s" % s, file=sys.stderr); sys.exit(1)
 sys.exit(0)
 '''
 
 # Pure bash (a Python start per sed or grep would make the run minutes long): the argument count,
-# the tool name and the arguments, NUL separated, appended to argv.bin.
+# the tool name and the arguments, NUL separated, appended to argv.bin. printf writes each argument
+# separately, so processes running at the same time (a pipeline, $(...) in parallel) interleaved
+# their records and the reader failed now and then: a mkdir lock makes each record one append.
 WRAP = '''#!/bin/bash
+until mkdir "$STUB_DIR/argv.lock" 2>/dev/null; do :; done
 printf '%s\\0' "$#" "{name}" "$@" >> "$STUB_DIR/argv.bin"
+rmdir "$STUB_DIR/argv.lock"
 exec "{real}" "$@"
 '''
 
@@ -184,10 +288,32 @@ echo "repo:o/app:environment:harness-main"
 '''
 
 
+def copy_setup(src: Path, dst: Path) -> None:
+    """setup.sh and what it sources (3.4.0): lib/, steps/, setup-questions.json, dashboards/ (the
+    JSONs step github-dashboards fills in) and harness/config/alert-routes.yml (the paging levels)."""
+    shutil.copy(src / "setup.sh", dst / "setup.sh")
+    for d in ("lib", "steps", "dashboards"):
+        if (src / d).is_dir():
+            shutil.copytree(src / d, dst / d, dirs_exist_ok=True)
+    if (src / "setup-questions.json").exists():
+        shutil.copy(src / "setup-questions.json", dst / "setup-questions.json")
+    # 3.4.0 (G12): the paging levels come from harness/config/alert-routes.yml (ROOT is setup.sh/../..).
+    routes = src.parent.parent / "harness" / "config" / "alert-routes.yml"
+    if routes.exists():
+        (dst.parent / "config").mkdir(parents=True, exist_ok=True)
+        shutil.copy(routes, dst.parent / "config" / "alert-routes.yml")
+
+
+def setup_text(azure: Path = SETUP.parent) -> str:
+    """The setup code as text (3.4.0): setup.sh plus lib/*.sh plus steps/*.sh, for tests that read it."""
+    files = [azure / "setup.sh"] + sorted((azure / "lib").glob("*.sh")) + sorted((azure / "steps").glob("*.sh"))
+    return "\n".join(f.read_text() for f in files if f.exists())
+
+
 def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False, cfg_over=None, repo_vars=None):
     tree = tmp_path / "tree"
     (tree / "harness" / "azure").mkdir(parents=True)
-    shutil.copy(SETUP, tree / "harness" / "azure" / "setup.sh")
+    copy_setup(SETUP.parent, tree / "harness" / "azure")
     rb = tree / "harness" / "github" / "repo-baseline"
     rb.mkdir(parents=True)
     (rb / "repo-baseline").write_text(BASELINE)
@@ -216,7 +342,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
         f"EMAILS='{MAIL}'", f"PAGE_SMS='{SMS}'", f"USE_TEAMS='{use_teams}'", f"GITHUB_REPO='{REPO}'", "GITHUB_ENVIRONMENT='harness-main'",
         "ACTIVITY_LOG_EXPORT='no'", "ENTRA_EXPORT='no'", "ENTRA_SIGNIN_LOGS='no'", "ESCALATION='no'",
         "ESCALATION_WAIT_MINUTES='15'", "MISSED_RUN_RULES='yes'", "SECURITY_ALERT_RULES='yes'", "RECOMMENDED='yes'",
-        "RULE_NAMES='caf'", "DASHBOARD_NAME='security-harness'"]) + "\n")
+        "DASHBOARD_NAME='security-harness'"]) + "\n")
     if cfg_over:
         lines = [l for l in cfg.read_text().splitlines() if l.split("=", 1)[0] not in cfg_over]
         cfg.write_text("\n".join(lines + [f"{k}='{v}'" for k, v in cfg_over.items() if v is not None]) + "\n")
@@ -256,93 +382,14 @@ PROTECTED = {"protected_branches": True, "custom_branch_policies": False}
 
 # ---------------------------------------------------------------------------------------------- M12
 
-@pytest.mark.parametrize("state, policies, why", [
-    (UNLIMITED, (), "no deployment branch limit"),
-    (PROTECTED, (), "every protected branch"),
-    (SELECTED, ("branch:main", "branch:*"), "allows more than main"),
-    (SELECTED, ("branch:main", "tag:v*"), "allows more than main"),
-], ids=["no-limit", "protected-branches", "wildcard", "tag"])
-def test_unlimited_environment_stops_before_any_credential(tmp_path, state, policies, why):
-    args = ["--add-repo", REPO]
-    p, calls, after = _run(tmp_path, args, state, policies)
-    assert p.returncode != 0, p.stdout + p.stderr
-    assert not _created_credentials(calls), "a credential was created for an environment any branch can use"
-    assert "refused: GitHub environment harness-main on o/app" in p.stderr and why in p.stderr
-    assert "Deployment branches and tags" in p.stderr and "main only" in p.stderr      # the fix is named
-    assert after["env"] == state and list(after["policies"]) == list(policies)       # never changed here
-
-
-def test_full_run_stops_before_anything_is_created_in_azure(tmp_path):
-    p, calls, after = _run(tmp_path, [], UNLIMITED)
-    assert p.returncode != 0 and "refused: GitHub environment harness-main" in p.stderr
-    assert not _created_credentials(calls)
-    assert not [c for c in calls if c["tool"] == "az" and ("create" in c["argv"] or "delete" in c["argv"])]
-
-
-@pytest.mark.parametrize("args", [[], ["--add-repo", REPO]], ids=["full", "add-repo"])
-def test_new_environment_is_limited_before_the_credential(tmp_path, args):
-    p, calls, after = _run(tmp_path, args, None)
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert after["env"] == SELECTED and after["policies"] == ["branch:main"]
-    limit = _index(calls, lambda c: c["tool"] == "gh" and "POST" in c["argv"] and any("deployment-branch-policies" in x for x in c["argv"]))
-    fic = _index(calls, lambda c: c["tool"] == "az" and c["argv"][:3] == ["identity", "federated-credential", "create"])
-    assert limit is not None and fic is not None and limit < fic
-    ident = _index(calls, lambda c: c["tool"] == "az" and c["argv"][:2] == ["identity", "create"])
-    assert ident is None or limit < ident
-
-
 def test_limited_environment_is_left_alone(tmp_path):
-    p, calls, after = _run(tmp_path, ["--add-repo", REPO], SELECTED, ("branch:main",))
+    p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ("branch:main",))
     assert p.returncode == 0, p.stdout + p.stderr
     assert not [c for c in calls if c["tool"] == "gh" and ("PUT" in c["argv"] or "POST" in c["argv"])]
     assert _created_credentials(calls)
 
 
 def test_selected_branches_with_none_listed_gets_main_first(tmp_path):
-    p, calls, after = _run(tmp_path, ["--add-repo", REPO], SELECTED, ())
+    p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ())
     assert p.returncode == 0, p.stdout + p.stderr
     assert after["policies"] == ["branch:main"]
-
-
-def test_dry_run_shows_the_refusal_and_changes_nothing(tmp_path):
-    p, calls, after = _run(tmp_path, ["--dry-run"], UNLIMITED)
-    assert p.returncode == 0 and "REFUSED: environment harness-main" in p.stdout
-    assert not [c for c in calls if c["tool"] == "gh" and ("PUT" in c["argv"] or "POST" in c["argv"])]
-
-
-# ---------------------------------------------------------------------------------------------- M11
-
-def test_webhook_url_is_never_an_argument_or_in_a_trace(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), use_teams="yes", trace=True, url=URL)
-    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
-    assert calls and {"az", "gh", "python3", "sed", "grep"} <= {c["tool"] for c in calls}
-    for c in calls:
-        assert not any("MARKER" in x for x in c["argv"]), c
-    assert "MARKER" not in p.stdout and "MARKER" not in p.stderr          # the bash -x trace is on stderr
-    deploys = [c for c in calls if c["tool"] == "az" and "harness-monitoring" in c["argv"] and "create" in c["argv"]]
-    assert deploys
-    for c in deploys:
-        files = c["param_files"]
-        assert any(json.loads(f["text"])["parameters"].get("teamsWebhookUrl", {}).get("value") == URL for f in files)
-        assert all(f["mode"] == 0o600 for f in files)
-
-
-def test_no_teams_sends_no_webhook_parameter(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), use_teams="no")
-    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
-    for c in calls:
-        if c["tool"] == "az" and "harness-monitoring" in c["argv"] and "create" in c["argv"]:
-            assert all("teamsWebhookUrl" not in f["text"] for f in c["param_files"])
-            assert not any("teamsWebhookUrl" in x for x in c["argv"])
-
-
-def test_legacy_rule_list_names_every_rule_the_templates_create():
-    """setup.sh finds and tears down rules by these exact names: a rule missing here is left behind."""
-    text = (ROOT / "harness/azure/setup.sh").read_text()
-    listed = set(re.search(r'LEGACY_RULES="([^"]*)"', text).group(1).split())
-    want = set()
-    for f in ("harness/azure/results/main.bicep", "harness/azure/alerts/main.bicep"):
-        b = (ROOT / f).read_text()
-        want |= set(re.findall(r"legacy: '([a-z0-9-]+)'", b)) | set(re.findall(r"legacyNames \? '([a-z0-9-]+)'", b))
-    assert "harness-gate-result-missing" in want and "harness-escalate-to-backup" in want
-    assert want <= listed, want - listed

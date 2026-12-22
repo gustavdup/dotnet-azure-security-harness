@@ -1,0 +1,588 @@
+# repo-nightly: the nightly sweep of ONE repo (harness/README.md#what-runs-when). Every product
+# repo runs it, and so does the harness repo, as a repo. 00:23 UTC (off the hour: GitHub delays or
+# drops scheduled runs at the start of an hour under load). It never blocks a pull request.
+# 3.4.0: it checks only the repo. What is shared by the whole estate runs once, in the harness repo:
+# estate-github.yml (organisation, release tags, estate KEV sweep), estate-azure.yml (FortiGate diff
+# EST-04, deployed runtime EST-05, log exports EST-08: the only job with an Azure read identity) and
+# estate-watch.yml (advisories for estate components). Its workflow key (aggregate, notify,
+# heartbeat, the Azure row) is repo-nightly, next to estate-github, estate-azure and estate-watch.
+#
+#   EST-01        KEV full sweep of the repo's own components (scope: repo in the stack manifest;
+#                 reuses the advisory watch's KEV adapter and repo-watch's state)
+#   EST-02        .NET SDK and runtime currency (global.json and every TargetFramework)
+#   EST-06        default-branch dependency rescan (NuGet Audit, all mode)
+#   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
+#   GH-BASELINE   repo-baseline verify (settings drift)
+#   GH-ACCESS     access drift: collaborators, deploy keys, webhooks, apps, runners new since the last run
+#   GH-GATEPROOF  every merge had a real gate run (Final verdict job of a pr-gate run), every main commit a push run
+#   AW-HEARTBEAT  the advisory watch succeeded in the last 10 hours
+#   HX-VERSIONS   versions and updates: every Dependabot job ran in 8 days, no security fix
+#                 waiting, pins compared with the latest releases (harness/versions.yml),
+#                 reader token expiry
+#
+# Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
+# pipeline) is NOT here: it runs Azure-native from harness/azure/estate/, so GitHub never holds a
+# directory-read identity.
+#
+# Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot
+# alerts the job asks for `vulnerability-alerts: read` (it works on the public sample repo; VERIFY
+# on a private repo; the repo must have Dependabot alerts on). Without a token that can read them,
+# EST-07 and GH-BASELINE report ERROR, which is expected and is shown as such, never as PASS.
+# ONE reader token is enough: a fine-grained personal access token (or a GitHub App) on this repo
+# with read-only Administration, Variables, Secret scanning alerts, Dependabot alerts and Code
+# scanning alerts, stored as BASELINE_TOKEN (or ESTATE_READER_TOKEN). Each reader takes the first
+# that is set (harnesslib/tokens.py): EST-07 ESTATE_READER_TOKEN, BASELINE_TOKEN, job token;
+# GH-BASELINE BASELINE_TOKEN, ESTATE_READER_TOKEN, job token. Surrounding whitespace in a secret
+# (a pasted newline) is removed; a secret GitHub still rejects is ERROR with what to do.
+# HX-VERSIONS warns 14 days before either secret expires.
+name: Repo nightly check (main, settings, updates)
+# The run title in the Actions list: the event that started the run.
+run-name: "Repo nightly check (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "23 0 * * *"
+  workflow_dispatch:
+  # A product repo calls this from its own .github/workflows/repo-nightly.yml (harness/templates/caller/).
+  workflow_call:
+    inputs:
+      harness-image:
+        description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
+        type: string
+        default: ""
+      settings-dir:
+        description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
+        type: string
+        default: .harness
+    secrets:
+      TEAMS_WEBHOOK_URL:
+        required: false
+      HEARTBEAT_URL:
+        required: false
+      BASELINE_TOKEN:
+        required: false
+      ESTATE_READER_TOKEN:
+        required: false
+
+permissions: {}
+
+env:
+  # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
+  # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
+  # The release replaces this line with the plain pinned image (harness/bin/pin-image.sh). On main the
+  # harness-image input is only for this repo's integration test; WF-01 fails a product repo
+  # that sets it.
+  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
+  # pip/) nor from the user site: harness/README.md#trust-boundaries. Set here so it holds before the
+  # first Python call of every job; the harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+concurrency:
+  group: repo-nightly
+  cancel-in-progress: false
+
+jobs:
+  estate:
+    needs: [rescan]
+    if: always()                 # the estate checks run whatever the rescan did; a missing EST-06 is ERROR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: harness-main
+    permissions:
+      contents: read
+      actions: read            # AW-HEARTBEAT, HX-VERSIONS and GH-GATEPROOF read workflow runs (Dependabot "dynamic" runs too)
+      pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age; GH-GATEPROOF: merged ones
+      security-events: read    # EST-07 code scanning alerts (Tier 1)
+      vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
+      packages: read           # pull the harness image when its package is private
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
+      HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      # The schedule always runs main. A manual run checks out the ref it was started on, so a
+      # harness change can be tried on its branch before merge. The workflow file itself comes
+      # from that ref anyway, so pinning the checkout to main added no protection.
+      - &estate-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &estate-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - &estate-harness
+        # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
+        # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
+        # product repo always calls a release, WF-01). Then the job setup from that tree.
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # true only when this reusable workflow's own repo is the calling repo (the harness repo).
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+        run: |
+          set -euo pipefail
+          # This repo's own harness/ (no image) only in the harness repo itself: the repo of this
+          # reusable workflow (job.workflow_repository) must be the calling repo.
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              # A private harness package: the job token needs packages: read and the package
+              # must grant this repo access (harness/README.md#central-harness).
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
+      - name: Restore the advisory watch state (read only, for EST-01)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/repo-watch
+          key: repo-watch-state-nightly-${{ github.run_id }}
+          restore-keys: repo-watch-state-
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-repo-nightly-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/repo-nightly.json
+          key: harness-history-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-repo-nightly-
+      - name: Restore pr-gate history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/pr-gate.json
+          key: harness-history-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-pr-gate-
+      - name: Restore repo-watch history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/repo-watch.json
+          key: harness-history-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-repo-watch-
+      - # The row login only: the identity may write rows to the DCR and read nothing (3.4.0, D20).
+        # No check in this workflow reads Azure; those run once in the harness repo (estate-azure.yml).
+        name: Azure login (OIDC, rows only)
+        if: env.AZURE_ON == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
+          allow-no-subscriptions: true
+
+      - name: EST-01 KEV full sweep (this repo's components)
+        if: always()
+        run: python -m harnesslib estate EST-01 --aw-state harness-state/repo-watch/state.json
+      - name: EST-02 .NET currency
+        if: always()
+        run: python -m harnesslib currency --check EST-02
+      - name: EST-06 result from the rescan job
+        if: always()
+        continue-on-error: true          # no artifact: the next step records EST-06 ERROR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/est06
+      - name: EST-06 (taken only when it matches the rescan job's digest)
+        if: always()
+        env:
+          DIGEST: ${{ needs.rescan.outputs.results-digest }}
+          RESCAN: ${{ needs.rescan.result }}
+        run: |
+          got=""
+          if [ -f "$RUNNER_TEMP/est06/EST-06.result" ]; then got=$(python -m harnesslib results-digest "$RUNNER_TEMP/est06"); fi
+          if [ -n "$DIGEST" ] && [ "$got" = "$DIGEST" ] && [ "$(ls "$RUNNER_TEMP/est06")" = "EST-06.result" ]; then
+            cp "$RUNNER_TEMP/est06/EST-06.result" "$HARNESS_RESULTS_DIR/EST-06.result"
+          else
+            python -m harnesslib finish EST-06 ERROR rescan_result_missing --total 1 \
+              --detail "the rescan job ($RESCAN) left no result matching its digest"
+          fi
+      - name: EST-07 GitHub security alerts
+        if: always()
+        env:
+          # harnesslib picks ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token, after
+          # removing surrounding whitespace. Secret scanning alerts need one of the secrets.
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate EST-07 --alerts-out harness-out/archive/dependabot-alerts.json --pages-out harness-out/archive/est07-kev-pages.jsonl
+      - name: GH-BASELINE repo-baseline verify
+        if: always()
+        env:
+          # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read), else
+          # ESTATE_READER_TOKEN when it is the one reader token. With the job token some rows are
+          # ERROR by design ("could not read", never "fine").
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          # The tier comes from baseline.toml, not from the HARNESS_* variables: verify checks
+          # those variables against the tier, so reading the tier from them would hide drift.
+          python -m harnesslib start GH-BASELINE
+          # token-check records ERROR with a plain message (and skips verify) when the secret is
+          # rejected. gh gets the same token with whitespace removed: a pasted newline made gh fail
+          # with "invalid header field value".
+          if python -m harnesslib token-check --check GH-BASELINE; then
+            GH_TOKEN=""
+            for t in "$BASELINE_TOKEN" "$ESTATE_READER_TOKEN" "$GH_API_TOKEN"; do
+              t="${t//[[:space:]]/}"
+              if [ -n "$t" ]; then GH_TOKEN="$t"; break; fi
+            done
+            export GH_TOKEN
+            python "$HARNESS_HOME/github/repo-baseline/repo-baseline" --config "$(python -m harnesslib path baseline.toml)" \
+              verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
+              --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
+          fi
+      - name: AW-HEARTBEAT advisory watch ran in the last 10 hours
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate AW-HEARTBEAT
+      - name: HX-VERSIONS versions and updates
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          # Only to read each token's expiry header (whitespace removed first); never used for
+          # anything else here.
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+        run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json
+      # ---- GH-ACCESS access drift (3.3.0, harnesslib/access.py) -------------------------------
+      # Who and what can get into the repo, compared with the last run. The inventory state (hashes
+      # only) lives in the actions cache: only runs on this branch write this scope, pull request
+      # runs write their own scope, which this run never restores. The check treats the restored
+      # file as untrusted: a missing or malformed one records a new baseline, never a pass.
+      # Reads with ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token (which cannot read
+      # deploy keys, webhooks or runners: ERROR naming the permission, never PASS).
+      - name: Restore GH-ACCESS state
+        if: always()
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/access
+          key: harness-access-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-access-repo-nightly-
+      - name: GH-ACCESS who can access the repo (collaborators, deploy keys, webhooks, apps, runners)
+        if: always()
+        env:
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.access --state harness-state/access/GH-ACCESS.json --archive-out harness-out/archive/access.json
+      - name: Save GH-ACCESS state
+        if: always() && hashFiles('harness-state/access/GH-ACCESS.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/access
+          key: harness-access-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+      # ---- end GH-ACCESS ------------------------------------------------------------------------
+      # GH-GATEPROOF (3.3.1, harnesslib/gateproof.py): every pull request merged to the default
+      # branch in the last two days had a real green "Final verdict" job in a pr-gate run, and every
+      # update of the default branch had a pr-gate push run. Read from the Actions jobs, never the
+      # check list (another workflow can post a check named "Final verdict"). Job token only.
+      - name: GH-GATEPROOF every merge had a real gate run
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.gateproof
+
+      - name: Aggregate
+        if: always()
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow repo-nightly --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Logs Ingestion token
+        if: always() && env.MONITOR_ON == 'true'
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        # EST-07's KEV pages (source dependabot-kev) go with the verdict payloads (3.3.0 review D5).
+        run: bash "$HARNESS_HOME/bin/notify.sh" repo-nightly "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"
+      - # The heartbeat pings only when the checks were aggregated (verdict 0, 1 with a verdict.json,
+        # 2 or 5) and notify ran (0 or 2), whatever the verdict (3.3.0 final review F4-7): a
+        # configuration error (3) or a crash is not a living nightly. The tests run this script.
+        name: Alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          alive=false
+          case "${VERDICT_EXIT:-}" in
+            0|2|5) verdict=ran ;;
+            1) if [ -f harness-out/archive/verdict.json ]; then verdict=ran; else verdict=crashed; fi ;;
+            *) verdict=not-run ;;
+          esac
+          case "$verdict:${NOTIFY:-}" in ran:0|ran:2) alive=true ;; esac
+          echo "alive=$alive" >> "$GITHUB_OUTPUT"
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}: heartbeat $alive"
+      - name: Heartbeat (only when the checks and notify ran, whatever the verdict)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow repo-nightly
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/repo-nightly.json
+          key: harness-history-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 90
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-repo-nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
+          # 5: a first run recorded a baseline (GH-ACCESS) and nothing else is wrong. Quiet: the job
+          # stays green, the verdict says BASELINE (never PASS) and the dashboard shows it.
+          if [ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]; then exit "${VERDICT_EXIT:-3}"; fi
+          if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi
+
+  # ------------------------------------------------------------------ EST-06 (3.3.0 fix M31)
+  # The default branch's dependency restore runs the app's MSBuild code, so it runs here, in a job
+  # with a read-only token and no secret, no cloud identity and no environment. The estate job
+  # takes its one result file only when it matches this job's digest output.
+  rescan:
+    name: EST-06 dependency rescan of the default branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read           # pull the harness image when its package is private (read only, like the token)
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - *estate-checkout
+      - *estate-python
+      - *estate-harness
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: The app's global.json SDK (when it has one)
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - # The pinned SDK; an out-of-date pin is EST-02's finding and must not stop the rescan.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
+      - name: EST-06 dependency rescan of main
+        if: always()
+        run: |
+          python -m harnesslib start EST-06
+          python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
+          set +e
+          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors=) 2>&1 | tee harness-out/restore.log
+          code=${PIPESTATUS[0]}
+          (cd "$APP_ROOT" && dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json) > harness-out/vulnerable.json 2>/dev/null
+          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json \
+            --only PR-01 --rename PR-01=EST-06
+      - name: Results digest (the estate job checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload the EST-06 result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/results/
+          retention-days: 7
+          overwrite: true
+
+  # ------------------------------------------------------------------ dashboard collectors (3.3.0)
+  # GitHub data the checks do not produce, for the three Azure dashboards (harnesslib/collect.py):
+  # Dependabot pull requests (security_pr), Actions runs (workflow_run) and each pull request gate
+  # run's archive (pr_run, pr_check). Least privilege, split so that no job holds both:
+  #   collect-prs, collect-runs  read GitHub (actions, pull-requests: read), no Azure identity; they
+  #                              read the pull request run archives, which are untrusted.
+  #   collect-send               Azure only (id-token, environment harness-main), reads nothing on
+  #                              GitHub; it sends only collector RecordTypes and their columns.
+  # None checks out or runs the repo's code. contents: read is only for the harness repo itself,
+  # whose harness/ folder is checked out when there is no pinned image (sparse, harness/ only).
+  # A collector that cannot read GitHub records ERROR and fails its job; never a quiet pass.
+  collect-prs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read           # the harness repo's own harness/ folder only (product repos: the image)
+      actions: read            # the "Final verdict" job on each pull request's head commit
+      pull-requests: read      # Dependabot pull requests and their review decision
+      packages: read           # pull the harness image when its package is private
+    steps:
+      - &collect-checkout
+        name: Harness folder (the harness repo itself only; product repos use the pinned image)
+        if: env.HARNESS_IMAGE == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: harness
+      - &collect-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - &collect-harness
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$SAME_REPO" = "true" ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
+          echo "HARNESS_HOME=$home" >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" bash "$home/bin/setup-job.sh" --no-app
+      - name: Collect Dependabot pull requests
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.collect prs --out harness-out/collect/prs.jsonl
+      - &collect-upload
+        name: Collector rows (for collect-send)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-collect-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/collect/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  collect-runs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read           # the harness repo's own harness/ folder only (product repos: the image)
+      actions: read            # runs, their jobs, and the pr-gate run archives (artifacts)
+      packages: read           # pull the harness image when its package is private
+    steps:
+      - *collect-checkout
+      - *collect-python
+      - *collect-harness
+      - name: Collect Actions runs and pull request gate archives
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.collect runs --out harness-out/collect/runs.jsonl
+      - *collect-upload
+
+  collect-send:
+    needs: [collect-prs, collect-runs]
+    # Only with Azure Monitor set up; the rows stay in the two artifacts otherwise.
+    if: ${{ always() && vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: harness-main  # the federated credential is bound to this environment
+    permissions:
+      contents: read           # the harness repo's own harness/ folder only (product repos: the image)
+      id-token: write          # azure/login with OIDC; the identity may only write to the DCR
+      packages: read           # pull the harness image when its package is private
+    steps:
+      - *collect-checkout
+      - *collect-python
+      - *collect-harness
+      - name: Collector rows of this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: harness-collect-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/collect
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Send collector rows to Azure Monitor
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+          PRS_RESULT: ${{ needs.collect-prs.result }}
+          RUNS_RESULT: ${{ needs.collect-runs.result }}
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          AZURE_MONITOR_TOKEN="$t" python -m harnesslib.collect send --rows harness-out/collect \
+            --result "prs=$PRS_RESULT" --result "runs=$RUNS_RESULT"

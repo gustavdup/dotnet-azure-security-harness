@@ -139,7 +139,29 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
                 runs = [r for r in runs if (_ts(r.get("created_at")) or moved) > moved]
         if not runs:
             return "OTHER_BASE" if found else "NONE"
-    run = runs[0]
+    # Since 3.4.0 a pull request into any branch starts a gate run, so one head can have a run for a
+    # pull request into another branch next to the one into this branch, and the other one can be
+    # newer (3.4.0 S11). That run reports "Branch verdict" (a listed base) or "Draft verdict" (the
+    # light check on any other base). Only a run whose outer job is "Final verdict" decides: the
+    # newest such run among the next few; when none has one, the newest run's verdict stands.
+    first = None
+    for run in runs[:MAX_BRANCH_SKIP + 1]:
+        verdict = _run_verdict(get_page, repo, run)
+        if first is None:
+            first = verdict
+        if verdict not in NOT_FINAL:
+            return verdict
+    return first
+
+
+# Outer jobs other than "Final verdict" ("Draft verdict", "Branch verdict"): passed over.
+NOT_FINAL = ("DRAFT", "OTHER_BASE")
+
+
+MAX_BRANCH_SKIP = 4
+
+
+def _run_verdict(get_page, repo: str, run: dict) -> str:
     if run.get("status") != "completed":
         return "RUNNING"
     attempt = int(run.get("run_attempt") or 1)
@@ -147,6 +169,8 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
     mode, job = collect._gate_job(jobs)
     if mode == "draft":
         return "DRAFT"
+    if mode == "branch":
+        return "OTHER_BASE"   # 3.4.0 "Branch verdict": a run for another base branch proves nothing here
     if job is None:
         return "MISSING"
     return collect.CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")

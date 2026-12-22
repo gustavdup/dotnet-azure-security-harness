@@ -298,10 +298,10 @@ def test_docs_links_survive_when_the_repo_is_unknown():
     ctx = P.Context(run_url="")
     P._docs(ctx, v, "https://github.com", "")
     body = P.render(v, _hints(), ctx)
-    assert "[how to read this](harness/README.md#reading-the-results)" in body
+    assert "[how to read this](harness/docs/USING.md#reading-a-verdict-and-the-report)" in body
     ctx = P.Context(run_url=RUN)
     P._docs(ctx, v, "https://github.com", "o/r")
     body = P.render(dict(v, overall="FAIL", upcoming_blocks=[{"check_id": "PR-07", "kind": "baseline", "name": "n", "date": "2027-01-01", "days_left": 3, "findings": 0}]),
                     _hints(), ctx)
-    assert "[how to read this](https://github.com/o/r/blob/HEAD/harness/README.md#reading-the-results)" in body
+    assert "[how to read this](https://github.com/o/r/blob/HEAD/harness/docs/USING.md#reading-a-verdict-and-the-report)" in body
     assert "[rollout dates](https://github.com/o/r/blob/HEAD/harness/README.md#rollout-dates)" in body

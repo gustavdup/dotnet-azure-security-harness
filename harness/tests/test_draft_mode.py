@@ -13,7 +13,8 @@ from test_aggregate import PR_IDS, run
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
-NOT_DRAFT = "!(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)"
+# 3.4.0: the mode job decides light (a draft, or a base branch outside HARNESS_GATE_BRANCHES) or full.
+NOT_DRAFT = "needs.mode.outputs.light == 'false'"
 
 
 def _quick_only(tmp_path, config_dir, status="PASS"):
@@ -65,13 +66,14 @@ def test_the_draft_flag_comes_from_the_event_payload_only():
     assert on["workflow_call"]["inputs"]["draft-quick-checks"]["default"] is False
     jobs = wf["jobs"]
     for name in ("build-test", "security-tests", "iac", "selftest", "dependency-review"):
-        assert NOT_DRAFT in str(jobs[name]["if"]), name
+        assert NOT_DRAFT in str(jobs[name]["if"]) and jobs[name]["needs"] == ["mode"], name
     for name in ("secrets", "semgrep", "policy", "verdict", "comment"):
-        assert "draft" not in str(jobs[name].get("if", "")), name
+        assert "draft" not in str(jobs[name].get("if", "")) and "mode" not in str(jobs[name].get("if", "")), name
+    for name in ("secrets", "semgrep", "policy"):
+        assert "needs" not in jobs[name], name      # the quick checks never wait for the mode job
     assert set(A.DRAFT_JOBS) == {"secrets", "semgrep", "policy"}
     agg = next(s for s in jobs["verdict"]["steps"] if s.get("name") == "Aggregate")
-    assert agg["env"]["DRAFT"] == ("${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && "
-                                   "github.event.pull_request.draft }}")
+    assert agg["env"]["DRAFT"] == "${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}"
     assert '[ "$DRAFT" = "true" ] && draft=(--draft)' in agg["run"] and '"${draft[@]}"' in agg["run"]
     final = next(s for s in jobs["verdict"]["steps"] if s.get("id") == "final")
     assert 'if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass"' in final["run"]
@@ -104,6 +106,29 @@ def test_comment_and_check_output_say_draft(tmp_path):
     vp.write_text(__import__("json").dumps(_verdict("DRAFT", rows)))
     md, notes = PC.check_output(vp, tmp_path / "none.yml", env={}, api=lambda *a: (0, None))
     assert any(n.startswith("::notice ") and "Draft" in n for n in notes)
+
+
+def test_a_light_run_on_a_ready_pull_request_never_says_mark_it_ready(tmp_path):
+    """3.4.0 round 2 S2: a pull request into a base outside HARNESS_GATE_BRANCHES runs the light check.
+    Its comment, check notice and report say "light" and name the variable, never "mark ready"."""
+    rows = [{"check_id": "PR-04", "outcome": "PASS", "name": "Secrets"},
+            {"check_id": "PR-01", "outcome": "NOT_RUN", "reason": A.LIGHT_REASON, "name": "NuGet Audit"}]
+    body = PC.render(_verdict("DRAFT", rows), PC.Hints(), PC.Context())
+    assert "### Security harness: Light check (base branch not in HARNESS_GATE_BRANCHES): quick checks passed" in body
+    assert "HARNESS_GATE_BRANCHES" in body and "Not run: light: PR-01 NuGet Audit" in body
+    assert "ready for review" not in body and "gh pr ready" not in body and "Not run in a draft" not in body
+    assert "Not run: light" in PC._result_text(rows[1])
+    vp = tmp_path / "v.json"
+    vp.write_text(__import__("json").dumps(_verdict("DRAFT", rows)))
+    md, notes = PC.check_output(vp, tmp_path / "none.yml", env={}, api=lambda *a: (0, None))
+    notice = [n for n in notes if n.startswith("::notice ")]
+    assert notice and all("ready for review" not in n and "HARNESS_GATE_BRANCHES" in n for n in notice)
+    from harnesslib import report as REP
+    def row(cid, outcome, reason):
+        return A.Row(cid, cid, "secrets", "", outcome, outcome, reason, "gate")
+    rep = REP.markdown(A.Verdict("pr-gate", "pull_request", "2026-12-22", A.EXIT_DRAFT, "DRAFT",
+                                 rows=[row("PR-04", "PASS", "ok"), row("PR-01", "NOT_RUN", A.LIGHT_REASON)]))
+    assert "Light check: quick checks passed" in rep and "not run: light" in rep and "ready for review" not in rep
 
 
 def test_nudge_after_three_runs_in_an_hour_and_never_on_a_draft():

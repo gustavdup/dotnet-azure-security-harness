@@ -1,4 +1,4 @@
-"""3.3.0 nightly collectors (harnesslib/collect.py) and their jobs in nightly-estate.yml: row shapes
+"""3.3.0 nightly collectors (harnesslib/collect.py) and their jobs in repo-nightly.yml: row shapes
 from recorded API fixtures, the untrusted pull request run archive, the sender's RecordType and
 column allow-list, no alert rule able to fire on a collector row, batching, and least privilege
 per job."""
@@ -206,7 +206,7 @@ def test_archive_rejects_duplicate_member_oversize_and_garbage():
     assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: big})) is None           # highly compressible: a zip bomb
     assert C.parse_archive(b"not a zip") is None
     assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: "{not json"})) is None
-    assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict() | {"workflow": "nightly-estate"}})) is None
+    assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict() | {"workflow": "repo-nightly"}})) is None
 
 
 def test_archive_values_are_checked_and_injected_fields_dropped():
@@ -297,33 +297,44 @@ def test_no_collector_column_can_satisfy_an_alert_rule():
         assert not {"due", "dedup_key", "route", "state", "page", "kev", "RecordType", "TimeGenerated"} & set(cols), rt
 
 
+# 3.4.0 (G2): the harness-row rules live in github/alerts.bicep, keyed by suffix. W-4 there reads AzureActivity
+# (a multi-line query), not harness rows, so it has no single-line query and is left out.
+RULES_FILE = ROOT / "harness" / "azure" / "github" / "alerts.bicep"
+
+
+def _blocks():
+    text = RULES_FILE.read_text()
+    return {m.group(1): m.group(2) for m in re.finditer(r"suffix: '([\w-]+)'(.*?)\n  }", text, re.S)}
+
+
 def _rules():
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    text = RULES_FILE.read_text()
     base = re.search(r"var overdueBase = '(.*?)'\n", text).group(1)
     out = {}
-    for m in re.finditer(r"legacy: '([\w-]+)'.*?query: '(.*?)'\n", text, re.S):
-        out[m.group(1)] = m.group(2).replace("${overdueBase}", base)
+    for name, block in _blocks().items():
+        m = re.search(r"\n    query: '(.*?)'\n", block)
+        if m:
+            out[name] = m.group(1).replace("${overdueBase}", base)
     return out
 
 
 # 3.3.0 (fix M15): the one rule a collector row fires. It fires on a pr-gate push run's workflow_run
 # row and is kept quiet only by check rows, which no collector sends.
-FIRED_BY_COLLECTOR = "harness-gate-result-missing"
+FIRED_BY_COLLECTOR = "main-verdict-missing"
 # 3.3.1 (AZ-2): the collector health rule reads the collectors' own markers (inbox_snapshot) and no
 # other collector row; it notifies, never pages, and a marker keeps only that rule quiet.
-COLLECTOR_HEALTH = "harness-collector-missed"
+COLLECTOR_HEALTH = "collector-missed"
 
 
 def test_no_alert_rule_can_fire_on_collector_rows():
     """Each rule either keeps one RecordType that no collector sends, or needs a due date, which no
-    collector row carries (SEND_COLUMNS). harness-verdict-failed-main in particular reads check rows."""
+    collector row carries (SEND_COLUMNS). main-verdict-failed in particular reads check rows."""
     rules = _rules()
-    assert len(rules) == 9 and "harness-verdict-failed-main" in rules
+    assert len(rules) == 10 and "main-verdict-failed" in rules and "w4-monitoring-changed" not in rules
     health = rules[COLLECTOR_HEALTH]
     assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
-    block = text[text.index(f"legacy: '{COLLECTOR_HEALTH}'"):]
-    assert "actionGroup: notifyActionGroupId" in block[:block.index("\n  }")]
+    # 3.4.0 (G12): no page flag; item "missed run" is not a wake-up item, so it goes to notify
+    assert "page:" not in _blocks()[COLLECTOR_HEALTH] and "item: 'missed run'" in _blocks()[COLLECTOR_HEALTH]
     for name, q in rules.items():
         if name in (FIRED_BY_COLLECTOR, COLLECTOR_HEALTH):
             continue
@@ -333,7 +344,7 @@ def test_no_alert_rule_can_fire_on_collector_rows():
             assert not re.search(r"RecordType (in|!=|!in)", q), name
         else:
             assert "isnotnull(due)" in q and "isnotempty(dedup_key)" in q, name
-    v = rules["harness-verdict-failed-main"]
+    v = rules["main-verdict-failed"]
     assert re.findall(r'RecordType == "(\w+)"', v) == ["check"]
     for rt in ("pr_run", "pr_check", "workflow_run", "security_pr", "inbox_snapshot"):
         assert f'"{rt}"' not in v
@@ -390,8 +401,8 @@ def test_send_marks_a_collector_job_that_left_no_rows(tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------------------------- least privilege
 
-WF = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-estate.yml").read_text())
-CALLER = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "nightly-estate.yml").read_text())
+WF = yaml.safe_load((ROOT / ".github" / "workflows" / "repo-nightly.yml").read_text())
+CALLER = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "repo-nightly.yml").read_text())
 EXPECTED = {
     "collect-prs": {"contents": "read", "actions": "read", "pull-requests": "read", "packages": "read"},
     "collect-runs": {"contents": "read", "actions": "read", "packages": "read"},
@@ -444,7 +455,7 @@ def test_pr_run_conclusion_is_the_verdict_job_not_the_archive():
     rows, _ = C.run_rows(api, REPO, NOW)
     run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
     assert run["overall"] == "PASS" and run["conclusion"] == "failure"
-    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     rule = 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"'
@@ -490,7 +501,8 @@ def _shown(run) -> str:
         return "ERROR"
     if o in ("FAIL", "DRAFT") and c == "success":
         return "ERROR"
-    return {"PASS": "PASS with warnings" if w else "PASS", "FAIL": "BLOCKED", "DRAFT": "DRAFT"}.get(o, "ERROR")
+    return {"PASS": "PASS with warnings" if w else "PASS", "FAIL": "BLOCKED", "DRAFT": "DRAFT",
+            "OTHER_BASE": "OTHER BASE"}.get(o, "ERROR")
 
 
 def test_only_a_successful_final_verdict_with_a_pass_archive_is_pass():
@@ -539,7 +551,7 @@ def test_verdict_on_head_from_the_gate_job():
 
 
 def test_dashboard_gate_rule_matches_the_python_mirror():
-    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     q = bd.PR_RUNS
@@ -547,17 +559,34 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
              'overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR"', 'overall == "PASS", "PASS"']
     assert [q.index(x) for x in order] == sorted(q.index(x) for x in order)
     assert "OLD_CALLER" not in str(bd.GATE_SERIES) and "OLD_CALLER" not in bd.STATUS_COLOURS
-    assert 'Gate != "DRAFT"' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
+    assert 'Gate !in ("DRAFT", "OTHER BASE")' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
                                                             for p in bd.ACTIVITY_TILES if p["title"] == "Blocked runs %")
 
 
 def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages():
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
     q = _rules()[FIRED_BY_COLLECTOR]
     fire, _, quiet = q.partition("join kind=leftanti")
     assert re.findall(r'RecordType == "(\w+)"', fire) == ["workflow_run"]
     assert re.findall(r'RecordType == "(\w+)"', quiet) == ["check"]          # no collector type keeps it quiet
     assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(${60 + overlapMinutes}m)" in q
-    block = text[text.index(f"legacy: '{FIRED_BY_COLLECTOR}'"):]
-    block = block[:block.index("}")]
-    assert "actionGroup: notifyActionGroupId" in block and "severity: 2" in block
+    block = _blocks()[FIRED_BY_COLLECTOR]
+    assert "page:" not in block and "item: 'missed run'" in block and "severity: 2" in block   # notify (3.4.0 levels)
+
+
+@pytest.mark.parametrize("archive_overall, conclusion", [("PASS", "success"), ("FAIL", "failure")])
+def test_branch_verdict_run_is_other_base_never_missing_nor_pass(archive_overall, conclusion):
+    """3.4.0 S2: a full run into a HARNESS_GATE_BRANCHES branch ("Branch verdict") has a full archive.
+    It is recorded as OTHER_BASE with mode branch and its job's conclusion (as gateproof treats it),
+    with its check rows; never MISSING, and never shown as PASS."""
+    run, checks = _gate_case(["Branch verdict"], archive_overall=archive_overall, conclusion=conclusion)
+    assert (run["overall"], run["mode"], run["conclusion"]) == ("OTHER_BASE", "branch", conclusion)
+    assert _shown(run) == "OTHER BASE" and checks and {c["mode"] for c in checks} == {"branch"}
+    # an archive that says draft disagrees with a Branch verdict job: MISSING, no check rows
+    run, checks = _gate_case(["Branch verdict"], archive_overall="DRAFT",
+                             archive_rows=[{"check_id": "PR-06", "outcome": "NOT_RUN", "reason": "draft"}])
+    assert run["overall"] == "MISSING" and checks == []
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
+    bd = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    assert 'overall == "OTHER_BASE", "OTHER BASE"' in bd.PR_RUNS
+    assert ("OTHER BASE", "purple") in bd.GATE_SERIES

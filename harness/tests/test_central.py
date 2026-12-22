@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TPL = ROOT / "harness" / "templates"
 SRC = "example-owner/dotnet-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
-REUSABLE = ("pr-gate", "nightly-estate", "advisory-watch", "codeql", "dependabot-auto-merge")
+REUSABLE = ("pr-gate", "repo-nightly", "repo-watch", "codeql", "dependabot-auto-merge")
 
 
 def _callers(sha=SHA, owner="example-owner"):
@@ -151,7 +151,7 @@ def test_wf01_lets_a_product_call_its_own_reusable_workflows():
 def test_workspace_mode_and_the_test_image_input_only_in_the_harness_repo():
     """A product repo pinning a main commit (empty image pin) must not run its own harness/ folder,
     and a product repo may not pass its own image (the harness step, before any harness code)."""
-    for name in ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge"):
+    for name in ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge"):
         text = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
         assert "SAME_REPO: ${{ job.workflow_repository == github.repository }}" in text, name
         assert 'elif [ "$central" = 1 ]; then\n            home="$GITHUB_WORKSPACE/harness"' in text, name
@@ -243,8 +243,10 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
     for f in (TPL / "caller" / "pr-gate.yml", ROOT / ".github" / "workflows" / "gate.yml"):
         v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
         # 3.3: "Final verdict" on a full run, "Draft verdict" on a draft (test_draft_check_name.py).
-        assert v["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && "
-                             "'Draft verdict' || 'Final verdict' }}")
+        # 3.4.0: "Branch verdict" on a full run into a base that is not the default branch.
+        assert v["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || "
+                             "github.event_name == 'pull_request' && github.event.pull_request.base.ref != "
+                             "github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}")
         assert v["needs"] == ["harness"] and v["if"] == "always()"
         assert "needs.harness.outputs.verdict" in str(v["steps"])
         assert "needs.harness.outputs.fixit-summary" in str(v["steps"]) and "GITHUB_STEP_SUMMARY" in str(v["steps"])
@@ -270,7 +272,7 @@ def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):
     assert bad.returncode != 0                      # a tag without a digest is refused
     done = subprocess.run(["bash", str(pin), ref], cwd=tmp_path, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    for name in ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge"):
+    for name in ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge"):
         doc = yaml.safe_load((tmp_path / ".github" / "workflows" / f"{name}.yml").read_text())
         # A release pins the image itself: no harness-image input can replace it.
         assert doc["env"]["HARNESS_IMAGE"] == ref and "inputs.harness-image" not in str(doc["env"])
@@ -306,8 +308,8 @@ def test_hx_versions_fails_when_the_harness_pin_is_not_a_release_commit(tmp_path
     wf.mkdir(parents=True)
     call = "jobs:\n  harness:\n    uses: {src}/.github/workflows/{f}.yml@{sha} # {c}\n"
     (wf / "pr-gate.yml").write_text(call.format(src=src, f="pr-gate", sha=rel, c="v3.2.0"))
-    (wf / "nightly-estate.yml").write_text(call.format(src=src, f="nightly-estate", sha=other, c="v3.2.0"))
-    (wf / "advisory-watch.yml").write_text(call.format(src=src, f="advisory-watch", sha=rel, c="v9.9.9"))
+    (wf / "repo-nightly.yml").write_text(call.format(src=src, f="repo-nightly", sha=other, c="v3.2.0"))
+    (wf / "repo-watch.yml").write_text(call.format(src=src, f="repo-watch", sha=rel, c="v9.9.9"))
     (wf / "codeql.yml").write_text(call.format(src=src, f="codeql", sha=rel, c="latest"))
     calls = []
 
@@ -320,11 +322,11 @@ def test_hx_versions_fails_when_the_harness_pin_is_not_a_release_commit(tmp_path
         return 404, None
     rows = {r["name"]: r for r in V.caller_pin_rows(V.Lookups(gh, None, None), tmp_path, src)}
     assert ".github/workflows/pr-gate.yml" not in rows                       # the release commit
-    assert rows[".github/workflows/nightly-estate.yml"]["state"] == "FAIL"
-    assert rows[".github/workflows/advisory-watch.yml"]["state"] == "FAIL"
+    assert rows[".github/workflows/repo-nightly.yml"]["state"] == "FAIL"
+    assert rows[".github/workflows/repo-watch.yml"]["state"] == "FAIL"
     assert rows[".github/workflows/codeql.yml"]["state"] == "FAIL"
-    assert "not the v3.2.0 release commit" in rows[".github/workflows/nightly-estate.yml"]["note"]
-    assert "has no tag v9.9.9" in rows[".github/workflows/advisory-watch.yml"]["note"]
+    assert "not the v3.2.0 release commit" in rows[".github/workflows/repo-nightly.yml"]["note"]
+    assert "has no tag v9.9.9" in rows[".github/workflows/repo-watch.yml"]["note"]
     assert "without a '# vX.Y.Z' comment" in rows[".github/workflows/codeql.yml"]["note"]
     assert calls.count(f"/repos/{src}/git/ref/tags/v3.2.0") == 1             # one lookup per tag
     err = V.caller_pin_rows(V.Lookups(lambda p: (500, None), None, None), tmp_path, src)

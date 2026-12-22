@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "advisory-watch.yml"
+WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "repo-watch.yml"
 
 
 def _steps():

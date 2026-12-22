@@ -16,16 +16,29 @@
 #                                                  may carry this check's result; from any other artifact it blocks (HX-RESULTS)
 #   turn_on: "..."                                 optional checks: how to switch it on (the "Not running in this repo" table)
 #
-# Plain names (3.3). Every check has these; ids, workflow files and job keys never change.
+# Plain names (3.3). Every check has these; check ids and job keys never change (3.4.0 renamed two workflow files:
+# repo-nightly.yml and repo-watch.yml; the repo watch's check id stays advisory-watch).
 #   title: "..."                                   the plain name people read (PR comment, job summary, alerts, dashboards)
 #   protects: "..."                                what the check protects against, in one plain line
 #   tool: "..."                                    the scanner or source behind it, shown next to the id in small text
 #   group: <group>                                 Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions
 #   internal: true | false                         true for the harness's own health checks (collapsed unless failing)
+#
+# Workflow keys (3.4.0, Part B: the scheduled jobs split by scope). Each workflow section also says
+#   file: <name>.yml      the workflow file in .github/workflows/
+#   scope: repo | estate  repo: runs in every product repo (and the harness repo, as a repo);
+#                         estate: runs once, in the harness repo only (ESTATE_REPO)
+#   reusable: true|false  true: product repos call it (workflow_call); false: schedule and workflow_dispatch only
+#   azure_read: true|false the only workflow whose jobs log in with the read-only estate identity
+# A check id belongs to exactly one workflow section (policy.load_registry refuses a repeat).
 version: 1
 
 workflows:
   pr-gate:
+    file: pr-gate.yml
+    scope: repo
+    reusable: true
+    azure_read: false
     checks:
       - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test,
           title: "Vulnerable packages (High, Critical)", group: "Dependencies", tool: "NuGet Audit", internal: false,
@@ -88,7 +101,13 @@ workflows:
           title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
           protects: "Broken workflow and caller template files in the harness" }
 
-  nightly-estate:
+  # Job 1, the repo nightly: checks of this one repo. No Azure read (EST-04 and EST-05 moved to
+  # estate-azure); EST-01 sweeps the manifest's scope: repo components only.
+  repo-nightly:
+    file: repo-nightly.yml
+    scope: repo
+    reusable: true
+    azure_read: false
     checks:
       - { id: EST-01, name: "KEV full sweep",                    owner: "[Security owner]", card: advisory-match, page_on_fail: true, severity: critical,
           title: "Known exploited vulnerabilities", group: "Dependencies", tool: "CISA KEV", internal: false,
@@ -96,14 +115,6 @@ workflows:
       - { id: EST-02, name: ".NET runtime and SDK currency",     owner: "[Dev lead]",       card: runtime-behind,
           title: ".NET runtime and SDK version", group: "Dependencies", tool: ".NET release feed", internal: false,
           protects: "Running or building on a .NET version that no longer gets security fixes" }
-      - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true,
-          title: "Firewall configuration changes", group: "Infrastructure", tool: "FortiGate config diff", internal: false,
-          protects: "Unreviewed changes to the FortiGate configuration",
-          turn_on: "Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container" }
-      - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true,
-          title: "Deployed app runtime and package", group: "Infrastructure", tool: "Azure App Service", internal: false,
-          protects: "A deployed app that differs from what the pipeline built",
-          turn_on: "Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app" }
       - { id: EST-06, name: "Default-branch dependency rescan",  owner: "[Dev lead]",       card: vulnerable-dependency,
           title: "Vulnerable packages on main", group: "Dependencies", tool: "NuGet Audit", internal: false,
           protects: "New advisories for packages already merged to main" }
@@ -126,11 +137,74 @@ workflows:
           title: "Tool versions and updates", group: "Pipeline and exceptions", tool: "Versions check", internal: true,
           protects: "Scanners and actions falling behind, and dependency updates not running" }
 
-  advisory-watch:
+  # Job 2, the repo advisory watch: the manifest's scope: repo components.
+  repo-watch:
+    file: repo-watch.yml
+    scope: repo
+    reusable: true
+    azure_read: false
     checks:
-      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match,
+      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match, optional: true,
           title: "New advisories for our stack", group: "Dependencies", tool: "Advisory feeds", internal: false,
-          protects: "A new advisory for software we run going unnoticed for days" }
+          protects: "A new advisory for software we run going unnoticed for days",
+          turn_on: "List the repo's own components (scope: repo, the default) in its stack-manifest.yml; a manifest of only shared services (scope: estate) is watched by the harness repo's estate watch" }
+
+  # Job 3a, the GitHub estate nightly (harness repo only): estate checks that need no Azure login.
+  estate-github:
+    file: estate-github.yml
+    scope: estate
+    reusable: false
+    azure_read: false
+    checks:
+      - { id: EST-01-ESTATE, name: "KEV full sweep of the estate components", owner: "[Security owner]", card: advisory-match, page_on_fail: true, severity: critical,
+          title: "Known exploited vulnerabilities (shared services)", group: "Dependencies", tool: "CISA KEV", internal: false,
+          protects: "A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now" }
+      - { id: EST-09, name: "Estate manifest coverage (every estate component a product repo lists is watched here)", owner: "[Security owner]", card: manifest-gap,
+          title: "Shared services all watched", group: "Pipeline and exceptions", tool: "Stack manifests", internal: true,
+          protects: "A shared service a product repo depends on that no advisory watch covers" }
+      - { id: GH-ORG, name: "Organisation access (members and owners, base permission, two-factor, organisation apps)", owner: "[Security owner]", card: access-change, optional: true,
+          title: "Who can access the organisation", group: "Pipeline and exceptions", tool: "GitHub organisation inventory", internal: false,
+          protects: "A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed",
+          turn_on: "Runs when the harness repo belongs to an organisation and ESTATE_GITHUB_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation" }
+      - { id: HX-RELEASE, name: "Every harness release tag is a reviewed main commit and an attested image", owner: "[Dev lead]", card: gate-drift, requires: central,
+          title: "Harness releases are genuine", group: "Pipeline and exceptions", tool: "releasecheck verify", internal: true,
+          protects: "A harness release tag that points at an unreviewed commit or an image the release workflow did not build" }
+      - { id: AW-HEARTBEAT-ESTATE, name: "Estate advisory watch ran in the last 10 hours", owner: "[Security owner]", card: watch-missed,
+          title: "Estate advisory watch is running", group: "Pipeline and exceptions", tool: "Heartbeat", internal: true,
+          protects: "New advisories for the shared services going unnoticed because the estate watch stopped" }
+
+  # Job 3b, the Azure estate nightly (harness repo only): the only workflow with the read-only
+  # estate identity (environment harness-estate). The checks job reads; a separate job sends rows.
+  estate-azure:
+    file: estate-azure.yml
+    scope: estate
+    reusable: false
+    azure_read: true
+    checks:
+      - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true,
+          title: "Firewall configuration changes", group: "Infrastructure", tool: "FortiGate config diff", internal: false,
+          protects: "Unreviewed changes to the FortiGate configuration",
+          turn_on: "In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh core-reader) Storage Blob Data Reader on that container" }
+      - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true,
+          title: "Deployed app runtime and package", group: "Infrastructure", tool: "Azure App Service", internal: false,
+          protects: "A deployed app that differs from what the pipeline built",
+          turn_on: "In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh core-reader) needs Reader on each app's resource group" }
+      - { id: EST-08, name: "Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)", owner: "[Security owner]", card: log-export-missing, severity: high, optional: true,
+          title: "Sign-in and Azure activity logs arriving", group: "Infrastructure", tool: "Azure Monitor diagnostic settings", internal: false,
+          protects: "The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped",
+          turn_on: "Not configured only while the estate reader cannot read the Entra diagnostic settings: a Global Administrator elevates access once and grants it Reader at /providers/Microsoft.aadiam. Every other gap is a FAIL or an ERROR" }
+
+  # Job 3c, the estate advisory watch (harness repo only): the manifest's scope: estate components.
+  estate-watch:
+    file: estate-watch.yml
+    scope: estate
+    reusable: false
+    azure_read: false
+    checks:
+      - { id: estate-watch, name: "Estate advisory watch (outside-world feeds, shared services)", owner: "[Security owner]", card: advisory-match, optional: true,
+          title: "New advisories for our shared services", group: "Dependencies", tool: "Advisory feeds", internal: false,
+          protects: "A new advisory for a shared cloud or network service going unnoticed for days",
+          turn_on: "List the shared services (scope: estate) in the harness repo's .harness/stack-manifest.yml; EST-01-ESTATE reports an empty list every night" }
 
 # A SKIPPED result fails the verdict unless the check is listed here with a reason and an expiry.
 skip_allowlist: []

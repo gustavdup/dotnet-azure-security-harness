@@ -44,7 +44,7 @@ VERSIONS = {"harness_version": "1.0.0", "summary": {"behind": 1, "tracked": 3},
 
 def test_dashboard_versions_page(tmp_path):
     hist = tmp_path / "h.json"
-    hist.write_text(json.dumps([{"workflow": "nightly-estate", "run_id": "1", "timestamp": "2026-12-14T00:30:00Z", "overall": "FAIL",
+    hist.write_text(json.dumps([{"workflow": "repo-nightly", "run_id": "1", "timestamp": "2026-12-14T00:30:00Z", "overall": "FAIL",
                                  "checks": [], "versions": VERSIONS}]))
     html = D.build(None, [str(hist)], now=NOW)
     assert "Versions and updates" in html and f"harness v{harness_version()}" in html

@@ -127,7 +127,7 @@ def test_pr_gate_downloads_each_job_artifact_by_name_into_its_folder():
     assert not any("pattern" in (s.get("with") or {}) for s in steps), "a pattern download flattens a single artifact"
     got = {(s["with"]["name"], s["with"]["path"]) for s in steps}
     for kind in ("results", "findings"):
-        for j in jobs:
+        for j in (j for j in jobs if j != "mode"):     # 3.4.0: the gate mode job reports no checks
             assert (f"harness-{kind}-{j}", f"harness-out/{kind}/harness-{kind}-{j}") in got, (kind, j)
     for s in steps:
         job = s["with"]["name"].split("-", 2)[2]

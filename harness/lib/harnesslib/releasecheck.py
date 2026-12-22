@@ -59,7 +59,7 @@ VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 TAG = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
-MIN_PINNED = 5          # pr-gate, nightly-estate, advisory-watch, dependabot-auto-merge, full-scan
+MIN_PINNED = 5          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan
 REQUIRED_CHECK = "Final verdict"
 ACTIONS_APP_ID = 15368  # GitHub Actions: the app that reports the gate's "Final verdict"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
@@ -587,6 +587,67 @@ def live_download(repo: str, keep: Path | None = None):
     return download
 
 
+# 3.4.0 round 4 S5: the GitHub release notes carry the version's upgrade steps. A Dependabot bump pull
+# request in a product repo shows the release notes, and the CHANGELOG is under harness/, where it does
+# not look. GitHub's release body limit is 125000 characters; the notes stay well under it.
+NOTES_LIMIT = 120000
+NOTES_SECTIONS = ("Breaking changes", "Upgrading from")
+_REL_LINK = re.compile(r"\]\((?!https?://|mailto:)([^)\s]*)\)")
+
+
+def changelog_section(changelog: str, version: str) -> list[str] | None:
+    """The lines of '## <version> ...' up to the next '## ' heading (heading excluded), or None."""
+    lines = changelog.splitlines()
+    start = next((i for i, l in enumerate(lines) if l == f"## {version}" or l.startswith(f"## {version} ")), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[start + 1:end]
+
+
+def release_notes(changelog: str, version: str, repo: str) -> str:
+    """Markdown for the release body: the entry's lead paragraphs, then its "Breaking changes" and
+    "Upgrading from ..." sections whole, links made absolute at the tag, and a link to the full entry."""
+    body = changelog_section(changelog, version)
+    if body is None:
+        raise ValueError(f"harness/CHANGELOG.md has no '## {version}' heading")
+    base = f"https://github.com/{repo}/blob/v{version}/harness/"
+    full = f"{base}CHANGELOG.md"
+
+    def absolute(m: re.Match) -> str:
+        target = m.group(1)
+        if target.startswith("#"):
+            return f"]({full}{target})"
+        path, _, anchor = target.partition("#")
+        norm = os.path.normpath("harness/" + path).replace(os.sep, "/")
+        return f"](https://github.com/{repo}/blob/v{version}/{norm}{'#' + anchor if anchor else ''})"
+
+    first_sub = next((i for i, l in enumerate(body) if l.startswith("### ")), len(body))
+    lead = "\n".join(body[:first_sub]).strip("\n").splitlines()
+    parts: list[list[str]] = []
+    cur: list[str] | None = None
+    for line in body[first_sub:]:
+        if line.startswith("### "):
+            cur = [line] if line[4:].startswith(NOTES_SECTIONS) else None
+            if cur is not None:
+                parts.append(cur)
+        elif cur is not None:
+            cur.append(line)
+    out = [f"Upgrade steps and breaking changes of v{version}, from harness/CHANGELOG.md at the tag. "
+           f"The whole entry: {full}", ""]
+    out += lead
+    if parts:
+        for p in parts:
+            out += ["", *p]
+    else:
+        out += ["", "No breaking changes and no upgrade steps are listed for this version."]
+    text = _REL_LINK.sub(absolute, "\n".join(out).strip("\n")) + "\n"
+    if len(text) > NOTES_LIMIT:
+        cut = text.rfind("\n", 0, NOTES_LIMIT - 300)
+        text = text[:cut] + f"\n\n(Cut here to fit a GitHub release. The rest: {full})\n"
+    return text
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib.releasecheck")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -601,7 +662,10 @@ def main(argv=None) -> int:
     t.add_argument("--version", required=True); t.add_argument("--digest", required=True)
     t.add_argument("--repo", required=True, help="OWNER/REPO of the harness (the image is ghcr.io/<repo>)")
     t.add_argument("--summary", help="append a markdown table to this file ($GITHUB_STEP_SUMMARY)")
-    for s in (p, v, c):
+    n = sub.add_parser("notes", help="publish: the release notes (upgrade steps, breaking changes) from the CHANGELOG at the tag")
+    n.add_argument("--version", required=True)
+    n.add_argument("--repo", required=True, help="OWNER/REPO of the harness (for absolute links)")
+    for s in (p, v, c, n):
         s.add_argument("--git", default=".", help="a clone with main's full history and the tags")
     for s in (p, v):
         s.add_argument("--repo", required=True, help="OWNER/REPO of the harness")
@@ -621,6 +685,18 @@ def main(argv=None) -> int:
     if not REPO.match(a.repo):
         print(f"--repo must be OWNER/REPO, not {a.repo!r}", file=sys.stderr)
         return 2
+    if a.cmd == "notes":
+        sha = git.commit(f"refs/tags/v{a.version}")
+        log = git.show(sha, "harness/CHANGELOG.md") if sha else None
+        if log is None:
+            print(f"::error::no harness/CHANGELOG.md at tag v{a.version}", file=sys.stderr)
+            return 1
+        try:
+            sys.stdout.write(release_notes(log, a.version, a.repo))
+        except ValueError as exc:
+            print(f"::error::{exc}", file=sys.stderr)
+            return 1
+        return 0
     if a.cmd == "tag-image":
         try:
             registry = LiveRegistry(a.repo)

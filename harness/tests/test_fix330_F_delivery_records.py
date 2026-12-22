@@ -32,7 +32,7 @@ class Azure:
 
 def _run(routes, tmp_path, run_id, azure, env=None, teams_status=200):
     st = N.NotifyState(tmp_path / "state.json")
-    N.notify([pay()], routes, "nightly-estate", "schedule", tmp_path / f"archive-{run_id}", st,
+    N.notify([pay()], routes, "repo-nightly", "schedule", tmp_path / f"archive-{run_id}", st,
              env={**AZ, "TEAMS_WEBHOOK_URL": TEAMS, "GITHUB_RUN_ID": run_id, **(env or {})},
              teams_poster=lambda u, b: teams_status, azure_poster=azure)
     st.save()
@@ -46,7 +46,7 @@ def test_each_channel_has_a_producer_that_reaches_azure(routes, tmp_path):
     """Teams, azure_monitor and heartbeat delivery rows all reach a batch that is sent."""
     _run(routes, tmp_path, "1", Azure(500), teams_status=500)          # Teams fails, the batch fails
     N.heartbeat("https://heartbeat.uptimerobot.com/x", tmp_path / "archive-1", getter=lambda u: 503,
-                state=N.NotifyState(tmp_path / "state.json"), workflow="nightly-estate", env={**AZ, "GITHUB_RUN_ID": "1"})
+                state=N.NotifyState(tmp_path / "state.json"), workflow="repo-nightly", env={**AZ, "GITHUB_RUN_ID": "1"})
     az = Azure(204)
     _run(routes, tmp_path, "2", az)
     got = _deliveries(az.batches[-1])
@@ -83,16 +83,16 @@ def test_a_bad_carried_list_is_dropped_not_fatal(tmp_path):
 def test_heartbeat_command_carries_its_record(tmp_path, monkeypatch):
     monkeypatch.setenv("HEARTBEAT_URL", "https://example.com/not-uptimerobot")
     code = cli.main(["heartbeat", "--archive", str(tmp_path / "a"), "--state", str(tmp_path / "state.json"),
-                     "--workflow", "advisory-watch"])
+                     "--workflow", "repo-watch"])
     assert code == 2
     (r,) = N.NotifyState(tmp_path / "state.json").data["carried"]
-    assert r["channel"] == "heartbeat" and r["outcome"] == "failed" and r["workflow"] == "advisory-watch"
+    assert r["channel"] == "heartbeat" and r["outcome"] == "failed" and r["workflow"] == "repo-watch"
 
 
 def test_workflows_pass_the_notify_state_to_the_heartbeat():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
-    for wf in ("advisory-watch", "nightly-estate"):
+    for wf in ("repo-watch", "repo-nightly"):
         text = (root / ".github" / "workflows" / f"{wf}.yml").read_text(encoding="utf-8")
         line = next(x for x in text.splitlines() if "harnesslib heartbeat" in x)
         assert f"--state harness-state/notify/state.json --workflow {wf}" in line

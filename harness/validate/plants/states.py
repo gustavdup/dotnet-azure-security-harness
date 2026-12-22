@@ -44,7 +44,7 @@ def _nightly(d, **extra):
     R.finish(res, "GH-ACCESS", "BASELINE", "baseline_recorded", detail="baseline recorded")
     for cid, (st, why) in extra.items():
         R.finish(res, cid, st, why, 0, 1, new_findings=1 if st == "FAIL" else 0)
-    return _agg(d, "nightly-estate", "schedule")
+    return _agg(d, "repo-nightly", "schedule")
 
 
 def control_access_first_run():
@@ -70,7 +70,7 @@ def access_baseline_wrong_reason():
     with tempfile.TemporaryDirectory() as d:
         _nightly(d)
         R.finish(Path(d) / "res", "GH-ACCESS", "BASELINE", "state_lost")
-        v = _agg(d, "nightly-estate", "schedule")
+        v = _agg(d, "repo-nightly", "schedule")
     row = next(r for r in v.rows if r.check_id == "GH-ACCESS")
     return v.exit_code == 1 and (row.outcome, row.reason) == ("BLOCK", "baseline_not_allowed"), f"GH-ACCESS BASELINE state_lost: {row.outcome}:{row.reason} exit={v.exit_code}"
 
@@ -91,15 +91,15 @@ def baseline_does_not_resolve_open_fail():
     st = N.NotifyState(None)
     posted = []
     with tempfile.TemporaryDirectory() as d:
-        fail = N.payload_from_result(R.Result("GH-ACCESS", status="FAIL", reason="access_drift"), "BLOCK", None, "nightly-estate", None)
-        N.notify([fail], routes, "nightly-estate", "schedule", Path(d) / "a", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
+        fail = N.payload_from_result(R.Result("GH-ACCESS", status="FAIL", reason="access_drift"), "BLOCK", None, "repo-nightly", None)
+        N.notify([fail], routes, "repo-nightly", "schedule", Path(d) / "a", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
                  teams_poster=lambda *a: posted.append(a) or 200)
         n1 = len(posted)
         base = N.payload_from_result(R.Result("GH-ACCESS", status="BASELINE", reason="baseline_recorded"), "BASELINE", None,
-                                     "nightly-estate", None)
-        N.notify([base], routes, "nightly-estate", "schedule", Path(d) / "b", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
+                                     "repo-nightly", None)
+        N.notify([base], routes, "repo-nightly", "schedule", Path(d) / "b", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
                  teams_poster=lambda *a: posted.append(a) or 200)
-    still_open = "nightly-estate:GH-ACCESS" in st.data["open"]
+    still_open = "repo-nightly:GH-ACCESS" in st.data["open"]
     return still_open and len(posted) == n1, f"open after BASELINE={still_open}, posts {n1}->{len(posted)}"
 
 
@@ -189,13 +189,13 @@ def checkov_baseline_far():
 def gh_access_warn():
     """R2-331-5 / decision 6: rollout.yml could make GH-ACCESS warn (an admin added: a yellow row)."""
     v = _agg_with(_gate_line("GH-ACCESS", '{ mode: "warn-until:2027-01-13" }') if "GH-ACCESS:" in (tree / "harness/config/rollout.yml").read_text()
-                  else _add_gate("GH-ACCESS", '{ mode: "warn-until:2027-01-13" }'), "nightly-estate", "schedule")
+                  else _add_gate("GH-ACCESS", '{ mode: "warn-until:2027-01-13" }'), "repo-nightly", "schedule")
     return _config_error(v, "GH-ACCESS")
 
 
 def est07_warn():
     """R2-331-5 / decision 6: rollout.yml could make EST-07 (open GitHub alerts) warn."""
-    v = _agg_with(_gate_line("EST-07", '{ mode: "warn-until:2027-01-13", note: x }'), "nightly-estate", "schedule")
+    v = _agg_with(_gate_line("EST-07", '{ mode: "warn-until:2027-01-13", note: x }'), "repo-nightly", "schedule")
     return _config_error(v, "EST-07")
 
 

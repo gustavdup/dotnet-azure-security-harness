@@ -163,6 +163,17 @@ def tile_alerts(history: list[dict]) -> str:
             f"<th>Alert</th><th>Delivered</th></tr></thead><tbody>{rows or '<tr><td colspan=7>None</td></tr>'}</tbody></table>")
 
 
+def workflow_limit_hours(wf: str, central: bool) -> int:
+    """Hours since the last completed run before a workflow counts as late. The repo watch runs every
+    4 hours (once a day in the harness repo); the estate watch every 4 hours in the harness repo
+    (3.4.0); every nightly (repo-nightly, estate-github, estate-azure) once a day."""
+    if wf == "repo-watch":
+        return CENTRAL_WATCH_LIMIT_HOURS if central else WATCH_LIMIT_HOURS
+    if wf == "estate-watch":
+        return WATCH_LIMIT_HOURS
+    return 26
+
+
 def tile_heartbeat(history: list[dict], now: datetime) -> str:
     last_any: dict[str, str] = {}
     last_ok: dict[str, str] = {}
@@ -179,8 +190,7 @@ def tile_heartbeat(history: list[dict], now: datetime) -> str:
     for wf in sorted(last_any):
         ok = _ts(last_ok.get(wf, ""))
         hours = (now - ok).total_seconds() / 3600 if ok else None
-        watch = CENTRAL_WATCH_LIMIT_HOURS if paths.is_central() else WATCH_LIMIT_HOURS
-        limit = watch if wf == "advisory-watch" else 26
+        limit = workflow_limit_hours(wf, paths.is_central())
         late = hours is None or hours > limit
         rows += (f"<tr><td>{E(wf)}</td><td>{E(last_any[wf][:16])}</td><td>{E(last_ok.get(wf, 'never')[:16])}</td>"
                  f"<td>{pill('FAIL' if late else 'PASS')} {'' if hours is None else f'{hours:.1f} h ago'} (limit {limit} h)</td>"
@@ -228,7 +238,7 @@ def tile_versions(history: list[dict]) -> str:
     if ver is None:
         return (f"<div class=tiles><div class='tile info'><div class=t-title>Harness version</div><div class=t-big>v{E(installed)}</div>"
                 "<div class=t-sub>CHANGELOG.md</div></div></div>"
-                "<p class=desc>No HX-VERSIONS data yet: it is written by the nightly-estate run.</p>")
+                "<p class=desc>No HX-VERSIONS data yet: it is written by the repo-nightly run.</p>")
     sm = ver.get("summary") or {}
     comps, jobs, tokens = ver.get("components") or [], ver.get("jobs") or [], ver.get("tokens") or []
     sec = [c for c in comps if c.get("state") == "FAIL"]

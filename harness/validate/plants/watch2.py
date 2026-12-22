@@ -37,7 +37,7 @@ def _pad_kev(vulns):
 
 
 def i9():
-    wf = yaml.safe_load((tree / ".github/workflows/advisory-watch.yml").read_text())
+    wf = yaml.safe_load((tree / ".github/workflows/repo-watch.yml").read_text())
     steps = wf["jobs"]["watch"]["steps"]
     save = next(s for s in steps if s.get("name") == "Save watch state")
     notify = next(s for s in steps if s.get("id") == "notify")
@@ -181,12 +181,13 @@ def m32_est07():
 
 def m32_est05():
     from harnesslib import estate as E
-    cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg"}]}
+    # 3.4.0 (D21): EST-05 runs in the harness repo; each app names its product repo, listed in `repos`.
+    cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg", "repo": "o/r"}]}
     sha = "ab" * 32
 
     def az(a):   # the runtime is readable and the package hash matches: only expected_runtime is unset
         return {"linuxFxVersion": "DOTNETCORE|6.0"} if a[1] == "config" else {"tags": {"harness-package-sha256": sha}}
-    o = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": sha}}]), "o/r", True)
+    o = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": sha}}]), ["o/r"], True)
     return (o.status, o.reason) == ("ERROR", "expected_runtime_missing"), f"EST-05 with no expected_runtime (runtime DOTNETCORE|6.0)={o.status}:{o.reason} {o.passed}/{o.total}"
 
 
@@ -232,7 +233,7 @@ def d5():
     rep = {"dependabot_alerts": [{"number": 7, "kev": True, "suppressed": False, "package": "minimatch", "ecosystem": "npm",
                                   "ghsa": "GHSA-x", "cves": ["CVE-2024-4068"], "due": "2026-12-18", "url": None}]}
     pages = E.kev_alert_pages(rep)
-    route = N.route_for(pages[0], N.load_routes(tree / "harness/config/alert-routes.yml"), "nightly-estate", "schedule") if pages else None
+    route = N.route_for(pages[0], N.load_routes(tree / "harness/config/alert-routes.yml"), "repo-nightly", "schedule") if pages else None
     return route == "page", f"KEV-listed Dependabot alert, first night: {len(pages)} payload(s), route={route}"
 
 

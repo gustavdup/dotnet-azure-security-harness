@@ -8,22 +8,147 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
-changes in any position (3.3.1 does), and each one is listed under its "Breaking changes" heading.
+changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 3.3.1 (21 Dec 2026)
+## 3.4.0 (22 Dec 2026)
 
-- Public content has no location hints: example phone country code is `1`, the example Azure region is `eastus`, the shipped `rollout.yml` template uses UTC (`timezone_offset_hours: 0`, also the default when the key is missing), and dates in docs say local time.
-- PR-06 reports `unit_test_project_removed` (and PR-06-SEC `security_test_removed`) when a test project is removed, instead of `no_unit_tests_found` with a `require_unit_tests` detail.
+**A setup and structure release: the first install and a harness upgrade are easy, and things are
+split properly.** The Azure setup is split into three parts (core, the GitHub part and the
+team-owned Azure and Entra part) with one command per step, a plan before every run and a local
+guide and Claude skill that walk a person through it. The estate checks (shared services, the
+FortiGate, the GitHub organisation, the Azure log exports) moved out of every product repo's nightly
+into three jobs that run once, in the harness repo. Workflows, dashboards, folders and alert rules
+are named by what they do. Every decision is in [docs/DECISIONS-3.4.md](docs/DECISIONS-3.4.md).
 
-**A fix release from the second full review of 3.3.0, the first upgrade and the first fresh install
-on the test setup.** It closes the ways a pull request could narrow or fake the gate that judges it,
-makes the nightly checks that were warn-able or dismissable block, stops setup from creating an
-install that alerts nobody, and makes the live tests judge each drill from its own verdict. It is
-numbered as a patch, but it asks for settings changes and a repo-baseline apply: do "Upgrading from
-3.3.0" below. As in 3.3.0 there are no compatibility shims: an old shape is refused with a message
-that says what to write instead.
+3.3.1 was never released: its fixes (the second full review of 3.3.0) are part of this release and
+listed below with it. A repo moves from 3.3.0 straight to 3.4.0. There is no migration of an
+existing Azure install and there are no compatibility shims: install 3.4.0 fresh into a new
+resource group, and an old shape is refused with a message that says what to write instead. Do
+"Upgrading from 3.3.0" below.
+
+### What is new
+
+- **Azure setup in three parts, one command per step.** `harness/azure/setup.sh` takes a command:
+  `all` (the default), `plan [STEP]`, a step by name, `upgrade`, `add-repo OWNER/REPO`,
+  `teardown github|harness|all`, `status`, `doctor`, `access snapshot|check`. The steps, in the order
+  `all` runs them: `core` (resource group, workspace, identity, federated credential, the results
+  table and DCR, the GitHub variables), `notify` (action groups, Teams and escalation Logic Apps, the
+  paging-health alerts), `estate-logs` (the Activity Log and Entra exports, AzureActivity retention),
+  `github-alerts` (the 11 harness rules), `github-dashboards` (three dashboards), `estate-alerts`
+  (the Azure and Entra starter rules), `estate-dashboard` (the Azure and Entra dashboard). Optional:
+  `estate-vpn` (VPN sign-in alerts) and `core-reader` (the read-only estate identity). Every run
+  prints one plan for all its steps first (what each step does and why, the rights it needs, its
+  side effects, which writes page the on-call owner through W-4, new e-mail receivers), asks one yes,
+  then applies and checks each step. A refused plan creates nothing.
+- **One definition of every step, setting and question:** `harness/azure/setup-questions.json`.
+  `setup.sh`, `setup.env.example` (generated), the local guide and the skill read it.
+- **Parts own their resources.** Every resource carries `harness-part` (`core`, `github`, `estate`)
+  and `managed-by` (`harness-setup` for core and github, `team` for estate); the tags are set inside
+  the Bicep deployments, never through the Tags API (a tags write also pages W-4). `upgrade` asks
+  nothing, always redeploys the GitHub part, redeploys `core` or `notify` only when the release
+  raised that step's revision, and never touches the Azure and Entra part. `teardown` removes one
+  part by tags and exact names, never by prefix.
+- **Drift is refused.** A harness rule or dashboard changed outside setup stops the plan with a table
+  of what changed (field by field) and a local HTML report `drift-report-<stem>-<step>.html` next to
+  `setup.env`, until `--overwrite-drift`. The baseline is a deployment record
+  `harness-<step>-drift` (no tag write, so no page). A deleted harness resource is listed and created
+  again.
+- **`status`, `doctor`, `access`.** `doctor` checks tools, sign-in, subscription, providers and the
+  signed-in account's rights per step before anything runs. `status` shows each step's state and the
+  next one to run, drift, the four dashboard links and the estate reader's object id. `access
+  snapshot` and `access check` name the roles added since the snapshot and the temporary rights to
+  remove.
+- **One Setup and usage guide: a local page and a Claude skill.** `harness/setup-guide/index.html` is
+  one offline page built by `build.py` from `harness/docs/USING.md` (usage), `harness/docs/SETUP-GUIDE.md`,
+  `harness/docs/CHECKS.md`, `harness/README.md` (the operator reference), `harness/setup-guide/journey.json`
+  (the setup journey) and `harness/azure/setup-questions.json` (steps, settings, questions). The page
+  is one setup journey in order (before you start, GitHub, Azure, prove it works, day to day,
+  upgrades) with progress, "you are here" and what's next, a welcome with three doors (set it up,
+  use it day to day, I was paged), every step with why, who, time, what to do first, the commands,
+  what success looks like, what to do if it fails and "Read more" links; the settings checked with
+  setup's own patterns, `setup.env` to download, a filter over the contents, a phone layout and
+  printing. Every check links to its response card and back. A staleness test and a coverage test
+  (against the code inventory in `inventory.py`) keep it current. The Claude Code skill
+  `harness-setup` (`/harness-setup`, or `upgrade`, `add-repo OWNER/REPO`, `teardown`) walks the same
+  journey (the GitHub part first), runs `doctor`, explains each step, applies it only after a yes in
+  the chat for that step, resumes from `status`, ends with the access check, and answers "how do
+  I ..." questions from the same sources.
+- **The pull request comment and report link to the guide.** "How to read this" opens USING.md at the
+  release that ran; the report footer names the guide. A comment cut to fit never ends in half a tag.
+- **Four dashboards, named by what they show:** "Action needed", "Harness health", "Pull requests and
+  Actions" and the new "Azure and Entra" (Azure alerts including the W-4c and metric alerts, Entra and
+  control-plane changes, the log exports (EST-08, the newest row of each log table, the W-4c watch),
+  VPN sign-ins). Harness health lists the harness's own Azure alerts and every change to a harness
+  resource from the Activity Log (who and when). Late workflows and Heartbeat know the five scheduled
+  workflows (repo-watch 10 hours, repo-nightly 26, estate-github 26, estate-azure 26, estate-watch 10).
+- **Estate jobs in the harness repo.** `estate-github.yml` (00:53 UTC: KEV sweep of the estate
+  components EST-01-ESTATE, GitHub organisation access GH-ORG, harness release tags HX-RELEASE, stack
+  manifest coverage EST-09, the estate watch heartbeat AW-HEARTBEAT-ESTATE), `estate-azure.yml` (01:23
+  UTC: FortiGate diff EST-04, deployed runtime EST-05, log exports EST-08; the only job with the
+  read-only Azure identity) and `estate-watch.yml` (every 4 hours: advisories for Entra, Azure
+  services, FortiGate and GitHub Actions, once for the whole estate). A missed estate job alerts
+  through the new rule `estate-jobs-missed`.
+- **New checks.** EST-01-ESTATE, EST-08 (the Entra and Activity Log exports are in place and rows
+  arrive: the real fix for the quiet-tenant W-4b and W-4c alarms), EST-09 (every estate component a
+  product repo lists is watched by the estate watch), GH-ORG (organisation owners, members, apps,
+  two-factor and base permission; NOT_CONFIGURED on a personal account), HX-RELEASE (every release
+  tag from 3.4.0 is a reviewed main commit and an attested image), AW-HEARTBEAT-ESTATE.
+- **Read-only estate identity.** `setup.sh core-reader` creates `id-<stem>-estate-reader`, trusted
+  only by the harness repo's `harness-estate` environment (default branch only), with Monitoring
+  Reader on the subscription, Log Analytics Reader on the workspace and Storage Blob Data Reader on
+  the FortiGate backup container when one is set. It prints the one role a Global Administrator
+  grants at `/providers/Microsoft.aadiam` for the Entra half of EST-08 (until then EST-08 reports it
+  NOT_CONFIGURED, never FAIL), and ends with an access check.
+- **W-4c is a free Activity Log alert** (`alert-<stem>-w4c-activity-export-changed`) that pages within
+  minutes when the subscription export of the Activity Log is changed or deleted. It does not depend
+  on rows arriving, so a quiet subscription never fires it.
+- **VPN sign-in alerts** (optional step `estate-vpn`, Azure and Entra part): rules V-0 to V-6b read one
+  workspace function, `HarnessSignin()`, so the log source (`VPN_LOG_SOURCE`: none, entra-signin,
+  fortigate-syslog, fortigate-cef) can change later by running the step again. FortiGate logs arrive
+  through a Linux forwarder in the `Syslog` table (`CommonSecurityLog` only with Microsoft Sentinel).
+  V-3b and V-6b page, the rest e-mail; V-4 and V-5 are off by default. See
+  [azure/estate/VPN.md](azure/estate/VPN.md).
+- **FortiGate onboarding.** `USES_FORTIGATE`, `FORTIOS_VERSION` (optional: empty matches every FortiOS
+  advisory; the guide says where to read it), `FORTIGATE_OWNER` and the backup storage settings
+  (EST-04) are asked in every first install; the guide and skill write the stack manifest and
+  `.harness/estate.yml` answers as a pull request.
+- **Team rules.** `harness/azure/estate/team-rule.example.bicep` and the team-owned folder
+  `team-azure-alerts/`: add your own Azure alert on the same action groups.
+- **Light check on every pull request; full gate where `HARNESS_GATE_BRANCHES` says.** Every pull
+  request runs at least the light check (secrets and key files, Semgrep, workflow and policy
+  guards), whatever its base branch. The full gate runs on pull requests into the default branch
+  (always) and into the branches in the new repo variable `HARNESS_GATE_BRANCHES` (branch globs,
+  comma separated; not set means main). A light run reports "Draft verdict"; a full run into another
+  branch reports "Branch verdict"; only a pull request into the default branch or a push reports
+  "Final verdict". repo-baseline sets the variable from `[harness_variables] gate_branches`.
+- **The local secret hook is part of onboarding.** `repo-baseline init` writes `.githooks/` and the
+  `Directory.Build.targets` import (`--no-hooks` leaves it out). It never blocks a commit for a missing
+  tool (no Gitleaks: a warning and the commit goes through; `--no-verify` works), it warns loudly
+  when it could not check, and a finding always blocks. `verify` reports `local.githooks`
+  (informational).
+- **Three paging levels, chosen per alert.** Each wake-up item in `alert-routes.yml` has
+  `level: call` (voice, SMS and e-mail, `ag-<stem>-page`: W-1, W-2, W-4c, V-6b by default) or
+  `level: text` (SMS and e-mail, no call, new `ag-<stem>-page-text`: W-3, W-4, W-5, W-6, V-3b); every
+  other item is notify. The rule templates no longer say whether they page: setup passes the levels
+  from `alert-routes.yml` at deploy, so the team changes a level by a reviewed pull request and a
+  rerun of the rule's step. GitHub-side pages and the overdue KEV rule follow W-6. Escalation covers
+  call and text. Who each level reaches: `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS` (optional, default
+  `PAGE_VOICE`, `PAGE_SMS`); with no text SMS number the text group is not created and text pages as
+  call. Voice numbers are asked only when an item is at call. A missing or unknown level fails the
+  setup plan; an unknown level also fails the notify step (a product repo's older copy without levels
+  still loads). A rule step refuses while the text group it needs does not exist (run `notify` first). `status`, `doctor` and the live check show each paging rule's level.
 
 ### Security fixes
+
+- **An estate KEV match pages again.** The harness repo turned every page into a Teams post, so after
+  the split an exploited FortiGate or Entra advisory found by the estate watch or EST-01-ESTATE would
+  have paged nobody. The estate workflows are now exempt from that rule (`page_allowed_checks` and
+  `page_allowed_sources` name `estate-watch` and EST-01-ESTATE); the harness repo's repo workflows
+  still never page.
+- **W-4 ignores Tags API writes** (`Microsoft.Resources/tags/write`), and the harness sets no tag
+  outside Bicep, so W-4 still pages on every rule, action group, export or credential write.
+
+From the second full review of 3.3.0 (planned as 3.3.1):
 
 - **The gate reads its scope from the base commit.** On a pull request, `app.yml` `root`,
   `solution`, `infra_dir`, `test_globs`, `security_test_projects`, `require_unit_tests` and
@@ -143,8 +268,7 @@ that says what to write instead.
   is a warning. It no longer deletes alert rules whose source has gone (W-3, W-4, W-4c, N-5, N-6
   without the Activity Log; W-1, W-2, W-4b, N-4, N-8 without AuditLogs): it refuses, names the fix,
   and the new `--remove-stale-rules` option deletes them. It no longer takes a workspace or identity
-  because it is the only one in the resource group; only the exact fixed names from before 3.2.0 are
-  kept. A re-run with `ESCALATION=yes` keeps the escalation receiver on the page group for the whole
+  because it is the only one in the resource group. A re-run with `ESCALATION=yes` keeps the escalation receiver on the page group for the whole
   run.
 - **Azure alert rules.** New hourly rule `collector-missed` (notify group, per repo): a nightly
   collector (Dependabot pull requests, Actions runs) with no PASS or WARN marker for 26 hours, for
@@ -189,82 +313,191 @@ that says what to write instead.
 Each of these is refused or changes a result with a message that says what to do. The upgrade steps
 below cover them in order.
 
-1. **Dashboard rename.** The "Action needed" dashboard is now `security-harness-action` (it was
-   `security-harness`); the others stay `security-harness-health` and `security-harness-activity`.
-   `DASHBOARD_NAME` in `setup.env` is the shared start of the three names. A redeploy creates the new
-   dashboard and does not delete the old one: delete the old `security-harness` resource by hand in
-   the portal and update bookmarks.
-2. **Setup refuses an install that alerts nobody.** No `PAGE_SMS` or `PAGE_VOICE`, no `EMAILS` (with
-   `USE_TEAMS` not `yes`), or a placeholder address stops `setup.sh`. A re-run of an install that was
-   made with only e-mail on the page group stops until a number is set.
-3. **Advisory decisions need `approved_by` and `expires`.** An entry in `advisory-decisions.yml`
-   without them stops the watch with a configuration error.
-4. **`page` in `error_route`, `pass_route`, `severity_route` or `workflow_route` is refused.**
-   Every workflow then reports a settings error until the value is `teams` or `summary`.
-5. **Without Azure, `TEAMS_WEBHOOK_URL` is required for a green watch.** Any new match that reached no
-   channel makes the watch red and leaves its state unsaved.
-6. **Rollout.** `GH-ACCESS`, `EST-06` or `EST-07` set to `warn` or `warn-until` is a configuration
-   error, and so is a `backlog_blocks_from` date or a baseline `expires` more than 90 days ahead, and
-   `block-new` on PR-01 or PR-07 without `backlog_blocks_from` (the error gives the line to write).
-   A `rollout.yml` without `timezone_offset_hours` now runs on UTC (the default moved from 2 to 0).
-7. **Suppressions.** A PR-01, PR-01-MED or EST-07 entry whose `severity` is lower than the advisory's
-   or alert's own stops applying. Entries for PR-06 and PR-06-SEC now load, and need `approved_by`.
-8. **EST-07 fails on a dismissed alert** with no matching live suppression (last 30 days). The first
-   nightly after the upgrade can be red for alerts someone dismissed earlier.
-9. **PR-01 `project_outside_solution` and PR-07 `bicep_outside_infra_dir`.** Shipped templates warn
-   until 16 Jan 2027, then block. A repo that keeps `PR-01: { mode: block }` blocks at once.
-10. **A removed security test or test project blocks** until an approved PR-06-SEC or PR-06 entry
+1. **No upgrade path for an Azure install from 3.3.x or older.** Install 3.4.0 fresh into a new
+   resource group (upgrade step 3). 3.4.0's `status` and `teardown` report a resource with
+   `harness-install` and no `harness-part` (from before 3.4.0) and keep it; delete the old install by
+   hand (upgrade step 4). Installs from before 3.2.0 are not read at all: no `RULE_NAMES`, no
+   `ruleNameStyle`, no `--adopt`, no old export names (decision D5).
+2. **`setup.sh` takes a command.** `--only dashboard`, `--only missed-run-rules`, `--teardown`,
+   `--add-repo` and `--adopt` are refused with the replacement named (`setup.sh github-dashboards`,
+   `setup.sh github-alerts`, `setup.sh teardown github|harness|all`, `setup.sh add-repo OWNER/REPO`).
+   A bare `teardown` deletes nothing.
+3. **Azure folders and files are named by part.** `harness/azure/results/`, `alerts/` and `grafana/`
+   are gone: `core/` (`core/results.bicep`, the results table and DCR), `notify/` (`notify/notify.bicep`,
+   action groups, Logic Apps, paging-health alerts), `github/` (`github/alerts.bicep`,
+   `github/dashboards.bicep`), `estate/` (the Azure and Entra starter kit, `estate/alerts.bicep`,
+   `activity-log.bicep`, `entra-diagnostics.bicep`, `dashboard.bicep`, the VPN kit), `dashboards/`
+   (the generator and the four dashboard files), `lib/` and `steps/`. Parameter files:
+   `core/results.parameters.json`, `estate/alerts.parameters.json` (gitignored). Deployments are
+   `harness-<step>` (`harness-core`, `harness-notify`, `harness-github-alerts`,
+   `harness-github-dashboards`, `harness-estate-alerts`, ...); `harness-results`,
+   `harness-monitoring` and `harness-dashboard` are gone. `estate/alerts.bicep` creates no action
+   group, Logic App or harness rule: it finds the action groups by name. W-4 lives in
+   `github/alerts.bicep`.
+4. **Dashboards are renamed.** `<DASHBOARD_NAME>-action-needed` "Action needed", `-health` "Harness
+   health", `-prs-actions` "Pull requests and Actions", `-azure-entra` "Azure and Entra" (titles
+   without the "Security harness:" prefix). `DASHBOARD_NAME` is 2 to 16 characters. `teardown github`
+   deletes the old `<base>-action` and `<base>-activity` by exact name; in a fresh install they do
+   not exist.
+5. **The per-repo jobs are renamed.** `nightly-estate.yml` is `repo-nightly.yml` (workflow key
+   `repo-nightly`), `advisory-watch.yml` is `repo-watch.yml` (key `repo-watch`). Azure rows, run
+   archives (`harness-run-repo-nightly-<run id>-<attempt>`, `harness-run-repo-watch-<run id>-<attempt>`),
+   cache prefixes and history files follow. A Dependabot harness bump does not rename files: copy the
+   new callers (upgrade step 7). The check id `advisory-watch` is unchanged.
+6. **Alert rules renamed with the jobs.** `advisory-watch-missed` is `repo-watch-missed`,
+   `nightly-check-missed` is `repo-nightly-missed`; they and `collector-missed` count only rows with
+   the new workflow keys.
+7. **The full gate runs only where `HARNESS_GATE_BRANCHES` says** (default: the default branch). A pull
+   request into any other branch gets the light check and a "Draft verdict"; a full run into a listed
+   branch other than the default reports "Branch verdict". The callers drop the `pull_request` branch
+   filter, so copy them (upgrade step 7).
+8. **Estate checks left the product repos.** EST-04 and EST-05 run only in the harness repo's
+   `estate-azure` job; EST-01 in the repo nightly sweeps only `scope: repo` components. A product
+   repo's `estate.yml` with `fortigate_diff` or `deployed_runtime` enabled fails HX-POLICY with a
+   message that names the harness repo's `.harness/estate.yml`; disabled (the template) needs no
+   change.
+9. **The advisory watch takes `--scope`.** The repo watch runs `--scope repo` (only `scope: repo`
+   components); the estate watch runs `--scope estate` once in the harness repo. `estate_owner_repo`
+   left `harness/github/advisory-watch/config.yml`: a config that still has it is a configuration
+   error. An open item for a component outside the run's scope is sent once as Resolved and dropped,
+   KEV items included; the estate watch opens it again under its own check id.
+10. **W-4b and the 48-hour W-4c left the Azure and Entra starter kit.** EST-08 and the new W-4c
+    Activity Log alert replace them; a team without the estate jobs can still deploy them with
+    `setup.sh estate-alerts --rule w4b-entra-audit-log-silent,w4c-activity-log-silent`.
+11. **`github/dashboards.bicep` parameters** are `actionNeededDashboardName`, `healthDashboardName`,
+    `prsActionsDashboardName` and `azureEntraDashboardName`, and `tags` is required (only a hand
+    deploy notices).
+
+Also breaking, from the 3.3.0 review fixes (planned as 3.3.1):
+
+12. **Dashboard names.** 3.3.1 renamed the "Action needed" dashboard; 3.4.0 renames all four again
+    (item 4 above). Nothing to do beyond that item.
+13. **Setup refuses an install that alerts nobody.** No `PAGE_SMS` or `PAGE_VOICE`, no `EMAILS` (with
+    `USE_TEAMS` not `yes`), or a placeholder address stops `setup.sh`. A re-run of an install that was
+    made with only e-mail on the page group stops until a number is set.
+14. **Advisory decisions need `approved_by` and `expires`.** An entry in `advisory-decisions.yml`
+    without them stops the watch with a configuration error.
+15. **`page` in `error_route`, `pass_route`, `severity_route` or `workflow_route` is refused.**
+    Every workflow then reports a settings error until the value is `teams` or `summary`.
+16. **Without Azure, `TEAMS_WEBHOOK_URL` is required for a green watch.** Any new match that reached no
+    channel makes the watch red and leaves its state unsaved.
+17. **Rollout.** `GH-ACCESS`, `EST-06` or `EST-07` set to `warn` or `warn-until` is a configuration
+    error, and so is a `backlog_blocks_from` date or a baseline `expires` more than 90 days ahead, and
+    `block-new` on PR-01 or PR-07 without `backlog_blocks_from` (the error gives the line to write).
+    A `rollout.yml` without `timezone_offset_hours` now runs on UTC (the default moved from 2 to 0).
+18. **Suppressions.** A PR-01, PR-01-MED or EST-07 entry whose `severity` is lower than the advisory's
+    or alert's own stops applying. Entries for PR-06 and PR-06-SEC now load, and need `approved_by`.
+19. **EST-07 fails on a dismissed alert** with no matching live suppression (last 30 days). The first
+    nightly after the upgrade can be red for alerts someone dismissed earlier.
+20. **PR-01 `project_outside_solution` and PR-07 `bicep_outside_infra_dir`.** Shipped templates warn
+    until 16 Jan 2027, then block. A repo that keeps `PR-01: { mode: block }` blocks at once.
+21. **A removed security test or test project blocks** until an approved PR-06-SEC or PR-06 entry
     allows it. A renamed test counts as a removal.
-11. **Scope changes apply one pull request later.** To rename or move the solution, the infra folder
+22. **Scope changes apply one pull request later.** To rename or move the solution, the infra folder
     or a test project and keep main green: add the new one next to the old one, then change
     `app.yml`, then remove the old one (three pull requests; for list keys, the new value next to the
     old one first). Changing `app.yml` first and the files second leaves main red between the two
     merges and blocks other pull requests. With `solution:` unset, renaming the only `.sln` takes one.
-12. **EST-04 records** without `reason`, `owner`, `approved_by` (not the owner) and `created` stop
+23. **EST-04 records** without `reason`, `owner`, `approved_by` (not the owner) and `created` stop
     counting.
-13. **`codeowners.floor` and `env.<name>.admin_bypass` FAIL until `repo-baseline plan --apply` and a
+24. **`codeowners.floor` and `env.<name>.admin_bypass` FAIL until `repo-baseline plan --apply` and a
     CODEOWNERS update.** A product repo without the tag creation ruleset also FAILs
     `ruleset.tag_creation.exists`: `restrict_creation` now defaults to true.
-14. **Dependabot auto-merge refuses** until "Final verdict" is required from GitHub Actions.
-15. **An unreadable `owners.yml` blocks** (HX-POLICY).
-16. **Live runners end 4 (INCOMPLETE)** when a step was held or skipped or nothing passed, also for
+25. **Dependabot auto-merge refuses** until "Final verdict" is required from GitHub Actions.
+26. **An unreadable `owners.yml` blocks** (HX-POLICY).
+27. **Live runners end 4 (INCOMPLETE)** when a step was held or skipped or nothing passed, also for
     `release.sh` and `upgrade.sh` read-only runs. Do not read 4 as a pass.
-17. **Setup finds a custom workspace or identity name from before 3.2.0 only when it is in
-    `setup.env`** (`WORKSPACE_NAME`, `IDENTITY_NAME`).
-18. **GH-GATEPROOF FAILs for up to two nights after the upgrade** on merges made with the old caller
-    (see step 9).
-19. **A settings folder that is a symlink** (or holds one) is a configuration error on a pull request.
-20. **Skip-CI markers block (WF-01 `skip_ci_marker`).** Do not write a bracketed skip-CI marker in a
+28. **Names from before 3.2.0 are not read** (decision D5): a custom workspace or identity name must
+    be in `setup.env` (`WORKSPACE_NAME`, `IDENTITY_NAME`).
+29. **GH-GATEPROOF FAILs for up to two nights after the upgrade** on merges made with the old caller
+    (see upgrade step 13).
+30. **A settings folder that is a symlink** (or holds one) is a configuration error on a pull request.
+31. **Skip-CI markers block (WF-01 `skip_ci_marker`).** Do not write a bracketed skip-CI marker in a
     pull request title, body or commit message, including the upgrade pull request.
-21. **Stack manifest keys `managed_by` and `scope` are refused by 3.3.0** (unknown keys are a
-    configuration error). See upgrade step 10.
+32. **Stack manifest keys `managed_by` and `scope` are refused by 3.3.0** (unknown keys are a
+    configuration error). See upgrade step 6 (`stack-manifest.yml`).
 
 ### Upgrading from 3.3.0
 
-Do the steps in this order. Steps 3 to 6 go in one short window per repo, away from the nightly
-(00:23 UTC). "OWNER/REPO" is the product repo. A repo coming from 3.2.x does the 3.3.0 steps first,
-with the two changes noted in them (step 6 needs `--allow-weaker`; step 8 happens in the upgrade
-pull request), then these.
+There is no migration: the Azure part is installed fresh, the harness repo takes on the estate
+jobs, and each product repo copies the renamed callers. Do the steps in this order. Every Azure step
+below writes resources W-4 watches: tell the on-call person first, it pages them once per run.
+"OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo. A repo coming from 3.2.x does
+the 3.3.0 steps first (step 6 there needs `--allow-weaker`; step 8 happens in the upgrade pull
+request), then these.
 
-1. **Azure first (with Azure), before any caller changes.** Set the receivers in `setup.env`:
-   `PAGE_SMS` or `PAGE_VOICE` with at least one on-call number, `EMAILS` with a real address (or
-   `USE_TEAMS='yes'`), and no placeholder address. Run `harness/azure/setup.sh --config
-   harness/azure/setup.env --dry-run`, read the plan (it names the old dashboard and every rule it
-   would delete), then run it without `--dry-run`. It redeploys the results template (the new
-   `collector-missed` rule, the completed-run missed-run rules, the escalation fix, the three
-   dashboards) and the alert rules (the Teams `RunsFailed` alert). Notes:
-   - tell the on-call person: the redeploy writes alert rules, so W-4 pages once; `collector-missed`
-     can alert once if a repo's collectors sent no marker for 26 hours;
-   - if setup stops on rules whose source has gone, restore the Activity Log or Entra export, or run
-     it once with `--remove-stale-rules` to delete them;
-   - when the new dashboard opens, delete the old `security-harness` resource in the portal and
-     update bookmarks; if you imported the dashboards by hand, re-import
-     `harness/azure/grafana/dashboard-action.json` as `security-harness-action` and the other two;
-   - an install with a custom workspace or identity name from before 3.2.0 sets `WORKSPACE_NAME` and
-     `IDENTITY_NAME` in `setup.env` first.
-2. **Teams.** With no Azure, make sure `TEAMS_WEBHOOK_URL` is set in the `harness-main` environment,
-   or the advisory watch is red whenever it finds a match.
-3. **Settings, on the upgrade branch.** HX-POLICY checks the settings files in the upgrade pull
+**The harness repo**
+
+1. **Move the harness repo to v3.4.0** (its `main` at the release). Set the gate branches: add
+   `gate_branches = "main"` (or for example `"main, feature/**"`) under `[harness_variables]` in its
+   `.harness/baseline.toml` and run `repo-baseline --config .harness/baseline.toml plan --repo
+   OWNER/HARNESS --apply --yes`; that writes the repo variable `HARNESS_GATE_BRANCHES` and creates the
+   environments `harness-main` and `harness-estate` limited to the default branch (both are in its
+   `.harness/baseline.toml`). Do this before any secret is set and before the first scheduled run:
+   GitHub creates an environment a job names with no branch limit, and `core` and `core-reader` then
+   refuse it. If the harness
+   repo keeps its own copy of `alert-routes.yml`, add `estate-watch` and EST-01-ESTATE to
+   `page_allowed_checks` and EST-01-ESTATE to `page_allowed_sources` (the shipped default has them).
+2. **Estate settings in the harness repo.** Put every shared component (Entra ID, App Service, Azure
+   SQL, Key Vault, Azure Functions, GitHub Actions, the FortiGate) in the harness repo's
+   `.harness/stack-manifest.yml` with `scope: estate`; give the FortiGate its FortiOS version, or
+   `version: unknown` (every FortiOS advisory then matches; the version is in the FortiGate web
+   interface under Dashboard > Status, System Information, Firmware, or `get system status`). In its
+   `.harness/estate.yml`, list the product repos under `repos:`, and move any `fortigate_diff` or
+   `deployed_runtime` section from a product repo's `estate.yml` here (`log_exports.workspace` gets
+   the new workspace's resource id after step 3). Before setting a secret, check that both
+   environments are limited: `gh api repos/OWNER/HARNESS/environments/harness-estate --jq
+   .deployment_branch_policy` (and the same for `harness-main`) prints `custom_branch_policies` true,
+   never `null` (any branch). Secrets, never in a file: `ESTATE_GITHUB_TOKEN`
+   (secret of environment `harness-main`, never a repo secret; read-only organisation Members and Administration, Contents on the listed repos) and
+   `ESTATE_DEPLOYMENTS_TOKEN` (secret of environment `harness-estate`, Deployments read on the listed
+   repos). Optional heartbeat secrets `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`,
+   `ESTATE_WATCH_HEARTBEAT_URL`.
+
+**Azure (with Azure)**
+
+3. **Install 3.4.0 fresh into a new resource group.** Start from `harness/azure/setup.env.example`, or
+   answer the questions (the local guide `harness/setup-guide/index.html` or the skill
+   `/harness-setup` ask them). Copy the receivers and settings from the old `setup.env`, but no name
+   (`WORKSPACE_NAME`, `IDENTITY_NAME`, `DCR_NAME`, `AG_*_NAME`, `RULE_NAMES`): a name in `setup.env`
+   always wins, so the new install would take the old one's. Then:
+   - `harness/azure/setup.sh doctor` (tools, sign-in, subscription, providers, your rights per step);
+   - `harness/azure/setup.sh plan all` and read it: every step, its side effects, which writes page
+     W-4 and the new e-mail receivers. It refuses (and creates nothing) while a GitHub variable of
+     the repo in `GITHUB_REPO` still holds the old install's identity (`AZURE_CLIENT_ID` and the
+     like): delete those variables, they point at the install you are replacing, and plan again;
+   - `harness/azure/setup.sh all`. **Every new e-mail receiver must enter Azure's one-time
+     confirmation code within 30 minutes** (the e-mail "you were added to an action group") or it
+     gets no alerts;
+   - in the harness repo's setup: `harness/azure/setup.sh core-reader` with `ESTATE_REPO` =
+     OWNER/HARNESS (environment `harness-estate`, the read-only identity). A Global Administrator then
+     runs the printed `az role assignment create ... --scope /providers/Microsoft.aadiam` (after
+     elevating access, and removes the elevation after); until then EST-08's Entra half is
+     NOT_CONFIGURED. Optional: `harness/azure/setup.sh estate-vpn`;
+   - `harness/azure/setup.sh status` (every step installed, the four dashboard links) and
+     `harness/azure/setup.sh access check` (the temporary rights to remove).
+   Put the new workspace's resource id in the harness repo's `.harness/estate.yml`
+   `log_exports.workspace`.
+4. **Remove the old install** once the new one reports rows. 3.4.0's `teardown` does not select it
+   (its resources carry no `harness-part`). Delete by hand: the subscription Activity Log diagnostic
+   setting and the Entra diagnostic setting that send to the old workspace (the new `estate-logs`
+   made its own; an old setting left in place keeps sending to a workspace about to go), then the old
+   resource group (`az group delete -n <old group>`; its identity, federated credentials, rules and
+   role assignments in the group go with it; a role assignment at subscription scope, such as the
+   escalation's, stays: `az role assignment list --assignee <old principal id> --all`). Deleting the
+   group pages W-4 once.
+5. **Run the estate jobs once,** in this order: Actions, "estate-watch", Run workflow, **twice**;
+   then "estate-github"; then "estate-azure". The first estate watch run has no state: it ends ERROR
+   `state_reset` (red, by design, one post), and every KEV match on an estate component pages once
+   (with the FortiOS version unknown: every FortiOS KEV entry). The second run is green once a channel
+   exists (Azure set up in step 3, or the Teams secret): the state is saved only after a delivery.
+   estate-github counts only successful watch runs: run before the second, AW-HEARTBEAT-ESTATE is FAIL
+   `watch_never_succeeded` and alerts "the estate advisory watch stopped running"; run before the
+   first, EST-01-ESTATE is ERROR `advisory_watch_state_missing` once.
+
+**Each product repo**
+
+6. **Settings, on the upgrade branch.** HX-POLICY checks the settings files in the upgrade pull
    request itself, so make these changes in it or before it:
    - `alert-routes.yml`: change any `page` in `error_route`, `pass_route`, `severity_route` or
      `workflow_route` to `teams` (compare with `harness/templates/settings/alert-routes.yml`);
@@ -273,13 +506,13 @@ pull request), then these.
      with a new due time;
    - `rollout.yml`: if the file has no `timezone_offset_hours` line, add `timezone_offset_hours: 2`
      to keep every date where it was (the default is now 0, UTC; files from the 3.2 and 3.3.0
-     templates carry the line); remove `warn` modes on `GH-ACCESS`, `EST-06` and `EST-07`; give PR-01 the window
-     (`PR-01: { mode: block-new, backlog_blocks_from: 2027-01-16, ... }`; with `block` a project
-     outside the solution blocks at once); set PR-07's `backlog_blocks_from` and the Checkov
-     baseline's `expires` to `2027-01-16` (HX-POLICY blocks every pull request from a baseline's
-     expiry date, so the Checkov date must not be earlier than PR-07's); every `backlog_blocks_from`
-     and every baseline `expires` must be at most 90 days ahead; `block-new` on PR-01 and PR-07 needs
-     `backlog_blocks_from`;
+     templates carry the line); remove `warn` modes on `GH-ACCESS`, `EST-06` and `EST-07`; give
+     PR-01 the window (`PR-01: { mode: block-new, backlog_blocks_from: 2027-01-16, ... }`; with
+     `block` a project outside the solution blocks at once); set PR-07's `backlog_blocks_from` and
+     the Checkov baseline's `expires` to `2027-01-16` (HX-POLICY blocks every pull request from a
+     baseline's expiry date, so the Checkov date must not be earlier than PR-07's); every
+     `backlog_blocks_from` and every baseline `expires` must be at most 90 days ahead; `block-new` on
+     PR-01 and PR-07 needs `backlog_blocks_from`;
    - `suppressions.yml`: raise the `severity` of any PR-01, PR-01-MED or EST-07 entry that is lower
      than its advisory's or alert's own (the lifetime cap of the higher severity then applies); add
      an EST-07 entry for each alert someone dismissed in the last 30 days that you accept
@@ -291,74 +524,166 @@ pull request), then these.
      from the base commit): with PR-01 `block-new` and the date such a project only warns there; with
      `PR-01: { mode: block }` it blocks the upgrade pull request whatever it lists, so list it in a
      pull request before the upgrade or use the window;
-   - `estate.yml`: with EST-04 on, give every approved-change record `reason`, `owner`,
-     `approved_by`, `created` and `expires`;
-   - `stack-manifest.yml`: remove the FortiGate component (the template has it commented out now) if
-     you do not run it, and keep `kev_canary` on at least one component;
+   - `estate.yml`: turn off (or remove) `fortigate_diff` and `deployed_runtime` (they run in the
+     harness repo now, step 2); with EST-04 records left, give each `reason`, `owner`, `approved_by`,
+     `created` and `expires`;
+   - `stack-manifest.yml`: keep your own code (`scope: repo`, the default); shared services may stay
+     listed with `scope: estate` (the repo watch skips them, EST-09 checks the estate watch covers
+     them) and `managed_by: vendor` on services the vendor runs; remove the FortiGate if you do not
+     run it, and keep `kev_canary` on at least one component;
    - optional: `updates.yml` and `.github/dependabot.yml` keep their `app_version_updates: off` and
      `open-pull-requests-limit: 0` until you change both in one pull request (the new product default
      is `weekly` and 3); `timezone: UTC` in both files is optional (WF-02 only needs them equal);
-   - GH-ACCESS marker: if `accepted-access.yml` has no `baseline_recorded_at` line yet, add it here
-     (step 7 of 3.3.0, now in the upgrade pull request: see step 8 below).
-4. **Bump the callers.** Copy `.github/workflows/*.yml` from `harness/templates/caller/` of v3.3.1
-   (the templates did not change since 3.3.0) and pin the v3.3.1 release commit SHA with `# v3.3.1`.
-   Nothing else changes in the callers: the shared pr-gate checks out with full history itself so
-   the base commit is there. A hand-written caller keeps granting `packages: read`.
-5. **CODEOWNERS.** Re-run `repo-baseline init` (or `generate`) in the product repo, or add the lines
-   by hand, to get the new rows for `*.sln`, `*.slnx` and the security test projects, and so that the
+   - GH-ACCESS marker: see step 10.
+7. **Replace the callers.** Delete `.github/workflows/nightly-estate.yml` and
+   `.github/workflows/advisory-watch.yml`. Copy every file from `harness/templates/caller/` of v3.4.0
+   (`pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`, `full-scan.yml`, `codeql.yml`,
+   `dependabot-auto-merge.yml`) and pin the v3.4.0 release commit SHA with `# v3.4.0`. A hand-written
+   caller keeps granting `packages: read`. From now on Dependabot's harness bump pull request moves
+   the pins; it never renames a file.
+8. **CODEOWNERS.** Re-run `repo-baseline init` (or `generate`) in the product repo, or add the lines
+   by hand, to get the rows for `*.sln`, `*.slnx` and the security test projects, and so that the
    whole settings folder (`/.harness/`) has a real owner: a hand-edited CODEOWNERS that owns only the
-   five exception files now FAILs `codeowners.floor`. Commit it in the upgrade pull request.
-6. **Apply the ruleset, then merge.** `repo-baseline --config .harness/baseline.toml plan --repo
-   OWNER/REPO --resolve`, review the diff (expected: the tag creation ruleset, and
-   `can_admins_bypass` false on every environment with reviewers; a repo coming from 3.2.x also sees
-   the `required_status_checks ['verdict'] (want ['Final verdict'])` WEAKER line, which needs
-   `--allow-weaker`), then `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO
-   --apply --yes`. Until it is applied, `verify` shows `env.<name>.admin_bypass` FAIL on any
-   environment with reviewers (GitHub's default is true) and, on a product repo without the creation
-   ruleset, `ruleset.tag_creation.exists` FAIL. A repo whose release automation pushes `v*` tags with
-   a token sets `restrict_creation = false` in `.harness/baseline.toml` first. Merge the upgrade
-   pull request when "Final verdict" is green and reviewed.
-7. **Drill and live tests (optional, on the test app only).** `harness/validate/live/drills.sh --repo
-   OWNER/TEST-APP --execute --confirm-once` prints the whole plan and asks once at the keyboard (exit
-   4 with no terminal). D19 is new. Read [docs/TESTING.md](docs/TESTING.md).
-8. **GH-ACCESS baseline marker (the first-night problem found on the test app upgrade).** On an upgrade the repo already has
-   nightly runs, so the first nightly is not a quiet first night: without the marker it is FAIL
-   `baseline_marker_missing`, or `access_drift` that names the marker line. In the upgrade pull
-   request: review the repo's access by hand (Settings: collaborators, teams, deploy keys, webhooks,
-   apps, runners), accept every expected admin, maintain or write entry in `accepted-access.yml`, and
-   commit `baseline_recorded_at: <upgrade day>` in it. With the marker and no saved state, the first
-   night compares with `accepted-access.yml` only: each high entry not listed is `state_lost` until
-   accepted or removed. Without the marker, do it the day after instead.
-9. **What to expect afterwards** (tell the owners first):
-   - **GH-GATEPROOF is FAIL for up to two nights** if a pull request merged in the two days before
-     the first 3.3.1 nightly ran a gate from a caller older than 3.3.0 (outer job `verdict`, not
-     `Final verdict`): `final_verdict_not_from_gate` names each one. It clears by itself once the
-     window holds only "Final verdict" runs, or re-run the nightly after two days. It is a real FAIL
-     that blocks; do not suppress it;
-   - the first nightly can also show EST-07 `alert_dismissed_without_suppression`, and the first
-     pull requests a PR-01 `project_outside_solution` warning, as in step 3;
-   - the first advisory-watch run after the upgrade tracks open items again with a new due time;
-   - a pull request that changes `app.yml` scope keys, the dated baselines or the `rollout.yml` offset
-     shows a warning, and the change applies from the next pull request.
-10. **Stack manifest keys (advisory watch).** In a product repo's `.harness/stack-manifest.yml`, add
-    the new optional keys only in the same pull request that moves the callers to 3.3.1, or after:
-    `managed_by: vendor` on services the vendor runs (Entra ID, App Service, Azure SQL, Key Vault) and
-    `scope: estate` on shared cloud and network components (Azure Functions, App Service, Azure SQL,
-    Key Vault, Entra ID, FortiGate, GitHub Actions). Leave both off the app's own code (.NET runtime,
-    ABP); the defaults are `team` and `repo`. Then expect, on the first 3.3.1 run: open vendor-managed
-    items (for example Entra ID, App Service) and open estate items that the estate owner repo tracks
-    are sent once as Resolved with the reason, and each feed reads its long history once, as on any
-    manifest change (`managed_by`, `scope` and the estate owner flag are part of the manifest hash).
-    Dedup keys do not change. The harness repo is the estate owner by default
-    (`estate_owner_repo` in `harness/github/advisory-watch/config.yml`, empty). A component marked
-    `scope: estate` must also be in the estate owner repo's manifest, or nobody tracks its non-KEV
-    advisories; the owner repo name must be right (only its format is checked), and change
-    `estate_owner_repo` only in a release every repo then pins.
-11. **Rollback (GitHub side).** Re-apply the 3.3.0 baseline with the 3.3.0 tool and revert the upgrade
-    pull request. There is no tested rollback of the Azure deployment.
+   five exception files FAILs `codeowners.floor`. `init` also writes the local secret hook
+   (`.githooks/` and the `Directory.Build.targets` import; `--no-hooks` leaves it out); in an existing
+   clone each developer runs `harness/bin/install-hooks.sh` once. Commit it in the upgrade pull
+   request.
+9. **Apply the ruleset, then merge.** Add `gate_branches` under `[harness_variables]` in
+   `.harness/baseline.toml` if the repo wants the full gate on more than the default branch. `repo-baseline
+   --config .harness/baseline.toml plan --repo OWNER/REPO --resolve`, review the diff (expected: the
+   tag creation ruleset, `can_admins_bypass` false on every environment with reviewers, the
+   `HARNESS_GATE_BRANCHES` variable; a repo coming from 3.2.x also sees the `required_status_checks
+   ['verdict'] (want ['Final verdict'])` WEAKER line, which needs `--allow-weaker`), then
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply --yes`. Until it is
+   applied, `verify` shows `env.<name>.admin_bypass` FAIL on any environment with reviewers (GitHub's
+   default is true) and, on a product repo without the creation ruleset,
+   `ruleset.tag_creation.exists` FAIL. A repo whose release automation pushes `v*` tags with a token
+   sets `restrict_creation = false` in `.harness/baseline.toml` first. Merge the upgrade pull request
+   when "Final verdict" is green and reviewed.
+10. **GH-ACCESS baseline marker.** On an upgrade the repo already has nightly runs, so the first
+    nightly is not a quiet first night: without the marker it is FAIL `baseline_marker_missing`, or
+    `access_drift` that names the marker line. In the upgrade pull request: review the repo's access
+    by hand (Settings: collaborators, teams, deploy keys, webhooks, apps, runners), accept every
+    expected admin, maintain or write entry in `accepted-access.yml`, and commit
+    `baseline_recorded_at: <upgrade day>` in it. With the marker and no saved state, the first night
+    compares with `accepted-access.yml` only: each high entry not listed is `state_lost` until
+    accepted or removed. Without the marker, do it the day after instead.
+11. **Azure for this repo.** On the new install: `harness/azure/setup.sh plan add-repo OWNER/REPO`,
+    then `harness/azure/setup.sh add-repo OWNER/REPO` (federated credential, environment, variables,
+    then `github-alerts` so the missed-run rules list the repo; pages W-4 once). The repo in
+    `GITHUB_REPO` was done by step 3. Delete the repo's variables that still hold the old install's
+    values first, as in step 3.
+12. **Drill and live tests (optional, on the test app only).** `harness/validate/live/drills.sh --repo
+    OWNER/TEST-APP --execute --confirm-once` prints the whole plan and asks once at the keyboard (exit
+    4 with no terminal). D19 is new. Read [docs/TESTING.md](docs/TESTING.md).
+13. **What to expect afterwards** (tell the owners first):
+    - **GH-GATEPROOF is FAIL for up to two nights** if a pull request merged in the two days before
+      the first 3.4.0 nightly ran a gate from a caller older than 3.3.0 (outer job `verdict`, not
+      `Final verdict`): `final_verdict_not_from_gate` names each one. It clears by itself once the
+      window holds only "Final verdict" runs, or re-run the nightly after two days. It is a real FAIL
+      that blocks; do not suppress it;
+    - the first nightly can also show EST-07 `alert_dismissed_without_suppression`, and the first
+      pull requests a PR-01 `project_outside_solution` warning, as in step 6;
+    - the first repo watch run sends each open estate item once as Resolved (the estate watch tracks
+      it now) and reads each feed's long history once (the manifest hash includes the run's scope);
+    - the missed-run rules and the dashboards count only rows with the new workflow keys; until the
+      first `repo-nightly` and `repo-watch` runs, a repo can show as late once;
+    - a pull request into a branch outside `HARNESS_GATE_BRANCHES` shows "Draft verdict" only;
+    - a pull request that changes `app.yml` scope keys, the dated baselines or the `rollout.yml`
+      offset shows a warning, and the change applies from the next pull request.
+14. **Rollback (GitHub side).** Re-apply the 3.3.0 baseline with the 3.3.0 tool and revert the
+    upgrade pull request. The old Azure install keeps working until step 4 deletes it: roll back
+    before that step.
 
 ### Other changes
 
+- **Fourth review of 3.4.0 (setup on a new machine, quiet reruns, release notes).**
+  - `setup.sh` installs the az extensions it needs (`scheduled-query`, `monitor-control-service`)
+    without asking (`AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt`). Before, a first install
+    on a machine without them waited for an answer to a question it never showed, in step
+    github-alerts. `doctor` lists both extensions. When az prints anything but JSON where setup reads
+    the deployed rules, setup names the extension and `--overwrite-drift` instead of stopping with a
+    Python traceback.
+  - The harness repo's own repo watch runs once a day. Setup now gives it the 30-hour limit by
+    itself (`ESTATE_REPO`, or `GITHUB_REPO` when it holds `harness/VERSION`). `repo-watch-missed` no
+    longer fires every day on a default install, and the second `github-alerts` run is gone from the
+    guide. `DAILY_WATCH_REPOS` is now for other repos only.
+  - A rerun of `estate-logs` (or of `all`) writes the Activity Log export only when it differs:
+    missing, sending to another workspace, or with a category off. Before, every rerun wrote the
+    export again, and W-4c paged at call level each time. The plan says whether the export is
+    written and that W-4c then pages.
+  - The GitHub release notes now hold the version's lead, its "Breaking changes" and its "Upgrading
+    from" from the CHANGELOG at the tag (`releasecheck notes`). A product repo's Dependabot bump pull
+    request shows these notes.
+  - This repo's `.harness/baseline.toml` now holds the environment `harness-estate` (main only), so
+    `repo-baseline plan --apply` creates both harness environments before the first scheduled run.
+    The guide's estate-jobs step runs the estate watch twice before estate-github (upgrade step 5),
+    and it checks the branch limit before any secret is set.
+  - Docs: Dependabot needs access to a private harness repo, or no bump pull request arrives
+    (README "Private harness repo", the hand-over checklist, TO-CONFIGURE). The upgrade card runs
+    `install-hooks.sh` again. The prep card says the harness repo's scheduled jobs are red until a
+    channel exists. The guide's "Read more" labels drop SETUP-GUIDE's numbers for every part.
+
+- **The GitHub dashboards deploy whatever their size.** Azure refuses a string over 131072
+  characters made by a template function, and Harness health is longer. `setup.sh` now fills in the
+  dashboard JSON (`harness/azure/lib/dashboard_definition.py`: tenant, subscription, workspace, the
+  links between the dashboards, `DAILY_WATCH_REPOS`, `ESTATE_REPO`) and `github/dashboards.bicep`
+  takes the three definitions as parameters (`actionNeededJson`, `healthJson`, `prsActionsJson`;
+  `workspaceName`, `dailyWatchRepos`, `estateRepo` and `azureEntraDashboardName` are gone from it).
+  Azure and Entra stays in its template, and a test keeps it under the limit.
+- **Setup refusals come before anything is created.** A wrong GitHub environment, a repo variable
+  that holds another value, a Teams setting without a webhook or an escalation without its outputs is
+  a REFUSED line in the plan; a refused dry run exits 3. The escalation is deployed in one pass (core
+  runs before notify); with `ESCALATION=yes` it is never deployed off.
+- **`add-repo`** no longer redeploys the results template: it adds the credential, environment and
+  variables, then reruns `github-alerts` so the missed-run rules list the repo.
+- **`estate-alerts` and `estate-dashboard` install once.** Run by name once installed they are
+  refused; `estate-alerts --rule NAME` adds or resets single rules, `estate-dashboard --replace`
+  overwrites. Inside `all` an installed kit is kept. New parameters `onlyRules` and
+  `activityExportName`.
+- **`Microsoft.Dashboard` is registered only when it is not registered yet,** and `github-alerts`
+  takes its W-4 decision from `ACTIVITY_LOG_IN_WORKSPACE` (recorded by `estate-logs`), so the GitHub
+  part needs no subscription read.
+- **New settings** (all in `setup-questions.json` and `setup.env.example`): `ESTATE_PARTS`,
+  `ESTATE_REPO`, `ESTATE_ENVIRONMENT`, `ESTATE_READER_IDENTITY_NAME`, `VPN_LOG_SOURCE`,
+  `VPN_ENTRA_APP`, `VPN_ALLOWED_COUNTRIES` (country names), `VPN_ADMIN_USERS`, `VPN_WORK_HOURS`,
+  `VPN_UTC_OFFSET`, `VPN_OPTIONAL_RULES`, `VPN_FORWARDER_MACHINE`, `USES_FORTIGATE`,
+  `FORTIOS_VERSION`, `FORTIGATE_OWNER`, `FORTIGATE_BACKUP_STORAGE_ACCOUNT`,
+  `FORTIGATE_BACKUP_CONTAINER`, `FORTIGATE_BACKUP_PREFIX`; recorded by setup:
+  `ACTIVITY_LOG_IN_WORKSPACE`, `VPN_FORWARDER_ASSOCIATED`. Repo variable `HARNESS_GATE_BRANCHES`;
+  environment `harness-estate` with `AZURE_ESTATE_CLIENT_ID`.
+- **Live tests per part.** `harness/validate/live/azure.sh` reads the rule lists from
+  `setup-questions.json` and the deployment parameters, checks drift against
+  `harness-github-alerts-drift`, W-4c as an Activity Log alert, and new A8 (every harness resource
+  carries `harness-part`, deployments `harness-<step>`, the four dashboards) and an EST-08 section; A1
+  knows `repo-nightly`, `repo-watch` and the estate jobs of `ESTATE_REPO`; new flags
+  `--expect-estate` and `--estate-repo`; A9 is a split drill. `rules_kql.py` reads every rule from
+  its part's template (`--print` shows them all) and plants the estate jobs rule, W-4 (a Tags API
+  write never pages) and page-not-acknowledged. `panel_queries.py` runs the Resource Graph panels too
+  and puts the workspace resource id into `$workspace`. `vpn_kql.py` runs planted sign-ins through
+  every VPN rule. New plants P-U1 (upgrade never writes the Azure and Entra part) and P-T1 (teardown
+  github keeps it), and the estate plants in the watch and notify suites.
+- **Docs.** `docs/SETUP-GUIDE.md` part 2 is the named steps with three ways to run them (the commands,
+  the local guide, the skill); part 3 covers the four dashboards. New `docs/DECISIONS-3.4.md` records
+  every 3.4.0 decision. The harness README has response cards `log-export-missing` (EST-08) and
+  `manifest-gap` (EST-09), the estate jobs in "What runs when" and the estate checks in the lock
+  table. `alert-routes.yml` has W-4c as the Activity Log alert (wake-up), W-4b and the old silent
+  rule on request (`W-4c-silent`), and V-0 to V-6b. CODEOWNERS covers `/harness/azure/notify/`,
+  `/harness/setup-guide/`, `/.claude/` and `/team-azure-alerts/`.
+- **The advisory watch's manifest hash holds the run's `--scope`:** a watch whose scope changes reads
+  the long history once. A stack manifest component may leave out `version` (read as unknown,
+  matches every advisory naming the product). Skipped components are named in one line of the job
+  summary.
+- **The `checks.yml` workflow sections** carry `file`, `scope`, `reusable` and `azure_read`; a check id
+  may appear in one workflow only.
+- **The pre-commit hook** reads `gitleaks version` first and warns loudly (STAGED CHANGES WERE NOT
+  CHECKED FOR SECRETS, with the version and path) for a broken binary, a version below 8.19, a git
+  command it cannot drive, or a non-finding exit.
+
+From the 3.3.0 review fixes (planned as 3.3.1):
+
+- Public content has no location hints: example phone country code is `1`, the example Azure region is `eastus`, the shipped `rollout.yml` template uses UTC (`timezone_offset_hours: 0`, also the default when the key is missing), and dates in docs say local time.
+- PR-06 reports `unit_test_project_removed` (and PR-06-SEC `security_test_removed`) when a test project is removed, instead of `no_unit_tests_found` with a `require_unit_tests` detail.
 - **Scanner images come from a ghcr.io copy, so Docker Hub rate limits no longer turn the gate red.**
   Every Docker Hub scanner image the harness pins (gitleaks, semgrep, checkov, actionlint, syft) is
   copied by digest to the harness repo's package space (`ghcr.io/<owner>/<repo>/scanners/<tool>:<tag>`)
@@ -375,7 +700,7 @@ pull request), then these.
 - **Docs match the code.** A review of the docs against the code fixed the app version update
   default (weekly), the alert rule counts and cost table, the PR-06 and PR-06-SEC test attribute
   wording, the "fake Final verdict" wording in the repo-baseline README, the stale release examples
-  (now v3.3.1), the TESTING release checklist (R0 with `--suite-summary`, R7), and the file tables.
+  (now v3.4.0), the TESTING release checklist (R0 with `--suite-summary`, R7), and the file tables.
   A `CLAUDE.md` at the repo root now describes the layout, the tests, the release flow and the house
   rules for anyone (or any assistant) working in this repo.
 - **Dashboards.** The "Open alerts" and "Harness alerts" tables no longer link a Source column the
@@ -388,11 +713,8 @@ pull request), then these.
   newest advisory or run per row. A hand-imported dashboard keeps the tenant placeholder: use the
   Bicep deploy for working links. The table heights and the new link shapes still need the owner's
   click test on a fresh install (TO-TEST 26).
-- **Setup.** `setup.sh --add-repo` redeploys `harness/azure/results`, so the missed-run rules list the
-  new repo at once (W-4 pages once). Teardown also deletes this install's older exports
-  `harness-activity-log-<rg>-<ws>` and `harness-entra-<rg>-<ws>` when they send to its workspace.
-  Stage A retries a failed Azure call once after 30 seconds (the transient "Not Found" on a re-run).
-  The plan counts the `collector-missed` rule among the four hourly missed-run rules (USD 9.50).
+- **Setup.** A failed Azure call is retried once after 30 seconds (the transient "Not Found" on a
+  re-run), and the missed-run rules count `collector-missed` among the hourly rules in the cost line.
 - **EST-07** names the parent package that holds a failed security update back, from the alert's lock
   file (yarn.lock v1 and berry, package-lock.json v2 and v3), and puts "upgrade first: <parent> (holds
   N)" in the summary.
@@ -449,7 +771,7 @@ pull request), then these.
   branch whose `pr-gate.yml` is a fake (a green run newer than the real one), are not told apart once
   the second is closed before the nightly: the newer fake run decides and GH-GATEPROOF is PASS. The
   real run does not have to be deleted; ordering the two pull requests is enough. While the second
-  pull request is still open, the result is FAIL. Planned for 3.3.2: count only runs whose head
+  pull request is still open, the result is FAIL. Planned for 3.4.1: count only runs whose head
   branch is the merged pull request's own, and list the other pull requests from that head
   (TODO.md row 41). GH-GATEPROOF does not page: add it to `page_allowed_checks` in
   `alert-routes.yml` and set `page_on_fail: true` in `checks.yml` if you want that.
@@ -479,27 +801,25 @@ pull request), then these.
   Required: Yes" is still a tracked finding. A vendor-reported "exploited" that is not in KEV stays
   informational. An MSRC document where no vulnerability carries the "Customer Action Required"
   note is a feed ERROR, so a renamed note cannot turn every vendor match informational.
-- **Stack manifest key `scope: estate`** for shared cloud and network components. Each advisory on
-  one is tracked once, by the estate owner repo (`estate_owner_repo` in
-  `harness/github/advisory-watch/config.yml`; empty, the default, means the harness repo). Other
-  repos skip the non-KEV matches; KEV matches still alert and page in every repo that lists the
-  component.
+- **Stack manifest key `scope: estate`** for shared cloud and network components. 3.4.0: each
+  advisory on one is tracked once, by the estate watch in the harness repo (`--scope estate`); the
+  repo watches skip them (`--scope repo`). EST-09 checks that every estate component a product repo
+  lists is in the harness repo's manifest.
 - **Items a repo no longer tracks are closed.** An open item whose component was removed from the
-  manifest, is now vendor-managed with no customer action, or is an estate component in a repo that
-  is not the estate owner is sent once as Resolved with its existing due and the reason, then
-  dropped. KEV items are never dropped this way, except when the component is removed from the
-  manifest.
+  manifest, is now vendor-managed with no customer action, or is outside the run's scope (an estate
+  component in a repo watch) is sent once as Resolved with its existing due and the reason, then
+  dropped; the estate watch opens an estate item again under its own check id.
 - **The harness repo has its own `.harness/stack-manifest.yml`** (the example, with the FortiGate
   kept as `managed_by: team`, `scope: estate`, and the other keys set).
   `harness/github/advisory-watch/stack-manifest.yml` stays the full example and the tests' stack.
   The stack manifest template marks entra-id, app-service, azure-sql and key-vault
   `managed_by: vendor`, and every cloud and network component `scope: estate`.
-- **Azure alerts: W-4b and W-4c in a quiet tenant.** The README now says that W-4b (no Entra AuditLogs)
-  and W-4c (no Activity Log) fire in a tenant or subscription that is quiet for more than 2 days,
-  with the export intact, and how to check the diagnostic setting before closing the alert. Azure
-  clips every log alert query to 2 days, so a longer window is not possible as a rule. A real fix
-  (a heartbeat or a check of the diagnostic setting) is planned for 3.4.0. Live check A7 runs planted
-  rows through W-4b and W-4c, clipped to the 2 days the live rule sees.
+- **Azure alerts: W-4b and W-4c in a quiet tenant.** The 48-hour W-4b (no Entra AuditLogs) and W-4c
+  (no Activity Log) fire in a tenant or subscription that is quiet for more than 2 days, with the
+  export intact (Azure clips every log alert query to 2 days). 3.4.0 replaces them: EST-08 checks the
+  diagnostic settings themselves and the new W-4c Activity Log alert pages on a change to the
+  export; the two silent rules are deployed only on request. Live check A7 runs planted rows through
+  them, clipped to the 2 days the live rule sees.
 - **Version tests follow the pins.** `harness/tests/test_versions.py` read semgrep 1.188.0, gitleaks
   8.30.1 and .NET SDK 10.0.406 as fixed values, so a Dependabot scanner bump failed the self-test. The
   tests now read the pinned versions from the Dockerfiles and `global.json` and build the newer
@@ -512,6 +832,109 @@ pull request), then these.
 - **T2 plants no longer depend on the run date or hour.** `y-checkov-first-baseline-ok` and
   `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
   plant is judged by the verdict's own clock.
+
+- **3.4.0 review fixes.**
+  - The estate jobs read their tokens under the names `tokens.pick` asks for:
+    `ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (EST-05), both secrets of
+    the job's environment. A test drives the workflow's env names through `tokens.pick`.
+  - V-6b (FortiGate admin login from abroad) reads the address from `remip`, else `srcip`, else the
+    address in `ui=` (`ui="https(203.0.113.9)"`): FortiOS admin login lines have no `remip`, so V-6b
+    never fired on a real FortiGate. The live check runs a raw admin login line through the parser.
+  - `estate-jobs-missed` watches the estate jobs of `ESTATE_REPO` (see the round 2 fixes below: it is
+    asked, never taken from `GITHUB_REPO`).
+  - A "Branch verdict" run (pull request into a `HARNESS_GATE_BRANCHES` branch) shows as OTHER BASE
+    on the dashboards, never as MISSING or a pass, and is left out of "Blocked runs". GH-GATEPROOF
+    looks past up to 4 newer Branch verdict runs for the Final verdict.
+  - `paging_levels.py --check` refuses a wake-up item no Azure rule follows (a typo) and a missing
+    default item, instead of letting the rule notify. The tests pin the defaults of the shipped
+    template only, so a team changes a level by pull request.
+  - Drift covers the action groups of `notify` (Azure's e-mail confirmation status is ignored). A
+    deployed step whose drift record is missing is refused until `--overwrite-drift`.
+  - Teardown keeps the workspace and action groups while an Activity Log or Entra export still sends
+    to them, and keeps the data collection rule while escalation is on.
+  - `setup.sh estate-alerts --rule web-tests` redeploys the W-5 web tests at a new paging level.
+  - `setup.sh doctor` shows `HARNESS_GATE_BRANCHES`, secret scanning push protection and the
+    pre-commit hook (informational).
+  - Fix hints, check texts and the guide name the current step commands (`core-reader`,
+    `estate-logs`); a test checks every `setup.sh <step>` in the docs and configs.
+  - `setup-job.sh` checks image and environment lines with here-strings, not pipes: under pipefail
+    an early `grep -q` match could make a bad line pass (shellcheck SC2337).
+
+- **Release suite T2: the gate plants run the Gate mode job as GitHub does.** `wfrun.py` gains the
+  base branch, the default branch, repo variables (`--base-ref`, `--default-branch`, `--var KEY=value`)
+  and `startsWith`; `gate.py` runs the mode job before any job that needs it. New plants prove that a
+  missing or failed mode result fails closed on a pull request into main, a base outside
+  `HARNESS_GATE_BRANCHES` gets the light check ("Draft verdict", never a pass), a listed base gets the
+  full gate ("Branch verdict"), and the default branch always gets the full gate. The baseline plant's
+  applied state sets `HARNESS_GATE_BRANCHES`.
+
+- **3.4.0 second review fixes.**
+  - **First install wiring.** `ESTATE_REPO` (the harness repo, which runs the estate jobs) is asked by
+    `github-alerts` (and by `core-reader` run alone), offered from the repo of this clone, and never
+    taken from `GITHUB_REPO`: empty means no `estate-jobs-missed` rule, and `core-reader` refuses. A
+    product repo typed as `GITHUB_REPO` no longer gets the estate rule (three alerts that stayed open)
+    or the subscription-wide read identity. `GITHUB_REPO`'s question says to connect the harness repo
+    first and each product repo with `add-repo`. The guide gains the steps "Connect your product
+    repos" and "Estate jobs in the harness repo" (`.harness/estate.yml` `repos:`,
+    `ESTATE_GITHUB_TOKEN` on environment `harness-main`, `ESTATE_DEPLOYMENTS_TOKEN` on
+    `harness-estate`, the heartbeat secrets, a first run).
+  - GH-GATEPROOF judges the newest run whose outer job is "Final verdict": a newer light run
+    ("Draft verdict") of another pull request on the same head no longer gives a false FAIL.
+  - A light run's pull request comment, notice and report say "Light check" and name
+    `HARNESS_GATE_BRANCHES`, never "mark ready for review"; skipped checks read "Not run: light".
+  - Drift messages follow the strict rule: a missing drift record says how to check ("Harness
+    resources: last change") before one `--overwrite-drift`; a failed record write says the next plan
+    is refused; an action group's drift names the `setup.env` receivers; on `all` or `upgrade` the plan
+    says `--overwrite-drift` covers every step of the run. Every Azure step card's "If it fails" names
+    DRIFT and the flag.
+  - V-6b keeps a FortiGate admin login from a public address with no known country (shown as
+    `unknown`); a private address is not paged.
+  - A rejected `ESTATE_GITHUB_TOKEN` or `ESTATE_DEPLOYMENTS_TOKEN` is set again on its environment
+    (`gh secret set NAME --env ...`) with its own permissions, never as a repo secret.
+  - Teardown decides from what exists in Azure, not from the answers in `setup.env`: an export that
+    sends to the workspace and stays keeps the workspace and the group; an export listing that fails
+    keeps them too, with the commands to check and delete by hand; the data collection rule stays
+    whenever the escalation Logic App stays. A resource name with a space is deleted as one id.
+  - W-4c fires once per change (`status` equals `Succeeded`). `estate-alerts --rule web-tests` is
+    refused when the parameters file has no `appInsightsId` or URLs (it deployed nothing before). The
+    plan masks a number to its last two digits. A nested `level:` in `alert-routes.yml` no longer
+    overrides the entry's level. `team-rule.example.bicep` takes `level` call, text or notify.
+  - Docs: "rerun the rule's step" for a starter rule is `estate-alerts --rule NAME`; the Azure paging
+    levels come from the harness clone's `alert-routes.yml`.
+  - Setup and usage guide: the upgrade, add-repo and teardown cards say why, what first, success and
+    what to do when they fail; the teardown boxes run as pasted (`teardown TARGET`); the contents
+    filter finds the setup guide's sections too; on a phone the contents open at the top; no id is
+    used twice; "Read more" links to Setup guide part 1 leave its numbers out (they follow another
+    order than the GitHub steps); the page warns when no SMS number is set, or when neither e-mail
+    nor Teams is; it stops asking for `setup-progress.js` after about 10 minutes without Claude and
+    starts again on focus. The skill runs `repo-baseline init` with an answers file (or leaves it to
+    the person's terminal) and asks which repo is the harness repo.
+
+- **3.4.0 third review fixes.**
+  - Teardown stops when an export this install created cannot be deleted: nothing else is deleted
+    (the workspace and the group stay, so the export never points at a deleted workspace), the run
+    prints the delete command to run by hand and ends with exit 3.
+  - When the exports cannot be read and nothing else keeps the workspace and the group, teardown ends
+    "not complete, the workspace and the group were kept" with exit 3, not "done". The by-hand
+    `az group delete` line is printed only for `teardown all` with nothing else left in the group;
+    otherwise the plan says to run the teardown again as someone who can read the exports. The
+    teardown card and the setup guide name the read rights: Reader on the subscription and Security
+    Administrator in Entra.
+  - A teardown that keeps the core resources (held for the Azure and Entra part, or for an export)
+    keeps the core and notify deployment records too, so `status` still shows them installed. The plan
+    names every export that sends to the workspace, and an export whose name has a space is read whole.
+  - `github-alerts` (and `upgrade`) refuse when `alert-<stem>-estate-jobs-missed` exists but
+    `ESTATE_REPO` is empty: set `ESTATE_REPO` to the harness repo, or run with `--remove-stale-rules`
+    to delete the rule. `status` and `upgrade` say when the estate reader identity exists but
+    `ESTATE_REPO` is empty.
+  - `ESTATE_REPO` is described the same everywhere: empty means no `estate-jobs-missed` rule and
+    `core-reader` refuses; never a product repo.
+  - V-6b treats an address with no country that is special-use (0.0.0.0/8, loopback, link-local,
+    100.64.0.0/10, IPv6 loopback, link-local and unique local) as internal, like a private address.
+  - Guide: "Read more" labels to Setup guide part 2 leave the number out too, and the journey's links
+    name the section instead of a number.
+  - The harness repo's self-test job may run 20 minutes (was 10): the suite had grown past 9 minutes
+    and a slower runner cancelled it.
 
 ## 3.3.0 (16 Dec 2026)
 
@@ -934,7 +1357,7 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    --repo OWNER/REPO`, then `plan --repo OWNER/REPO`, review the diff (the expected change is
    `required_status_checks ['verdict'] (want ['Final verdict'])`, the floor and the two tag
    rulesets). That one WEAKER line is expected and `--apply` refuses it without `--allow-weaker`
-   (this note is corrected in 3.3.1: the upgrade on the test app needed the flag). Then `repo-baseline --config
+   (this note is corrected in 3.4.0, which carries the planned 3.3.1 fixes: the upgrade on the test app needed the flag). Then `repo-baseline --config
    .harness/baseline.toml plan --repo OWNER/REPO --apply --yes --allow-weaker`. It creates the tag creation ruleset first, then narrows the release-tag ruleset to
    update, deletion and force push with no bypass. Merge the upgrade pull request. `verify` must
    show PASS (NOT_CONFIGURED rows are allowed under `single_maintainer`). Pull requests opened
@@ -946,9 +1369,9 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    remove what is not expected, accept every expected high entry in `accepted-access.yml`, and
    commit the `baseline_recorded_at: YYYY-MM-DD` line it gives before the second night, which is FAIL
    `baseline_marker_missing` without it. **An upgrade of a repo that already has nightly runs
-   (corrected in 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
+   (corrected in 3.4.0, from the planned 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
    `baseline_marker_missing`. Review the access list by hand and commit the marker in the upgrade
-   pull request (see "Upgrading from 3.3.0", step 8, in the 3.3.1 entry).
+   pull request (see "Upgrading from 3.3.0", step 8, in the 3.4.0 entry).
 9. **What to expect afterwards** (tell the owners first):
    - the notify state starts over: the first run of each workflow after the upgrade sends every
      still-open alert once more (a Teams card per open nightly FAIL or ERROR, an Azure row, which

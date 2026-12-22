@@ -118,7 +118,7 @@ def test_a_product_without_a_stack_manifest_blocks_and_the_harness_repo_does_not
 def test_a_raw_pass_is_sent_as_pass_only_when_the_outcome_is_pass(outcome, status, sent):
     cid = "GH-ACCESS" if outcome == "BASELINE" else "EST-06"
     v = {"rows": [{"check_id": cid, "outcome": outcome, "status": status, "reason": "probe_run", "detail": ""}]}
-    [p] = M._verdict_payloads(v, "nightly-estate")
+    [p] = M._verdict_payloads(v, "repo-nightly")
     assert p["status"] == sent
 
 
@@ -297,7 +297,7 @@ def test_notify_with_unloadable_routes_posts_one_card_and_exits_3(tmp_path, monk
     posted = []
     monkeypatch.setattr(N, "http_post_json", lambda url, body, headers=None, timeout=15.0: posted.append(body) or 200)
     monkeypatch.setattr(N.TeamsSink.__init__, "__defaults__", (N.http_post_json, 20))
-    code = M.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
+    code = M.main(["notify", "--workflow", "repo-nightly", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
                    "--archive", str(tmp_path / "arch"), "--state", str(tmp_path / "state.json")])
     assert code == 3 and len(posted) == 1
     assert "alert_routes_unusable" in str(posted[0]) and "infra_route" in str(posted[0])
@@ -309,7 +309,7 @@ def test_notify_with_unloadable_routes_and_no_teams_still_exits_3(tmp_path, monk
     (settings / "alert-routes.yml").write_text("github:\n  notify_escalation: {}\n")
     monkeypatch.setattr(M, "SETTINGS", settings)
     monkeypatch.delenv("TEAMS_WEBHOOK_URL", raising=False)
-    code = M.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
+    code = M.main(["notify", "--workflow", "repo-nightly", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
                    "--archive", str(tmp_path / "arch"), "--state", str(tmp_path / "state.json")])
     assert code == 3
 

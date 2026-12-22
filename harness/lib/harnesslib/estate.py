@@ -24,6 +24,8 @@ CENTRAL_WATCH_MAX_HOURS = 30.0
 # The advisory watch runs on a schedule; a person may start it by hand. Other events do not count.
 HEARTBEAT_EVENTS = ("schedule", "workflow_dispatch")
 
+_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
+
 HERE = Path(__file__).resolve().parent
 AW = HERE.parents[1] / "github" / "advisory-watch"
 if str(AW) not in sys.path:
@@ -52,11 +54,25 @@ def fetch_kev(url: str, http=None) -> dict:
     return data
 
 
-def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict) -> Outcome:
+# The scope each EST-01 check sweeps (3.4.0): the repo nightly the repo's own components, the
+# GitHub estate nightly in the harness repo the shared services (stack-manifest.yml `scope`).
+KEV_SCOPES = {"EST-01": "repo", "EST-01-ESTATE": "estate"}
+# The watch whose state each sweep reads, for the messages.
+KEV_WATCH = {"repo": "advisory watch", "estate": "estate advisory watch"}
+# Dedup key prefixes a watch records an alert under: the repo watch's check id, and the estate watch's.
+WATCH_KEY_PREFIXES = ("advisory-watch", "estate-watch")
+
+
+def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict,
+              scope: str = "repo") -> Outcome:
     """FAIL: a high-confidence manifest match in KEV that the advisory watch never alerted (not in
     its state's "seen"; a match a baseline run absorbed is kev_match_absorbed_by_baseline).
     ERROR: format changed, too few entries, catalogue too old, or no (or an older schema of the)
-    advisory-watch state."""
+    advisory-watch state.
+
+    scope (3.4.0): only the manifest components with this `scope` are swept, so an estate component
+    is swept once, in the harness repo (EST-01-ESTATE against the estate watch's state), never once
+    per product repo."""
     from advisory_watch.feeds.base import FeedError
     from advisory_watch.feeds.cisa_kev import CisaKev
     from advisory_watch.manifest import ConfigError, load_manifest
@@ -75,10 +91,22 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
                     return self.data
             return R()
 
+    if scope not in KEV_WATCH:
+        raise ValueError(f"unknown EST-01 scope {scope!r}")
     try:
-        comps = load_manifest(manifest_path)
+        every = load_manifest(manifest_path)
     except ConfigError as exc:
         return Outcome("ERROR", "manifest_unreadable", detail=str(exc)[:300])
+    comps = [c for c in every if getattr(c, "scope", "repo") == scope]
+    if not comps:
+        # Nothing to sweep is never a pass: a manifest with no component of this scope proves nothing.
+        where = ("the harness repo's .harness/stack-manifest.yml lists the shared services (scope: estate) every "
+                 "product repo uses; copy them from harness/templates/settings/stack-manifest.yml"
+                 if scope == "estate" else
+                 "list this repo's own components (scope: repo, the default) in its stack-manifest.yml; estate "
+                 "components are swept once, in the harness repo")
+        return Outcome("ERROR", "no_components_in_scope",
+                       detail=f"the stack manifest has no scope: {scope} component, so there is nothing to sweep: {where}")
     from advisory_watch.feeds.base import FetchContext
 
     try:
@@ -97,7 +125,7 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     from advisory_watch.state import STATE_SCHEMA_VERSION
     if not aw_state or not isinstance(aw_state.get("feeds"), dict):
         return Outcome("ERROR", "advisory_watch_state_missing",
-                       detail="the nightly compares with the advisory watch's state; restore it from the cache")
+                       detail=f"the nightly compares with the {KEV_WATCH[scope]}'s state; restore it from the cache")
     if aw_state.get("schema_version") != STATE_SCHEMA_VERSION:
         # Before schema 2 "seen" also held matches a baseline absorbed without an alert (3.3.0 review I5).
         return Outcome("ERROR", "advisory_watch_state_missing",
@@ -121,9 +149,9 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     # nothing either (3.3.0 final review F4-2): named on the first nightly.
     if not any(c.kev_canary for c in comps):
         return Outcome("ERROR", "kev_canary_missing",
-                       detail="no component of the stack manifest has a kev_canary, so a manifest that matches nothing in KEV "
-                              "cannot be told apart from a clean one. Copy kev_canary and match.kev_product_patterns from "
-                              "harness/templates/settings/stack-manifest.yml for each component")
+                       detail=f"no scope: {scope} component of the stack manifest has a kev_canary, so a manifest that matches "
+                              "nothing in KEV cannot be told apart from a clean one. Copy kev_canary and "
+                              "match.kev_product_patterns from harness/templates/settings/stack-manifest.yml for each component")
     matched_cves = {(a, c) for a, c in pairs}
     canary_missing = sorted(f"{cv} {c.id}" for c in comps for cv in c.kev_canary if (cv, c.id) not in matched_cves)
     if canary_missing:
@@ -135,10 +163,10 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     # kev_no_matches branch).
     missed, by_baseline = set(), set()
     for adv_id, cid in pairs:
-        key = f"advisory-watch:cisa_kev:{adv_id}:{cid}"
-        if key in seen:
+        keys = {f"{pre}:cisa_kev:{adv_id}:{cid}" for pre in WATCH_KEY_PREFIXES}
+        if keys & seen:
             continue
-        (by_baseline if key in absorbed else missed).add(f"{adv_id} {cid}")
+        (by_baseline if keys & absorbed else missed).add(f"{adv_id} {cid}")
     total = len(pairs)
     if missed or by_baseline:
         bad = sorted(by_baseline) + sorted(missed)
@@ -148,7 +176,8 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
             detail = (f"{len(by_baseline)} KEV match(es) absorbed by a baseline run without an alert"
                       + (f", {len(missed)} never recorded" if missed else "") + f": {detail}")
         return Outcome("FAIL", reason, total - len(bad), total, new_findings=len(bad), detail=detail)
-    return Outcome("PASS", "ok", total, total, detail=f"{total} KEV matches, all alerted by the watch")
+    return Outcome("PASS", "ok", total, total,
+                   detail=f"{total} KEV matches for {len(comps)} scope: {scope} component(s), all alerted by the {KEV_WATCH[scope]}")
 
 
 # --------------------------------------------------------------------------- EST-07
@@ -902,10 +931,12 @@ NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default b
 # --------------------------------------------------------------------------- AW-HEARTBEAT
 
 
-def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict) -> Outcome:
-    wf = cfg.get("workflow_file", "advisory-watch.yml")
+def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict, estate: bool = False) -> Outcome:
+    """AW-HEARTBEAT (the repo watch, repo-watch.yml) or, with estate=True, AW-HEARTBEAT-ESTATE (the
+    estate watch, estate-watch.yml, every 4 hours in the harness repo: no once-a-day allowance)."""
+    wf = cfg.get("workflow_file", "estate-watch.yml" if estate else "repo-watch.yml")
     limit = float(cfg.get("max_hours_since_success", 10))
-    if paths.is_central():
+    if paths.is_central() and not estate:
         # The harness repo runs its own watch once a day (3.2.0); product repos every 4 hours.
         limit = max(limit, CENTRAL_WATCH_MAX_HOURS)
     # Only a scheduled or hand-started run on the default branch counts (3.3.1, R2-331-7): a success
@@ -936,16 +967,32 @@ def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict) -> Outcome:
 # --------------------------------------------------------------------------- EST-05 (optional)
 
 
-def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> Outcome:
+def deployed_runtime(cfg: dict, az, gh_get, repos, creds_present: bool) -> Outcome:
     """az(args) -> parsed JSON (raises on failure). Compares each app's runtime setting with the
-    expected one and its package-hash tag with the hash in the newest GitHub deployment record."""
+    expected one and its package-hash tag with the hash in the newest GitHub deployment record.
+
+    3.4.0 (D21): runs in the harness repo's Azure estate job. Each app names the product repo whose
+    deployment records it reads (apps[].repo), and that repo must be listed in estate.yml `repos`."""
     if not cfg.get("enabled"):
-        return not_configured("deployed_runtime.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
+        return not_configured("deployed_runtime.enabled is false in the harness repo's .harness/estate.yml")
     apps = cfg.get("apps") or []
     if not creds_present:
-        return Outcome("ERROR", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
+        return Outcome("ERROR", "credentials_missing",
+                       detail="enabled, but no Azure login: the estate-azure workflow logs in as the estate reader "
+                              "(AZURE_ESTATE_CLIENT_ID in the harness-estate environment; setup.sh core-reader)")
     if not apps:
         return Outcome("ERROR", "no_apps_configured", detail="enabled with an empty apps list")
+    listed = {str(r).lower() for r in (repos or [])}
+    no_repo = [str(a.get("name") or "?") for a in apps if not _REPO.match(str(a.get("repo") or ""))]
+    if no_repo:
+        return Outcome("ERROR", "app_repo_missing",
+                       detail=f"deployed_runtime.apps: no repo (owner/name of the product repo that deploys it) for "
+                              f"{', '.join(no_repo)} in .harness/estate.yml")
+    unlisted = sorted({str(a["repo"]) for a in apps if str(a["repo"]).lower() not in listed})
+    if unlisted:
+        return Outcome("ERROR", "app_repo_not_listed",
+                       detail=f"deployed_runtime.apps names {', '.join(unlisted)}, which is not in estate.yml repos: "
+                              "add it there (ESTATE_DEPLOYMENTS_TOKEN only reads the listed repos)")
     missing = [str(a.get("name") or "?") for a in apps if not str(a.get("expected_runtime") or "").strip()]
     if missing:
         # Without it the runtime half would count as passed unchecked (3.3.0 review M32).
@@ -963,12 +1010,13 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
         runtime = conf.get("linuxFxVersion") or conf.get("netFrameworkVersion") or ""
         exp = app.get("expected_runtime", "")
         if exp and runtime.upper() != exp.upper():
-            problems.append(f"{name}: runtime {runtime or '?'} is not {exp}")
+            problems.append(f"{name} ({app['repo']}): runtime {runtime or '?'} is not {exp}")
         total += 1
         tag = ((res.get("tags") or {}).get(cfg.get("hash_tag", "harness-package-sha256")) or "").lower()
-        code, deps = gh_get(f"/repos/{repo}/deployments?environment={app.get('environment', 'prod')}&per_page=1")
+        env_q = urllib.parse.quote(str(app.get("environment", "prod")), safe="")
+        code, deps = gh_get(f"/repos/{app['repo']}/deployments?environment={env_q}&per_page=1")
         if code != 200 or not isinstance(deps, list):
-            return Outcome("ERROR", "github_api_error", detail=f"deployments: HTTP {code}")
+            return Outcome("ERROR", "github_api_error", detail=f"{app['repo']} deployments: HTTP {code}")
         recorded = ""
         if deps:
             payload = deps[0].get("payload") or {}
@@ -979,11 +1027,11 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
                     payload = {}
             recorded = str(payload.get("package_sha256", "")).lower()
         if not tag:
-            problems.append(f"{name}: no {cfg.get('hash_tag')} tag")
+            problems.append(f"{name} ({app['repo']}): no {cfg.get('hash_tag')} tag")
         elif not recorded:
-            problems.append(f"{name}: no GitHub deployment record with package_sha256")
+            problems.append(f"{name} ({app['repo']}): no GitHub deployment record with package_sha256")
         elif tag != recorded:
-            problems.append(f"{name}: deployed hash {tag[:12]} does not match the recorded {recorded[:12]}")
+            problems.append(f"{name} ({app['repo']}): deployed hash {tag[:12]} does not match the recorded {recorded[:12]}")
     if problems:
         return Outcome("FAIL", "deployed_mismatch", total - len(problems), total, new_findings=len(problems), detail="; ".join(problems))
     return Outcome("PASS", "ok", total, total)
@@ -1028,9 +1076,11 @@ def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_p
     FAIL on an unapproved change in a watched section. ERROR when a backup is missing, old or
     much smaller: shown red on the first night (EST-04)."""
     if not cfg.get("enabled"):
-        return not_configured("fortigate_diff.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
+        return not_configured("fortigate_diff.enabled is false in the harness repo's .harness/estate.yml")
     if not creds_present or not cfg.get("storage_account"):
-        return Outcome("ERROR", "credentials_missing", detail="enabled, but no Azure login or storage_account")
+        return Outcome("ERROR", "credentials_missing",
+                       detail="enabled, but no Azure login (the estate reader, AZURE_ESTATE_CLIENT_ID in the harness-estate "
+                              "environment) or no storage_account")
     try:
         blobs = source.latest_two()
     except Exception as exc:
@@ -1155,6 +1205,351 @@ def approved_change_keys(dir_: Path, today: date) -> ApprovedChanges:
         except (OSError, ValueError, yaml.YAMLError) as exc:
             out.problems.append(f"{p.name}: {str(exc)[:120]}")
     return out
+
+
+# --------------------------------------------------------------------------- estate.yml by scope (3.4.0)
+
+# The sections that moved from a product repo's estate.yml to the harness repo's (Part B, D21):
+# EST-04 and EST-05 run in the harness repo's Azure estate job, the only one with an Azure read.
+MOVED_TO_HARNESS_REPO = {"fortigate_diff": "EST-04", "deployed_runtime": "EST-05"}
+
+
+def product_settings_problems(cfg: dict) -> list[str]:
+    """A product repo's estate.yml: a moved section that is still switched on is a configuration error
+    that names the new place; switched off (the old default template) it loads, so no product repo
+    has to edit its settings for 3.4.0."""
+    out = []
+    for section, check in MOVED_TO_HARNESS_REPO.items():
+        body = (cfg or {}).get(section)
+        if isinstance(body, dict) and body.get("enabled") is True:
+            out.append(f"estate.yml: {section}.enabled is true, but {check} no longer runs in a product repo (3.4.0). "
+                       f"Move the {section} section to the harness repo's .harness/estate.yml (the Azure estate job "
+                       f"runs it there) and set enabled: false here, or delete the section")
+    return out
+
+
+def estate_repos(cfg: dict) -> tuple[list[str], list[str]]:
+    """(repos, problems) from the harness repo's estate.yml `repos:` (owner/name of each product repo)."""
+    raw = (cfg or {}).get("repos")
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], ["estate.yml repos must be a list of owner/name"]
+    good, bad = [], []
+    for r in raw:
+        (good if isinstance(r, str) and _REPO.match(r) else bad).append(str(r))
+    return good, ([f"estate.yml repos: {', '.join(bad)} is not owner/name"] if bad else [])
+
+
+# --------------------------------------------------------------------------- EST-08 (3.4.0)
+
+# The W-4b and W-4c real fix (plan 2.9, D7). A log alert reads at most 2 days, so a quiet tenant
+# raised the 48 hour "export gone" rules; a nightly job has no such limit. EST-08 reads the two
+# diagnostic settings the Azure alerts depend on and counts the rows that arrived.
+ENTRA_SETTINGS_URL = "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings?api-version=2017-04-01"
+SUB_SETTINGS_URL = ("https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings"
+                    "?api-version=2021-05-01-preview")
+# The categories the starter alerts read: Entra AuditLogs (N-4, N-5, N-8, W-4b) and the Activity
+# Log's Administrative category (W-1 to W-4; group V, 21 Dec 2026).
+ENTRA_CATEGORIES = ("AuditLogs",)
+ACTIVITY_CATEGORIES = ("Administrative",)
+_WORKSPACE_ID = re.compile(r"^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/"
+                           r"Microsoft\.OperationalInsights/workspaces/[^/]+$", re.I)
+_GUID = re.compile(r"^[0-9a-fA-F-]{36}$")
+# Group V (21 Dec 2026, binding): reading microsoft.aadiam/diagnosticSettings needs an Azure role at
+# the scope /providers/Microsoft.aadiam (Reader, or a custom role with
+# microsoft.aadiam/diagnosticSettings/read), granted once by a Global Administrator after elevating
+# access. Until granted, a 403 there makes the Entra half NOT_CONFIGURED with this hint, never FAIL.
+ENTRA_READ_HINT = ("the estate reader identity may not read the Entra diagnostic settings yet: a Global Administrator "
+                   "elevates access once and grants it Reader (or a custom role with "
+                   "microsoft.aadiam/diagnosticSettings/read) at the scope /providers/Microsoft.aadiam "
+                   "(az role assignment create --assignee <estate reader> --role Reader --scope /providers/Microsoft.aadiam)")
+
+
+def _setting_list(body) -> list[dict]:
+    if isinstance(body, dict):
+        body = body.get("value")
+    return [s for s in body or [] if isinstance(s, dict)]
+
+
+def _enabled_categories(setting: dict) -> set[str]:
+    props = setting.get("properties") if isinstance(setting.get("properties"), dict) else setting
+    out = set()
+    for log in props.get("logs") or []:
+        if not isinstance(log, dict) or log.get("enabled") is not True:
+            continue
+        if log.get("category"):
+            out.add(str(log["category"]).lower())
+        if str(log.get("categoryGroup") or "").lower() in ("alllogs", "audit"):
+            out.add("*" + str(log["categoryGroup"]).lower())
+    return out
+
+
+def _workspace_of(setting: dict) -> str:
+    props = setting.get("properties") if isinstance(setting.get("properties"), dict) else setting
+    return str(props.get("workspaceId") or "")
+
+
+def _export_problems(kind: str, settings: list[dict], workspace: str, needed: tuple[str, ...]) -> tuple[str, list[str], str]:
+    """(reason or '', problems, the setting used). The export counts when one setting sends every needed
+    category to the workspace."""
+    if not settings:
+        return "export_missing", [f"{kind}: no diagnostic setting exists, so nothing is exported to the workspace"], ""
+    to_ws = [s for s in settings if _workspace_of(s).lower() == workspace.lower()]
+    if not to_ws:
+        names = ", ".join(f"{s.get('name', '?')} -> {_workspace_of(s).rsplit('/', 1)[-1] or 'no workspace'}" for s in settings[:5])
+        return "export_wrong_workspace", [f"{kind}: no diagnostic setting sends to {workspace.rsplit('/', 1)[-1]} ({names})"], ""
+    for s in to_ws:
+        cats = _enabled_categories(s)
+        if "*alllogs" in cats or all(c.lower() in cats for c in needed) or ("*audit" in cats and needed == ENTRA_CATEGORIES):
+            return "", [], str(s.get("name") or "?")
+    s = to_ws[0]
+    cats = _enabled_categories(s)
+    off = [c for c in needed if c.lower() not in cats]
+    return "export_category_off", [f"{kind}: diagnostic setting {s.get('name', '?')} sends to the workspace but "
+                                   f"{', '.join(off)} is switched off"], str(s.get("name") or "?")
+
+
+def _rows_since(az, customer_id: str, table: str, days: int) -> int:
+    """Rows in `table` in the last `days` days. A table that does not exist yet counts 0 (isfuzzy)."""
+    q = f"union isfuzzy=true ({table} | where TimeGenerated > ago({days}d) | count) | summarize rows = sum(Count)"
+    out = az(["monitor", "log-analytics", "query", "--workspace", customer_id, "--analytics-query", q,
+              "--timespan", f"P{days + 1}D"])
+    rows = out if isinstance(out, list) else (out or {}).get("tables") or []
+    if not rows:
+        return 0
+    first = rows[0] if isinstance(rows[0], dict) else {}
+    try:
+        return int(float(first.get("rows") or 0))
+    except (TypeError, ValueError):
+        raise RuntimeError(f"{table}: unreadable row count {first!r}"[:200]) from None
+
+
+_REASON_ORDER = ("export_missing", "export_wrong_workspace", "export_category_off", "logs_silent")
+
+
+def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcome:
+    """EST-08: the Entra export (AuditLogs) and the subscription's Activity Log export (Administrative,
+    Security) exist, send to the harness workspace, and rows arrived in the last entra_max_silent_days
+    (7) and activity_max_silent_days (3). FAIL names each problem. A read that is refused or fails is
+    ERROR, never PASS: an export nobody can see is not known to be in place.
+
+    az(args) -> parsed JSON (raises on failure); `az rest` for the two settings lists, `az resource
+    show` for the workspace's customer id, `az monitor log-analytics query` for the row counts."""
+    cfg = cfg or {}
+    ws = str(cfg.get("workspace") or "").strip()
+    if not ws:
+        return Outcome("ERROR", "log_exports_not_set",
+                       detail="log_exports.workspace is empty in the harness repo's .harness/estate.yml: set it to the "
+                              "Log Analytics workspace resource id the Azure alerts read (setup.sh prints it)")
+    if not _WORKSPACE_ID.match(ws):
+        return Outcome("ERROR", "log_exports_not_set",
+                       detail=f"log_exports.workspace is not a workspace resource id (/subscriptions/<id>/resourceGroups/<rg>/"
+                              f"providers/Microsoft.OperationalInsights/workspaces/<name>): {ws[:120]!r}")
+    if not creds_present or not _GUID.match(subscription or ""):
+        return Outcome("ERROR", "credentials_missing",
+                       detail="no Azure login: the estate-azure workflow logs in as the estate reader (AZURE_ESTATE_CLIENT_ID, "
+                              "AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
+    try:
+        entra_days = int(cfg.get("entra_max_silent_days", 7))
+        act_days = int(cfg.get("activity_max_silent_days", 3))
+    except (TypeError, ValueError):
+        return Outcome("ERROR", "log_exports_not_set", detail="log_exports: entra_max_silent_days and activity_max_silent_days are whole days")
+    if not (1 <= entra_days <= 30 and 1 <= act_days <= 30):
+        return Outcome("ERROR", "log_exports_not_set", detail="log_exports: the silent days must be between 1 and 30")
+    entra_on = cfg.get("entra_export", True) is not False
+
+    found: dict[str, list[str]] = {}
+    unreadable: list[str] = []
+    entra_refused = ""
+    passed: list[str] = []
+    total = 0
+
+    def add(reason: str, lines: list[str]) -> None:
+        found.setdefault(reason, []).extend(lines)
+
+    parts = [("Activity Log export (subscription)", SUB_SETTINGS_URL.format(sub=subscription), ACTIVITY_CATEGORIES)]
+    if entra_on:
+        parts.append(("Entra export (tenant)", ENTRA_SETTINGS_URL, ENTRA_CATEGORIES))
+    for kind, url, needed in parts:
+        total += 1
+        try:
+            body = az(["rest", "--method", "get", "--url", url])
+        except Exception as exc:  # noqa: BLE001 - a refused read is ERROR, never PASS
+            msg = f"{type(exc).__name__}: {exc}"[:200]
+            if kind.startswith("Entra") and re.search(r"403|Forbidden|Authorization", msg, re.I):
+                entra_refused = f"{kind}: not checked, {ENTRA_READ_HINT}"
+                continue
+            unreadable.append(f"{kind}: {msg}")
+            continue
+        reason, lines, used = _export_problems(kind, _setting_list(body), ws, needed)
+        if reason:
+            add(reason, lines)
+        else:
+            passed.append(f"{kind}: {used}")
+
+    try:
+        res = az(["resource", "show", "--ids", ws])
+        customer = str(((res or {}).get("properties") or {}).get("customerId") or "")
+        if not _GUID.match(customer):
+            raise RuntimeError("the workspace has no customerId")
+    except Exception as exc:  # noqa: BLE001
+        customer = ""
+        unreadable.append(f"workspace {ws.rsplit('/', 1)[-1]}: {type(exc).__name__}: {exc}"[:200])
+    tables = [("AzureActivity", act_days, "Activity Log")]
+    if entra_on:
+        tables.append(("AuditLogs", entra_days, "Entra"))
+    for table, days, kind in tables:
+        total += 1
+        if not customer:
+            unreadable.append(f"{table} rows not counted (workspace unreadable)")
+            continue
+        try:
+            n = _rows_since(az, customer, table, days)
+        except Exception as exc:  # noqa: BLE001
+            unreadable.append(f"{table}: {type(exc).__name__}: {exc}"[:200])
+            continue
+        if n <= 0:
+            add("logs_silent", [f"{kind}: no {table} row in the last {days} days, so the export has stopped or is not "
+                                f"reaching the workspace"])
+        else:
+            passed.append(f"{table}: {n} rows in {days} days")
+    note = "" if entra_on else "; the Entra half is off (log_exports.entra_export: false)"
+    if found:
+        reason = next(r for r in _REASON_ORDER if r in found)
+        lines = [ln for r in _REASON_ORDER for ln in found.get(r, [])]
+        if unreadable:
+            lines.append("also not read: " + "; ".join(unreadable))
+        if entra_refused:
+            lines.append(entra_refused)
+        n = sum(len(v) for v in found.values())
+        return Outcome("FAIL", reason, max(total - n, 0), total, new_findings=n, detail=("; ".join(lines) + note)[:900])
+    if unreadable:
+        return Outcome("ERROR", "azure_unreadable", detail=("; ".join([*unreadable, entra_refused] if entra_refused else unreadable)
+                                                            + note)[:900])
+    if entra_refused:
+        # Everything else checked out; the Entra setting itself is not proven, so not a PASS (group V).
+        return Outcome("NOT_RUN", "entra_settings_not_readable",
+                       detail=(entra_refused + "; checked: " + "; ".join(passed))[:900])
+    return Outcome("PASS", "ok", total, total, detail=("; ".join(passed) + note)[:900])
+
+
+# --------------------------------------------------------------------------- EST-09 (3.4.0)
+
+
+def _manifest_components(text: str) -> list[tuple[str, str]]:
+    """(id, scope) per component of a stack-manifest.yml text. Raises ValueError when unreadable."""
+    import yaml
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"not YAML ({str(exc)[:80]})") from None
+    comps = (data or {}).get("components") if isinstance(data, dict) else None
+    if not isinstance(comps, list):
+        raise ValueError("no components list")
+    out = []
+    for c in comps:
+        if isinstance(c, dict) and c.get("id"):
+            out.append((str(c["id"]), str(c.get("scope") or "repo")))
+    return out
+
+
+def manifest_coverage(own_manifest_text: str, repos: list[str], gh_get, manifest_path: str = ".harness/stack-manifest.yml") -> Outcome:
+    """EST-09: every scope: estate component a listed product repo names is in the harness repo's
+    manifest with scope: estate, so the estate watch covers it. A product repo's watch skips its
+    estate components (3.4.0), so one the harness repo lacks would be watched by nobody.
+
+    gh_get(path) -> (HTTP status, JSON body); the contents API, base64."""
+    import base64
+
+    if not repos:
+        return Outcome("ERROR", "repos_not_listed",
+                       detail="estate.yml repos is empty in the harness repo: list every product repo (owner/name) so "
+                              "the estate jobs know the estate")
+    try:
+        own = _manifest_components(own_manifest_text)
+    except ValueError as exc:
+        return Outcome("ERROR", "manifest_unreadable", detail=f"the harness repo's stack manifest: {exc}")
+    watched = {cid.lower() for cid, scope in own if scope == "estate"}
+    own_repo_scope = {cid.lower() for cid, scope in own if scope != "estate"}
+    gaps, unreadable, total = [], [], 0
+    read = 0   # manifests read: a PASS counts them, so an estate with no estate component is not 0 of 0
+    for repo in repos:
+        code, body = gh_get(f"/repos/{repo}/contents/{manifest_path}")
+        if code == 404:
+            unreadable.append(f"{repo}: no {manifest_path} (its own nightly reports it)")
+            continue
+        if code != 200 or not isinstance(body, dict) or body.get("encoding") != "base64":
+            unreadable.append(f"{repo}: {manifest_path} not readable (HTTP {code}; ESTATE_GITHUB_TOKEN needs Contents: read)")
+            continue
+        try:
+            comps = _manifest_components(base64.b64decode(str(body.get("content") or "")).decode("utf-8", "replace"))
+        except (ValueError, TypeError) as exc:
+            unreadable.append(f"{repo}: {manifest_path}: {exc}")
+            continue
+        read += 1
+        for cid, scope in comps:
+            if scope != "estate":
+                continue
+            total += 1
+            if cid.lower() not in watched:
+                why = "listed as scope: repo there" if cid.lower() in own_repo_scope else "missing there"
+                gaps.append(f"{repo} lists estate component {cid}, but the harness repo's manifest does not watch it ({why})")
+    if gaps:
+        detail = "; ".join(gaps[:10]) + (f" (+{len(gaps) - 10} more)" if len(gaps) > 10 else "")
+        if unreadable:
+            detail += "; also not read: " + "; ".join(unreadable[:5])
+        return Outcome("FAIL", "estate_component_unwatched", read + total - len(gaps), read + total, new_findings=len(gaps),
+                       detail=detail + ". Add it to the harness repo's .harness/stack-manifest.yml with scope: estate")
+    if unreadable:
+        return Outcome("ERROR", "manifest_unreadable", detail="; ".join(unreadable[:10]))
+    return Outcome("PASS", "ok", read + total, read + total,
+                   detail=f"{total} estate component(s) in {len(repos)} product repo(s), all watched by the estate watch")
+
+
+# --------------------------------------------------------------------------- HX-RELEASE (3.4.0)
+
+_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+def _vtuple(v: str) -> tuple[int, int, int] | None:
+    m = _TAG.match(v if v.startswith("v") else "v" + v)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def release_tags(tags: list[str], verify_tag, cfg: dict) -> Outcome:
+    """HX-RELEASE: every vX.Y.Z tag at or after min_version (estate.yml hx_release; tags made before
+    the attested release flow cannot pass and are not checked) is a reviewed main commit and an
+    attested image. verify_tag(tag) -> list of releasecheck Rows (check, outcome, detail)."""
+    floor = _vtuple(str((cfg or {}).get("min_version") or "3.4.0"))
+    if floor is None:
+        return Outcome("ERROR", "configuration_error", detail="hx_release.min_version is not X.Y.Z")
+    picked = sorted((t for t in tags if _vtuple(t) and _vtuple(t) >= floor), key=_vtuple)
+    skipped = sum(1 for t in tags if _vtuple(t) and _vtuple(t) < floor)
+    if not picked:
+        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{'.'.join(map(str, floor))} yet"
+                                                  + (f" ({skipped} older tag(s) not checked)" if skipped else ""))
+    bad, errors = [], []
+    for tag in picked:
+        try:
+            rows = verify_tag(tag)
+        except Exception as exc:  # noqa: BLE001 - a tag that cannot be checked is ERROR, never PASS
+            errors.append(f"{tag}: {type(exc).__name__}: {exc}"[:200])
+            continue
+        failed = [r for r in rows if r.outcome == "FAIL"]
+        unknown = [r for r in rows if r.outcome in ("ERROR",) or (r.outcome == "NOT_CONFIGURED" and r.check != "attested")]
+        if failed:
+            bad.append(f"{tag}: " + "; ".join(f"{r.check} {r.detail}" for r in failed)[:300])
+        elif unknown or not rows:
+            errors.append(f"{tag}: " + ("; ".join(f"{r.check} {r.detail}" for r in unknown) or "no rows")[:300])
+    old = f"; {skipped} tag(s) before the floor not checked" if skipped else ""
+    if bad:
+        return Outcome("FAIL", "release_not_genuine", len(picked) - len(bad), len(picked), new_findings=len(bad),
+                       detail=("; ".join(bad) + ("; also not checked: " + "; ".join(errors) if errors else "") + old)[:900])
+    if errors:
+        return Outcome("ERROR", "release_unverifiable", detail=("; ".join(errors) + old)[:900])
+    return Outcome("PASS", "ok", len(picked), len(picked), detail=f"{len(picked)} release tag(s) verified{old}")
 
 
 def now_utc() -> datetime:

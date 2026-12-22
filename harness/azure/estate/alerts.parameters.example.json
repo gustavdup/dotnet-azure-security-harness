@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "privilegedGroups": { "value": [ "CHANGE-ME role-assignable group display name" ] },
+    "appInsightsId": { "value": "" },
+    "productionUrls": { "value": [ { "name": "prod-home", "url": "https://CHANGE-ME.example.invalid/" } ] },
+    "exposureUrls": { "value": [
+      { "name": "prod-swagger", "url": "https://CHANGE-ME.example.invalid/swagger/index.html", "expectedStatus": 404, "forbiddenText": "swagger-ui" },
+      { "name": "prod-hangfire", "url": "https://CHANGE-ME.example.invalid/hangfire", "expectedStatus": 401, "forbiddenText": "Hangfire Dashboard" }
+    ] }
+  }
+}

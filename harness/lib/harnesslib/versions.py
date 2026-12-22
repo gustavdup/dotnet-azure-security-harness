@@ -1,6 +1,6 @@
 """Versions and updates: the inventory (harness/versions.yml), scanner image pins and HX-VERSIONS.
 
-HX-VERSIONS (nightly-estate, rollout mode block-new):
+HX-VERSIONS (repo-nightly, rollout mode block-new):
 
 - new findings (they turn the nightly red):
     an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`

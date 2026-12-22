@@ -111,6 +111,7 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
         f"{b}/actions/oidc/customization/sub": Response(200, {"use_default": True}),
         f"{b}/labels?per_page=100": Response(200, [{"name": x["name"]} for x in cfg["labels"]["required"]]),
         f"{b}/contents/.github/CODEOWNERS?ref=main": Response(200, codeowners_body(G.codeowners(cfg))),
+        f"{b}/contents/.githooks/pre-commit?ref=main": Response(200, {"name": "pre-commit", "type": "file"}),
         f"{b}/codeowners/errors?ref=main": Response(200, {"errors": []}),
         f"{b}/collaborators?permission=push&per_page=100": Response(200, [
             {"login": "dev-lead", "type": "User"}, {"login": "developer-2", "type": "User"}]),

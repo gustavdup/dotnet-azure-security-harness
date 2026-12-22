@@ -96,6 +96,74 @@ env:
   # settings' app.yml (.harness/app.yml). dotnet runs inside APP_ROOT so the app's global.json applies.
 
 jobs:
+  # ------------------------------------------------------------------ gate mode (3.4.0)
+  # Light or full, decided once from the event payload and the caller's repo variable, never from
+  # repo content. Light runs the quick checks only (secrets and key files, Semgrep, workflow and
+  # policy guards) and reports draft-pass or draft-fail, never pass, so the caller's job reports
+  # "Draft verdict" and never "Final verdict". Light when:
+  #   - a draft pull request and the caller sets draft-quick-checks, or
+  #   - a pull request whose base branch is not the default branch and matches no pattern in
+  #     HARNESS_GATE_BRANCHES (comma or space separated GitHub branch globs; unset means main).
+  # The default branch always gets the full gate. A push and every other event get the full gate.
+  # The quick-check jobs do not wait for this job. If it fails, the gated jobs are skipped, the
+  # verdict runs in full mode and their missing results block: never a pass.
+  mode:
+    name: Gate mode (light or full)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      light: ${{ steps.mode.outputs.light }}
+      kind: ${{ steps.mode.outputs.kind }}     # full, draft or base (a base branch outside HARNESS_GATE_BRANCHES)
+      reason: ${{ steps.mode.outputs.reason }}
+    steps:
+      - name: Light or full
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT_QUICK: ${{ inputs.draft-quick-checks }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GATE_BRANCHES: ${{ vars.HARNESS_GATE_BRANCHES }}
+        shell: python3 -I {0}
+        run: |
+          import os, re
+          def glob(p):
+              # GitHub branch filter globs: * stays inside one path segment, ** crosses /, ? is one character.
+              out, i = "", 0
+              while i < len(p):
+                  if p.startswith("**", i):
+                      out, i = out + ".*", i + 2
+                  elif p[i] == "*":
+                      out, i = out + "[^/]*", i + 1
+                  elif p[i] == "?":
+                      out, i = out + "[^/]", i + 1
+                  else:
+                      out, i = out + re.escape(p[i]), i + 1
+              return re.compile(out + r"\Z")
+          e = os.environ.get
+          base, default = e("BASE", ""), e("DEFAULT_BRANCH", "")
+          pats = [x for x in re.split(r"[\s,]+", e("GATE_BRANCHES", "") or "main") if x]
+          ignored = [x for x in pats if x.startswith("!")]
+          pats = [x for x in pats if not x.startswith("!")]
+          shown = re.sub(r"[^A-Za-z0-9._/-]", "?", base)[:100]
+          if e("EVENT") != "pull_request":
+              kind, reason = "full", "full: not a pull request"
+          elif e("DRAFT_QUICK") == "true" and e("IS_DRAFT") == "true":
+              kind, reason = "draft", "light: draft pull request"
+          elif base == default or any(glob(p).match(base) for p in pats):
+              kind, reason = "full", "full: base " + shown + (" is the default branch" if base == default else " in HARNESS_GATE_BRANCHES")
+          else:
+              kind, reason = "base", "light: base " + shown + " not in HARNESS_GATE_BRANCHES"
+          if ignored:
+              print("::warning title=HARNESS_GATE_BRANCHES::patterns starting with ! are ignored: " + re.sub(r"[^A-Za-z0-9._/*?!-]", "?", " ".join(ignored))[:200])
+          print(reason)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("light=" + ("false" if kind == "full" else "true") + "\nkind=" + kind + "\nreason=" + reason + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("Gate mode: " + reason + "\n")
+
   # ------------------------------------------------------------------ PR-04, PR-04-KEYS
   secrets:
     name: Secrets and private keys in code
@@ -321,9 +389,11 @@ jobs:
   # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests)
   build-test:
     name: Build, vulnerable packages and unit tests
-    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
-    # from the event payload, never from repo content, and a draft verdict is never a pass.
-    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    # Light mode (the mode job: a draft, or a base branch outside HARNESS_GATE_BRANCHES): skipped;
+    # the mode comes from the event payload and a repo variable, never from repo content, and a
+    # light verdict is never a pass.
+    needs: [mode]
+    if: ${{ needs.mode.outputs.light == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -518,9 +588,11 @@ jobs:
   # red build job or a cancelled one must never stop the security tests. See harness/github/pr-gate/PR-06-SEC-security-tests/README.md.
   security-tests:
     name: Security tests (access, tenants, secrets)
-    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
-    # from the event payload, never from repo content, and a draft verdict is never a pass.
-    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    # Light mode (the mode job: a draft, or a base branch outside HARNESS_GATE_BRANCHES): skipped;
+    # the mode comes from the event payload and a repo variable, never from repo content, and a
+    # light verdict is never a pass.
+    needs: [mode]
+    if: ${{ needs.mode.outputs.light == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -632,9 +704,11 @@ jobs:
   # ------------------------------------------------------------------ PR-07, PR-07-BASICAUTH
   iac:
     name: Azure infrastructure settings
-    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
-    # from the event payload, never from repo content, and a draft verdict is never a pass.
-    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    # Light mode (the mode job: a draft, or a base branch outside HARNESS_GATE_BRANCHES): skipped;
+    # the mode comes from the event payload and a repo variable, never from repo content, and a
+    # light verdict is never a pass.
+    needs: [mode]
+    if: ${{ needs.mode.outputs.light == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -786,9 +860,10 @@ jobs:
     # Skipped in product repos (3.2.0): there it only started, pulled the image and did nothing
     # (HX-SELFTEST is `requires: central`). In the harness repo gate.yml sets the input; if a change
     # drops it, the verdict still expects HX-SELFTEST there and blocks on the missing result.
-    if: inputs.selftest && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
+    needs: [mode]
+    if: inputs.selftest && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20                # 3.4.0 round 3: the suite passed 9 minutes; 10 cancelled it
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
@@ -881,7 +956,8 @@ jobs:
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
     name: New dependencies review (needs GitHub Code Security)
-    if: vars.HARNESS_CODE_SECURITY == 'true' && github.event_name == 'pull_request' && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
+    needs: [mode]
+    if: vars.HARNESS_CODE_SECURITY == 'true' && github.event_name == 'pull_request' && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -950,7 +1026,7 @@ jobs:
     if: always()
     # always(): runs when a scan job failed, was skipped or was cancelled. It reads result files
     # only, never the needs' conclusions, so a red scan job cannot skip or pass the verdict.
-    needs: [secrets, semgrep, build-test, security-tests, iac, policy, selftest, dependency-review]
+    needs: [mode, secrets, semgrep, build-test, security-tests, iac, policy, selftest, dependency-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1098,8 +1174,10 @@ jobs:
         working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
           EVENT: ${{ github.event_name }}
-          # Draft mode, from the event payload: the skipped jobs show "not run: draft", never PASS.
-          DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          # Light mode (the mode job): the skipped jobs show "not run: draft" or "not run: light",
+          # never PASS. A failed mode job is full mode: the skipped jobs' missing results block.
+          DRAFT: ${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}
+          LIGHT_BASE: ${{ needs.mode.result == 'success' && needs.mode.outputs.kind == 'base' }}
           # One variable per job, passed as one --digest each: no job's output can add or replace
           # another job's entry, and the verdict refuses a value that is not that job's format.
           D_SECRETS: ${{ needs.secrets.outputs.results-digest }}
@@ -1112,7 +1190,7 @@ jobs:
           D_DEPENDENCY_REVIEW: ${{ needs.dependency-review.outputs.results-digest }}
         run: |
           set +e
-          draft=(); [ "$DRAFT" = "true" ] && draft=(--draft)
+          draft=(); [ "$DRAFT" = "true" ] && draft=(--draft); [ "$DRAFT" = "true" ] && [ "$LIGHT_BASE" = "true" ] && draft+=(--light)
           o="$GITHUB_WORKSPACE/harness-out"
           python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir "$o/archive" --findings "$o/findings" \
             --digest "secrets=$D_SECRETS" --digest "semgrep=$D_SEMGREP" --digest "build-test=$D_BUILD_TEST" \
@@ -1166,13 +1244,16 @@ jobs:
         id: final
         working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
-          # The same event-payload flag as the Aggregate step: never from repo content.
-          DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          # The same mode as the Aggregate step: never from repo content.
+          DRAFT: ${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}
+          KIND: ${{ needs.mode.outputs.kind }}
+          REASON: ${{ needs.mode.outputs.reason }}
         run: |
           if [ "$DRAFT" = "true" ]; then
+            light=(); [ "$KIND" = base ] && light=(--reason "$REASON")
             # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft
             # verdict" (green or red), and the required "Final verdict" waits for the full run after ready for review.
-            out=$(python -m harnesslib.draftstatus --verdict "$GITHUB_WORKSPACE/harness-out/archive/verdict.json" --exit "${VERDICT_EXIT:-3}") || out=""
+            out=$(python -m harnesslib.draftstatus --verdict "$GITHUB_WORKSPACE/harness-out/archive/verdict.json" --exit "${VERDICT_EXIT:-3}" "${light[@]}") || out=""
             # The result is one of two fixed values chosen here; the helper's lines are never copied
             # through, so nothing it prints can make the result pass.
             r=draft-fail; if printf '%s\n' "$out" | grep -qx 'result=draft-pass'; then r=draft-pass; fi

@@ -69,7 +69,7 @@ class Api:
         return cases["injected"]
 rows, _ = C.run_rows(Api(), "o/r", datetime.now(timezone.utc))
 pr = next(r for r in rows if r["RecordType"] == "pr_run")
-src = (LIB.parent / "azure" / "grafana" / "build_dashboard.py").read_text()
+src = (LIB.parent / "azure" / "dashboards" / "build_dashboard.py").read_text()
 forged_pass_shown = not (pr["conclusion"] == "failure" and 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"' in src)
 print("# forged PASS on a failed run: overall", pr["overall"], "conclusion", pr["conclusion"], "-> dashboard shows",
       "PASS" if forged_pass_shown else "ERROR")

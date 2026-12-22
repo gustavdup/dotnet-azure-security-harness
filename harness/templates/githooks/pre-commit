@@ -7,8 +7,9 @@
 # are ignored. Output is redacted: file, line and rule, never the value.
 #
 # A convenience, not the control: the pull request gate stays the enforcement. This hook never
-# blocks when Gitleaks is missing, too old, or fails to run; it prints how to fix that and lets the
-# commit through. Skip it once with `git commit --no-verify` (the gate still checks the push).
+# blocks when Gitleaks is missing, too old, or fails to run; it prints a loud warning with the
+# version found and how to fix it, and lets the commit through. A working Gitleaks that finds a
+# staged secret always blocks. Skip it once with `git commit --no-verify` (the gate still checks the push).
 #
 # POSIX sh: runs under Git for Windows (Git Bash), macOS and Linux.
 
@@ -40,9 +41,39 @@ if ! command -v "$gitleaks_bin" >/dev/null 2>&1; then
   exit 0
 fi
 
+# loud: the hook could not check, so say it in a way nobody misses (and never block).
+loud() {
+  say "=================================================================================="
+  say "WARNING: STAGED CHANGES WERE NOT CHECKED FOR SECRETS"
+  for line in "$@"; do say "  $line"; done
+  say "=================================================================================="
+}
+
+# Which Gitleaks is this? `gitleaks version` prints v8.x.y (8.x.y on some builds). A binary that
+# does not answer is unusable, not "too old": say what was found and what failed.
+gitleaks_path=$(command -v "$gitleaks_bin")
+version_out=$("$gitleaks_bin" version 2>&1)
+version_code=$?
+version=$(printf '%s\n' "$version_out" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+if [ "$version_code" -ne 0 ] || [ -z "$version" ]; then
+  loud "Gitleaks at $gitleaks_path does not run: 'gitleaks version' exited $version_code" \
+       "and said: $(printf '%s' "$version_out" | tr '\n' ' ' | cut -c1-200)"
+  hint "Fix or reinstall Gitleaks (8.19 or later)."
+  exit 0
+fi
+major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}
+
 # `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command).
-if ! "$gitleaks_bin" git --help >/dev/null 2>&1; then
-  hint "this Gitleaks ($("$gitleaks_bin" version 2>/dev/null || echo unknown version)) is too old: it has no 'git' command."
+if [ "$major" -lt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -lt 19 ]; }; then
+  loud "Gitleaks $version at $gitleaks_path is too old: the hook needs 8.19 or later (the 'git' command)."
+  hint "Upgrade Gitleaks."
+  exit 0
+fi
+if ! git_help=$("$gitleaks_bin" git --help 2>&1) \
+   || ! printf '%s' "$git_help" | grep -q -- '--pre-commit' || ! printf '%s' "$git_help" | grep -q -- '--staged'; then
+  loud "Gitleaks $version at $gitleaks_path does not offer 'git --pre-commit --staged', which this hook drives." \
+       "This version cannot be driven by the hook: tell the harness owner (8.19 to 8.30 are tested)."
+  hint "Install a supported Gitleaks."
   exit 0
 fi
 
@@ -77,6 +108,6 @@ if [ "$code" -eq "$found_code" ]; then
   say "  git commit --no-verify only moves the failure to the pull request gate."
   exit 1
 fi
-say "Gitleaks could not run (exit $code), so staged changes were not checked. Commit allowed;"
-say "  the pull request gate still checks for secrets."
+loud "Gitleaks $version at $gitleaks_path stopped with exit $code (not a finding), so staged changes were not checked." \
+     "Commit allowed: the pull request gate still checks for secrets."
 exit 0
