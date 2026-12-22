@@ -28,9 +28,7 @@ def _guard_built() -> bool:
         botpr.guard_patch("/nonexistent", "/nonexistent", "missing-test", False, False)
     except NotImplementedError:
         return False
-    except Exception:  # noqa: BLE001
-        return True
-    return True
+    return True                 # the built guard answers a Verdict (a missing patch is refused)
 
 
 @pytest.fixture
@@ -94,6 +92,11 @@ def test_start_pushes_the_checked_patch_and_opens_a_draft_pr(world, passing_guar
         assert not (method == "PATCH" and path.startswith(f"/repos/{W.REPO}/pulls/"))
         assert not (isinstance(body, dict) and body.get("force"))
     assert len(coder.calls) == 1 and coder.calls[0].tools == "code"
+    # the spend is recorded for C1's budget and spend limits (ghfacts.record_usage)
+    from harnesslib.selfimprove import ghfacts
+    recs = ghfacts.records(world.fake, W.REPO, world.issue, writers=frozenset({"harness-app[bot]"}))
+    usage = [r for r in recs if r.kind == "usage"]
+    assert usage and usage[0].fields["role"] == "code" and usage[0].fields["usd"] == "0.0200"
 
 
 def test_iterate_moves_the_same_branch_forward_and_opens_no_second_pr(world, passing_guard):
@@ -151,8 +154,9 @@ def test_guard_not_built_refuses_and_nothing_is_pushed(world, monkeypatch):
     assert not r.started and r.refused == "patch_refused" and not _git_writes(world)
     issue = world.fake.request("GET", f"/repos/{W.REPO}/issues/{world.issue}")
     assert names.LABEL_NEEDS_HUMAN in [lb["name"] for lb in issue["labels"]]
-    comments = world.fake.request("GET", f"/repos/{W.REPO}/issues/{world.issue}/comments")
-    assert any("Nothing was pushed" in c["body"] for c in comments)
+    from harnesslib.selfimprove import ghfacts
+    recs = ghfacts.records(world.fake, W.REPO, world.issue, writers=frozenset({"harness-app[bot]"}))
+    assert [r.fields.get("reason") for r in recs if r.kind == "stop"] == ["patch_refused"]
     assert not world.fake.request("GET", f"/repos/{W.REPO}/pulls")
 
 

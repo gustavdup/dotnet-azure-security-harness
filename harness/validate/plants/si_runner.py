@@ -29,9 +29,7 @@ def guard_built() -> bool:
         botpr.guard_patch("/nonexistent", "/nonexistent", "missing-test", False, False)
     except NotImplementedError:
         return False
-    except Exception:  # noqa: BLE001
-        return True
-    return True
+    return True                 # the built guard answers a Verdict (a missing patch is refused)
 
 
 def row(name, status, why):
