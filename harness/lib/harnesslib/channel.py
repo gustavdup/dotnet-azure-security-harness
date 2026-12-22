@@ -1,7 +1,14 @@
 """Harness release channel of a product repo (4.0.0): opt in to beta releases, or go back to stable.
 
-  python -P -m harnesslib.channel show [--repo-dir .]
-  python -P -m harnesslib.channel set --channel beta|stable [--repo-dir .] [--source OWNER/REPO] [--dry-run]
+Run from harness/lib of a harness clone (or of a released image):
+
+  cd harness/lib
+  PYTHONPATH=. python3 -P -m harnesslib.channel show --repo-dir /path/to/APP
+  PYTHONPATH=. python3 -P -m harnesslib.channel set --channel beta|stable --repo-dir /path/to/APP [--source OWNER/REPO] [--dry-run]
+
+-P keeps the current folder off the import path, so PYTHONPATH=. is what finds harnesslib.
+--source (OWNER/REPO of the harness) defaults to the image's SOURCE file, else to the clone's `origin`
+remote (a github.com URL); with neither, `set` stops and asks for --source.
 
 `.harness/updates.yml` `harness_channel: stable | beta` (default stable) says which harness releases
 the repo takes. A beta is vX.Y.Z-beta.N, published as a GitHub pre-release.
@@ -24,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +40,27 @@ from . import versions as V
 from .policy import PolicyError
 
 SETTINGS = Path(".harness") / "updates.yml"
+NO_SOURCE = ("--source not given and none found: no SOURCE file (not a released image) and no github.com "
+             "`origin` remote in the harness clone. Pass --source OWNER/REPO of the harness")
+_GITHUB_REMOTE = re.compile(r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                            r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?)(?:\.git)?/?$")
+
+
+def origin_repo(clone: Path) -> str:
+    """OWNER/REPO of the github.com `origin` remote of the git clone at `clone`, else ''."""
+    try:
+        r = subprocess.run(["git", "-C", str(clone), "remote", "get-url", "origin"],
+                           capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = _GITHUB_REMOTE.match(r.stdout.strip()) if r.returncode == 0 else None
+    return m.group("repo") if m else ""
+
+
+def default_source() -> str:
+    """The harness OWNER/REPO when --source is not given: the image's SOURCE file, else the clone's origin."""
+    from . import paths
+    return paths.source() or origin_repo(paths.home())
 _LINE = re.compile(r"^harness_channel:.*$", re.M)
 
 
@@ -86,7 +115,7 @@ def write_channel(text: str, channel: str) -> str:
     if _LINE.search(text):
         return _LINE.sub(line, text, count=1)
     block = ("\n# Harness releases this repo takes (4.0.0): stable (final releases only) or beta (pre-releases\n"
-             "# vX.Y.Z-beta.N as well). Change it with python -P -m harnesslib.channel set --channel <stable|beta>.\n"
+             f"# vX.Y.Z-beta.N as well). Change it with {V.CHANNEL_SET_COMMAND} <stable|beta>.\n"
              f"{line}\n")
     m = re.search(r"^version:.*\n", text, re.M)
     return text[:m.end()] + block + text[m.end():] if m else block.lstrip("\n") + text
@@ -153,15 +182,15 @@ def main(argv=None) -> int:
         s = sub.add_parser(name)
         s.add_argument("--repo-dir", default=".")
         s.add_argument("--settings", help="updates.yml (default <repo-dir>/.harness/updates.yml)")
-        s.add_argument("--source", default="", help="OWNER/REPO of the harness (default: the image's SOURCE)")
+        s.add_argument("--source", default="", help="OWNER/REPO of the harness (default: the image's SOURCE "
+                                                    "file, else the clone's origin remote)")
         if name == "set":
             s.add_argument("--channel", required=True, choices=V.CHANNELS)
             s.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     repo = Path(a.repo_dir).resolve()
     settings = Path(a.settings).resolve() if a.settings else repo / SETTINGS
-    from . import paths
-    source = a.source or paths.source()
+    source = a.source or default_source()
     if a.cmd == "show":
         try:
             cfg = U.load_updates(settings)
@@ -172,6 +201,9 @@ def main(argv=None) -> int:
         print(f"harness_channel: {cfg.harness_channel}; callers pin {', '.join('v' + p for p in pins) or 'nothing found'}")
         bad = [p for p in pins if V.pin_channel_problem(p, cfg.harness_channel)]
         return 1 if bad else 0
+    if not source:
+        print(NO_SOURCE)
+        return 3
     from .releasecheck import live_gh_get
     return run_set(repo, settings, source, a.channel, V.Lookups(gh_get=live_gh_get, http_json=None), a.dry_run)
 

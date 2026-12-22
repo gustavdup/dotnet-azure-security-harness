@@ -3735,7 +3735,7 @@
       "step": "self-improve",
       "ask": "advanced",
       "question": "Harness release channel of these repos: stable (default) or beta",
-      "help": "beta takes pre-releases (vX.Y.Z-beta.N) until the final ships. It is .harness/updates.yml harness_channel, written in a clone of the repo by python -P -m harnesslib.channel set --channel beta (setup.sh self-improve status shows each repo's channel and the command).",
+      "help": "beta takes pre-releases (vX.Y.Z-beta.N) until the final ships. It is .harness/updates.yml harness_channel, written in a clone of the repo by PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta, run from harness/lib of a harness clone (setup.sh self-improve status shows each repo's channel and the command).",
       "pattern": "^(stable|beta)$",
       "check_on_load": true,
       "default": "stable",
@@ -3751,7 +3751,8 @@
       "example": "stable",
       "comment": [
         "# stable | beta: .harness/updates.yml harness_channel. setup.sh self-improve status compares it and",
-        "# names the command (python -P -m harnesslib.channel set --channel beta) to run in a clone."
+        "# names the command to run from harness/lib of a harness clone:",
+        "# PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta"
       ],
       "targets": [
         {

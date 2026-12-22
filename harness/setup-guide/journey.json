@@ -437,10 +437,10 @@
      "cmd": "harness/azure/setup.sh self-improve settings"
     },
     {
-     "text": "Merge the staged files by a person's pull request. Create the credentials the settings need (the GitHub App for engine runner, the agent token for cloud-agent, the provider's key or sign-in) and put every secret in the environment harness-self-improve only."
+     "text": "Merge the staged files by a person's pull request. Put the non-secret values in `.harness/baseline.toml` `[harness_variables] self_improve`, run repo-baseline `plan --apply` (labels, variables and the environment harness-self-improve, default branch only, made even when an older baseline.toml does not list it), give BASELINE_TOKEN Secrets: read, and run `agents-md --write`."
     },
     {
-     "text": "Put the non-secret values in `.harness/baseline.toml` `[harness_variables] self_improve`, run repo-baseline `plan --apply` (labels, environment, variables), give BASELINE_TOKEN Secrets: read, and run `agents-md --write`."
+     "text": "Then create the credentials the settings need (the GitHub App for engine runner, the agent token for cloud-agent, the provider's key or sign-in) and put every secret in the environment harness-self-improve only. Never make that environment in Settings by hand: a new one there has no branch limit."
     },
     {
      "label": "Switch on and prove it",
