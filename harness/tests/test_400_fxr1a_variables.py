@@ -58,7 +58,8 @@ def _settings():
 def test_in_actions_the_value_comes_from_the_job_env_and_the_token_is_never_used():
     gh = Stub()
     assert ghmod.live_variable(gh, REPO, names.VAR_SWITCH, {**ACTIONS, names.VAR_SWITCH: "on"}) == "on"
-    assert ghmod.live_variable(gh, REPO, names.VAR_SWITCH, dict(ACTIONS)) is None      # not passed: not set
+    with pytest.raises(ghmod.GitHubError):              # not passed by the workflow: unknown, never "unset" (SIGATE2-6)
+        ghmod.live_variable(gh, REPO, names.VAR_SWITCH, dict(ACTIONS))
     assert gh.variable_calls() == []
 
 
