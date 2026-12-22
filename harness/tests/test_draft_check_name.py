@@ -27,7 +27,7 @@ TPL = ROOT / "harness" / "templates" / "caller" / "pr-gate.yml"
 GATE = ROOT / ".github" / "workflows" / "gate.yml"
 PRGATE = ROOT / ".github" / "workflows" / "pr-gate.yml"
 LIB = ROOT / "harness" / "lib"
-SRC = "example-owner/dotnet-security-harness"
+SRC = "example-owner/dotnet-azure-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 # 3.4.0: light (a draft, or a base branch outside HARNESS_GATE_BRANCHES) comes from the mode job; a
 # failed mode job is full mode, where the skipped jobs' missing results block.

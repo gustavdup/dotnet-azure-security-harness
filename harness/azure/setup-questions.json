@@ -1992,7 +1992,7 @@
       "saved": true,
       "valid": [
         "",
-        "your-org/security-harness"
+        "your-org/dotnet-azure-security-harness"
       ],
       "invalid": [
         "x"

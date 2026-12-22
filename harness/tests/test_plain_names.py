@@ -10,7 +10,7 @@ from harnesslib import prcomment as PC
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 TPL = ROOT / "harness" / "templates" / "caller"
-SRC = "example-owner/dotnet-security-harness"
+SRC = "example-owner/dotnet-azure-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 WORKFLOW_NAMES = {

@@ -28,7 +28,7 @@ jobs:
       pull-requests: write     # the sticky fix-it comment
       id-token: write          # notify on main: Azure Monitor with OIDC (environment harness-main)
       packages: read           # pull the harness image when the package is private
-    uses: OWNER/dotnet-security-harness/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
       draft-quick-checks: true # 3.2.1: drafts run the quick checks only; their verdict is never a pass

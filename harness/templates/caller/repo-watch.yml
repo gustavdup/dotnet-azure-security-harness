@@ -23,7 +23,7 @@ jobs:
       contents: read
       id-token: write
       packages: read
-    uses: OWNER/dotnet-security-harness/.github/workflows/repo-watch.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/dotnet-azure-security-harness/.github/workflows/repo-watch.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
       baseline: ${{ inputs.baseline == true }}

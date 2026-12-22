@@ -17,7 +17,7 @@ Three ways to read it, all from the same text:
 
 The page and the skill need the harness repo: clone it (read access is enough), or read this file on
 GitHub at the release your repo is pinned to
-(`https://github.com/<owner>/dotnet-security-harness/blob/vX.Y.Z/harness/docs/USING.md`, the version
+(`https://github.com/<owner>/dotnet-azure-security-harness/blob/vX.Y.Z/harness/docs/USING.md`, the version
 is in the `# vX.Y.Z` comment of your callers). The pull request comment's "how to read this" link
 opens this guide there. In Claude Code, open a terminal in your clone of the harness repo, run
 `claude`, then type `/harness-setup how do I ...?`.
@@ -156,7 +156,7 @@ flip (the wording of each row comes from the check's fix hint):
 ```text
 ### Security harness: FAIL: 1 check blocks this pull request
 
-Commit 1a2b3c4, harness 3.4.0 (OWNER/dotnet-security-harness). run summary · how to read this
+Commit 1a2b3c4, harness 3.4.1 (OWNER/dotnet-azure-security-harness). run summary · how to read this
 
 **Blocks soon:** In 9 days (2027-01-11) PR-02 will block: 3 existing findings.
 Fix them before then, or move the date in rollout.yml with a reviewed change (rollout dates).
@@ -1034,7 +1034,7 @@ has run green for a few weeks.
 - **What lives where.** The harness repo holds everything that runs; a product repo holds six callers,
   `.harness/` and its own security tests ([README, central harness](../README.md#central-harness)).
 - **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
-  `ghcr.io/<owner>/dotnet-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
+  `ghcr.io/<owner>/dotnet-azure-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
   harness code always runs from that image, never from the product repo.
 - **Callers pinned to a version.** Each caller calls the harness workflow at the release's full commit
   SHA with a `# vX.Y.Z` comment. HX-VERSIONS fails a pin that is not a release; WF-01 fails a call to a
@@ -1077,6 +1077,28 @@ has run green for a few weeks.
 
 Updates in the harness repo (its own Dependabot pull requests, merged changes) do not change installed
 repos until a release is cut and each repo merges its bump.
+
+### Renaming the harness repo
+
+The harness knows its own name: the release image carries the repo that built it, and WF-01 accepts
+only callers of that repo. GitHub does not redirect a reusable workflow call after a rename, so a
+renamed harness repo needs a new release, and every product repo changes its callers by hand
+(Dependabot only moves the SHA, never the repo name). 3.4.1 is that release for the rename to
+`OWNER/dotnet-azure-security-harness`; its CHANGELOG entry has the exact steps.
+
+1. **Callers.** In each caller `uses:` line, change the repo name and pin the commit of the first
+   release built under the new name (v3.4.1 for this rename). An older release fails WF-01 on the new
+   name; the old name does not start at all.
+2. **Actions allowlist.** Change the harness pattern in `.harness/baseline.toml`
+   (`[actions] patterns_allowed`, `<new name>/.github/workflows/*@*`), then re-apply it with
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply`.
+3. **Azure.** Federated credentials carry the repo name. Set `ESTATE_REPO` in `setup.env` to the new
+   name, run `setup.sh add-repo <new name>` and `setup.sh core-reader` (delete the estate reader's
+   old credential first: it trusts one only), then delete the old-name credentials.
+4. **Images.** New releases go to `ghcr.io/<owner>/<new name>` and its `scanners/<tool>` copies.
+   Releases from before the rename stay at the old package name. Run "Mirror scanner images to
+   ghcr.io" once on `main`, and make each new package readable by the callers (public, or Actions
+   access per product repo for a private harness repo).
 
 ## 12. Dependabot
 

@@ -95,7 +95,7 @@ def test_the_harness_repos_own_workflows_and_caller_templates_hold_no_check_writ
 
 # --------------------------------------------------------------------------- B-02
 
-SRC, REL, OTHER = "o/dotnet-security-harness", "a" * 40, "b" * 40
+SRC, REL, OTHER = "o/dotnet-azure-security-harness", "a" * 40, "b" * 40
 _CALL = "jobs:\n  harness:\n    uses: {src}/.github/workflows/{f}.yml@{sha} # {c}\n"
 
 

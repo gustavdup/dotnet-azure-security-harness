@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-SRC, REL, OTHER = "o/dotnet-security-harness", "a" * 40, "b" * 40
+SRC, REL, OTHER = "o/dotnet-azure-security-harness", "a" * 40, "b" * 40
 
 
 # --------------------------------------------------------------------------- scenarios (run in a child
