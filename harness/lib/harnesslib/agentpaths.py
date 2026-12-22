@@ -9,6 +9,7 @@ is treated the same, which can only refuse more). A path that cannot be read as 
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 
 # Agent-locked: no agent pull request and no agent patch may touch these, whatever the category.
@@ -90,16 +91,36 @@ LOCKED_PATTERNS = (
 POLICY_FILE = "harness/lib/harnesslib/policy.py"
 
 # repo-config may change only these (and app.yml by additions only, checked by botpr on content).
+# .harness/ stands for the repo's settings folder (the caller's settings-dir, GATE-14).
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
-# dependency-fix in the harness repo (SI-11): package manifests, lock files and test files only. The
-# harness's own code decides what every product's gate does; a change to it is a harness-fix (a person
-# names the paths), never a side effect of a package update.
-MANIFEST_NAMES = re.compile(
-    r"^(requirements[\w.-]*\.(txt|in)|constraints[\w.-]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|pipfile(\.lock)?"
-    r"|package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|.+\.(cs|fs|vb)proj|directory\.packages\.props"
-    r"|packages\.lock\.json|global\.json|nuget\.config|dotnet-tools\.json|go\.(mod|sum))$")
+
+
+def settings_dir() -> str:
+    """The repo's settings folder as a pattern prefix ('.harness/' unless HARNESS_SETTINGS_DIR, the
+    caller's settings-dir that the gate checked, names another plain repo folder)."""
+    d = norm(str(os.environ.get("HARNESS_SETTINGS_DIR") or "").strip().rstrip("/"))
+    return f"{d}/" if d else ".harness/"
+
+
+def _repo_config_paths() -> tuple:
+    sd = settings_dir()
+    return tuple(sd + x[len(".harness/"):] if x.startswith(".harness/") else x for x in REPO_CONFIG_PATHS)
+
+
+def _dependency_fix_never() -> tuple:
+    return tuple(dict.fromkeys(DEPENDENCY_FIX_NEVER + (settings_dir(),)))
+# dependency-fix in the harness repo: the dependency files only. The rest of the harness repo is the
+# gate itself (result parsers, the verdict's helpers, scanner settings such as gitleaks.toml), so a
+# low-risk task that starts on its own must not reach it; a code change there is harness-fix or
+# new-gate, which need a person's go-ahead.
+DEPENDENCY_FILES = re.compile(
+    r"^(requirements[\w.-]*\.(txt|in)|package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|"
+    r"pnpm-lock\.yaml|[^/]+\.(csproj|fsproj|vbproj)|directory\.packages\.props|packages\.lock\.json|go\.mod|go\.sum)$")
+# Inside the harness repo these folders hold the gate's own test inputs and scanner settings, never a
+# dependency a task fixes.
+DEPENDENCY_FIX_NEVER_HARNESS = ("harness/github/pr-gate/", "harness/validate/")
 # new-gate (harness repo only): additions under these folders, plus test files anywhere. An existing file
 # there (not a doc or a test) may only gain lines: botpr checks that on the diff.
 NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
@@ -183,11 +204,6 @@ def is_agent_test_path(path: str) -> bool:
     return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
 
 
-def is_manifest(path: str) -> bool:
-    """A package manifest or lock file, by its name (any folder)."""
-    p = norm(path)
-    return p is not None and bool(MANIFEST_NAMES.match(p.rsplit("/", 1)[-1]))
-
 
 def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
             plan_paths: tuple | list | None = None) -> bool:
@@ -205,11 +221,13 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         return False
     cat = str(category or "")
     if cat == "dependency-fix":
+        if p.startswith(_dependency_fix_never()):
+            return False
         if harness_repo:
-            return not p.startswith(DEPENDENCY_FIX_NEVER) and (is_manifest(path) or is_test_path(path))
-        return not p.startswith(DEPENDENCY_FIX_NEVER)
+            return bool(DEPENDENCY_FILES.match(p.rsplit("/", 1)[-1])) and not p.startswith(DEPENDENCY_FIX_NEVER_HARNESS)
+        return True
     if cat == "repo-config":
-        return p in REPO_CONFIG_PATHS
+        return p in _repo_config_paths()
     if cat == "new-gate":
         return bool(harness_repo) and (p.startswith(NEW_GATE_FOLDERS) or is_test_path(path))
     if cat == "harness-fix":

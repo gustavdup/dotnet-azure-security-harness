@@ -225,9 +225,9 @@ def test_si4_folder_names_are_read_case_aware():
     ("harness/azure/setup.sh", False), ("harness/bin/repo-nightly.sh", False),
     ("harness/requirements.txt", True), ("harness/requirements-dev.txt", True), ("package-lock.json", True),
     ("fixture-app/src/App/App.csproj", True), ("fixture-app/Directory.Packages.props", True),
-    ("harness/tests/test_thing.py", True), ("harness/config/tools.yml", False),
+    ("harness/tests/test_thing.py", False), ("harness/config/tools.yml", False),
 ])
-def test_si11_dependency_fix_in_the_harness_repo_is_limited_to_manifests_and_tests(rel, ok):
+def test_si11_dependency_fix_in_the_harness_repo_is_limited_to_dependency_files(rel, ok):
     assert AP.allowed("dependency-fix", rel, harness_repo=True) is ok
     assert AP.allowed("dependency-fix", "src/App/Services/Export.cs", harness_repo=False)    # products unchanged
 
@@ -236,7 +236,7 @@ def test_si11_the_issue_says_what_a_harness_repo_dependency_fix_may_change(monke
     from harnesslib import paths
     monkeypatch.setattr(paths, "is_central", lambda: True)
     _t, body = issues.render(_signal(category="dependency-fix", kind="dependabot", identity="dependabot:x"), _settings())
-    assert "package manifests, lock files and test files" in body
+    assert "package manifests and lock files only" in body
 
 
 # ---------------------------------------------------------------- SI-9: found here, fixed in the harness repo

@@ -81,6 +81,8 @@ def releases(path):
         return (200, {"object": {"type": "commit", "sha": sha}}) if sha else (404, None)
     if "/releases/tags/" in path:
         return (200, {"draft": False, "prerelease": False}) if path.endswith("/v4.0.0") else (404, None)
+    if path.count("/") == 3:       # /repos/OWNER/REPO: the harness repo itself is readable
+        return 200, {}
     return 404, None
 
 

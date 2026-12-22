@@ -1530,7 +1530,7 @@ the listed versions from a laptop, with their own token, from a clone with every
 ```sh
 git fetch origin --tags
 gh auth refresh -s read:packages,delete:packages
-GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr --owner OWNER \
+GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.ghcr --owner OWNER \
   --package dotnet-azure-security-harness --repo OWNER/dotnet-azure-security-harness --git . --apply
 ```
 
@@ -1548,8 +1548,8 @@ repo `OWNER/APP`, cloned side by side.
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
-   remote; the loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) does
-   it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
+   remote; `install-callers` in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)
+   does it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
    tag, for example `@<40-char sha> # v4.0.0-beta.1`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
@@ -1698,7 +1698,7 @@ The example releases 4.0.0-beta.1.
      && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.1@sha256:<digest from step 2> \
      && git add .github/workflows && git commit -m "Release v4.0.0-beta.1: pin the harness image" \
      && test -z "$(git status --porcelain)" && git tag -a v4.0.0-beta.1 -m v4.0.0-beta.1 \
-     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v4.0.0-beta.1 --repo OWNER/dotnet-azure-security-harness \
+     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.releasecheck verify v4.0.0-beta.1 --repo OWNER/dotnet-azure-security-harness \
      && git push origin v4.0.0-beta.1     # the tag only: no release/* branch on GitHub
    git switch main
    ```
@@ -1723,7 +1723,7 @@ passed "Branch verdict": run the `release` workflow on that branch (the `harness
 environment allows `main` and `feature/**`), and the tag command and verify name the branch
 (`releasecheck verify vX.Y.Z-beta.N --repo OWNER/dotnet-azure-security-harness --branch <branch>`). A
 product repo takes a beta only when its `.harness/updates.yml` says `harness_channel: beta`
-(`PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`, from
+(`PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`, from
 `harness/lib` of a harness clone); WF-01, WF-02 and HX-VERSIONS refuse a beta
 pin on the stable channel, and Dependabot never offers a pre-release to a repo pinned to a stable
 tag. 4.0.0 ships first as a beta to the test app.

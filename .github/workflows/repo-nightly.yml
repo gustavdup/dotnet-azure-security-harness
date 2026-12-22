@@ -216,7 +216,8 @@ jobs:
         continue-on-error: true          # no artifact: the next step records EST-06 ERROR
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          # No run attempt in the name: "Re-run failed jobs" of this job alone still finds it (GATE-10).
+          name: harness-est06-${{ github.run_id }}
           path: ${{ runner.temp }}/est06
       - name: EST-06 (taken only when it matches the rescan job's digest)
         if: always()
@@ -383,7 +384,8 @@ jobs:
         continue-on-error: true          # no artifact: the next step records EST-10 ERROR
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: harness-est10-${{ github.run_id }}-${{ github.run_attempt }}
+          # No run attempt in the name: "Re-run failed jobs" of this job alone still finds it (GATE-10).
+          name: harness-est10-${{ github.run_id }}
           path: ${{ runner.temp }}/est10
       - name: EST-10 (taken only when it matches the startup-smoke job's digest)
         if: always()
@@ -617,7 +619,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          name: harness-est06-${{ github.run_id }}
           path: harness-out/results/
           retention-days: 7
           overwrite: true
@@ -685,7 +687,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harness-est10-${{ github.run_id }}-${{ github.run_attempt }}
+          name: harness-est10-${{ github.run_id }}
           path: harness-out/results/
           retention-days: 7
           overwrite: true

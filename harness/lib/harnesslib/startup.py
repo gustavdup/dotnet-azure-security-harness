@@ -64,7 +64,6 @@ APP_REASONS = ("startup_exception", "missing_config_key", "unresolved_service", 
 ERROR_REASON = "smoke_could_not_run"   # dotnet missing, or the harness could not read what it needs
 
 SKIP_HUMAN = "not run: human pull request, no startup files changed"
-SKIP_DRAFT = "not run: draft"
 SKIP_LIGHT = "not run: light run (a draft, or a base branch outside the gate branches)"
 EST_ALWAYS = "nightly on the default branch (EST-10 runs whatever startup_smoke.run_on says)"
 
@@ -144,8 +143,10 @@ def selected(event: dict, smoke, changed_files: list, agent_logins: list, root: 
     pr = _pr(event)
     if pr is None:
         return True, "not a pull request event: run"
-    if pr.get("draft") is True:
-        return False, SKIP_DRAFT
+    # A draft is selected like any other pull request (4.0.0 FXR2, GATE-6): an agent's whole fix loop
+    # runs on a draft and must see a broken start before the pull request is marked ready, and a full
+    # gate on a person's draft (a caller with draft-quick-checks: false) must not pass without PR-10.
+    # A light run (the mode job) skips this job altogether.
     if smoke.run_on == "all":
         return True, "startup_smoke.run_on: all"
     user = pr.get("user") if isinstance(pr.get("user"), dict) else {}

@@ -17,6 +17,9 @@ installed.
   dependencies, backlog for build-only ones.
 - Audit switched off or narrowed in the repo (`audit=false` in an .npmrc, advisories or packages
   ignored in a .yarnrc.yml) is a new finding: exceptions live in suppressions.yml only.
+- Yarn settings that make `yarn` run the repo's own code (`yarn-path` in a .yarnrc, `yarnPath` or
+  `plugins` in a .yarnrc.yml, a `packageManager` in package.json that names a URL or a file) are a new
+  finding too, and yarn is then not run at all: the audit must never run code from the pull request.
 - Suppressions: suppressions.yml entries with `check: PR-01-JS` and `finding: GHSA-xxxx-xxxx-xxxx`,
   with owner, approved_by (someone else), reason, severity, created and expires, the same rules as
   the NuGet suppressions (life by severity; an entry whose severity is lower than the advisory's is
@@ -62,6 +65,13 @@ _GHSA = re.compile(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}", re.I)
 _FINDING = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$", re.I)
 _NPMRC_AUDIT_OFF = re.compile(r"^\s*audit\s*=\s*(false|0|no|off)\s*(?:[#;].*)?$", re.I | re.M)
 _YARNRC_IGNORE = re.compile(r"^\s*(npmAuditIgnoreAdvisories|npmAuditExcludePackages)\s*:", re.M)
+# Yarn settings that hand the run to a file in the repo: Yarn 1 `yarn-path` (.yarnrc), Yarn 2 and later
+# `yarnPath` and `plugins` (.yarnrc.yml). Yarn reads these files in the folder and every folder above.
+_YARNRC1_CODE = re.compile(r"^\s*[\"']?(yarn-path)[\"']?\s", re.M)
+_YARNRC_YML_CODE = re.compile(r"^\s*[\"']?(yarnPath|plugins)[\"']?\s*:", re.M)
+# packageManager in package.json: corepack fetches the named version from the registry. A URL or a file
+# path there would make corepack run something else.
+_PACKAGE_MANAGER_OK = re.compile(r"^(npm|yarn|pnpm)@[0-9][0-9A-Za-z.+-]*$")
 # The audit asks this registry, whatever the repo's .npmrc, .yarnrc or .yarnrc.yml say: a registry
 # set in the repo could answer the audit with an empty report.
 NPM_REGISTRY = "https://registry.npmjs.org/"
@@ -230,6 +240,41 @@ def plan(root: Path) -> tuple[list[LockTarget], list[Finding]]:
     return sorted(targets.values(), key=lambda t: t.lock), findings
 
 
+def yarn_runs_repo_code(root: Path) -> list[Finding]:
+    """Settings that would make `yarn` run a file from the repo (4.0.0 FXR2, GATE-5): each is a new
+    finding, and run() then does not start yarn at all."""
+    root = Path(root).resolve()
+    out: list[Finding] = []
+    for rel, filenames in _walk(root):
+        for name in filenames:
+            low = name.lower()
+            if low not in (".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "package.json"):
+                continue
+            p = root.joinpath(*rel) / name
+            relp = p.relative_to(root).as_posix()
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if low == "package.json":
+                try:
+                    pm = json.loads(text).get("packageManager")
+                except (json.JSONDecodeError, AttributeError):
+                    continue
+                if pm is not None and not _PACKAGE_MANAGER_OK.match(str(pm)):
+                    out.append(Finding("audit-off", relp, f"{relp}: packageManager {str(pm)[:80]!r} is not a plain "
+                                       "name@version, so corepack would fetch and run something else; write e.g. "
+                                       "\"yarn@4.5.0\". yarn was not run", blocks=True))
+                continue
+            rx = _YARNRC1_CODE if low == ".yarnrc" else _YARNRC_YML_CODE
+            for m in rx.finditer(text):
+                out.append(Finding("audit-off", relp, f"{relp} sets {m.group(1)}, which makes yarn run a file from the "
+                                   "repo; the audit never runs the repo's own code, so yarn was not run. Remove it and "
+                                   "name the yarn version in package.json instead (\"packageManager\": \"yarn@4.5.0\")",
+                                   blocks=True))
+    return out
+
+
 def audit_switched_off(root: Path) -> list[Finding]:
     """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages (outside vendored folders)."""
     root = Path(root).resolve()
@@ -282,8 +327,13 @@ def audit_env(base: dict | None = None) -> dict:
                 "npm_config_update_notifier": "false", "npm_config_progress": "false",
                 "YARN_ENABLE_SCRIPTS": "false", "YARN_ENABLE_PROGRESS_BARS": "false", "YARN_ENABLE_TELEMETRY": "0",
                 "YARN_IGNORE_SCRIPTS": "true", "CI": "true",
+                # never hand over to a yarn binary the repo names (yarn-path, yarnPath)
+                "YARN_IGNORE_PATH": "1", "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
                 "npm_config_registry": NPM_REGISTRY, "YARN_REGISTRY": YARN_REGISTRY,
                 "YARN_NPM_REGISTRY_SERVER": YARN_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY.rstrip("/")})
+    # The job's command files: the audit has no business writing to them.
+    for k in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+        env.pop(k, None)
     return env
 
 
@@ -502,10 +552,14 @@ def run(root: Path, suppressions_file: Path | None, today: date, runner=None) ->
         return Report("NOT_RUN", result.NOT_CONFIGURED, detail="no package.json outside vendored folders")
     sup = load_suppressions(suppressions_file, today) if suppressions_file else Suppressions()
     targets, findings = plan(root)
-    findings = audit_switched_off(root) + findings + sup.problems
+    yarn_code = yarn_runs_repo_code(root)
+    findings = audit_switched_off(root) + yarn_code + findings + sup.problems
     rep = Report("PASS", "ok", findings=findings)
     errors: list[str] = []
     for t in targets:
+        if yarn_code and t.manager.startswith("yarn"):
+            rep.notes.append(f"{t.lock} not audited: the repo's yarn settings would run its own code")
+            continue
         cwd = (root / t.lock).parent
         try:
             per_mode = {}

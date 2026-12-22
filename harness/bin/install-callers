@@ -13,6 +13,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
-from harnesslib.install import main  # noqa: E402
+try:
+    from harnesslib.install import main  # noqa: E402
+except ModuleNotFoundError as exc:
+    # The harness library reads YAML (PyYAML). A plain Python has no third-party packages, and a
+    # Homebrew or Debian Python refuses pip outside a virtual environment.
+    print(f"error: install-callers needs the Python package {exc.name!r} (PyYAML). Install the harness's packages in a "
+          "virtual environment once, then run it with that Python:\n"
+          "  python3.12 -m venv ~/.venvs/harness && ~/.venvs/harness/bin/pip install --require-hashes "
+          "-r harness/requirements.txt\n"
+          "  ~/.venvs/harness/bin/python harness/bin/install-callers --repo-dir ...", file=sys.stderr)
+    sys.exit(3)
 
 sys.exit(main())

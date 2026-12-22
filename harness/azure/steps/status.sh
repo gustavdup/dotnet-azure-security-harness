@@ -261,7 +261,8 @@ doctor_self_improve() {  # 4.0.0: switch, provider credentials present (names on
   load_config "$CONFIG"
   say ""
   say "Self-improvement:"
-  if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1 || ! si_lib_ok; then
+  # No repo in setup.env yet (a setup.env saved before the core step): the soft line, never a stop (SETUP-5).
+  if [ -z "$(si_repo_list)" ] || ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1 || ! si_lib_ok; then
     si_switch_lines
     say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in and pip install -r harness/requirements.txt)"
     return 0
