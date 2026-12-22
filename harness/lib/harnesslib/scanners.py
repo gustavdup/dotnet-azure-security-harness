@@ -553,10 +553,14 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
             return Outcome("ERROR", f"gitleaks_report_format_{mode}")
         for f, fp in zip(data, gitleaks_fingerprints(data)):
             file = str(f.get("File", "")).removeprefix("/repo/")
-            # The first report's line wins (the dir scan, when listed first, gives the line in the
-            # current tree); the identity never depends on it.
-            seen.setdefault(fp, {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],
-                                 "fingerprint": fp})
+            entry = {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],
+                     "fingerprint": fp}
+            if fp not in seen:
+                seen[fp] = entry
+            elif mode == "dir":
+                # The same secret from both scans: show the line in the current tree (the dir scan),
+                # keep the commit the git scan found it in. The identity never depends on either.
+                seen[fp]["line"] = entry["line"]
     if seen:
         items = [f"{v['rule']} {v['file']}:{v['line']}" for v in seen.values()]
         found = [{"file": v["file"] or None, "line": v["line"], "rule": v["rule"], "fingerprint": v["fingerprint"],

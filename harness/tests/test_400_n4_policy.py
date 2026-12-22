@@ -49,7 +49,7 @@ def test_a_known_secret_that_moves_stays_the_same_finding(tmp_path):
     after = _gitleaks(tmp_path, dir=[_leak(8)])          # five lines added above it
     assert before.status == after.status == "FAIL" and before.new_findings == after.new_findings == 1
     assert _fps(before) == _fps(after)
-    # The pull request comment's change count: nothing new, nothing fixed.
+    # The pull request comment's change count stays quiet too (it never keyed on the line).
     keys_b, ran_b = PC.fingerprints({"rows": [_row(before)]})
     keys_a, ran_a = PC.fingerprints({"rows": [_row(after)]})
     assert PC.changes({"keys": keys_b, "ran": ran_b}, keys_a, ran_a) == (0, 0, 0)
@@ -328,7 +328,20 @@ def test_a_pull_request_cannot_switch_off_a_check_for_itself(tmp_path, config_di
     assert _verdict(tmp_path, config_dir, base_switched_off={"PR-09"}).overall == "PASS"
 
 
-def test_a_nightly_check_can_be_switched_off(tmp_path, config_dir):
-    _rollout(config_dir, {"EST-02": OFF})
-    v = A.aggregate(tmp_path / "res", config_dir, "repo-nightly", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
-    assert next(r for r in v.rows if r.check_id == "EST-02").reason == A.SWITCHED_OFF
+def test_an_optional_check_in_another_workflow_can_be_switched_off(tmp_path, config_dir):
+    _rollout(config_dir, {"advisory-watch": OFF})
+    v = A.aggregate(tmp_path / "res", config_dir, "repo-watch", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
+    assert next(r for r in v.rows if r.check_id == "advisory-watch").reason == A.SWITCHED_OFF
+
+
+@pytest.mark.parametrize("cid", ["PR-02", "EST-02"])
+def test_off_is_never_weaker_than_the_lock_table_allows(tmp_path, config_dir, cid):
+    """A check that may not warn for ever (and is not optional) cannot be switched off for ever either."""
+    _rollout(config_dir, {cid: OFF})
+    v = _verdict(tmp_path, config_dir)
+    assert v.overall == "CONFIG_ERROR" and any("only a check that may warn for ever" in e and cid in e for e in v.errors), v.errors
+
+
+def test_the_git_and_dir_finding_shows_the_line_in_the_current_tree(tmp_path):
+    o = _gitleaks(tmp_path, git=[_leak(3, commit="c" * 40)], dir=[_leak(9)])
+    assert o.findings[0]["line"] == 9 and "cccccccccccc" in o.findings[0]["message"]

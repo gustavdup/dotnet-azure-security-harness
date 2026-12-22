@@ -29,7 +29,8 @@ Per-check on and off (4.0.0, TODO row 8): `gates: {<id>: {enabled: false, owner,
 check off for this repo. Its row stays on every run ("Not running in this repo", never a pass) with
 the owner and the note. Never (never_off_why()) for the secrets, workflow hardening and build checks, every
 LOCKED and NEW_ALWAYS_BLOCKS check, and the harness's own HX-* checks. An unknown or planned id is
-refused too (switched_off_problems()).
+refused too, and so is any check that may neither warn for ever (PERMANENT_WARN_OK) nor is
+optional: off is never weaker than the lock table allows (switched_off_problems()).
 
 From 3.3.0 a value the table does not allow is a configuration error (exit 3, the verdict is
 CONFIG_ERROR and blocks), with the line to write instead. 3.2.x ran such values as a "forced" mode
@@ -419,6 +420,13 @@ def switched_off_problems(rollout: Rollout, registry: "Registry") -> list[str]:
             out.append(f"{cid}: asks enabled: false; no check has this id (checks.yml). Fix the id or remove the entry")
         elif c.planned:
             out.append(f"{cid}: asks enabled: false; {cid} does not run yet (planned in checks.yml). Remove the entry")
+        elif not never_off_why(cid) and cid not in PERMANENT_WARN_OK and not c.optional:
+            # Off is weaker than a permanent warn: only a check that may warn for ever, or one that is
+            # optional anyway, may be switched off. Any other waits with a dated warn window.
+            out.append(f"{cid}: asks enabled: false; only a check that may warn for ever "
+                       f"({', '.join(sorted(PERMANENT_WARN_OK))}) or an optional check may be switched off. Write "
+                       f"`{cid}: {{ mode: \"warn-until:YYYY-MM-DD\" }}` (at most {MAX_WARN_DAYS} days ahead) where the lock "
+                       "table allows it, or fix the findings")
     return out
 
 
@@ -515,8 +523,7 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             continue
         if s.check not in APPLIED:
             out.errors.append(
-                f"{where}: the harness does not apply suppressions for {s.check}; fix the finding, or for PR-02 "
-                f"backlog use a dated baseline (rollout.yml baselines). Suppressions apply to "
+                f"{where}: the harness does not apply suppressions for {s.check}; fix the finding. Suppressions apply to "
                 f"{', '.join(sorted(APPLIED))} only")
             continue
         if s.severity not in SEVERITIES:
