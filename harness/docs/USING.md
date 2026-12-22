@@ -689,7 +689,7 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 
 The AI jobs (`si-roles`, `si-code`, `si-review`) run in the environment `harness-self-improve` with
 read-only repo permissions and only the credential of the provider the settings name
-(`HARNESS_SI_COPILOT_TOKEN`, `HARNESS_SI_ANTHROPIC_API_KEY`, or the Azure sign-in through
+(`HARNESS_SI_COPILOT_TOKEN`, `HARNESS_SI_ANTHROPIC_API_KEY`, `HARNESS_SI_CLAUDE_OAUTH_TOKEN`, or the Azure sign-in through
 `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID` and
 `HARNESS_SI_FOUNDRY_RESOURCE`); they hold no GitHub write credential. A job with no AI (`si-push`,
 `si-rollback`) pushes and opens pull requests with the harness GitHub App (`HARNESS_SI_APP_ID`,
@@ -976,6 +976,7 @@ most of them; do not set the tier variables by hand.
 | `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID` | The Azure sign-in of provider `foundry` (OIDC, no secret) | none | `[harness_variables] self_improve` | With provider `foundry` |
 | `HARNESS_SI_FOUNDRY_RESOURCE` | The Microsoft Foundry resource name for provider `foundry` | none | `[harness_variables] self_improve` | With provider `foundry` |
 | `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Key-less sign-in to the Anthropic API for provider `claude` | none | `[harness_variables] self_improve` | With provider `claude` and no API key |
+| `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` | The day (YYYY-MM-DD) the Claude subscription token was made; `doctor`, `status` and HX-SELFIMPROVE warn 30 days before its one-year end | none (a note asks for it) | `[harness_variables] self_improve` | With provider `claude-subscription`, each time the token is renewed |
 | `HARNESS_DRILL_REPOS` | Harness repo only: the disposable test repos the scheduled drills run on (`OWNER/REPO`, space separated) | none | By hand | [SETUP-GUIDE 5.9](SETUP-GUIDE.md#59-scheduled-drills-harness-repo-only) |
 
 `HARNESS_GATE_BRANCHES` takes commas or spaces between patterns; a `!` pattern is ignored with a
@@ -1001,6 +1002,7 @@ The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIE
 | `HARNESS_SI_COPILOT_TOKEN` | Environment `harness-self-improve` only | Provider `copilot` outside an organisation (a fine-grained token with Copilot Requests) | Only then; an organisation's repo uses the job token |
 | `HARNESS_SI_AGENT_TOKEN` | Environment `harness-self-improve` only | Engine `cloud-agent`: a person's fine-grained token (selected repos; Metadata read; Actions, Contents, Issues, Pull requests read and write) | With `cloud-agent` |
 | `HARNESS_SI_ANTHROPIC_API_KEY` | Environment `harness-self-improve` only | Provider `claude` with a key | With `claude` and no federation |
+| `HARNESS_SI_CLAUDE_OAUTH_TOKEN` | Environment `harness-self-improve` only | Provider `claude-subscription`: a token from `claude setup-token`, tied to the person who made it and their Claude plan's limits; lasts one year | With `claude-subscription` |
 | `HARNESS_SI_APP_PRIVATE_KEY` | Environment `harness-self-improve` only | The harness GitHub App's private key (engine `runner`) | With `runner` |
 | `HARNESS_DRILL_TOKEN` | Environment `harness-drills`, harness repo | The scheduled drills on the test repos (fine-grained, those repos only: Contents, Pull requests and Workflows read and write; Actions and Metadata read) | For the drills |
 
@@ -1606,7 +1608,7 @@ Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [READM
 | The job token (`GITHUB_TOKEN`) | Every job | Least privilege per job; pull request jobs read only | Set by GitHub |
 | The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Metadata read; Workflows only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; its jobs run no AI |
 | `HARNESS_SI_AGENT_TOKEN` (4.0.0, engine `cloud-agent`) | Environment `harness-self-improve` | A person's fine-grained token (a dedicated machine user with a Copilot seat is best): selected repos, Metadata read, Actions, Contents, Issues and Pull requests read and write | Starts the Copilot cloud agent (GitHub accepts no App token for that); never in a job that runs AI or pull request code |
-| The self-improvement AI credential | Environment `harness-self-improve` | Copilot: the job token (`copilot-requests: write`) or `HARNESS_SI_COPILOT_TOKEN`; Claude: `HARNESS_SI_ANTHROPIC_API_KEY` or key-less federation; Foundry: OIDC, Cognitive Services User on one resource | The model calls; no GitHub write |
+| The self-improvement AI credential | Environment `harness-self-improve` | Copilot: the job token (`copilot-requests: write`) or `HARNESS_SI_COPILOT_TOKEN`; Claude: `HARNESS_SI_ANTHROPIC_API_KEY` or key-less federation; Claude subscription: `HARNESS_SI_CLAUDE_OAUTH_TOKEN`; Foundry: OIDC, Cognitive Services User on one resource | The model calls; no GitHub write |
 | `HARNESS_DRILL_TOKEN` (4.0.0) | Environment `harness-drills`, harness repo | Fine-grained, the drill test repos only | The scheduled drills |
 | The person running setup | Their own sign-in | Per step (SETUP-GUIDE 2.1); temporary rights removed after `access check` | Setup never stores their credentials |
 
@@ -1660,10 +1662,12 @@ Every resource is tagged `workload=security-harness`, `harness-install=<stem>`, 
   (`read -rs TEAMS_WEBHOOK_URL && export TEAMS_WEBHOOK_URL`), then `unset TEAMS_WEBHOOK_URL`.
 - **Heartbeat URLs**: replace the secret when the UptimeRobot monitor changes.
 - **Self-improvement credentials** (`HARNESS_SI_COPILOT_TOKEN`, `HARNESS_SI_AGENT_TOKEN`,
-  `HARNESS_SI_ANTHROPIC_API_KEY`, `HARNESS_SI_APP_PRIVATE_KEY`) and `HARNESS_DRILL_TOKEN`: rotate in the
+  `HARNESS_SI_ANTHROPIC_API_KEY`, `HARNESS_SI_APP_PRIVATE_KEY`, `HARNESS_SI_CLAUDE_OAUTH_TOKEN`) and `HARNESS_DRILL_TOKEN`: rotate in the
   provider (or the App's settings), then `gh secret set NAME --env harness-self-improve` (`--env
   harness-drills` for the drill token). Never at repo level. `setup.sh self-improve doctor` confirms the
-  names are present; a token's expiry is not visible to the harness, so note it in the team's calendar.
+  names are present; a token's expiry is not visible to the harness, so note it in the team's calendar
+  (the Claude subscription token is the exception: set `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` and the
+  harness warns 30 days before its one-year end).
 - **Azure**: there is no stored Azure secret. The identities use federated credentials (OIDC).
 - **A secret found in code** is leaked: rotate it at the source the same day (`secret-found`).
 
@@ -2044,7 +2048,7 @@ Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 
 | Setting | Values | Notes |
 | --- | --- | --- |
-| `provider` | `copilot` (default), `claude`, `foundry` | The default for every role; a role may name its own. `copilot`: the Copilot CLI; on an organisation's repo the job's own token (`copilot-requests: write`) pays, elsewhere the secret `HARNESS_SI_COPILOT_TOKEN` (a fine-grained token with the Copilot Requests permission). `claude`: Claude Code with `HARNESS_SI_ANTHROPIC_API_KEY` (a key in its own Console workspace with a spend limit), or key-less federation with the variables `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID` and `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID`. `foundry`: Claude in the team's Microsoft Foundry resource, no key: the job signs in to Azure (OIDC) with `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID` and uses `HARNESS_SI_FOUNDRY_RESOURCE` (role Cognitive Services User on that one resource, no key) |
+| `provider` | `copilot` (default), `claude`, `claude-subscription`, `foundry` | The default for every role; a role may name its own. `copilot`: the Copilot CLI; on an organisation's repo the job's own token (`copilot-requests: write`) pays, elsewhere the secret `HARNESS_SI_COPILOT_TOKEN` (a fine-grained token with the Copilot Requests permission). `claude`: Claude Code with `HARNESS_SI_ANTHROPIC_API_KEY` (a key in its own Console workspace with a spend limit), or key-less federation with the variables `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID` and `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID`. `claude-subscription`: Claude Code with a token from `claude setup-token` in `HARNESS_SI_CLAUDE_OAUTH_TOKEN` (one person's Claude plan and its limits; engine `runner` only; usage counts turns and attempts, not USD; see [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md#provider-claude-subscription)). `foundry`: Claude in the team's Microsoft Foundry resource, no key: the job signs in to Azure (OIDC) with `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID` and uses `HARNESS_SI_FOUNDRY_RESOURCE` (role Cognitive Services User on that one resource, no key) |
 | `code_engine` | `runner` (default), `cloud-agent` | `runner` works with every provider and pushes with the harness GitHub App (`HARNESS_SI_APP_ID`, `HARNESS_SI_APP_PRIVATE_KEY`). `cloud-agent` needs provider `copilot`, a person's token `HARNESS_SI_AGENT_TOKEN` and the two Copilot files on the default branch (`copilot-setup-steps.yml`, `harness-self-improve.agent.md`); it honours the model but not effort |
 | `roles.<role>.model` | a provider model id, or `auto` | Roles: `create_issue`, `review_issue`, `plan`, `code`, `review`. With `foundry`, give a model deployed in the resource |
 | `roles.<role>.effort` | `low`, `medium`, `high`, `xhigh`, `max` | Defaults: `create_issue` medium, the rest high |

@@ -10,6 +10,7 @@ from .base import Provider, ProviderError, RoleCall, RoleOutput, parse_output  #
 REGISTRY = {
     "copilot": ("copilot_cli", "CopilotCli"),
     "claude": ("claude_code", "ClaudeCode"),
+    "claude-subscription": ("claude_subscription", "ClaudeSubscription"),
     "foundry": ("foundry", "Foundry"),
     "fake": ("fake", "FakeProvider"),
 }

@@ -73,8 +73,9 @@ gate_branches = "main"
 # here is set by --apply and checked by verify; "" or left out = not managed here (setup sets it, and
 # verify does not judge it). HARNESS_AGENT_LOGINS: the agent identities HX-BOTPR judges, comma
 # separated. HARNESS_FULL_DRAFT_AUTHORS: logins whose draft pull requests run the full gate. The ids
-# (HARNESS_SI_APP_ID, HARNESS_SI_AZURE_*, HARNESS_SI_FOUNDRY_RESOURCE, HARNESS_SI_ANTHROPIC_*) are
-# not secret. Never a secret here: the four HARNESS_SI_* secrets are environment secrets in
+# (HARNESS_SI_APP_ID, HARNESS_SI_AZURE_*, HARNESS_SI_FOUNDRY_RESOURCE, HARNESS_SI_ANTHROPIC_*,
+# HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED) are
+# not secret. Never a secret here: the HARNESS_SI_* secrets are environment secrets in
 # harness-self-improve (verify FAILs secrets.self_improve on one at repo or organisation level).
 # Never HARNESS_SELF_IMPROVE, the master switch (off by default): `setup.sh self-improve on|off` sets
 # it, and this file is refused if it names it.
@@ -212,7 +213,8 @@ wait_timer = 0
 
 [environments.harness-self-improve]
 # 4.0.0 self-improvement: holds every self-improvement secret (HARNESS_SI_COPILOT_TOKEN,
-# HARNESS_SI_AGENT_TOKEN, HARNESS_SI_ANTHROPIC_API_KEY, HARNESS_SI_APP_PRIVATE_KEY; the owner enters
+# HARNESS_SI_AGENT_TOKEN, HARNESS_SI_ANTHROPIC_API_KEY, HARNESS_SI_APP_PRIVATE_KEY,
+# HARNESS_SI_CLAUDE_OAUTH_TOKEN; the owner enters
 # them, never this tool). Default branch only (the floor), so a workflow on a pull request branch
 # cannot read them; no reviewers (the weekly run cannot wait for a person). verify checks it whatever
 # this file lists (env.harness-self-improve.floor), and FAILs when self-improvement is on and it does

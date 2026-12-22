@@ -72,20 +72,27 @@ VAR_AZURE_SUBSCRIPTION_ID = "HARNESS_SI_AZURE_SUBSCRIPTION_ID"
 VAR_FOUNDRY_RESOURCE = "HARNESS_SI_FOUNDRY_RESOURCE"
 VAR_ANTHROPIC_FEDERATION_RULE_ID = "HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID"   # provider claude, key-less
 VAR_ANTHROPIC_ORGANIZATION_ID = "HARNESS_SI_ANTHROPIC_ORGANIZATION_ID"
+# provider claude-subscription: the day (YYYY-MM-DD) the token was made with `claude setup-token`; the
+# token lasts one year, health warns 30 days before that. Not a credential: never a FAIL when missing.
+VAR_CLAUDE_OAUTH_TOKEN_CREATED = "HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED"
 # Finding issues (row 16) and the weekly backlog report (row 20) are not AI: their own switch, off
 # unless exactly `on`, independent of the self-improvement master switch.
 VAR_FINDING_ISSUES = "HARNESS_FINDING_ISSUES"
 VAR_WRITER_LOGINS = "HARNESS_SI_WRITER_LOGINS"      # the harness App's bot login(s): whose records and issues count
 VARIABLES = (VAR_SWITCH, VAR_FULL_DRAFT_AUTHORS, VAR_AGENT_LOGINS, VAR_APP_ID, VAR_AZURE_CLIENT_ID,
              VAR_AZURE_TENANT_ID, VAR_AZURE_SUBSCRIPTION_ID, VAR_FOUNDRY_RESOURCE,
-             VAR_ANTHROPIC_FEDERATION_RULE_ID, VAR_ANTHROPIC_ORGANIZATION_ID, VAR_WRITER_LOGINS, VAR_FINDING_ISSUES)
+             VAR_ANTHROPIC_FEDERATION_RULE_ID, VAR_ANTHROPIC_ORGANIZATION_ID, VAR_WRITER_LOGINS, VAR_FINDING_ISSUES,
+             VAR_CLAUDE_OAUTH_TOKEN_CREATED)
 
 # ------------------------------------------------------------------ secrets (names only; environment secrets)
 SECRET_COPILOT_TOKEN = "HARNESS_SI_COPILOT_TOKEN"        # fine-grained PAT, "Copilot Requests" (user-owned repos)
 SECRET_AGENT_TOKEN = "HARNESS_SI_AGENT_TOKEN"            # engine cloud-agent: a person's or machine user's PAT
 SECRET_ANTHROPIC_API_KEY = "HARNESS_SI_ANTHROPIC_API_KEY"   # provider claude with a key
 SECRET_APP_PRIVATE_KEY = "HARNESS_SI_APP_PRIVATE_KEY"    # engine runner: the harness GitHub App's key
-SECRETS = (SECRET_COPILOT_TOKEN, SECRET_AGENT_TOKEN, SECRET_ANTHROPIC_API_KEY, SECRET_APP_PRIVATE_KEY)
+# provider claude-subscription: a Claude subscription token from `claude setup-token` (one person's plan)
+SECRET_CLAUDE_OAUTH_TOKEN = "HARNESS_SI_CLAUDE_OAUTH_TOKEN"
+SECRETS = (SECRET_COPILOT_TOKEN, SECRET_AGENT_TOKEN, SECRET_ANTHROPIC_API_KEY, SECRET_APP_PRIVATE_KEY,
+           SECRET_CLAUDE_OAUTH_TOKEN)
 
 # Every self-improvement secret lives here (deployment branch: the default branch only), never at repo level.
 ENVIRONMENT = "harness-self-improve"

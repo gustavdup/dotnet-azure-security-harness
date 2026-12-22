@@ -32,6 +32,7 @@ ACTIVITY_WINDOW_HOURS = 24
 PROVIDER_CREDENTIALS = {
     "copilot": (names.SECRET_COPILOT_TOKEN,),
     "claude": (names.SECRET_ANTHROPIC_API_KEY,),
+    "claude-subscription": (names.SECRET_CLAUDE_OAUTH_TOKEN,),
     "foundry": (names.VAR_AZURE_CLIENT_ID, names.VAR_AZURE_TENANT_ID, names.VAR_AZURE_SUBSCRIPTION_ID,
                 names.VAR_FOUNDRY_RESOURCE),
     "fake": (),
@@ -92,6 +93,27 @@ def credentials(settings, env: dict, org: bool = False) -> dict:
     return {n: bool(str(env.get(n, "")).strip()) for n in need}
 
 
+def uses_provider(settings, name: str) -> bool:
+    return any(settings.role(r.value).provider == name for r in Role)
+
+
+def claude_token(settings, env: dict, client=None, repo: str = "", today=None) -> dict:
+    """Provider claude-subscription only: the token's age from HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED
+    (the job's env, else the repo variable read live). {} when no role uses that provider, else
+    {created, level, message}; level "" fine, info (no date), warn (30 days or less), expired, bad."""
+    if not uses_provider(settings, "claude-subscription"):
+        return {}
+    from .providers.claude_subscription import token_expiry
+    created = str(env.get(names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, "") or "").strip()
+    if not created and client is not None and repo:
+        try:
+            created = str(ghmod.read_variable(client, repo, names.VAR_CLAUDE_OAUTH_TOKEN_CREATED) or "").strip()
+        except ghmod.GitHubError:
+            created = ""
+    level, message = token_expiry(created, today or ghfacts.utcnow().date())
+    return {"created": created, "level": level, "message": message}
+
+
 def _roles(settings) -> dict:
     out = {}
     for role in Role:
@@ -137,7 +159,8 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
            "handoff_to": list(settings.handoff_to), "per_issue": dict(settings.per_issue), "limits": dict(settings.limits),
            "categories": {c: settings.category_enabled(c) for c in names.CATEGORIES},
            "dismissed": len(ignores.active), "dismissals_due": len(ignores.expired), "github": client is not None,
-           "tasks": {}, "counters": {}, "snoozed": 0, "stops_7d": 0, "last_run": "", "settings_source": settings.source}
+           "tasks": {}, "counters": {}, "snoozed": 0, "stops_7d": 0, "last_run": "", "settings_source": settings.source,
+           "claude_token": claude_token(settings, env, client, repo, now.date())}
     if client is None or not repo:
         return out
     try:
@@ -221,6 +244,10 @@ def text(s: dict) -> str:
         lines.append(f"  role {role}: {r['provider']} model {r['model']} effort {r['effort']}"
                      + (f" engine {r['engine']}" if r["engine"] else "") + f" ({hon})")
     lines.append("  credentials: " + (", ".join(f"{k} {'set' if v else 'MISSING'}" for k, v in s["credentials"].items()) or "none needed"))
+    tok = s.get("claude_token") or {}
+    if tok:
+        lines.append("  Claude subscription token: " + (tok["message"] if tok.get("level") else
+                                                        f"made {tok['created']}, more than 30 days left"))
     lim, c = s["limits"], s.get("counters") or {}
     if c:
         lines.append(f"  today: {c['auto_starts_today']} of {lim['auto_starts_per_day']} automatic starts, "
@@ -266,6 +293,9 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
     if (on or s["enabled"]) and missing:
         out.append("credentials not set for this run: " + ", ".join(missing)
                    + f" (environment {names.ENVIRONMENT}; a repo-level secret is never used)")
+    tok = s.get("claude_token") or {}
+    if tok.get("created") and not str(env.get(names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, "")).strip():
+        env = {**env, names.VAR_CLAUDE_OAUTH_TOKEN_CREATED: tok["created"]}   # read from GitHub, for doctor
     for role in Role:
         spec = settings.role(role.value)
         p = _provider(spec.provider)
@@ -479,6 +509,10 @@ def cmd_health(a) -> int:
             total += 1
             if stale:
                 fails.append(("agent_instructions_stale", stale))
+    tok = s.get("claude_token") or {}
+    if on and tok.get("level"):
+        # A warning in the detail, never a FAIL: the token is the person's, the date is a reminder only.
+        notes.append(tok["message"])
     if s.get("waits_now"):
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):

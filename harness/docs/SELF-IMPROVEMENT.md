@@ -131,6 +131,7 @@ Five roles, each with its own provider, model and effort:
 |---|---|---|---|---|---|
 | `copilot` (default) | Copilot CLI in a job | engine `runner` or `cloud-agent` | organisation repo: none (`copilot-requests: write`); user-owned repo: `HARNESS_SI_COPILOT_TOKEN`; `cloud-agent` also `HARNESS_SI_AGENT_TOKEN` | yes | text roles and `runner`: through a generated CLI settings file; `cloud-agent`: not honoured (reported) |
 | `claude` | Claude Code headless | engine `runner` | `HARNESS_SI_ANTHROPIC_API_KEY`, or key-less federation variables | yes | yes |
+| `claude-subscription` | Claude Code headless, signed in with a Claude subscription token | engine `runner` (`cloud-agent` is refused) | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` (made with `claude setup-token`); variable `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD) for the expiry warning | yes | yes |
 | `foundry` | Claude Code against the team's Microsoft Foundry resource | engine `runner` | none stored: Azure sign-in with OIDC (`HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_FOUNDRY_RESOURCE`) | a deployed model id (`auto` is a doctor problem) | yes |
 
 `model` is a provider model id or `auto`; `effort` is `low`, `medium`, `high`, `xhigh` or `max`. A
@@ -138,6 +139,49 @@ value the provider or engine cannot honour is not an error: the run and the audi
 `setup.sh self-improve doctor` lists it. `doctor --live` makes one tiny call per role to prove each
 model id and effort is accepted. The prompts are fixed files in `harness/selfimprove/prompts/`,
 released with the harness; a repo cannot change them.
+
+### Provider `claude-subscription`
+
+Opt-in. The same Claude Code command line and tool rules as `claude`, paid from a Claude plan
+instead of an API key. Facts to weigh before choosing it:
+
+- **The token belongs to one person.** `claude setup-token` makes a token for the account of the
+  person who runs it, on a Pro, Max, Ultra, Team or Enterprise plan. Every self-improvement call then
+  counts against that person's plan and its usage limits. Pro, Max and Ultra limits assume individual
+  use; Team and Enterprise plans are under commercial terms. Anthropic recommends an API key from the
+  Claude Console for a secret shared across repos or people. Read
+  [authentication](https://code.claude.com/docs/en/authentication.md),
+  [GitHub Actions](https://code.claude.com/docs/en/github-actions.md) and
+  [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance.md) before choosing it;
+  for shared production use, `claude` with an API key or `foundry` fits better.
+- **One year.** The token lasts one year. Put the day it was made in the repo variable
+  `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD). `doctor`, `status` and HX-SELFIMPROVE warn from
+  30 days before the end; without the date they say once to set it. The warning is a note in
+  HX-SELFIMPROVE, never a fail; a missing `HARNESS_SI_CLAUDE_OAUTH_TOKEN` while on is `credentials_missing`.
+  To renew: run `claude setup-token` again, replace the secret, update the date.
+- **Credential handling.** The secret lives in environment `harness-self-improve` only and reaches the
+  Claude Code process as `CLAUDE_CODE_OAUTH_TOKEN`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_BASE_URL` take precedence over that token in Claude Code, so the process never gets them.
+  A job with this provider gets only this secret, never `HARNESS_SI_ANTHROPIC_API_KEY`.
+- **Limits count turns and attempts, not USD.** A plan is not billed per token, so a call records USD
+  0 (tokens are still recorded): `per_issue.budget_usd`, `spend_usd_per_day` and `spend_usd_per_month`
+  never stop or hold this provider, and no `--max-budget-usd` is passed. What bounds it: the turn cap on
+  every call (`--max-turns`), `max_attempts`, `actions_minutes`, `wall_hours`, `review_rounds`,
+  `auto_starts_per_day`, `auto_starts_per_week` and `open_agent_prs`, then the plan's own usage limits.
+- **Isolation without `--bare`.** Provider `claude` runs `claude -p --bare`, which loads no hooks,
+  skills, custom commands, subagents, MCP servers, auto memory or `CLAUDE.md` from the runner or the
+  checkout. Bare mode does not read `CLAUDE_CODE_OAUTH_TOKEN`, so this provider replaces it:
+  `--safe-mode`; `--setting-sources user` with `CLAUDE_CONFIG_DIR` set to a fresh empty folder whose only
+  file is a `settings.json` that turns off hooks (`disableAllHooks`), claude.ai connectors and synced
+  skills and plugins, auto memory and bundled skills; `--strict-mcp-config`; `--disable-slash-commands`;
+  `--no-session-persistence`; `--tools` with only the role's tools (none; Read, Glob, Grep; or those plus
+  Edit, Write and Bash), and `Agent`, `Skill` and `mcp__*` denied; and the variables
+  `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`,
+  `CLAUDE_CODE_DISABLE_POLICY_SKILLS` (all `1`) and `ENABLE_CLAUDEAI_MCP_SERVERS=false`. Two gaps
+  remain: Claude Code still adds its system reminders (bare mode leaves them out; no setting does), and
+  managed settings on the runner still apply (as in bare mode; a GitHub-hosted runner has none). A
+  Claude Code release that drops one of these flags makes the call fail; the live test in
+  [TO-TEST.md](TO-TEST.md) checks them on the pinned version.
 
 **Two engines for the code role** (default `runner`, decision D1):
 
@@ -200,7 +244,7 @@ changes is not trusted: the task is treated as high risk.
 | Limit | Default | Measured from |
 |---|---|---|
 | Fix attempts | 3 | head commits of the pull request with a finished gate run |
-| AI budget | USD 5 | each provider call's reported cost (Claude, Foundry); an estimate from tokens for the Copilot CLI; the agent tasks API or a fixed estimate per session for the cloud agent |
+| AI budget | USD 5 | each provider call's reported cost (Claude, Foundry; `claude-subscription` counts USD 0, see section 2); an estimate from tokens for the Copilot CLI; the agent tasks API or a fixed estimate per session for the cloud agent |
 | Actions minutes | 90 | run durations of the gate and coder runs for this pull request |
 | Wall time | 24 hours | from the start |
 | Review rounds | 2 | AI reviews |
@@ -213,8 +257,8 @@ resumes a task that stopped on that limit.
 agent pull requests, AI spend per day and per UTC calendar month. When one is reached, new issues
 are still written in full but get `harness-waiting` with the limit named, and wait for a person's
 go-ahead; a go-ahead starts that issue whatever the counters say. The provider's own budget (a
-Copilot budget, an Anthropic Console workspace limit, an Azure budget) is the hard stop behind the
-monthly figure.
+Copilot budget, an Anthropic Console workspace limit, an Azure budget, or a Claude plan's usage
+limits for `claude-subscription`) is the hard stop behind the monthly figure.
 
 Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_per_day`,
 `auto_starts_per_week`, `open_agent_prs`, `spend_usd_per_day`, `spend_usd_per_month`,
