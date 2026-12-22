@@ -82,6 +82,10 @@ Actions with OIDC.
   Live parameters the tool does not manage inside a rule it does manage (for example
   `require_extra_approval_for_unattributed_changes`) are sent back unchanged. `plan --resolve`
   prints the same diff (`diff:`, `WEAKER:`, `UNKNOWN RULE:` lines).
+- **Self-improvement (4.0.0)** is covered by the same floor; see "Self-improvement" below. In short:
+  `harness-self-improve` deploys from the default branch only, no self-improvement secret sits at
+  repo or organisation level (`secrets.self_improve`), the agent-locked paths have code owners
+  (`codeowners.floor`), and repo-baseline never sets `HARNESS_SELF_IMPROVE`.
 - `generate` writes to `out/`. Only `init` writes into a repo checkout (the files in the table
   under `init` below); `plan`, `verify` and `oidc` write no files there.
 
@@ -136,12 +140,13 @@ default `.harness`):
 | File | What |
 |---|---|
 | `.harness/baseline.toml` | the shipped baseline with these values (comments kept) |
-| `.harness/owners.yml` | role to owner: `[Dev lead]`, `[Security owner]`, `[Network owner]`; the harness shows these in the owner column of every check |
-| `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out), the solution (`*.sln`, `*.slnx`), the security test projects (folder and `.csproj` for each `security_test_projects` pattern in `.harness/app.yml`, default `*.SecurityTests` and `*.ProductionExposureTests`; the security owner alone) and `.harness/` (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
+| `.harness/owners.yml` | role to owner: `[Dev lead]`, `[Security owner]`, `[Network owner]`; the harness shows these in the owner column of every check. Re-running keeps every other top-level block of an existing file (for example `routes:`) as it was |
+| `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out), the solution (`*.sln`, `*.slnx`), the security test projects (folder and `.csproj` for each `security_test_projects` pattern in `.harness/app.yml`, default `*.SecurityTests` and `*.ProductionExposureTests`; the security owner alone), `.harness/` and the agent-locked paths (4.0.0: `AGENTS.md`, `CLAUDE.md`, `**/.claude/`, `.gitattributes`, `.gitmodules`, `action.yml`, `action.yaml`; the scanner ignore files `.gitleaksignore`, `.semgrepignore`, `.trivyignore` to the security owner alone) (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
 | `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
 
 In the block the security owner alone owns the files that decide what the gate accepts (`rollout.yml`,
-`suppressions.yml`, `alert-routes.yml`, `owners.yml`, `baseline.toml`, `baselines/`, and the
+`suppressions.yml`, `alert-routes.yml`, `owners.yml`, `baseline.toml`, `baselines/`, the
+self-improvement settings `self-improve.yml`, `self-improve-ignores.yml` and `flaky-tests.yml`, and the
 `anonymous_allowlist_file` that `app.yml` names, since PR-05 drops every method listed there), so their review is
 required; make the security owner a team of two or more, or they cannot merge their own change to
 them. `init` warns when owner lines follow the block (later lines win in CODEOWNERS).
@@ -437,6 +442,25 @@ From 3.2.0 the shipped `[labels]` also lists the labels the harness itself sets:
 `harness-finding`, `severity:critical`, `severity:high` and `kev`. A repo installed with 3.1.x adds
 these lines to its `.harness/baseline.toml` `[labels]` and runs `plan --apply` once.
 
+## Self-improvement (4.0.0)
+
+Self-improvement is off by default. repo-baseline prepares a repo for it and checks that switching it
+on cannot expose anything; it never switches it on. Every name comes from
+`harness/lib/harnesslib/selfimprove/names.py` (loaded by path; nothing is copied).
+
+| What | plan / `--apply` | verify |
+|---|---|---|
+| Labels (`harness-si`, `si:<category>`, `harness-waiting`, `harness-go-ahead`, `harness-working`, `harness-needs-human`, `harness-raise:attempts`, `harness-raise:budget`, `harness-improve`, `si-reject:<reason>`, `si-rollback`, `si:snooze`, `si:wontfix`) | creates the missing ones with the contract's colour and description (`[labels] self_improve = true`, the default) | `labels.<name>` FAIL when missing (more than 100 labels are paged) |
+| Environment `harness-self-improve` | in the shipped `baseline.toml`: default branch only, no reviewers. A config that lets it deploy from anything else is refused (floor) | `env.harness-self-improve.floor` whatever the config lists: default branch only; missing is FAIL while `HARNESS_SELF_IMPROVE` is on (the first job naming it would create it open to every branch) |
+| `HARNESS_SELF_IMPROVE` (master switch) | never written; a NOTE says so. `setup.sh self-improve on\|off` owns it, and a config that names it is refused | `variables.HARNESS_SELF_IMPROVE` shows on or off, never a failure |
+| Other variables (`HARNESS_AGENT_LOGINS`, `HARNESS_FULL_DRAFT_AUTHORS`, `HARNESS_SI_APP_ID`, `HARNESS_SI_AZURE_*`, `HARNESS_SI_FOUNDRY_RESOURCE`, `HARNESS_SI_ANTHROPIC_*`) | `[harness_variables] self_improve = { NAME = "value" }` sets the non-empty ones; `""` = not managed here. A secret name or a value that looks like a credential is refused | `variables.<name>` for each managed one |
+| Secrets (`HARNESS_SI_COPILOT_TOKEN`, `HARNESS_SI_AGENT_TOKEN`, `HARNESS_SI_ANTHROPIC_API_KEY`, `HARNESS_SI_APP_PRIVATE_KEY`) | never: the owner adds them to environment `harness-self-improve` | `secrets.self_improve`: FAIL when any `HARNESS_SI_*` secret is a repo secret or an organisation secret visible to the repo (a workflow on a pull request branch could read it). Names only. Unreadable: ERROR while self-improvement is on, NOT_CONFIGURED while off |
+| Agent-locked paths | `generate` and `init` own them in CODEOWNERS | `codeowners.floor` probes each (`selfimprove.AGENT_LOCKED_PROBES`), nested `AGENTS.md`, `CLAUDE.md` and `.claude/` included |
+
+Any environment can also deploy from more branches with `deploy_branch_patterns` (names or GitHub
+globs, on top of the default branch), for example `harness-release` from the `HARNESS_GATE_BRANCHES`
+branches so a beta can be released from them. Never on `harness-main` or `harness-self-improve`.
+
 ## Token permissions
 
 `verify` reads settings only. With a fine-grained token (the nightly's `BASELINE_TOKEN`) give it
@@ -445,7 +469,8 @@ access, for the single-maintainer check), Variables, Environments, Actions, Issu
 CODEOWNERS file and `codeowners/errors`, `codeowners.floor`), Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (and Webhooks for the nightly GH-ACCESS check, which uses the
 same token and also reads the nightly's own run history through Actions). This is the list in
-`harnesslib.tokens.READER_PERMISSIONS`. On an organisation repo the
+`harnesslib.tokens.READER_PERMISSIONS`. 4.0.0 adds Secrets (read, names only) for
+`secrets.self_improve`. On an organisation repo the
 `access.two_factor_required` row also needs an organisation owner's token or the organisation
 permission Administration: read; without it the row is ERROR.
 

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config as C
+from . import selfimprove as SI
 
 ROLE_DEV, ROLE_SEC, ROLE_NET = "[Dev lead]", "[Security owner]", "[Network owner]"
 BEGIN = "# BEGIN harness owners (repo-baseline init; edit with init, not by hand)"
@@ -248,7 +249,8 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
     owners = sorted({a.dev_lead, a.security_owner})
     t = set_key(t, "codeowners", "owners", owners, mark)
-    t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, *HOOK_PATTERNS, f"/{settings_rel}/"])
+    t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, *HOOK_PATTERNS, f"/{settings_rel}/",
+                                           *(p for p, _ in SI.AGENT_LOCKED_PATTERNS)])
     if harness_source:
         # allowed_actions "selected" also governs reusable workflows: without this the callers fail.
         pats = _array(t, "actions", "patterns_allowed")
@@ -258,7 +260,9 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     return t
 
 
-def owners_yml(a: Answers) -> str:
+def owners_yml(a: Answers, existing: str = "") -> str:
+    """owners.yml with the three roles. Every other top-level block of an existing file (routes:, read by
+    self-improvement routing) is kept as it was, so re-running init never drops it."""
     return "\n".join([
         "# Who owns what in this repo. Written by repo-baseline init; re-run init to change it.",
         "# The harness shows these in place of the role names in checks, gates and alert routes.",
@@ -267,7 +271,38 @@ def owners_yml(a: Answers) -> str:
         f'  "{ROLE_DEV}": "{a.dev_lead}"',
         f'  "{ROLE_SEC}": "{a.security_owner}"',
         f'  "{ROLE_NET}": "{a.network}"',
-    ]) + "\n"
+    ]) + "\n" + kept_blocks(existing)
+
+
+_TOP_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):")
+OWNERS_YML_OWN_KEYS = ("version", "owners")
+
+
+def kept_blocks(existing: str) -> str:
+    """The top-level blocks of an owners.yml other than version: and owners: (with the comment lines
+    right above each), verbatim, so init's rewrite keeps them."""
+    out: list[str] = []
+    pending: list[str] = []   # comments and blank lines not yet known to belong to a kept block
+    keep = False
+    for line in (existing or "").splitlines():
+        m = _TOP_KEY.match(line)
+        if m:
+            keep = m.group(1) not in OWNERS_YML_OWN_KEYS
+            if keep:
+                out += pending
+            pending = []
+            if keep:
+                out.append(line)
+        elif not line.strip() or line.startswith("#"):
+            pending.append(line)
+        elif keep:
+            out += pending
+            pending = []
+            out.append(line)
+        else:
+            pending = []
+    text = "\n".join(out).strip("\n")
+    return ("\n" + text + "\n") if text else ""
 
 
 # Files that MSBuild, NuGet and the dotnet CLI pick up on their own during restore and build, so
@@ -401,6 +436,9 @@ def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "",
         # M33: PR-05 drops every method listed in the anonymous-endpoint allowlist, so a new line
         # there is an exception like a suppression: the security owner reviews it.
         *([(f"/{allowlist}", sec)] if allowlist else []),
+        # 4.0.0 (B1): the agent-locked paths outside /.github/ and the settings folder (HX-BOTPR refuses
+        # an agent's change to them; a code owner reviews a person's).
+        *[(p, sec if who == "sec" else both) for p, who in SI.AGENT_LOCKED_PATTERNS],
     ]
     body = [BEGIN, "# Later lines win in CODEOWNERS, so this block stays last."]
     body += [f"{p:<40} {o}" for p, o in rows[:1]]
@@ -417,8 +455,11 @@ def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "",
     tests_end = sln_end + 2 * len(sec_tests)
     body.append("# Security test projects (app.yml security_test_projects): PR-06-SEC runs them.")
     body += [f"{p:<40} {o}" for p, o in rows[sln_end:tests_end]]
+    agents_start = len(rows) - len(SI.AGENT_LOCKED_PATTERNS)
     body.append("# Harness settings")
-    body += [f"{p:<40} {o}" for p, o in rows[tests_end:]]
+    body += [f"{p:<40} {o}" for p, o in rows[tests_end:agents_start]]
+    body.append("# Agent-locked: agent instructions, .claude/, git attributes, local actions, scanner ignore files.")
+    body += [f"{p:<40} {o}" for p, o in rows[agents_start:]]
     return "\n".join(body + [END]) + "\n"
 
 
@@ -458,7 +499,8 @@ def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, vis
         raise InitError(f"the written baseline would not load: {exc}") from None
     (settings / "baseline.toml").write_text(bt, encoding="utf-8")
     out.append(settings / "baseline.toml")
-    (settings / "owners.yml").write_text(owners_yml(a), encoding="utf-8")
+    ofile = settings / "owners.yml"
+    ofile.write_text(owners_yml(a, ofile.read_text(encoding="utf-8") if ofile.exists() else ""), encoding="utf-8")
     out.append(settings / "owners.yml")
     co = repo_root / ".github" / "CODEOWNERS"
     co.parent.mkdir(parents=True, exist_ok=True)

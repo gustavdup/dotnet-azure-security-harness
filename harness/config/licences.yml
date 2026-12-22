@@ -1,0 +1,91 @@
+# PR-11 licence policy (4.0.0): what the licence scan does with each licence it finds in the build's
+# SBOM (NuGet and npm packages). Central only: a repo cannot override this file. A repo records a
+# decision about one package as a dated suppressions.yml entry (check: PR-11, finding:
+# nuget:<id> or npm:<name>, optionally @<version>), approved by someone other than the owner.
+#
+# Licences are SPDX ids (https://spdx.org/licenses/). A pattern may end in * (GPL-* matches
+# GPL-2.0-only, GPL-3.0-or-later and the old GPL-2.0+). Matching ignores case. A licence is looked up
+# in `denied` first, then `copyleft`, then `allowed`; one in none of them is unknown.
+# Expressions: "A OR B" takes the better side, "A AND B" the worse; "A WITH exception" is judged as A.
+version: 1
+
+allowed:
+  - MIT
+  - MIT-0
+  - Apache-2.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - 0BSD
+  - ISC
+  - Unlicense
+  - CC0-1.0
+  - Zlib
+  - BSL-1.0
+  - MS-PL
+  - PostgreSQL
+  - Python-2.0
+  - BlueOak-1.0.0
+  - CC-BY-3.0
+  - CC-BY-4.0
+  - X11
+  - WTFPL
+  # The licence most older Microsoft NuGet packages name by URL (urls: below). Free to use and ship
+  # with an app; review it once with the team if the app is sold as a product.
+  - LicenseRef-microsoft-net-library
+
+# Copyleft: using the package can oblige the team to publish its own source, or the changes to the
+# package's. A finding the team decides on (replace the package, or record a dated exception).
+copyleft:
+  - GPL-*
+  - LGPL-*
+  - MPL-*
+  - EPL-*
+  - CDDL-*
+  - EUPL-*
+  - OSL-*
+  - CPL-1.0
+  - MS-RL
+  - CC-BY-SA-*
+  - LicenseRef-copyleft-*
+
+# Denied: never in an app the team ships or runs as a service (network copyleft, source-available,
+# non-commercial or no-derivatives terms).
+denied:
+  - AGPL-*
+  - SSPL-*
+  - BUSL-*
+  - Elastic-*
+  - Commons-Clause
+  - CC-BY-NC-*
+  - CC-BY-ND-*
+  - JSON
+
+# What each kind of finding counts as: new (blocks once the rollout mode blocks) or backlog (warns
+# under block-new). A finding in a build-only package (npm devDependencies) is always backlog: it is
+# not shipped with the app.
+findings:
+  denied: new
+  copyleft: new
+  unknown: backlog
+
+# Older packages name a licence by URL instead of an SPDX id. Exact URLs (compared without the
+# scheme, a trailing slash and case). https://licenses.nuget.org/<expression> is read as the expression.
+urls:
+  go.microsoft.com/fwlink/?linkid=329770: LicenseRef-microsoft-net-library
+  go.microsoft.com/fwlink/?linkid=529443: LicenseRef-microsoft-net-library
+  www.microsoft.com/net/dotnet_library_license.htm: LicenseRef-microsoft-net-library
+  dotnet.microsoft.com/en/dotnet_library_license.htm: LicenseRef-microsoft-net-library
+  opensource.org/licenses/mit: MIT
+  opensource.org/licenses/mit-license.php: MIT
+  opensource.org/licenses/apache-2.0: Apache-2.0
+  www.apache.org/licenses/license-2.0: Apache-2.0
+  www.apache.org/licenses/license-2.0.txt: Apache-2.0
+  www.apache.org/licenses/license-2.0.html: Apache-2.0
+  opensource.org/licenses/bsd-3-clause: BSD-3-Clause
+  opensource.org/licenses/bsd-2-clause: BSD-2-Clause
+  www.gnu.org/licenses/gpl-3.0.html: GPL-3.0-only
+  www.gnu.org/licenses/gpl-2.0.html: GPL-2.0-only
+  www.gnu.org/licenses/lgpl-3.0.html: LGPL-3.0-only
+  www.gnu.org/licenses/lgpl-2.1.html: LGPL-2.1-only
+  www.gnu.org/licenses/agpl-3.0.html: AGPL-3.0-only
+  www.mozilla.org/mpl/2.0/: MPL-2.0

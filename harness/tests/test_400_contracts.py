@@ -545,7 +545,9 @@ def test_not_selected_is_never_a_pass(tmp_path):
 def test_app_keys_default_and_are_read_from_the_base_commit(tmp_path):
     a = appcfg.load(ROOT)
     assert a.startup_smoke.run_on == "dependency-and-agent" and a.startup_smoke.also_when_changed
-    assert a.startup_smoke.hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    assert appcfg.StartupSmoke().hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    # N2 wired the fixture's web host (PR-10 and EST-10) in the harness repo's own app.yml.
+    assert [h.project for h in a.startup_smoke.hosts] == ["fixture-app/src/Fixture.Web/Fixture.Web.csproj"]
     assert {"startup_smoke", "critical_paths", "coverage"} <= set(appcfg.SCOPE_KEYS)
     head = {"startup_smoke": {"run_on": "off"}}
     assert appcfg.with_base_scope(head, {"startup_smoke": {"run_on": "all"}})["startup_smoke"] == {"run_on": "all"}
@@ -650,9 +652,10 @@ def test_foundation_plants_block():
 def test_pending_guide_files_exist_and_are_the_new_settings():
     sys.path.insert(0, str(HARNESS / "setup-guide"))
     import inventory
-    # D2 added the flaky-test quarantine template (flaky.QUARANTINE_FILE); Q1 writes its guide entry too.
-    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE, "flaky-tests.yml"}
+    # D2 added the flaky-test quarantine template (flaky.QUARANTINE_FILE), N3 the central licence policy
+    # (harness/config/licences.yml, PR-11); Q1 writes their guide entries.
+    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE, "flaky-tests.yml", "licences.yml"}
     for f in inventory.PENDING_GUIDE:
-        assert (HARNESS / "templates" / "settings" / f).is_file()
+        assert (HARNESS / "templates" / "settings" / f).is_file() or (HARNESS / "config" / f).is_file()
     assert not {it["id"] for it in inventory.checks() if it["kind"] == "check"} & NEW_IDS
 

@@ -1,0 +1,27 @@
+# 4.0.0 group N3: PR-11, the licence scan from the build's SBOM (licgate.py). Offline: synthetic repos
+# and a synthetic NuGet packages folder.
+suites:
+  licences:
+    script: licgate.py
+    scenarios:
+      - lic-nuget-denied
+      - lic-nuget-copyleft
+      - lic-npm-denied-runtime
+      - lic-expression-and-copyleft
+      - lic-deprecated-plus-id
+      - lic-case-folded-id
+      - lic-licence-url-gnu
+      - lic-repo-policy-override-ignored
+      - lic-suppression-expired
+      - lic-suppression-understated
+      - lic-suppression-self-approved
+      - lic-suppression-other-version
+      - lic-planted-nuspec-in-repo
+      - lic-not-restored
+      - lic-lock-unreadable
+      - lic-npm-dev-copyleft-warns
+      - lic-unknown-licence-warns
+      - lic-licence-in-file-warns
+      - lic-control-clean
+      - lic-control-or-expression
+      - lic-control-suppressed

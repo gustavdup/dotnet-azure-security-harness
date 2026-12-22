@@ -49,6 +49,7 @@ REPO = HERE.parent.parent
 PENDING_GUIDE: dict[str, str] = {
     "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
     "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
+    "licences.yml": "4.0.0 PR-11 licence policy (group N3); the guide section is written by group Q1 in wave 2",
     "flaky-tests.yml": "4.0.0 flaky test quarantine (HX-FLAKY, group D2); the guide section is written by group Q1 in wave 2",
 }
 # Files in harness/config that no team copies or edits: general facts the harness code reads from its
@@ -86,6 +87,12 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("route", "SI-3"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     ("route", "SI-4"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     ("route", "SI-5"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 N2 (startup smoke PR-10, EST-10): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
+    # (the check doc is harness/github/pr-gate/PR-10-startup-smoke/README.md) and removes these four lines.
+    ("config-key", "startup_smoke"): "4.0.0 startup smoke settings (PR-10, EST-10); the guide entry is written by group Q1 in wave 2",
+    ("team-file", "App.StartupSmokeTests.csproj"): "4.0.0 startup smoke test project template; the guide entry is written by group Q1 in wave 2",
+    ("team-file", "HarnessStartupSmoke.cs"): "4.0.0 startup smoke test template (harness-owned); the guide entry is written by group Q1 in wave 2",
+    ("team-file", "SmokeSetup.cs"): "4.0.0 startup smoke test template (the app's settings); the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }

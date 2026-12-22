@@ -204,7 +204,7 @@ def test_tfm_not_found_is_an_error_not_a_pass(tmp_path, fixtures):
 
 def test_the_fixture_app_reads_its_props_tfm():
     tfms, unresolved = D.project_tfms(ROOT / "fixture-app")
-    assert unresolved == [] and set(tfms) == {"net10.0"} and len(tfms["net10.0"]) == 3
+    assert unresolved == [] and set(tfms) == {"net10.0"} and len(tfms["net10.0"]) == 4   # Web, Tests, SecurityTests, StartupSmokeTests (4.0.0 N2)
 
 
 # ---------------------------------------------------------------- R2-331-9 the gate bound to GitHub Actions

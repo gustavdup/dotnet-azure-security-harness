@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fixture.Tests", "test\Fixtu
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fixture.SecurityTests", "test\Fixture.SecurityTests\Fixture.SecurityTests.csproj", "{2D9B0B34-4C7B-48FE-B365-B389FC03430C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fixture.StartupSmokeTests", "test\Fixture.StartupSmokeTests\Fixture.StartupSmokeTests.csproj", "{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -59,6 +61,18 @@ Global
 		{2D9B0B34-4C7B-48FE-B365-B389FC03430C}.Release|x64.Build.0 = Release|Any CPU
 		{2D9B0B34-4C7B-48FE-B365-B389FC03430C}.Release|x86.ActiveCfg = Release|Any CPU
 		{2D9B0B34-4C7B-48FE-B365-B389FC03430C}.Release|x86.Build.0 = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|x64.Build.0 = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Debug|x86.Build.0 = Debug|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|x64.ActiveCfg = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|x64.Build.0 = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|x86.ActiveCfg = Release|Any CPU
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -67,5 +81,6 @@ Global
 		{DB197638-10B3-4E2D-BC98-4D1F780471E5} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{C3D68FD9-64F1-4AD0-A917-9B3176521B59} = {0C88DD14-F956-CE84-757C-A364CCF449FC}
 		{2D9B0B34-4C7B-48FE-B365-B389FC03430C} = {0C88DD14-F956-CE84-757C-A364CCF449FC}
+		{0B0C32BB-A63A-4557-B3BC-7CCE15B7C876} = {0C88DD14-F956-CE84-757C-A364CCF449FC}
 	EndGlobalSection
 EndGlobal
