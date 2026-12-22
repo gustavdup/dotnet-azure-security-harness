@@ -371,11 +371,16 @@ quarantined test only.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to pull requests write only, the judge and publish jobs that mark
   a pull request ready; all in the environment `harness-self-improve`. The App has Contents, Pull
-  requests and Issues write, down-scoped per job; Workflows only in the harness repo while
-  `agent_editable_workflows` is not empty; never Administration.
+  requests and Issues write and Actions and Metadata read (the push and rollback jobs read runs),
+  down-scoped per job; Workflows write only in the harness repo (its push token always asks for it);
+  never Administration.
 - **Every self-improvement secret is an environment secret** in `harness-self-improve`
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
+  A product repo's caller (`harness/templates/caller/self-improve.yml`) passes each secret by name
+  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other four):
+  GitHub gives a called job its environment's secret only when the caller passes the name, and a
+  name not passed is an empty string with no error. Never `secrets: inherit`.
 - **Agent-locked paths** (`harnesslib/agentpaths.py`, `LOCKED_PATTERNS`): workflows and local
   actions, CODEOWNERS, `.github/hooks`, `.github/agents`, the Copilot and agent instructions
   (`AGENTS.md`, `CLAUDE.md`, `.claude/`), `.gitattributes`, `.gitmodules`, the self-improvement

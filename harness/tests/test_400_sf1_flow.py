@@ -441,7 +441,7 @@ def test_d21_without_the_person_s_line_no_path_is_allowed():
 
 
 def test_d21_fenced_and_later_sections_are_ignored():
-    body = ("## Category and risk\n\nMay change: `a/b.py`\n```text\nMay change: `c/**`\n```\n"
+    body = ("## Category and risk\n\n<!-- harness-si:scope -->\nMay change: `a/b.py`\n```text\nMay change: `c/**`\n```\n"
             "## Suspected cause and proposed approach\n\nMay change: `d/**`\n")
     assert botpr.plan_paths_from_body(body) == ["a/b.py"]
 

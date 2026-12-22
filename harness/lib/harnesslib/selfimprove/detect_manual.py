@@ -23,14 +23,14 @@ import hashlib
 import re
 
 from . import names
-from .gh import GitHubError, permission, read_variable
+from .gh import GitHubError, job_variable, permission
 from .model import HARNESS_REPO_ONLY, Category, Evidence, Signal, SignalKind
 
 WRITE = ("admin", "maintain", "write")
 
 
 def _agent_logins(gh, repo: str) -> set:
-    value = read_variable(gh, repo, names.VAR_AGENT_LOGINS) or ""
+    value = job_variable(gh, repo, names.VAR_AGENT_LOGINS) or ""   # the job's env first (FX-R1a, SI-2)
     return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
 
 

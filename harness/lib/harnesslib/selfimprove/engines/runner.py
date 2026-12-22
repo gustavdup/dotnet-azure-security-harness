@@ -867,11 +867,7 @@ def cmd_push(a) -> int:
         inner = ghmod.client()
 
         def check():
-            try:
-                live = ghmod.read_variable(inner, repo, names.VAR_SWITCH)
-            except ghmod.GitHubError:
-                config.require_on(os.environ, settings, live_error=True)
-            config.require_on(os.environ, settings, live_value=live if live is not None else "")
+            config.require_live(inner, repo, os.environ, settings)   # unreadable: exit 2 (FX-R1a, SI-2)
         client = ghmod.GuardedGitHub(inner, check)
         if any(meta.get(k) for k in HANDOVER_KEYS):
             return _handover(client, settings, repo, int(a.issue), meta, rows)

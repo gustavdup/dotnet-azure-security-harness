@@ -207,7 +207,13 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
     env = {"GITHUB_REPOSITORY": "", names.VAR_SWITCH: switch_value, health.ghmod.FAKE_ENV: "",
            health.OWNER_TYPE_ENV: "Organization" if org else "User"}
     env.update({n: "1" for n in env_names + var_names})   # present, never a value
-    env[names.VAR_SWITCH] = switch_value                  # the one value read: the switch itself
+    env[names.VAR_SWITCH] = switch_value                  # the values read: the switch itself
+    # The token date is a value, not a presence flag (FX-R1a, SETUP-1): its real value when gh read it,
+    # else left out (no date recorded: information), never "1".
+    created = _lines(d / f"var-{names.VAR_CLAUDE_OAUTH_TOKEN_CREATED}")
+    env.pop(names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, None)
+    if created:
+        env[names.VAR_CLAUDE_OAUTH_TOKEN_CREATED] = created[0]
     old = os.environ.get("HARNESS_SETTINGS_DIR")
     os.environ["HARNESS_SETTINGS_DIR"] = str(d)
     try:
@@ -243,6 +249,14 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
         problems.append(f".harness/{names.SETTINGS_FILE} could not be read from the default branch: the defaults are shown")
     if (d / "env.missing").exists():
         problems.append(f"environment {names.ENVIRONMENT} does not exist (repo-baseline creates it; the credentials go there)")
+    branch_state = (_lines(d / "env-branch-state") or [""])[0]
+    if branch_state == "ok":
+        text.append(f"  environment {names.ENVIRONMENT}: limited to the default branch")
+    elif branch_state and branch_state != "new" and not (d / "env.missing").exists():
+        # FX-R1a SETUP-4: the environment holds every self-improvement secret; only the default branch may use it.
+        why = {"empty": "it allows selected branches but lists none"}.get(branch_state, branch_state.split(": ", 1)[-1])
+        problems.append(f"environment {names.ENVIRONMENT} is not limited to the default branch: {why} "
+                        "(repo-baseline plan --apply, or Settings > Environments > Deployment branches: the default branch only)")
     if (d / "env.unreadable").exists():
         problems.append(f"the secrets of environment {names.ENVIRONMENT} could not be listed (gh needs a repo admin): credentials unknown")
         found = [p for p in found if not p.startswith("credentials not set")]
@@ -286,6 +300,8 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
         # never leave GitHub; the names above are all setup can see of them).
         live_env = dict(os.environ)
         live_env[names.VAR_SWITCH] = switch_value
+        if created:
+            live_env[names.VAR_CLAUDE_OAUTH_TOKEN_CREATED] = created[0]   # the expiry is checked live too (SETUP-1)
         try:
             live_found = health.problems(s, settings, live_env, live=True)
         except Exception as exc:  # noqa: BLE001 - reported, never a crash of the report

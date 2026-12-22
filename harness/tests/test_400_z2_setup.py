@@ -48,6 +48,10 @@ if a[:2] == ["auth", "status"]:
 if a[:1] == ["variable"]:
     name, r = a[2], a[a.index("--repo") + 1]
     v = repo(r)["vars"]
+    if repo(r).get("var_unreadable") and a[1] == "get":
+        print("HTTP 502: Bad Gateway", file=sys.stderr); sys.exit(1)
+    if repo(r).get("set_fails") and a[1] == "set":
+        print("HTTP 403: Resource not accessible", file=sys.stderr); sys.exit(1)
     if a[1] == "get":
         if name not in v:
             print("variable %s was not found" % name, file=sys.stderr); sys.exit(1)
@@ -58,13 +62,28 @@ if a[:1] == ["api"]:
     if "--method" in a:
         print("gh: unexpected write", file=sys.stderr); sys.exit(1)
     path = next(x for x in a[1:] if x.startswith("repos/")).split("?")[0]
+    q = a[a.index("-q") + 1] if "-q" in a else ""
     m = re.match(r"repos/([^/]+/[^/]+)$", path)
     if m:
-        print(repo(m.group(1)).get("owner_type", "User")); sys.exit(0)
+        rr = repo(m.group(1))
+        print(rr.get("default_branch", "main") if q == ".default_branch" else rr.get("owner_type", "User")); sys.exit(0)
     m = re.match(r"repos/([^/]+/[^/]+)/(.*)$", path)
     r, rest = repo(m.group(1)), m.group(2)
     def notfound():
         print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
+    # The environment's deployment branch limit (env_check, FX-R1a): it exists when env_secrets is
+    # not None; env_policy "main" (default: custom, default branch only), "none", "protected" or a list.
+    if rest in ("environments/harness-self-improve", "environments/harness-self-improve/deployment-branch-policies"):
+        if r["env_secrets"] is None:
+            notfound()
+        if r.get("env_unreadable"):
+            print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
+        pol = r.get("env_policy", "main")
+        if rest.endswith("/deployment-branch-policies"):
+            for b in ([pol] if isinstance(pol, str) else pol):
+                print("branch:" + b)
+            sys.exit(0)
+        print({"none": "false false", "protected": "true false"}.get(pol if isinstance(pol, str) else "", "false true")); sys.exit(0)
     if rest.startswith("contents/"):
         f = rest[len("contents/"):]
         if f not in r["files"]:
@@ -251,7 +270,7 @@ def test_settings_refuses_answers_the_loader_refuses(tmp_path):
 
 # ------------------------------------------------------------------------------------------- on and off
 
-GOOD = {"files": {".harness/self-improve.yml": settings_yaml()}}
+GOOD = {"files": {".harness/self-improve.yml": settings_yaml()}, "env_secrets": []}   # environment limited to main
 
 
 @pytest.mark.parametrize("spec, why", [

@@ -95,13 +95,9 @@ class Step:
         return s
 
     def check_switch(self) -> None:
-        """Before every write: the variable as GitHub has it now, and the settings (plan 3.9)."""
-        try:
-            live = ghmod.read_variable(self.reader, self.repo, names.VAR_SWITCH)
-            err = False
-        except ghmod.GitHubError:
-            live, err = None, True
-        config.require_on(self.env, self.settings, live_value="" if live is None else live, live_error=err)
+        """Before every write: the variable as fresh as this job can read it (gh.live_variable; an
+        unreadable one is red, FX-R1a SI-2), and the settings (plan 3.9)."""
+        config.require_live(self.reader, self.repo, self.env, self.settings)
 
     def row(self, stage: str, outcome: str, reason: str = "", task=None, **kw) -> dict:
         values = dict(repo=self.repo, workflow=self.env.get("GITHUB_WORKFLOW", ""), run_id=self.env.get("GITHUB_RUN_ID", ""),

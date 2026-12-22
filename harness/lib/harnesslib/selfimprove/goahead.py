@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 
 from . import ghfacts, names
-from .gh import GitHubError, permission, read_variable
+from .gh import GitHubError, job_variable, permission
 
 LABELS = (names.LABEL_GO_AHEAD, names.LABEL_RAISE_ATTEMPTS, names.LABEL_RAISE_BUDGET)
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
@@ -30,8 +30,9 @@ class GoAhead:
 
 
 def agent_logins(gh, repo: str) -> set:
-    """HARNESS_AGENT_LOGINS (comma or space separated). Unreadable counts as unknown: raise."""
-    value = read_variable(gh, repo, names.VAR_AGENT_LOGINS) or ""
+    """HARNESS_AGENT_LOGINS (comma or space separated): the job's environment (the `vars` context, set
+    by the workflow), else read live (FX-R1a, GATE-2). Unreadable counts as unknown: raise."""
+    value = job_variable(gh, repo, names.VAR_AGENT_LOGINS) or ""
     return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
 
 

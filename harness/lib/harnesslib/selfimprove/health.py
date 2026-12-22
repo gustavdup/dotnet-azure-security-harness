@@ -107,7 +107,7 @@ def claude_token(settings, env: dict, client=None, repo: str = "", today=None) -
     created = str(env.get(names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, "") or "").strip()
     if not created and client is not None and repo:
         try:
-            created = str(ghmod.read_variable(client, repo, names.VAR_CLAUDE_OAUTH_TOKEN_CREATED) or "").strip()
+            created = str(ghmod.live_variable(client, repo, names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, env) or "").strip()
         except ghmod.GitHubError:
             created = ""
     level, message = token_expiry(created, today or ghfacts.utcnow().date())
@@ -143,7 +143,7 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
     live, live_error = None, False
     if client is not None and repo:
         try:
-            live = ghmod.read_variable(client, repo, names.VAR_SWITCH) or ""
+            live = ghmod.live_variable(client, repo, names.VAR_SWITCH, env) or ""
         except ghmod.GitHubError:
             live_error = True
     sw = config.switch_state(env, settings, live_value=live, live_error=live_error)
@@ -285,7 +285,8 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
     if s["enabled"] and s["switch_reason"] == "variable_not_on":
         out.append(f"enabled: true in the settings, but the repo variable {names.VAR_SWITCH} is not exactly on")
     if s["switch_reason"] == "switch_unreadable":
-        out.append(f"the repo variable {names.VAR_SWITCH} cannot be read (the token needs actions: read); it counts as off")
+        out.append(f"the repo variable {names.VAR_SWITCH} could not be read live (a job token cannot read the variables "
+                   f"API; the job passes it from vars, or {ghmod.VARS_TOKEN_ENV} needs Variables: read); it counts as off")
     if (on or s["enabled"]) and not s["data_approved"]:
         out.append("data.approved_by and data.approved_on are empty: no AI call is made until the team approves "
                    "sending this repo's code to the provider")
@@ -351,8 +352,10 @@ def cmd_doctor(a) -> int:
 # ---------------------------------------------------------------- HX-SELFIMPROVE
 
 
-def _agent_logins(client, repo) -> set:
-    value = ghmod.read_variable(client, repo, names.VAR_AGENT_LOGINS) or ""
+def _agent_logins(client, repo, env: dict | None = None) -> set:
+    """The job's environment first (the nightly passes HARNESS_AGENT_LOGINS from `vars`): a workflow
+    token cannot read the variables API (FX-R1a, SI-2)."""
+    value = ghmod.job_variable(client, repo, names.VAR_AGENT_LOGINS, env) or ""
     return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
 
 
@@ -444,7 +447,7 @@ def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
     """(reason, detail) pairs found from GitHub's own records."""
     out = []
     writers = ghfacts.writer_logins(env)
-    agents = _agent_logins(client, repo)
+    agents = _agent_logins(client, repo, env)
     for pr in client.paginate(f"/repos/{repo}/pulls", {"state": "closed"}, max_pages=2):
         if not str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES):
             continue

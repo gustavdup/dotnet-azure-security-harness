@@ -199,7 +199,9 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 5. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
    (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
-   release. Copy `self-improve.yml` only when the repo will use self-improvement.
+   release. Copy `self-improve.yml` only when the repo will use self-improvement; it passes the five
+   `HARNESS_SI_*` secrets by name (a hand-written caller must too: GitHub gives the called job the
+   environment secret only when the caller passes the name, and an empty string otherwise).
 6. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
    PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
    `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.

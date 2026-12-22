@@ -853,8 +853,9 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    default branch yet). These paths are agent-locked: a person's pull request.
 4. **Create the credentials** (only the ones the settings need; the harness never handles them):
    - engine `runner` (default): a **GitHub App** owned by the organisation (or you), with repository
-     permissions Contents, Pull requests and Issues: Read and write, Metadata: Read (Workflows only
-     for the harness repo; never Administration), installed on this repo. Its id goes in the variable
+     permissions Contents, Pull requests and Issues: Read and write, Actions and Metadata: Read
+     (Workflows: Read and write for the harness repo only, whose push token always asks for it; never
+     Administration), installed on this repo. Its id goes in the variable
      `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY`, and its bot login
      `<app-slug>[bot]` in `HARNESS_SI_WRITER_LOGINS` and in `HARNESS_AGENT_LOGINS`;
    - engine `cloud-agent`: `HARNESS_SI_AGENT_TOKEN`, a person's fine-grained token (a machine user

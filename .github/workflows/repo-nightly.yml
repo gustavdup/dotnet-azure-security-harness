@@ -407,6 +407,9 @@ jobs:
         continue-on-error: true
         env:
           GH_API_TOKEN: ${{ github.token }}
+          # From vars: the job token cannot read the variables API (GitHub answers 403).
+          HARNESS_SELF_IMPROVE: ${{ vars.HARNESS_SELF_IMPROVE }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
         run: python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json
       # HX-SELFIMPROVE (FX1): every night, switched on or off. Off: any self-improvement activity since
       # it went off (a task issue opened or worked, an agent pull request opened or pushed to, a
@@ -417,6 +420,8 @@ jobs:
         env:
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
+          HARNESS_SELF_IMPROVE: ${{ vars.HARNESS_SELF_IMPROVE }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
         run: python -m harnesslib self-improve health --nightly
 
       - name: Aggregate
@@ -513,7 +518,8 @@ jobs:
   # Rows 16 and 20, not AI: one issue per finding of this run's verdict that needs a person (owner,
   # due date by severity; closed when a full run no longer finds it), and on Mondays the exception and
   # backlog report issue. Both carry the label harness-finding. OFF unless the repo variable
-  # HARNESS_FINDING_ISSUES is exactly `on` (re-read before every write); the self-improvement switch
+  # HARNESS_FINDING_ISSUES is exactly `on` (the value the job started with, from vars: a job token
+  # cannot read the variables API; a live read that fails is a red step); the self-improvement switch
   # plays no part. A job of its own so that the estate job (secrets, Azure identity) never holds
   # issues: write. It reads only the verdict file of this run and the default branch's settings.
   finding-issues:
@@ -524,7 +530,7 @@ jobs:
     permissions:
       contents: read           # the settings (owners.yml) and, in the harness repo, its harness/ folder
       issues: write            # open, reopen and close the finding issues; the backlog report issue
-      actions: read            # the switch variable, read live before every write
+      actions: read            # the verdict artifact of this run
       pull-requests: read      # the backlog report: open pull requests that change a dated suppression
       packages: read           # pull the harness image when its package is private
     env:

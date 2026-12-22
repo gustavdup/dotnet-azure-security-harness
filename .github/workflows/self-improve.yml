@@ -5,8 +5,12 @@
 #
 # OFF BY DEFAULT. The repo variable HARNESS_SELF_IMPROVE is the master switch (plan 3.9): unless it
 # is exactly `on`, the first job is skipped at job level and every other job with it, so nothing
-# runs, no AI is called and nothing is written. Every command re-reads the variable before each
-# write (switch it off and the run in progress stops at its next step); `.harness/self-improve.yml`
+# runs, no AI is called and nothing is written. Every command checks the variable before each write,
+# as fresh as the job can read it: the value the job started with (vars; a job token cannot read the
+# variables API), or a live read when a reader token with Variables: read is given
+# (HARNESS_SI_VARS_TOKEN). Switch it off and the next run does nothing; a run in progress stops at
+# the first job that starts with the new value (whether GitHub gives a later job of the same run the
+# new value is TO-TEST row "switch off mid-run"). A live read that fails stops the write, red. `.harness/self-improve.yml`
 # `enabled:` must be true too.
 #
 # Triggers (the caller in a product repo, harness/templates/caller/self-improve.yml, and this file's
@@ -80,8 +84,10 @@ on:
         type: string
         default: scan
     secrets:
-      # Environment secrets of harness-self-improve: a job in that environment reads them itself; a
-      # caller passes none (no self-improvement secret is ever a repo secret).
+      # Environment secrets of harness-self-improve. A product repo's caller passes each by name
+      # (harness/templates/caller/self-improve.yml): GitHub resolves a called job's environment
+      # secret only when the caller passes the name, else it is an empty string with no error. No
+      # self-improvement secret is ever a repo secret. The harness repo runs this file directly.
       HARNESS_SI_ANTHROPIC_API_KEY:
         required: false
       HARNESS_SI_COPILOT_TOKEN:
@@ -129,7 +135,7 @@ jobs:
     permissions:
       contents: read
       packages: read         # pull the harness image when its package is private
-      actions: read          # the switch variable, read live
+      actions: read          # workflow runs (route, status)
       issues: read           # status: open tasks
       pull-requests: read
     outputs:

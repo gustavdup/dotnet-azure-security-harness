@@ -291,7 +291,7 @@ def test_task_from_pr():
 
 
 def test_plan_paths_from_body():
-    body = "## Category and risk\n- May change: `harness/bin/a.sh`, `harness/lib/harnesslib/scanners.py`\nother `x`\n"
+    body = "## Category and risk\n<!-- harness-si:scope -->\n- May change: `harness/bin/a.sh`, `harness/lib/harnesslib/scanners.py`\nother `x`\n"
     assert B.plan_paths_from_body(body) == ["harness/bin/a.sh", "harness/lib/harnesslib/scanners.py"]
 
 

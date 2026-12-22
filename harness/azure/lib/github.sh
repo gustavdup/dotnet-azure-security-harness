@@ -275,4 +275,11 @@ si_collect() {  # si_collect OWNER/REPO DIR: what selfimprove_setup.py report re
   si_names "repos/$r/environments/$SI_ENVIRONMENT/variables" variables > "$d/env-variables" || true
   si_names "repos/$r/actions/secrets" secrets > "$d/repo-secrets" || true
   si_names "repos/$r/actions/variables" variables > "$d/repo-variables" || true
+  # FX-R1a SETUP-4: the environment's deployment branch limit (env_check: ok, new, empty, refused: ..., unreadable: ...).
+  if [ ! -f "$d/env.missing" ]; then
+    ( REPO="$r"; ENVN="$SI_ENVIRONMENT"; env_check; printf '%s\n' "$ENV_STATE" ) > "$d/env-branch-state" 2>/dev/null || true
+  fi
+  # FX-R1a SETUP-1: the one variable whose value (a date, never a secret) doctor needs; not readable: no file.
+  rc=0; v="$(var_get "$r" HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED)" || rc=$?
+  if [ "$rc" = 0 ]; then printf '%s\n' "$v" > "$d/var-HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED"; fi
 }

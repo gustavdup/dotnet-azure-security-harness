@@ -104,7 +104,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
         fp = model.fingerprint(category, REPO, "plant:g1:" + category)
         body = names.issue_marker(fp) + "\n## What failed or is missing\nplanted\n"
         if may_change:
-            body += "## Category and risk\n- May change: " + ", ".join(f"`{p}`" for p in may_change) + "\n"
+            body += "## Category and risk\n" + names.MARK_SCOPE + "\n- May change: " + ", ".join(f"`{p}`" for p in may_change) + "\n"
         labels = [names.LABEL_TASK, names.category_label(category), *issue_labels_extra]
         st = f.as_actor(HARNESS_BOT).request("POST", f"/repos/{REPO}/issues", {"title": "planted task", "body": body,
                                                                                  "labels": labels, "assignees": []})

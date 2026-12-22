@@ -161,6 +161,44 @@ def read_variable(gh, repo: str, name: str):
         raise
 
 
+VARS_TOKEN_ENV = "HARNESS_SI_VARS_TOKEN"
+
+
+class SwitchUnreadable(GitHubError):
+    """A switch variable could not be read live (FX-R1a, SI-2): nothing is written, and the command
+    is red (exit 2), never "off and green"."""
+
+
+def live_variable(gh, repo: str, name: str, env: dict | None = None):
+    """A switch or setting variable as fresh as this job can read it (None when not set).
+
+    - HARNESS_SI_VARS_TOKEN set (a token that holds the Variables: read permission): read from
+      GitHub now with that token.
+    - Offline (HARNESS_SI_FAKEGH): through `gh`, which answers as GitHub does for such a token.
+    - Otherwise (a GitHub Actions job): the job's environment, which the workflow fills from the
+      `vars` context as the job starts. The job token is never used for it: GitHub answers 403 to
+      /actions/variables for a workflow token (FX-R1a live check), whatever its `actions:` scope, and
+      actions/create-github-app-token cannot ask for Variables.
+    A live read that fails raises GitHubError; the callers fail closed and red."""
+    env = os.environ if env is None else env
+    token = str(env.get(VARS_TOKEN_ENV, "")).strip()
+    if token:
+        return read_variable(HttpGitHub(token, read_only=True), repo, name)
+    if str(env.get(FAKE_ENV, "")).strip():
+        return read_variable(gh, repo, name)
+    value = env.get(name)
+    return None if value is None else str(value)
+
+
+def job_variable(gh, repo: str, name: str, env: dict | None = None):
+    """A variable whose job-start value is enough (the agent logins): the job's environment when the
+    workflow put it there, else as live_variable reads it."""
+    env = os.environ if env is None else env
+    if name in env:
+        return str(env.get(name) or "")
+    return live_variable(gh, repo, name, env)
+
+
 def permission(gh, repo: str, login: str) -> str:
     """admin | maintain | write | triage | read | none, as GitHub reports it now (plan A8)."""
     try:
