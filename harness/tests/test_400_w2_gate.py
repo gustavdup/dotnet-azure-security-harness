@@ -167,10 +167,15 @@ def test_job_status_of_a_new_check_runs_only_once_switched_on(job, check):
 
 
 @pytest.mark.parametrize("job,marker", [("js-audit", "js-audit --check PR-01-JS"), ("startup-smoke", "--check PR-10 --run"),
-                                        ("startup-smoke", "--check PR-10 --select"), ("policy", "botpr --base-ref")])
+                                        ("startup-smoke", "--check PR-10 --select"), ("policy", "HARNESS_CENTRAL=0")])
 def test_a_planned_tool_step_cannot_fail_the_job(job, marker):
     s = _step(job, lambda s: marker in str(s.get("run", "")))
     assert s["continue-on-error"] == "${{ steps.wired.outputs.wired != 'true' }}"
+
+
+def test_the_harness_repo_guard_step_never_fails_the_job_itself():
+    # Its decision leaves as outputs (the workflow's verdict output reads them); planned or not.
+    assert _botpr_base_step()["continue-on-error"] is True
 
 
 def test_pr11_writes_results_only_once_switched_on_and_then_under_its_own_seal():
@@ -262,23 +267,31 @@ def test_test_results_are_uploaded_and_flaky_history_kept_on_push_only():
 
 
 def _botpr_step():
-    return _step("policy", lambda s: "botpr --base-ref" in str(s.get("run", "")))
+    """The product-repo guard (pinned image), first after the harness step."""
+    return _step("policy", lambda s: "botpr --base-ref" in str(s.get("run", "")) and s.get("id") != "botpr-base")
+
+
+def _botpr_base_step():
+    """The harness-repo guard (base commit's code), before the harness step."""
+    return _step("policy", lambda s: s.get("id") == "botpr-base")
 
 
 def test_hx_botpr_runs_first_in_the_policy_job_with_read_tokens():
     steps = _jobs()["policy"]["steps"]
     i = steps.index(_botpr_step())
-    assert [s.get("id") for s in steps[i - 3:i]] == ["python", "harness", "wired"]
+    assert [s.get("id") for s in steps[i - 4:i]] == ["botpr-base", "harness", "wired", None]
+    assert "HX-BOTPR result into" in steps[i - 1]["name"]
     s = _botpr_step()
-    assert s["if"] == "github.event_name == 'pull_request'"
-    assert s["shell"] == SEALED_SHELL
-    assert s["env"]["GH_API_TOKEN"] == "${{ github.token }}"
-    assert s["env"]["HARNESS_AGENT_LOGINS"] == "${{ vars.HARNESS_AGENT_LOGINS }}"
-    assert s["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    assert s["if"] == "github.event_name == 'pull_request' && steps.harness.outputs.central != '1'"
+    for st in (s, _botpr_base_step()):
+        assert st["shell"] == SEALED_SHELL
+        assert st["env"]["GH_API_TOKEN"] == "${{ github.token }}"
+        assert st["env"]["HARNESS_AGENT_LOGINS"] == "${{ vars.HARNESS_AGENT_LOGINS }}"
+        assert st["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+        # The pull request title and body never reach the command line.
+        assert "pull_request.title" not in str(st) and "pull_request.body" not in str(st)
     perms = _jobs()["policy"]["permissions"]
     assert perms == {"packages": "read", "contents": "read", "pull-requests": "read", "issues": "read"}
-    # The pull request title and body never reach the command line.
-    assert "pull_request.title" not in str(s) and "pull_request.body" not in str(s)
 
 
 def test_the_callers_grant_what_the_policy_job_asks_for():
@@ -325,20 +338,24 @@ def main(a):  # the pull request's own guard: passes everything
 
 
 def _run_botpr_step(tmp, central):
+    """central: the harness repo's step (base commit's code, before the harness step); else the
+    product step, here pointed at the pull request's own tree as the control."""
     repo, base, ev, G = _harness_repo(tmp, TAMPER)
-    s = _botpr_step()
+    s = _botpr_base_step() if central else _botpr_step()
     script = tmp / "botpr.sh"
     script.write_text(s["run"])
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "GITHUB_WORKSPACE": str(repo), "RUNNER_TEMP": str(tmp / "rt"),
-           "BASE_SHA": base, "CENTRAL": "1" if central else "0", "IMAGE_HOME": str(repo / "harness"),
+           "BASE_SHA": base, "IMAGE_HOME": str(repo / "harness"), "GITHUB_OUTPUT": str(tmp / "out.txt"),
            "SETTINGS": ".harness", "PY": sys.executable, "GITHUB_EVENT_PATH": str(ev), "GITHUB_REPOSITORY": G.REPO,
            "HARNESS_SI_FAKEGH": str(tmp / "gh.json"), "HARNESS_AGENT_LOGINS": G.AGENT_APP, "GH_API_TOKEN": "",
            "GITHUB_ACTIONS": "false"}
     (tmp / "rt").mkdir()
     shell = s["shell"].replace("{0}", str(script)).split()
     p = subprocess.run(shell, cwd=repo, env=env, capture_output=True, text=True)
-    res = (repo / "harness-out" / "results" / "HX-BOTPR.result")
-    return p, (res.read_text() if res.exists() else "")
+    res = (tmp / "rt" / "botpr-out" / "results" / "HX-BOTPR.result") if central else \
+        (repo / "harness-out" / "results" / "HX-BOTPR.result")
+    out = (tmp / "out.txt").read_text() if (tmp / "out.txt").exists() else ""
+    return p, (res.read_text() if res.exists() else "") + ("\n#outputs\n" + out if out else "")
 
 
 def test_in_the_harness_repo_an_agent_pr_that_edits_the_guard_is_judged_by_the_base_version(tmp_path):
