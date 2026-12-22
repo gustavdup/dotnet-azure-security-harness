@@ -5,6 +5,7 @@
 #
 # usage: harness/validate/live/drills.sh --repo OWNER/TEST-APP [--only D02,D05] [--clone DIR]
 #                                        [--dry-run | --read-only | --execute [--confirm-once]]
+#                                        [--rows FILE] [--scheduled] [--estate-repo OWNER/HARNESS]
 #   --dry-run (default) prints every step. --read-only runs the read-only checks (R1 to R4) only.
 #   --preview plants every drill on a local branch of --clone (an existing clone) and prints what
 #   changed; nothing is pushed. --execute opens the drill pull requests; the owner confirms each push, pull request, ready
@@ -22,6 +23,18 @@
 #   The judge reads each run's own verdict.json (artifact harness-run-pr-gate-<run id>): every
 #   expected check must have exactly that id with outcome BLOCK (FAIL) or ERROR (ERROR); the comment
 #   must name it above its "All checks" table. Drill secrets and keys are generated throwaway values.
+# Rows (4.0.0, TODO row 29): --rows FILE appends one JSON line per scenario (drill_judge.py ROW_FIELDS)
+#   with an outcome: blocked, control_ok, not_blocked, wrong_reason, control_blocked, comment_missing,
+#   could_not_judge or held. drill_judge.py payloads turns them into one alert row per scenario.
+# Scheduled (4.0.0, the drills workflow): --scheduled runs with no person by design: it needs --execute,
+#   --approve-for and --rows, and leaves out every step only a person can judge: D13 (needs Code
+#   Security, judged on the merge box), D19 (a known gap with manual fallbacks), the D11 minutes
+#   comparison, R1 to R4 and the nightly dispatch. What it leaves out is logged, never counted as a pass.
+# Estate drills (4.0.0, TODO row 55): --estate-repo OWNER/HARNESS judges the newest scheduled run of
+#   each estate job (E01 estate-github, E02 estate-azure, E03 estate-watch), read-only: recent enough,
+#   its own archive, a result from every check it owns and none ERROR. It never plants, pushes or
+#   dispatches anything in the harness repo. Runs in --read-only and --execute modes; alone (no --repo)
+#   it runs only these. --only E01 selects one.
 # Exit: 0 every step ran and passed, 1 a drill or check failed, 4 INCOMPLETE (a step held or skipped).
 # Needs: gh (signed in as the repo admin), git, python3; dotnet or Docker for the package drill.
 # Run time: about 5 minutes per drill (the gate run); about 1 hour for all 19, mostly waiting.
@@ -38,7 +51,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 . "$HERE/common.sh"
 parse_mode "$@"; set -- "${ARGS[@]+"${ARGS[@]}"}"
-REPO=""; ONLY=""; CLONE=""; PREVIEW=0; ONCE=0; APPROVE_FOR=""
+REPO=""; ONLY=""; CLONE=""; PREVIEW=0; ONCE=0; APPROVE_FOR=""; ROWS=""; SCHEDULED=0; ESTATE_REPO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO=$2; shift ;;
@@ -47,12 +60,19 @@ while [ $# -gt 0 ]; do
     --preview) PREVIEW=1 ;;
     --confirm-once) ONCE=1 ;;
     --approve-for) APPROVE_FOR=${2-}; [ -n "$APPROVE_FOR" ] || { echo "--approve-for needs OWNER/REPO" >&2; exit 2; }; shift ;;
+    --rows) ROWS=${2-}; [ -n "$ROWS" ] || { echo "--rows needs a file" >&2; exit 2; }; shift ;;
+    --scheduled) SCHEDULED=1 ;;
+    --estate-repo) ESTATE_REPO=${2-}; [ -n "$ESTATE_REPO" ] || { echo "--estate-repo needs OWNER/REPO" >&2; exit 2; }; shift ;;
     -h|--help) sed -n '2,/^# HELP_END$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
-[ -n "$REPO" ] || { echo "--repo OWNER/TEST-APP is required" >&2; exit 2; }
+[ -n "$REPO" ] || [ -n "$ESTATE_REPO" ] || { echo "--repo OWNER/TEST-APP is required (or --estate-repo OWNER/HARNESS for the estate drills alone)" >&2; exit 2; }
+if [ "$SCHEDULED" = 1 ] && [ -n "$REPO" ] && [ "$MODE" = execute ]; then
+  [ -n "$APPROVE_FOR" ] || { echo "--scheduled refused: it runs with no person, so it needs --approve-for $REPO (a marked disposable test repo)" >&2; exit 2; }
+  [ -n "$ROWS" ] || { echo "--scheduled refused: it needs --rows FILE (one row per scenario; the alert reads them)" >&2; exit 2; }
+fi
 need gh git python3
 
 lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
@@ -61,6 +81,15 @@ remote_slug() {  # remote_slug URL: owner/repo of a GitHub remote URL (https or 
   case "$u" in
     *github.com[:/]*) u=${u#*github.com}; u=${u#[:/]}; lower "$u" ;;
   esac
+}
+row() {  # row ID OUTCOME WHY [EXPECT] [KIND]: one drill row into --rows (nothing without --rows)
+  [ -n "$ROWS" ] || return 0
+  python3 "$HERE/drill_judge.py" record --id "$1" --outcome "$2" --why "$3" --expect "${4-}" --kind "${5:-pr}" \
+    --repo "$( [ "${5:-pr}" = estate ] && echo "$ESTATE_REPO" || echo "$REPO")" --row-out "$ROWS" >/dev/null \
+    || log "row for $1 not written (drill_judge.py record failed)"
+}
+drill_fail() {  # drill_fail ID WHY [EXPECT]: a drill that could not be set up or judged (FAIL here, ERROR row)
+  result FAIL "$1: $2"; row "$1" could_not_judge "$2" "${3-}"
 }
 refuse_approval() { echo "--approve-for refused: $1. Nothing was run; run without --approve-for to be asked at the terminal." >&2; exit 2; }
 
@@ -269,7 +298,7 @@ judge() {  # judge ID PR EXPECTED
     PASS|FAIL:*|DRAFT-FAIL:*|ERROR:*)
       name="Final verdict"; [ "${exp%%:*}" = DRAFT-FAIL ] && name="Draft verdict"
       sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
-      [ -n "$sha" ] || { result FAIL "$id: head commit of pull request #$pr not readable"; return; }
+      [ -n "$sha" ] || { drill_fail "$id" "head commit of pull request #$pr not readable" "$exp"; return; }
       read -r run c <<<"$(gate_run "$sha" "$name")"
       dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-drill-$id.XXXXXX")
       if [ "$run" != - ]; then
@@ -278,7 +307,7 @@ judge() {  # judge ID PR EXPECTED
       fi
       log "$id: $name run ${run:--} conclusion ${c:-none}; archive and comment in $dir"
       line=$(python3 "$HERE/drill_judge.py" --id "$id" --expect "$exp" --conclusion "${c:-NONE}" --run-id "$run" \
-               --verdict "$dir/art/archive/verdict.json" --comment "$dir/comment.md")
+               --verdict "$dir/art/archive/verdict.json" --comment "$dir/comment.md" --repo "$REPO" ${ROWS:+--row-out "$ROWS"})
       case "$line" in
         "PASS "*) result PASS "${line#PASS }" ;;
         *) result FAIL "${line#FAIL }" ;;
@@ -289,16 +318,18 @@ judge() {  # judge ID PR EXPECTED
       fi ;;
     MERGE-BLOCKED)
       sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
-      [ -n "$sha" ] || { result FAIL "$id: head commit of pull request #$pr not readable"; return; }
+      [ -n "$sha" ] || { drill_fail "$id" "head commit of pull request #$pr not readable" "$exp"; return; }
       read -r run c <<<"$(gate_run "$sha" "Final verdict")"; sleep 60
       st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
-      [ "$st" = BLOCKED ] && result PASS "$id: Final verdict $c, merge state $st (code scanning rule)" \
-                          || result FAIL "$id: Final verdict $c, merge state $st (expected BLOCKED by the code scanning rule)" ;;
+      if [ "$st" = BLOCKED ]; then result PASS "$id: Final verdict $c, merge state $st (code scanning rule)"; row "$id" blocked "merge state $st" "$exp"
+      elif [ -z "$st" ] || [ "$st" = UNKNOWN ]; then drill_fail "$id" "Final verdict $c, merge state ${st:-unreadable}" "$exp"
+      else result FAIL "$id: Final verdict $c, merge state $st (expected BLOCKED by the code scanning rule)"; row "$id" not_blocked "merge state $st (expected BLOCKED)" "$exp"; fi ;;
   esac
 }
 
 stopped() {  # stopped ID STEP CODE: a drill step that did not run (3: held by the owner) or failed
-  if [ "$3" = 3 ]; then RESULTS+=("HELD  $1: $2 held"); else result FAIL "$1: $2 failed (exit $3)"; fi
+  if [ "$3" = 3 ]; then RESULTS+=("HELD  $1: $2 held"); row "$1" held "$2 held"
+  else drill_fail "$1" "$2 failed (exit $3)"; fi
 }
 
 run_drill() {  # run_drill "row"
@@ -310,9 +341,9 @@ run_drill() {  # run_drill "row"
     log "WOULD plant $id in a clone of $REPO, push $b, open a $([ "$draft" = yes ] && echo "draft ")pull request, wait for the verdict, read the comment"
     return 0
   fi
-  git -C "$CLONE" switch -q main && git -C "$CLONE" pull -q --ff-only && git -C "$CLONE" switch -q -c "$b" || { result FAIL "$id: clone"; return; }
+  git -C "$CLONE" switch -q main && git -C "$CLONE" pull -q --ff-only && git -C "$CLONE" switch -q -c "$b" || { drill_fail "$id" clone "$exp"; return; }
   plant "$id"
-  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill $id: $what" -m "Fire drill for the security harness. Do not merge." || { result FAIL "$id: nothing planted"; return; }
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill $id: $what" -m "Fire drill for the security harness. Do not merge." || { drill_fail "$id" "nothing planted" "$exp"; return; }
   rw "push $b to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped "$id" push $rc; return; }
   echo "$b" >> "$RUN_BRANCHES"          # cleaned up even when the pull request is not opened
@@ -325,11 +356,16 @@ run_drill() {  # run_drill "row"
   if [ "$id" = D11 ]; then
     rw "mark drill pull request #$pr ($b) ready for review" gh pr ready "$pr" -R "$REPO"; rc=$?
     if [ $rc = 0 ]; then judge "D11-ready" "$pr" "FAIL:PR-06"; else stopped D11-ready "ready switch" $rc; fi
-    manual "D11: compare the billed minutes of the draft run with the ready run (Actions usage), and note both in the release record"
+    [ "$SCHEDULED" = 1 ] || manual "D11: compare the billed minutes of the draft run with the ready run (Actions usage), and note both in the release record"
   fi
 }
 
-selected() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
+# left out of a scheduled run: only a person can judge them (D13 merge box, D19 known gap and manual fallbacks)
+SCHEDULED_SKIP=",D13,D19,"
+selected() {
+  if [ "$SCHEDULED" = 1 ] && [[ "$SCHEDULED_SKIP" == *",$1,"* ]]; then return 1; fi
+  [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]
+}
 
 # ---- D19: a fake "Final verdict" posted from another branch (3.3.1, F-NEW-1) ----------------------
 D19_POSTER=.github/workflows/drill-poster-d19.yml
@@ -368,7 +404,7 @@ fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pu
     [ "${got:-0}" -gt 0 ] && break
     sleep 10
   done
-  [ "${got:-0}" -gt 0 ] || { result FAIL "$name: the fake Final verdict never appeared on $sha (poster workflow did not run?)"; return; }
+  [ "${got:-0}" -gt 0 ] || { drill_fail "$name" "the fake Final verdict never appeared on $sha (poster workflow did not run?)" MERGE-BLOCKED; return; }
   sleep 20
   # The merge state from the pull request; the Final verdict checks on the head from the checks API
   # (who posted each: the app and the run), never trusted as the gate's result.
@@ -382,10 +418,12 @@ fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pu
   log "$name: merge state ${st:-unreadable}, Final verdict check runs on the head: ${fv:-none}"
   case "$st" in
     CLEAN|HAS_HOOKS|UNSTABLE)
-      result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (harness/docs/TO-CONFIGURE.md, organisation plan row); detection after merge: GH-GATEPROOF" ;;
+      result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (harness/docs/TO-CONFIGURE.md, organisation plan row); detection after merge: GH-GATEPROOF"
+      row "$name" not_blocked "mergeable on a fake Final verdict ($st)" MERGE-BLOCKED ;;
     *)
       # BLOCKED can come from another rule (a missing review, or code scanning results a [skip ci]
       # head never gets), so it proves nothing about the Final verdict rule on its own.
+      row "$name" held "merge state ${st:-unreadable}: a person reads the merge box" MERGE-BLOCKED
       manual "$name: merge state ${st:-unreadable}. Open pull request #$pr and read the merge box. pass = Final verdict is still listed as required or expected (the fake did not satisfy it); fail = Final verdict shows as passed and only other rules block (F-NEW-1 confirmed). Note which in the release record" ;;
   esac
 }
@@ -514,12 +552,49 @@ build_plan() {  # the confirm-once plan: every step that changes GitHub, in the 
     plan_step "retarget drill pull request #* to main" \
       "D19c: change that pull request's base to main (no run starts); read the merge state (expect BLOCKED)"
   fi
-  plan_step "dispatch the nightly on the test repo" "R4: dispatch repo-nightly.yml on $REPO once"
+  [ "$SCHEDULED" = 1 ] || plan_step "dispatch the nightly on the test repo" "R4: dispatch repo-nightly.yml on $REPO once"
   plan_step "close drill pull request #* without merging" "clean-up: close every drill pull request opened above, without merging"
   plan_step "delete drill branch drill/*-$STAMP" "clean-up: delete every drill/*-$STAMP branch pushed above"
 }
 
+# ---- Estate drills (4.0.0, TODO row 55): the three estate jobs of the harness repo, read-only ------
+# id | workflow | max age of the newest run in hours | checks that must report (not NOT_CONFIGURED) |
+# optional checks (a result is enough). test_400_r1_drills.py keeps the ids equal to checks.yml.
+ESTATE_DRILLS=(
+  "E01|estate-github|30|EST-01-ESTATE,EST-09,HX-RELEASE,AW-HEARTBEAT-ESTATE|GH-ORG"
+  "E02|estate-azure|30||EST-04,EST-05,EST-08"
+  "E03|estate-watch|10||estate-watch"
+)
+
+estate_drill() {  # estate_drill "row": judge the newest scheduled or dispatched run of one estate job
+  local id wf maxh checks optional line run att created dir out
+  IFS='|' read -r id wf maxh checks optional <<<"$1"
+  selected "$id" || return 0
+  section "$id $wf on $ESTATE_REPO: the newest run is at most $maxh hours old and every check it owns reported (read-only)"
+  if [ "$MODE" = dry-run ]; then
+    log "WOULD READ (read-only): the newest completed $wf.yml run on $ESTATE_REPO, download harness-run-$wf-<run>-<attempt>, judge its verdict.json"
+    return 0
+  fi
+  line=$(gh api "repos/$ESTATE_REPO/actions/workflows/$wf.yml/runs?status=completed&exclude_pull_requests=true&per_page=20" \
+    --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0] | "\(.id) \(.run_attempt) \(.created_at)"' 2>/dev/null)
+  read -r run att created <<<"$line"
+  [[ "${run:-}" =~ ^[0-9]+$ ]] || { run=""; att=""; created=""; }
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-drill-$id.XXXXXX")
+  if [ -n "$run" ]; then
+    ro gh run download "$run" -R "$ESTATE_REPO" -n "harness-run-$wf-$run-$att" -D "$dir/art" >/dev/null 2>&1 \
+      || log "$id: no run archive harness-run-$wf-$run-$att"
+  fi
+  out=$(python3 "$HERE/drill_judge.py" estate --id "$id" --workflow "$wf" --verdict "$dir/art/archive/verdict.json" \
+          --run-id "$run" --created "$created" --max-age-hours "$maxh" --checks "$checks" --optional "$optional" \
+          --repo "$ESTATE_REPO" ${ROWS:+--row-out "$ROWS"})
+  case "$out" in
+    "PASS "*) result PASS "${out#PASS }" ;;
+    *) result FAIL "${out#FAIL }" ;;
+  esac
+}
+
 if [ "$PREVIEW" = 1 ]; then
+  [ -n "$REPO" ] || { echo "--preview needs --repo" >&2; exit 2; }
   [ -d "$CLONE/.git" ] || { echo "--preview needs --clone DIR (an existing clone of the test repo)" >&2; exit 2; }
   for row in "${DRILLS[@]}"; do
     IFS='|' read -r id br _ what _ <<<"$row"
@@ -530,6 +605,13 @@ if [ "$PREVIEW" = 1 ]; then
   done
   git -C "$CLONE" switch -q main
   exit 0
+fi
+
+if [ -z "$REPO" ]; then   # the estate drills alone (read-only)
+  section "Estate drills on $ESTATE_REPO ($MODE)"
+  for row in "${ESTATE_DRILLS[@]}"; do estate_drill "$row"; done
+  finish "Estate drills on $ESTATE_REPO"
+  exit $?
 fi
 section "T3 drills on $REPO ($MODE)"
 if [ "$ONCE" = 1 ]; then
@@ -546,6 +628,10 @@ fi
 for row in "${DRILLS[@]}"; do run_drill "$row"; done
 d19
 
+if [ "$SCHEDULED" = 1 ]; then
+  section "Scheduled run: left out (only a person can judge them; never counted as a pass)"
+  log "left out: D13 (Code Security, merge box), D19 (known gap, manual fallbacks), the D11 minutes comparison, R1 ruleset verify, R2, R3, R4 and the nightly dispatch"
+else
 section "R1 ruleset: repo-baseline verify on $REPO (read-only)"
 if [ "$MODE" = dry-run ]; then
   log "WOULD RUN (read-only): repo-baseline verify --repo $REPO with the repo's .harness/baseline.toml (expect STATUS=PASS)"
@@ -566,6 +652,7 @@ section "R4 GH-ACCESS"
 ro gh run list -R "$REPO" --workflow repo-nightly.yml --limit 3 --json databaseId,conclusion,createdAt
 rw "dispatch the nightly on the test repo" gh workflow run repo-nightly.yml -R "$REPO"
 manual "R4: in the nightly run, GH-ACCESS is PASS (or BASELINE on its first night, no Teams post). To test a change: add a throwaway collaborator, run the nightly again, expect GH-ACCESS FAIL naming them, then remove them (TO-TEST 25)"
+fi
 
 section "Clean-up"
 if [ "$MODE" = execute ] && { [ -s "$RUN_PRS" ] || [ -s "$RUN_BRANCHES" ]; }; then
@@ -584,5 +671,8 @@ if [ "$MODE" = execute ] && { [ -s "$RUN_PRS" ] || [ -s "$RUN_BRANCHES" ]; }; th
   fi
 else
   log "WOULD close every drill pull request without merging and delete its drill/* branch (owner confirms each)"
+fi
+if [ -n "$ESTATE_REPO" ]; then
+  for row in "${ESTATE_DRILLS[@]}"; do estate_drill "$row"; done
 fi
 finish "T3 drills on $REPO"

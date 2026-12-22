@@ -413,9 +413,15 @@ def test_detect_lists_unbuilt_detectors_and_refuses_bad_signals(tmp_path, monkey
     good.detect = lambda ctx: [_signal()]
     bad = types.ModuleType("harnesslib.selfimprove._t_bad")
     bad.detect = lambda ctx: [_signal(identity="Bad Identity"), "not a signal"]
+    unbuilt = types.ModuleType("harnesslib.selfimprove._t_unbuilt")   # R1 built detect_drills: a stand-in
+
+    def _unbuilt(ctx):
+        raise NotImplementedError("built by group X")
+    unbuilt.detect = _unbuilt
     monkeypatch.setitem(sys.modules, good.__name__, good)
     monkeypatch.setitem(sys.modules, bad.__name__, bad)
-    monkeypatch.setattr(detect, "DETECTORS", {"coverage": "_t_good", "flaky": "_t_bad", "drill": "detect_drills"})
+    monkeypatch.setitem(sys.modules, unbuilt.__name__, unbuilt)
+    monkeypatch.setattr(detect, "DETECTORS", {"coverage": "_t_good", "flaky": "_t_bad", "drill": "_t_unbuilt"})
     r = detect.run(_ctx(tmp_path))
     assert [s.identity for s in r.signals] == ["coverage:language:go:code-scanning"]
     assert len(r.failed) == 2 and r.not_run[0].startswith("drill: not built yet")
