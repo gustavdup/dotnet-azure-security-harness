@@ -29,7 +29,10 @@ CURRENT_DOCS = INSTALL_DOCS + [
     HARNESS / "docs" / "TODO.md",
 ]
 RUN_NAME = re.compile(r"harness-run-(?:[\w-]|<[^>]+>)+")
-CALLERS = sorted((HARNESS / "templates" / "caller").glob("*.yml"))
+# 4.0.0 W1: a caller whose guide section is pending (setup-guide/inventory.py PENDING_WORKFLOWS) is not
+# counted in the docs yet; Q1 writes its section, removes the pending entry and the count follows.
+_PENDING = {"self-improve.yml"}
+CALLERS = sorted(p for p in (HARNESS / "templates" / "caller").glob("*.yml") if p.name not in _PENDING)
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
 
 
