@@ -1,7 +1,8 @@
 # Dismissed self-improvement suggestions (4.0.0). Copy to .harness/self-improve-ignores.yml.
-# A person adds an entry with a reviewed pull request (the label si:wontfix on the suggestion's issue
-# opens one). The detector never raises a dismissed fingerprint again until review_by; a changed gap
-# has a new fingerprint and is a new suggestion. Secrets, workflow hardening and build suggestions
+# A person adds an entry with a reviewed pull request: the label si:wontfix (or a /wontfix <reason>
+# comment) on the suggestion's issue posts the entry to paste here. The detector never raises a
+# dismissed fingerprint again until review_by; a changed gap has a new fingerprint and is a new
+# suggestion. Secrets, workflow hardening and build suggestions
 # cannot be dismissed, only snoozed (at most 30 days).
 #
 #   - fingerprint: 0123456789abcdef01234567   # the 24-character id in the suggestion's issue
