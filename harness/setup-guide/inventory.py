@@ -60,6 +60,10 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
     ("config-key", "version"): "schema version line of every settings file, never changed by hand",
+    # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
+    # and removes these two lines.
+    ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
+    ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }
