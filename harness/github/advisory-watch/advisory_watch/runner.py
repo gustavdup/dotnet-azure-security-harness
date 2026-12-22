@@ -344,6 +344,15 @@ def run(
         if cls is None:
             raise ConfigError(f"unknown feed {feed_id!r}; known: {sorted(FEEDS)}")
         adapter = cls()
+        if (adapter.match_field and opts.scope == "estate"
+                and not any(getattr(c, adapter.match_field, None) for c in components)):
+            # 3.4.2: .NET runtime channels are scope: repo components, watched by each repo's
+            # repo-watch. An estate run with no component carrying the field has nothing to match.
+            why = (f"no scope: estate component has match.{adapter.match_field}; {REPO_WATCH} "
+                   f"reads this feed for its own components")
+            summary["feeds"][feed_id] = {"status": "NOT_CONFIGURED", "turn_on": why}
+            _log(f"feed {feed_id}: not read in this estate run ({why})")
+            continue
         fs = state.feed(feed_id)
         # A feed counts as unseeded until it has had one successful run. A feed
         # that was ERROR during a baseline must not flood on its first good run.

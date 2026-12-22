@@ -172,7 +172,7 @@ def test_shipped_schedule_is_daily_and_dependabot_yml_follows_it():
     """3.2.0: the harness repo's update jobs run daily (7-day cooldown and grouping kept)."""
     cfg = U.load_updates(SHIPPED)
     assert (cfg.schedule.interval, cfg.schedule.day, cfg.schedule.cooldown_days, cfg.schedule.open_pull_requests_limit,
-            cfg.schedule.app_limit()) == ("daily", "", 7, 5, 3)
+            cfg.schedule.app_limit()) == ("daily", "monday", 7, 5, 3)
     assert U.schedule_drift(cfg, DEPENDABOT) == []
     assert U.sync_problems(SHIPPED, DEPENDABOT) == []
 
@@ -241,8 +241,8 @@ def test_dependabot_yml_change_alone_fails(tmp_path):
 
 def test_monthly_and_daily_are_allowed_and_bad_values_are_config_errors(tmp_path):
     assert U.load_updates(_with_schedule(tmp_path, interval="monthly")).schedule.run_limit_days() == 32
-    assert U.load_updates(_with_schedule(tmp_path, interval="daily")).schedule.day == ""
-    for bad in ({"interval": "hourly"}, {"interval": "weekly", "day": "someday"}, {"time": "6am"}, {"cooldown_days": "x"},
+    assert U.load_updates(_with_schedule(tmp_path, interval="daily")).schedule.day == "monday"
+    for bad in ({"interval": "hourly"}, {"interval": "weekly", "day": "someday"}, {"interval": "daily", "day": "someday"}, {"time": "6am"}, {"cooldown_days": "x"},
                 {"app_open_pull_requests_limit": -1}, {"app_open_pull_requests_limit": "x"}):
         with pytest.raises(PolicyError):
             U.load_updates(_with_schedule(tmp_path, **bad))
@@ -329,6 +329,29 @@ def test_app_version_updates_switch_on_needs_dependabot_yml_too(tmp_path):
     assert "job nuget): open-pull-requests-limit is 0, updates.yml says 3 (app job with version updates on)" in text
     assert "job nuget): schedule.interval is daily, updates.yml says monthly (app_version_updates: monthly)" in text
     assert "job npm)" not in text
+
+
+def test_weekly_app_job_keeps_the_day_when_the_shared_schedule_is_daily(tmp_path):
+    """3.4.2: a daily shared schedule (the harness job) with a weekly app job. The app job's
+    dependabot.yml entry keeps `day` (3.4.1 and earlier dropped schedule.day for a daily schedule
+    and then asked for an empty day on the weekly app entry)."""
+    p = _app(tmp_path, app_version_updates="weekly")
+    data = yaml.safe_load(DEPENDABOT.read_text())
+    for u in data["updates"]:
+        if u["package-ecosystem"] == "nuget":
+            u["schedule"] = {"interval": "weekly", "day": "monday", "time": "06:00", "timezone": u["schedule"]["timezone"]}
+            u["open-pull-requests-limit"] = 3
+    dep = tmp_path / "dependabot.yml"
+    dep.write_text(yaml.safe_dump(data))
+    cfg = U.load_updates(p)
+    assert cfg.schedule.interval == "daily" and cfg.schedule.day == "monday"
+    assert [x for x in U.schedule_drift(cfg, dep) if "job nuget)" in x and "schedule." in x] == []
+    for u in data["updates"]:
+        if u["package-ecosystem"] == "nuget":
+            del u["schedule"]["day"]
+    dep.write_text(yaml.safe_dump(data))
+    text = "\n".join(U.schedule_drift(cfg, dep))
+    assert "job nuget): schedule.day is missing, updates.yml says monday" in text
 
 
 def test_app_version_updates_off_needs_limit_zero(tmp_path):

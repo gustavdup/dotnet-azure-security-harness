@@ -914,7 +914,8 @@ medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `aut
 variables), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
 `token_warn_days` 14). Change a deadline only with the [Security owner]; the defaults suit most teams. In the harness repo only: `repos` (the product repos), `log_exports`
-(EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG); enabled in a
+(EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG), `hx_release`
+(HX-RELEASE: `min_version`, the first release tag it checks; default 3.4.0); enabled in a
 product repo they are a configuration error.
 
 #### `updates.yml`
@@ -1120,6 +1121,10 @@ renamed harness repo needs a new release, and every product repo changes its cal
    Releases from before the rename stay at the old package name. Run "Mirror scanner images to
    ghcr.io" once on `main`, and make each new package readable by the callers (public, or Actions
    access per product repo for a private harness repo).
+5. **HX-RELEASE.** A tag made before the rename pins the image under the old name, so it can never
+   match the new one. In the harness repo's `.harness/estate.yml` set `hx_release: min_version:` to
+   the first release built under the new name (`"3.4.1"` for this rename); older tags are listed as
+   not checked.
 
 ## 12. Dependabot
 

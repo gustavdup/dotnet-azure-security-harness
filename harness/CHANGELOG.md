@@ -10,6 +10,36 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 3.4.2 (22 Dec 2026)
+
+**A patch release: a daily update schedule no longer clashes with weekly app updates, and two
+estate checks are fixed after the rename.** Not breaking: Dependabot proposes it like any patch release.
+
+### What changed
+
+- **`schedule.day` in `.harness/updates.yml` is kept when `schedule.interval` is daily or monthly.**
+  3.4.1 and earlier dropped it for any interval but weekly. An app job with
+  `app_version_updates: weekly` still runs weekly, so WF-02 and HX-VERSIONS then asked for an empty
+  `day` on its `.github/dependabot.yml` entry; the only way to pass was to delete the `day` line.
+  The weekly app entry now repeats `schedule.day` (Monday when not set), as it does with a weekly
+  schedule. `day` must be a weekday name whatever the interval.
+- Test: `test_weekly_app_job_keeps_the_day_when_the_shared_schedule_is_daily`.
+- **The estate watch is no longer red for the .NET release feed.** `dotnet_releases` matches only
+  components with `match.dotnet_channel`, which are scope: repo components (each repo's own watch
+  reads the feed for them). An estate run (`--scope estate`) with no such component now lists the
+  feed as not configured, with the reason, instead of ERROR ("no component has
+  match.dotnet_channel"), which also failed AW-HEARTBEAT-ESTATE. A repo run with no channel still
+  fails closed. Test: `test_estate_run_with_no_dotnet_channel_skips_dotnet_releases_but_a_repo_run_fails_closed`.
+- **HX-RELEASE after the rename.** The harness repo's `.harness/estate.yml` sets
+  `hx_release: min_version: "3.4.1"`: v3.4.0 pins the image under the old repo name and can never
+  match the new one. USING "Renaming the harness repo" has this as step 5.
+
+### Upgrading from 3.4.1
+
+Let Dependabot's pull request (or a hand pin to v3.4.2) move the callers. Nothing else to do. A repo
+that removed the `day` line from a weekly app entry because its shared schedule is daily puts
+`day:` back (the value of `schedule.day`) in the same pull request: WF-02 says so if it is missing.
+
 ## 3.4.1 (22 Dec 2026)
 
 **A patch release for the harness repo's new name: `OWNER/dotnet-azure-security-harness`.** The
