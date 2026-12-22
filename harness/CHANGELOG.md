@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0 (not released yet)
+## 4.0.0-beta.1 (22 Dec 2026)
 
 **Self-improvement and the new checks: the harness finds its own gaps and breakages, and an AI
 fixes them under people's control.** It opens one issue per root cause, has an AI review the issue
@@ -22,6 +22,10 @@ requests (HX-BOTPR), find what nothing covers (HX-COVERAGE), flaky tests (HX-FLA
 check package licences (PR-11). Releases can be betas. A team must change its callers, so this is a
 major release. The full reference: `harness/docs/SELF-IMPROVEMENT.md`; every decision behind it,
 with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
+
+**This is the first beta of 4.0.0** (a GitHub pre-release, `v4.0.0-beta.1`): only a product repo with
+`harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
+stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
 
 ### What is new
 
@@ -117,6 +121,25 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
 - **Agent instructions:** `python -m harnesslib agents-md --write` keeps a harness block in
   `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`; agent hooks for Copilot and Claude
   Code refuse edits to locked paths early. The pull request template has a reviewer checklist.
+- **New command `harness/bin/install-callers`**: installs or upgrades the harness callers in a product
+  repo from `harness/templates/caller/`, pinned to the release commit with its `# vX.Y.Z` comment
+  (the harness owner/repo from the release's `harness/SOURCE` file, the clone's `origin` remote or
+  `--source`). Dry run by default, `--apply` writes; it refuses a checkout with uncommitted changes, a
+  version without a release tag and a clone not at that tag. Existing callers are only re-pinned
+  (team edits kept; a difference from the new template is reported); a beta also sets
+  `harness_channel: beta`; it prints the `repo-baseline` command for the allowed actions. It
+  replaces the hand edit of every caller (SETUP-GUIDE 1.1).
+- **A manual self-improvement request on an existing issue** (label `harness-improve`, or dispatch
+  with `issue`) now quotes that issue's title and body as evidence, capped and sanitised like the
+  dispatch text; an issue that cannot be read, or has no title or body, is refused with a reason and
+  no task is opened (SI-10).
+- **Beta prep (REL).** The self-improvement workflow's `si-health` job is a preview only (log
+  only, never red): it runs without credentials and without the nightly's aggregation, and
+  HX-SELFIMPROVE is judged by the repo nightly. The harness repo has its own generated `AGENTS.md`
+  and agent block in `CLAUDE.md`. The SBOM names its tool `security-harness` (no code names the
+  harness repo, 3.4.1). USING has a new section "One harness per organisation" (each organisation
+  owns its own harness repo, made with "Use this template" or an import, and takes updates by
+  merging a release tag), with a README pointer.
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
 - **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`
@@ -193,9 +216,13 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   name check ids that exist: `advisory-watch` there is now a configuration error, never a silent
   loss of KEV paging, and a `rollout.yml` entry for it is refused as an unknown id.
 
-### Upgrading from 3.4.0
+### Upgrading from 3.4.x
 
-Do the steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
+From 3.4.0, do the 3.4.1 steps first (the harness repo rename: callers, allowlist, Azure
+credentials, images), and the 3.4.2 step (`day:` back on a weekly app entry, if you removed it).
+The caller part of the rename can be done by step 5 below: add
+`--replace-source OWNER/dotnet-security-harness` (the old name) to `install-callers`. Then do these
+steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
 Self-improvement stays off throughout: switching it on is a separate step (TO-CONFIGURE).
 
 **The harness repo**
@@ -224,17 +251,18 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 **In each product repo** (one reviewed pull request)
 
-5. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
-   (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
-   release. Copy `self-improve.yml` only when the repo will use self-improvement; it passes the five
-   `HARNESS_SI_*` secrets by name (a hand-written caller must too: GitHub gives the called job the
-   environment secret only when the caller passes the name, and an empty string otherwise).
-   A repo that takes the beta sets `harness_channel: beta` in the same pull request that moves the
-   pins: from `harness/lib` of a harness clone run
-   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta` (it
-   writes the key and moves every caller pin in one change; pass `--source OWNER/REPO` if the clone
-   has no github.com `origin`). A beta pin without the channel is refused by WF-01, WF-02 and
-   HX-VERSIONS.
+5. **Move the callers with `install-callers`.** From the product checkout (clean), with a harness
+   clone at the release tag beside it: `python3.12 ../HARNESS/harness/bin/install-callers --repo-dir .`
+   (read what it will write), then again with `--apply`. It re-pins every caller to the release,
+   keeps the team's other lines, adds the callers the release brings and lists each caller that
+   differs from the new template: `pr-gate.yml` needs `issues: read` and `repo-nightly.yml`
+   `issues: write` (compare and copy those lines). Add `--self-improve` only when the repo will use
+   self-improvement; that caller passes the five `HARNESS_SI_*` secrets by name (a hand-written
+   caller must too: GitHub gives the called job the environment secret only when the caller passes
+   the name). **For the beta** (`--version 4.0.0-beta.1`, the default in a clone at that tag) it also
+   writes `harness_channel: beta` to `.harness/updates.yml` in the same change: a beta pin without
+   the channel is refused by WF-01, WF-02 and HX-VERSIONS. (`harnesslib.channel set --channel beta`,
+   from `harness/lib` of a clone, does the same for a repo whose callers are already in place.)
 6. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
    PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
    `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.
@@ -272,6 +300,145 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 12. **Change PR-01-JS and PR-11 to `block-new`** in each `rollout.yml`. Left on `warn-until`, from
    that date they block on everything, build-only packages and unknown licences included. PR-10 is
    meant to block after the date.
+## 3.4.3 (22 Dec 2026)
+
+**3.4.2 with one release-build fix. 3.4.2 itself was never published:** ghcr.io answered 404 when the
+build read the new `:3.4.2` tag back a moment after pushing it, so the build run failed at its last
+step and `releasecheck verify` refuses a version whose build run did not succeed. The image tag
+exists, so the version is used (a version is pushed once). Upgrade from 3.4.1 straight to 3.4.3:
+everything under 3.4.2 below is in this release.
+
+### What changed
+
+- **The release build waits for the registry.** `releasecheck tag-image` reads the new version tag
+  back, and when it is not visible yet it asks again after 2, 4, 8, 15 and 30 seconds before it
+  fails. Another digest under the tag still fails at once. Test:
+  `test_tag_image_waits_for_the_registry_to_show_the_new_tag`.
+
+### Upgrading from 3.4.1
+
+As for 3.4.2 below: let Dependabot's pull request (or a hand pin to v3.4.3) move the callers. A repo
+whose shared schedule is daily puts `day:` back on its weekly app entries in the same pull request.
+
+## 3.4.2 (22 Dec 2026)
+
+**A patch release: a daily update schedule no longer clashes with weekly app updates, and two
+estate checks are fixed after the rename.** Not breaking: Dependabot proposes it like any patch release.
+
+### What changed
+
+- **`schedule.day` in `.harness/updates.yml` is kept when `schedule.interval` is daily or monthly.**
+  3.4.1 and earlier dropped it for any interval but weekly. An app job with
+  `app_version_updates: weekly` still runs weekly, so WF-02 and HX-VERSIONS then asked for an empty
+  `day` on its `.github/dependabot.yml` entry; the only way to pass was to delete the `day` line.
+  The weekly app entry now repeats `schedule.day` (Monday when not set), as it does with a weekly
+  schedule. `day` must be a weekday name whatever the interval.
+- Test: `test_weekly_app_job_keeps_the_day_when_the_shared_schedule_is_daily`.
+- **The estate watch is no longer red for the .NET release feed.** `dotnet_releases` matches only
+  components with `match.dotnet_channel`, which are scope: repo components (each repo's own watch
+  reads the feed for them). An estate run (`--scope estate`) with no such component now lists the
+  feed as not configured, with the reason, instead of ERROR ("no component has
+  match.dotnet_channel"), which also failed AW-HEARTBEAT-ESTATE. A repo run with no channel still
+  fails closed. Test: `test_estate_run_with_no_dotnet_channel_skips_dotnet_releases_but_a_repo_run_fails_closed`.
+- **HX-RELEASE after the rename.** The harness repo's `.harness/estate.yml` sets
+  `hx_release: min_version: "3.4.1"`: v3.4.0 pins the image under the old repo name and can never
+  match the new one. USING "Renaming the harness repo" has this as step 5.
+
+### Upgrading from 3.4.1
+
+Not published: upgrade to 3.4.3. Let Dependabot's pull request (or a hand pin) move the callers. Nothing else to do. A repo
+that removed the `day` line from a weekly app entry because its shared schedule is daily puts
+`day:` back (the value of `schedule.day`) in the same pull request: WF-02 says so if it is missing.
+
+## 3.4.1 (22 Dec 2026)
+
+**A patch release for the harness repo's new name: `OWNER/dotnet-azure-security-harness`.** The
+repo was renamed from `OWNER/dotnet-security-harness` after 3.4.0 was published. 3.4.1 is 3.4.0
+built under the new name, with the name taken out of the code and templates: no check, setting or
+result changes. It is listed as breaking because
+every product repo must edit its callers by hand: Dependabot cannot do this upgrade alone.
+
+Why a release is needed: GitHub does not redirect a reusable workflow call after a repo rename, so a
+caller that still names `OWNER/dotnet-security-harness` fails to start ("workflow was not found").
+A caller that names the new repo at v3.4.0 fails WF-01 instead: the 3.4.0 image only accepts its old
+name as the approved harness source.
+
+### What changed
+
+- **The harness repo's name is a property of the release, not of the code.** The release build
+  records the repo it was built from in the image (`harness/SOURCE`); WF-01 and the caller checks
+  accept only callers of that repo, the image is `ghcr.io/<owner>/<repo>` and the scanner copies are
+  under `ghcr.io/<owner>/<repo>/scanners/<tool>`. This was already so in 3.4.0; 3.4.1 removes the
+  name from everything else that a person copies, so a renamed harness or another organisation's
+  copy needs no code edit. Built from the renamed repo, the 3.4.1 image accepts
+  `OWNER/dotnet-azure-security-harness` and its image is
+  `ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1`. Images of 3.4.0 and earlier stay at
+  `ghcr.io/OWNER/dotnet-security-harness` (3.4.0 still pulls from there); they are not moved.
+- **The caller templates use the placeholder `OWNER/HARNESS`** (`harness/templates/caller/*.yml`).
+  The copy loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) and the
+  guide fill it from the harness clone's `origin` remote. `ESTATE_REPO` (setup) and the
+  repo-baseline actions allowlist (`repo-baseline init`) already came from the clone.
+- **A test keeps it so:** `harness/tests/test_341_harness_name.py` fails when code, a workflow or a
+  template names the harness repo (docs, the CHANGELOG and test data may, as examples).
+- **Docs:** the examples use the new name and v3.4.1. USING has "Renaming the harness repo" and a
+  private harness checklist (section 10) that links the existing steps.
+- The harness repo's own `.harness/estate.yml` lists the test app under `repos:` (EST-05, EST-09).
+
+### Breaking changes
+
+1. **Every caller `uses:` line must name the new repo.** A caller that keeps
+   `OWNER/dotnet-security-harness/.github/workflows/...` does not start. A caller on the new name
+   must be pinned to v3.4.1 or later: v3.4.0 fails WF-01 on it.
+2. **The repo-baseline actions allowlist names the harness repo.** A product repo whose
+   `[actions] patterns_allowed` still lists `OWNER/dotnet-security-harness/.github/workflows/*@*`
+   blocks the new callers when the allowlist is enforced.
+3. **Azure federated credentials name the repo.** The OIDC subject GitHub sends carries the new
+   name, so a credential made for the old name no longer matches: the harness repo's Azure jobs
+   (`estate-azure`, Azure rows) fail to sign in until the credentials are made again.
+
+### Upgrading from 3.4.0
+
+Dependabot cannot do this upgrade by itself: it only moves the SHA of a `uses:` line, never the repo
+name in it. Do it by hand in one pull request per product repo. "OWNER/HARNESS" below is
+`OWNER/dotnet-azure-security-harness`.
+
+**Once, in the harness repo (owner)**
+
+1. After this release merges, check that "Mirror scanner images to ghcr.io" ran green on `main`
+   (run it by hand if it did not): the scanner copies under the new name do not exist until it does,
+   and a release build stops at "Scanner mirror" without them.
+2. After the first 3.4.1 build, make sure the new packages can be read by every caller:
+   `ghcr.io/OWNER/dotnet-azure-security-harness` and its five `scanners/<tool>` packages. Check with
+   `docker logout ghcr.io; docker pull ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1` (an
+   anonymous pull works only when the package is public), or on github.com: Packages, the package,
+   Package settings, "Danger Zone" shows its visibility. Set each to public while the harness repo is
+   public; for a private harness repo, give each product repo read access ("Manage Actions access").
+   See `harness/docs/TO-CONFIGURE.md`.
+
+**Each product repo (one pull request)**
+
+1. In every caller under `.github/workflows/` (`pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
+   `codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml`), change
+   `OWNER/dotnet-security-harness/` to `OWNER/dotnet-azure-security-harness/` and pin the v3.4.1
+   commit SHA with the comment `# v3.4.1` (clone the tag and take `git rev-parse HEAD`, as in the
+   [README](README.md#central-harness)).
+2. In `.harness/baseline.toml`, `[actions] patterns_allowed`, replace
+   `OWNER/dotnet-security-harness/.github/workflows/*@*` with
+   `OWNER/dotnet-azure-security-harness/.github/workflows/*@*`. Merge, then re-apply it:
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply`.
+
+**Azure (each Azure install)**
+
+1. In `setup.env`, set `ESTATE_REPO` (and `GITHUB_REPO`, if it named the harness repo) to
+   `OWNER/dotnet-azure-security-harness`.
+2. Run `harness/azure/setup.sh add-repo OWNER/dotnet-azure-security-harness`: a credential for the
+   new name on the main identity, its environment and variables, and the missed-run rules again.
+3. The estate reader trusts one credential only (`core-reader` refuses a second one): delete its
+   old-name credential first (`az identity federated-credential list` then `delete` on the estate
+   identity), then run `harness/azure/setup.sh core-reader`.
+4. Delete the old-name credentials on the main identity the same way (subject
+   `repo:OWNER/dotnet-security-harness:...`). Each credential write and delete pages W-4 once: tell
+   the on-call person first.
 
 ## 3.4.0 (22 Dec 2026)
 

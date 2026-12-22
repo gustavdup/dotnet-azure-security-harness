@@ -106,7 +106,7 @@ def test_self_improve_only_on_request(tmp_path):
 def test_upgrade_repins_and_keeps_the_teams_branch_and_edits(tmp_path):
     home, sha = _harness(tmp_path)
     old = (HARNESS / "templates" / "caller" / "pr-gate.yml").read_text()
-    old = old.replace("OWNER/dotnet-security-harness", "acme/harness").replace(
+    old = old.replace("OWNER/HARNESS", "acme/harness").replace(
         "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "a" * 40 + " # v3.4.0").replace("branches: [main]", "branches: [develop]")
     app = _app(tmp_path, {".github/workflows/pr-gate.yml": old})
     code, text = _run(app, home, "--apply")
@@ -123,7 +123,7 @@ def test_upgrade_repins_and_keeps_the_teams_branch_and_edits(tmp_path):
 def test_upgrade_reports_a_caller_that_differs_from_the_template(tmp_path):
     home, _ = _harness(tmp_path)
     old = (HARNESS / "templates" / "caller" / "repo-nightly.yml").read_text().replace(
-        "OWNER/dotnet-security-harness", "acme/harness")
+        "OWNER/HARNESS", "acme/harness")
     old = "\n".join(line for line in old.splitlines() if "issues:" not in line) + "\n"
     app = _app(tmp_path, {".github/workflows/repo-nightly.yml": old})
     code, text = _run(app, home)
@@ -134,7 +134,7 @@ def test_upgrade_reports_a_caller_that_differs_from_the_template(tmp_path):
 def test_other_harness_repo_left_alone_unless_replaced(tmp_path):
     home, sha = _harness(tmp_path)
     old = (HARNESS / "templates" / "caller" / "repo-watch.yml").read_text().replace(
-        "OWNER/dotnet-security-harness", "acme/old-harness").replace("CHANGE-ME-40-char-commit-sha", "b" * 40)
+        "OWNER/HARNESS", "acme/old-harness").replace("CHANGE-ME-40-char-commit-sha", "b" * 40)
     app = _app(tmp_path, {".github/workflows/repo-watch.yml": old})
     code, text = _run(app, home, "--apply")
     assert code == 0

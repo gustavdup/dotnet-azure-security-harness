@@ -22,9 +22,9 @@ from pathlib import Path
 
 import yaml
 
-REPO = "Owner/dotnet-security-harness"
+REPO = "Owner/dotnet-azure-security-harness"
 V = "3.3.0"
-REF = f"ghcr.io/owner/dotnet-security-harness:{V}@sha256:" + "b" * 64
+REF = f"ghcr.io/owner/dotnet-azure-security-harness:{V}@sha256:" + "b" * 64
 FINAL_OK = {"name": "Final verdict", "app": {"id": 15368}, "status": "completed", "conclusion": "success",
             "completed_at": "2026-12-15T10:00:00Z"}
 

@@ -35,7 +35,7 @@ jobs:
       issues: read             # HX-BOTPR: an agent pull request's task issue and its go-ahead (read only)
       id-token: write          # notify on main: Azure Monitor with OIDC (environment harness-main)
       packages: read           # pull the harness image when the package is private
-    uses: OWNER/dotnet-security-harness/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/HARNESS/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
       draft-quick-checks: true # drafts run the quick checks only; they report "Draft verdict", never "Final verdict"

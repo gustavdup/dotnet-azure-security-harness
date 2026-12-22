@@ -1625,7 +1625,7 @@ def cmd_aggregate(a):
 
 
 def _hv(v: dict) -> str:
-    """Harness version and source for dashboard rows: '3.0.0 (owner/dotnet-security-harness)', or
+    """Harness version and source for dashboard rows: '3.0.0 (owner/harness)', or
     '3.0.0 (workspace)' when the harness ran from the checked-out repo. The dashboard flags any
     source that is not the central harness."""
     src = v.get("harness_source") or "workspace"

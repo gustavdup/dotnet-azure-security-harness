@@ -17,7 +17,7 @@ Three ways to read it, all from the same text:
 
 The page and the skill need the harness repo: clone it (read access is enough), or read this file on
 GitHub at the release your repo is pinned to
-(`https://github.com/<owner>/dotnet-security-harness/blob/vX.Y.Z/harness/docs/USING.md`, the version
+(`https://github.com/<owner>/dotnet-azure-security-harness/blob/vX.Y.Z/harness/docs/USING.md`, the version
 is in the `# vX.Y.Z` comment of your callers). The pull request comment's "how to read this" link
 opens this guide there. In Claude Code, open a terminal in your clone of the harness repo, run
 `claude`, then type `/harness-setup how do I ...?`.
@@ -207,7 +207,7 @@ flip (the wording of each row comes from the check's fix hint):
 ```text
 ### Security harness: FAIL: 1 check blocks this pull request
 
-Commit 1a2b3c4, harness 3.4.0 (OWNER/dotnet-security-harness). run summary · how to read this
+Commit 1a2b3c4, harness 3.4.1 (OWNER/dotnet-azure-security-harness). run summary · how to read this
 
 **Blocks soon:** In 9 days (2027-01-11) PR-02 will block: 3 existing findings.
 Fix them before then, or move the date in rollout.yml with a reviewed change (rollout dates).
@@ -1261,7 +1261,8 @@ medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `aut
 variables), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
 `token_warn_days` 14). Change a deadline only with the [Security owner]; the defaults suit most teams. In the harness repo only: `repos` (the product repos), `log_exports`
-(EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG); enabled in a
+(EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG), `hx_release`
+(HX-RELEASE: `min_version`, the first release tag it checks; default 3.4.0); enabled in a
 product repo they are a configuration error.
 
 #### `updates.yml`
@@ -1445,16 +1446,61 @@ has run green for a few weeks.
   (the seventh, `self-improve.yml`, skipped until self-improvement is on), `.harness/` and its own
   security tests ([README, central harness](../README.md#central-harness)).
 - **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
-  `ghcr.io/<owner>/dotnet-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
+  `ghcr.io/<owner>/dotnet-azure-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
   harness code always runs from that image, never from the product repo.
 - **Callers pinned to a version.** Each caller calls the harness workflow at the release's full commit
   SHA with a `# vX.Y.Z` comment. HX-VERSIONS fails a pin that is not a release; WF-01 fails a call to a
   branch, a tag or another repo.
-- **Installing in a product repo**: copy the callers and settings, run `repo-baseline init`, set the
+- **Installing in a product repo**: copy the callers (`harness/bin/install-callers`) and settings, run `repo-baseline init`, set the
   secrets and variables, open the pull request, make "Final verdict" required ([SETUP-GUIDE part
   1](SETUP-GUIDE.md#1-github)).
 - **Azure**: `harness/azure/setup.sh` once per install, then `add-repo` per product repo (SETUP-GUIDE
   part 2, or the step-by-step part of this guide).
+- **Which harness a product repo calls.** The caller templates name the harness as the placeholder
+  `OWNER/HARNESS`; the copy step fills in the owner/repo of your harness clone. Each release records
+  the repo it was built from (the image's `SOURCE`), and WF-01 accepts only callers of that repo, so a
+  renamed harness or another organisation's copy works without a code edit
+  ([Renaming the harness repo](#renaming-the-harness-repo)).
+
+**Private harness checklist.** Only when the harness repo is private (the steps are in [README,
+central harness](../README.md#central-harness) and [TO-CONFIGURE](TO-CONFIGURE.md); proving it live
+is TODO row 9 in [TODO.md](TODO.md)):
+
+1. Harness repo, Settings, Actions, General, Access: allow the organisation's (or the owner's)
+   repositories, so callers can use the reusable workflows.
+2. Read access for each product repo to the harness image package and the five `scanners/<tool>`
+   packages: Package settings, Manage Actions access (or make the packages public).
+3. Dependabot access to the private harness repo (organisation settings, Code security, Dependabot,
+   "Grant Dependabot access to private repositories"), or no harness-bump pull request arrives.
+4. The estate tokens read every product repo they check: `ESTATE_GITHUB_TOKEN` (Contents: read on
+   the repos in `.harness/estate.yml` `repos:`, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (Deployments:
+   read, EST-05); see [Secrets](#secrets-names-only).
+
+### One harness per organisation
+
+The harness repo is a library that each organisation owns. Product repos call its reusable workflows
+pinned by commit SHA, and every gate runs in the product repo; the harness repo itself lists the
+product repos only in `.harness/estate.yml`, for its read-only estate jobs.
+
+- **One organisation, one harness repo** for all its product repos. A private harness repo needs
+  Settings, Actions, General, Access set to "Accessible from repositories in the organization"
+  (the private harness checklist above).
+- **Another organisation gets its own copy, never a shared one.** Self-improvement opens its
+  new-gate and harness-fix pull requests in the harness repo; the estate list, the Azure install,
+  the alert routes, the tokens and the GitHub App, the data approval and the release approvers all
+  belong to one organisation; and agents never get write access to another organisation's harness.
+- **Making the copy.** A fork of a public repo cannot be private, so use "Use this template" (the
+  original must be marked as a template repository) or import it as a new private repo. Then install
+  it as for a first install ([SETUP-GUIDE](SETUP-GUIDE.md)): the callers name your copy through
+  `install-callers`, and your copy's releases record its own name ([Which harness a product repo
+  calls](#10-how-the-harness-is-installed)).
+- **Taking updates from the original.** Add it as a remote (`git remote add upstream <original>`),
+  fetch its tags, merge a release tag into a branch, open a pull request, then cut your own release
+  ([Harness release process](#24-harness-release-process-and-versioning)). Follow that release's
+  CHANGELOG "Upgrading from" steps. Keep your own changes small and in your own files, so these
+  merges stay easy.
+- **Giving back.** A generic improvement goes to the original as a normal pull request. Nothing flows
+  automatically in either direction.
 
 ## 11. How the harness updates
 
@@ -1489,14 +1535,25 @@ has run green for a few weeks.
 Updates in the harness repo (its own Dependabot pull requests, merged changes) do not change installed
 repos until a release is cut and each repo merges its bump.
 
+To move a repo to a new release by hand (instead of Dependabot's pull request), run
+`harness/bin/install-callers --repo-dir APP` from a harness clone at the new tag, then `--apply`.
+It re-pins the callers the repo has and keeps their other lines (the default branch, your edits),
+adds callers the new release brings (not `self-improve.yml` unless `--self-improve`), and lists
+each caller that differs from the new template so you can compare (new permissions or inputs).
+A caller that calls another harness repo is left alone; after the harness repo was renamed or
+moved, add `--replace-source OLD_OWNER/OLD_REPO`. For a beta it also writes `harness_channel: beta`
+in the same change. Running it again changes nothing.
+
 **After each upgrade** with self-improvement or agents in use, run `python -m harnesslib agents-md
 --write` again and merge the change ([Agent instructions](#agent-instructions-agents-md)).
 
 **Upgrading to 4.0.0** (breaking): the `pr-gate.yml` caller must grant `issues: read` and the
 `repo-nightly.yml` caller `issues: write` (the 4.0.0 templates do); a caller without them makes GitHub
 refuse the whole run. Run `setup.sh core` first (results table schema 4, `HARNESS_AZURE_SCHEMA` 4), then
-`github-alerts` and `github-dashboards` (`upgrade` does all three). Copy the new caller
-`self-improve.yml` (it stays skipped until switched on). Then `repo-baseline plan --apply` for the new
+`github-alerts` and `github-dashboards` (`upgrade` does all three). Move the callers with
+`install-callers` (above; it reports the callers whose grants differ from the template) and add
+`--self-improve` for the new caller `self-improve.yml` (it stays skipped until switched on); for the
+beta it sets `harness_channel: beta` in the same pull request. Then `repo-baseline plan --apply` for the new
 labels and the environment `harness-self-improve` (default branch only; planned even though a
 `baseline.toml` written before 4.0.0 has no `[environments.harness-self-improve]` block), before any
 self-improvement secret goes in it, and give `BASELINE_TOKEN` Secrets: read. The new checks
@@ -1509,13 +1566,13 @@ A harness beta is a pre-release `vX.Y.Z-beta.N`. Betas never reach a repo on the
 beta pin on the stable channel. To try betas in one repo, from `harness/lib` of a harness clone:
 
 ```bash
-cd dotnet-security-harness/harness/lib
+cd dotnet-azure-security-harness/harness/lib
 PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta
 ```
 
 `-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
 The harness repo is the image's `SOURCE` file, else the clone's github.com `origin` remote; with neither
-the command stops (exit 3): pass `--source OWNER/dotnet-security-harness`. Move the pins to the beta and set
+the command stops (exit 3): pass `--source OWNER/dotnet-azure-security-harness`. Move the pins to the beta and set
 `harness_channel: beta` in the same pull request: the command does both in one change, and a beta pin
 without the channel is refused by the gate (WF-02).
 
@@ -1525,6 +1582,34 @@ reported by the nightly HX-VERSIONS row; run the command again to take it. Back 
 `set --channel stable` pins the newest final release, and never moves a repo to an older version (on a
 beta newer than every final, wait for the final). `show` prints the current channel; `--dry-run` changes
 nothing. Exit codes: 0 done, 1 refused, 2 could not look up the releases, 3 configuration problem.
+
+### Renaming the harness repo
+
+The harness repo's name is a property of the release, not of the code: the release build records the
+repo that built it in the image (`SOURCE`), and WF-01 accepts only callers of that repo. The image
+and its scanner copies are named after it too. GitHub does not redirect a reusable workflow call after a rename, so a
+renamed harness repo needs a new release, and every product repo changes its callers by hand
+(Dependabot only moves the SHA, never the repo name). 3.4.1 is that release for the rename to
+`OWNER/dotnet-azure-security-harness`; its CHANGELOG entry has the exact steps.
+
+1. **Callers.** In each caller `uses:` line, change the repo name and pin the commit of the first
+   release built under the new name (v3.4.1 for this rename). For a new install the copy step fills
+   the name from the harness clone's `origin` remote ([SETUP-GUIDE 1.1](SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)). An older release fails WF-01 on the new
+   name; the old name does not start at all.
+2. **Actions allowlist.** Change the harness pattern in `.harness/baseline.toml`
+   (`[actions] patterns_allowed`, `<new name>/.github/workflows/*@*`), then re-apply it with
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply`.
+3. **Azure.** Federated credentials carry the repo name. Set `ESTATE_REPO` in `setup.env` to the new
+   name, run `setup.sh add-repo <new name>` and `setup.sh core-reader` (delete the estate reader's
+   old credential first: it trusts one only), then delete the old-name credentials.
+4. **Images.** New releases go to `ghcr.io/<owner>/<new name>` and its `scanners/<tool>` copies.
+   Releases from before the rename stay at the old package name. Run "Mirror scanner images to
+   ghcr.io" once on `main`, and make each new package readable by the callers (public, or Actions
+   access per product repo for a private harness repo).
+5. **HX-RELEASE.** A tag made before the rename pins the image under the old name, so it can never
+   match the new one. In the harness repo's `.harness/estate.yml` set `hx_release: min_version:` to
+   the first release built under the new name (`"3.4.1"` for this rename); older tags are listed as
+   not checked.
 
 ## 12. Dependabot
 

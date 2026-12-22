@@ -19,7 +19,9 @@ NOW = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
 def test_version_file_is_semver():
     v = (HARNESS / "VERSION").read_text().strip()
     assert v == harness_version()
-    assert all(p.isdigit() for p in v.split(".")) and len(v.split(".")) == 3
+    # X.Y.Z, or a beta X.Y.Z-beta.N (4.0.0); the release checks use the same pattern.
+    import re
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?", v), v
     assert f"## {v}" in (HARNESS / "CHANGELOG.md").read_text()
 
 

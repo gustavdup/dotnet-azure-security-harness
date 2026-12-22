@@ -193,8 +193,10 @@ def _schedule(raw, where: str) -> Schedule:
     interval = str(raw.get("interval", d.interval)).strip().lower()
     if interval not in INTERVALS:
         raise PolicyError(f"{where}: schedule.interval must be one of {', '.join(INTERVALS)}, not {raw.get('interval')!r}")
+    # The day is kept whatever the shared interval: an app job with app_version_updates: weekly runs
+    # weekly on this day even when the shared schedule (the harness job) is daily or monthly.
     day = str(raw.get("day", d.day)).strip().lower()
-    if interval == "weekly" and day not in WEEKDAYS:
+    if day not in WEEKDAYS:
         raise PolicyError(f"{where}: schedule.day must be a weekday name (monday to sunday), not {raw.get('day')!r}")
     time = str(raw.get("time", d.time)).strip()
     if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
@@ -209,7 +211,7 @@ def _schedule(raw, where: str) -> Schedule:
                           "must be whole numbers") from None
     if cooldown < 0 or limit < 0 or (app_limit is not None and app_limit < 0):
         raise PolicyError(f"{where}: schedule.cooldown_days, open_pull_requests_limit and app_open_pull_requests_limit cannot be negative")
-    return Schedule(interval=interval, day=day if interval == "weekly" else "", time=time,
+    return Schedule(interval=interval, day=day, time=time,
                     timezone=str(raw.get("timezone", d.timezone)).strip(), cooldown_days=cooldown, open_pull_requests_limit=limit,
                     app_open_pull_requests_limit=app_limit)
 

@@ -9,10 +9,10 @@ from harnesslib import releasecheck as R
 
 ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "harness" / "bin" / "pin-image.sh"
-REPO = "Owner/dotnet-security-harness"
+REPO = "Owner/dotnet-azure-security-harness"
 V = "3.3.0"
 DIGEST = "sha256:" + "b" * 64
-REF = f"ghcr.io/owner/dotnet-security-harness:{V}@{DIGEST}"
+REF = f"ghcr.io/owner/dotnet-azure-security-harness:{V}@{DIGEST}"
 FINAL_OK = {"name": "Final verdict", "app": {"id": 15368}, "status": "completed", "conclusion": "success",
             "completed_at": "2026-12-15T10:00:00Z"}
 
@@ -182,7 +182,7 @@ def test_api_errors_are_error_not_pass(repo):
 def test_pinned_digest_not_the_built_one_fails(repo):
     """Plant: the owner pins a digest pushed from somewhere else (a branch workflow with packages: write)."""
     x = git(repo, "rev-parse", "main")
-    other = f"ghcr.io/owner/dotnet-security-harness:{V}@sha256:" + "e" * 64
+    other = f"ghcr.io/owner/dotnet-azure-security-harness:{V}@sha256:" + "e" * 64
     release_commit(repo, "v3.3.0", ref=other)
     rows = run_verify(repo, "v3.3.0", Api(x))
     assert outcomes(rows)["built"] == "FAIL"
@@ -216,7 +216,7 @@ def test_wrong_image_name_or_version_fails(repo):
 
 def test_version_mismatch_fails(repo):
     x = git(repo, "rev-parse", "main")
-    release_commit(repo, "v3.3.1", ref=f"ghcr.io/owner/dotnet-security-harness:3.3.1@{DIGEST}")
+    release_commit(repo, "v3.3.1", ref=f"ghcr.io/owner/dotnet-azure-security-harness:3.3.1@{DIGEST}")
     rows = run_verify(repo, "v3.3.1", Api(x))
     assert outcomes(rows)["version"] == "FAIL"
 

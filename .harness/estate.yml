@@ -65,8 +65,14 @@ versions:                             # HX-VERSIONS (harness/versions.yml, .harn
 # one's .harness/stack-manifest.yml for EST-09 (an estate component it lists that this repo's
 # manifest does not); estate-azure.yml reads their deployment records for EST-05. Empty: EST-09 and
 # EST-05 have nothing to compare and say so (NOT_CONFIGURED), never PASS.
-repos: []
-#  - OWNER/REPO
+repos:
+  - gustavdup/harness-test-app
+
+hx_release:                           # HX-RELEASE (estate-github.yml)
+  # Tags before this version are not checked. 3.4.1 is the first release built under this repo's
+  # current name; v3.4.0 pins the image under the repo's old name
+  # and can never match the new one. See USING "Renaming the harness repo", step 5.
+  min_version: "3.4.1"
 
 estate_watch_heartbeat:               # AW-HEARTBEAT-ESTATE (estate-github.yml)
   workflow_file: estate-watch.yml

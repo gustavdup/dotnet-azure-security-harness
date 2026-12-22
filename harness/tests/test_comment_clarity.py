@@ -168,7 +168,7 @@ def test_a_broken_build_shows_the_first_compile_errors():
 
 
 def test_doc_links_point_at_the_harness_release_not_the_product_repo():
-    server, src, app = "https://example.test", "acme/" + "dotnet-security-harness", "acme/app"
+    server, src, app = "https://example.test", "acme/" + "dotnet-azure-security-harness", "acme/app"
     url = doclinks.harness_url("reading-the-results", server, src, "3.1.3", app)
     assert url == f"{server}/{src}/blob/v3.1.3/{doclinks.path('reading-the-results')}"
     # The harness repo itself, or no release: HEAD of the running repo.
@@ -183,7 +183,7 @@ def test_doc_links_point_at_the_harness_release_not_the_product_repo():
 def test_comment_links_product_developers_to_the_setup_and_usage_guide():
     """3.4.0 G13 (guide review M6): "how to read this" opens USING.md, rendered on GitHub, at the
     harness release that ran, so a developer who has only the product repo reaches the guide."""
-    server, src, app = "https://example.test", "acme/" + "dotnet-security-harness", "acme/app"
+    server, src, app = "https://example.test", "acme/" + "dotnet-azure-security-harness", "acme/app"
     ctx = _ctx()
     P._docs(ctx, {"harness_version": "3.4.0", "harness_source": src}, server, app)
     assert ctx.readme_url == f"{server}/{src}/blob/v3.4.0/harness/docs/USING.md#reading-a-verdict-and-the-report"

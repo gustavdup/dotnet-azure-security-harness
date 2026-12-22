@@ -17,6 +17,6 @@ jobs:
       contents: write
       pull-requests: write
       packages: read
-    uses: OWNER/dotnet-security-harness/.github/workflows/dependabot-auto-merge.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/HARNESS/.github/workflows/dependabot-auto-merge.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness

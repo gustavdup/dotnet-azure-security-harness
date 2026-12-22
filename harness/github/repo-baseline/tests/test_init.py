@@ -253,7 +253,7 @@ class CliTests(unittest.TestCase):
                 out, err = io.StringIO(), io.StringIO()
                 with redirect_stdout(out), redirect_stderr(err):
                     code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", d,
-                                     "--harness-source", "example-owner/dotnet-security-harness"])
+                                     "--harness-source", "example-owner/dotnet-azure-security-harness"])
             finally:
                 cli.GhRunner, cli.cmd_plan = orig_runner, orig_plan
             self.assertEqual(code, 0, err.getvalue())
@@ -261,7 +261,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(seen["cfg"]["codeowners"]["owners"], ["@acme/sec", "@lead"])
             self.assertTrue((root / ".harness" / "owners.yml").is_file())
             # allowed_actions "selected" must let the callers run the harness's reusable workflows.
-            self.assertIn("example-owner/dotnet-security-harness/.github/workflows/*@*",
+            self.assertIn("example-owner/dotnet-azure-security-harness/.github/workflows/*@*",
                           seen["cfg"]["actions"]["patterns_allowed"])
 
     def test_yes_without_answers_is_refused(self):
@@ -349,7 +349,7 @@ class LocalSecretHookTests(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
                 code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", str(root),
-                                 "--harness-source", "example-owner/dotnet-security-harness", *extra])
+                                 "--harness-source", "example-owner/dotnet-azure-security-harness", *extra])
         finally:
             cli.GhRunner, cli.cmd_plan = orig_runner, orig_plan
         return code, out.getvalue(), err.getvalue()
