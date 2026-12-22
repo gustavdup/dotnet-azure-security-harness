@@ -172,7 +172,7 @@ built):
 | `si_signals.py` | si-signals | 15 | a failing Dependabot pull request (fixable, vulnerable, flaky, infrastructure, red main), flaky tests, deprecations |
 | `g1_botpr.py` | botpr | 30 | HX-BOTPR: agent pull requests that touch a locked path, step outside their category, weaken a check, have no go-ahead or no task; the exact revert |
 | `w1_workflow.py` | si-workflow | 14 | the self-improvement workflow and its caller as WF-01 judges them (permissions, secrets only in the environment, `pull_request_target` only there) |
-| `jsgate.py` | jsgate | 18 | PR-01-JS on recorded audit output: runtime and build-only packages, suppressions by GHSA id, a registry that answers nothing |
+| `jsgate.py` | jsgate | 27 | PR-01-JS on recorded audit output: runtime and build-only packages, suppressions by GHSA id, a registry that answers nothing, yarn settings that run repo code or hide packages (any YAML spelling), a proxy in the repo settings |
 | `startup_smoke.py` | startup | 17 | PR-10 and EST-10: `run_on` from the event payload only, a skip is "not run", a host that does not start |
 | `licgate.py` | licences | 21 | PR-11 from synthetic SBOMs and a synthetic NuGet packages folder: copyleft, denied, unknown, suppressions |
 | `n4_policy.py` | n4-policy | 13 | PR-04 findings by fingerprint, the PR-02 per-finding exception, `gates.<id>.enabled: false` (refused for the locked classes, counted from the base commit) |

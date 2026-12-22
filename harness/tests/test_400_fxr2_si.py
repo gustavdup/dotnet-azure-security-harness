@@ -612,6 +612,8 @@ def test_si15_push_hands_over_when_asked(monkeypatch):
     import argparse
     from harnesslib.selfimprove import gh as G
     monkeypatch.setattr(G, "client", lambda *a, **k: object())
+    monkeypatch.setattr(runner, "task_facts", lambda *a, **k: {"issue": {}})      # a working task (SI3-3)
+    monkeypatch.setattr(runner, "require_working", lambda *a, **k: None)
     a = argparse.Namespace(issue=4, patch="/nonexistent/change.patch", workdir="/tmp", task="", meta="", rows="",
                            branch="", dependabot_pr=0, handover="patch_refused")
     assert runner.cmd_push(a) == 1 and seen["meta"]["refused"] == "patch_refused"
@@ -812,6 +814,8 @@ def test_si16_an_engine_error_in_push_hands_the_task_over(monkeypatch):
     seen = {}
     monkeypatch.setattr(runner, "_settings", lambda: _settings())
     monkeypatch.setattr(G, "client", lambda *a, **k: object())
+    monkeypatch.setattr(runner, "task_facts", lambda *a, **k: {"issue": {}})      # a working task (SI3-3)
+    monkeypatch.setattr(runner, "require_working", lambda *a, **k: None)
 
     def moved(*a, **k):
         raise runner.EngineError("the checkout is at aaa, the branch at bbb")

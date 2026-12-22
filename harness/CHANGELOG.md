@@ -10,22 +10,49 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.1 (22 Dec 2026)
+## 4.0.0-beta.2 (unreleased)
 
-**Self-improvement and the new checks: the harness finds its own gaps and breakages, and an AI
-fixes them under people's control.** It opens one issue per root cause, has an AI review the issue
-and plan the fix, writes the code, runs the full gate until it is green, has an AI review the
-change and then asks people to review a ready pull request. People always approve and merge; no
-harness identity can. It is off by default and switched on per repo. New checks guard agent pull
-requests (HX-BOTPR), find what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY) and misuse
-(HX-SELFIMPROVE), audit npm and yarn packages (PR-01-JS), prove the app starts (PR-10, EST-10) and
-check package licences (PR-11). Releases can be betas. A team must change its callers, so this is a
-major release. The full reference: `harness/docs/SELF-IMPROVEMENT.md`; every decision behind it,
-with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
+**The second beta of 4.0.0**: fixes from three release review rounds of beta.1. Like beta.1, only a
+product repo with `harness_channel: beta` in `.harness/updates.yml` takes it. A repo still on 3.4.x
+follows "Upgrading from 3.4.x" under 4.0.0-beta.1 below, then the steps here. No Azure template
+changed since beta.1 (no redeploy) and no agent block text changed (no `agents-md --write`).
 
-**This is the first beta of 4.0.0** (a GitHub pre-release, `v4.0.0-beta.1`): only a product repo with
-`harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
-stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) too.
+### Breaking changes
+
+- **`pull_request_target` has its own caller, `self-improve-pr.yml`.** WF-01 refuses the trigger
+  beside other triggers (`wf-si-prt-split`), so a beta.1 `self-improve.yml` that keeps it fails WF-01.
+- **PR-01-JS refuses yarn settings that run repo code or reroute the audit**: `yarnPath` or
+  `plugins` in `.yarnrc.yml`, a `.yarnrc.yml` that does not read as YAML, `yarn-path` in `.yarnrc`,
+  a `packageManager` that is not `name@version`, and (yarn only) a proxy or certificate setting in
+  the repo's yarn or npm settings files.
+
+### Upgrading from 4.0.0-beta.1
+
+1. **Callers.** From the product checkout (clean), with a harness clone at the new release tag beside
+   it: `python3.12 ../HARNESS/harness/bin/install-callers --repo-dir .`, read it, then again with
+   `--apply`. It re-pins every caller, adds `self-improve-pr.yml` when the repo has a
+   self-improvement caller (a renamed one too) and names any caller that still holds
+   `pull_request_target`.
+2. **Remove `pull_request_target`** (its lines under `on:`) from `self-improve.yml`, or from the
+   caller you renamed. It now lives in `self-improve-pr.yml` only; WF-01 refuses it beside other
+   triggers.
+3. **A public repository:** add an Actions policy (Settings > Actions > Policies) whose "restrict
+   events" rule allows `pull_request_target`, with its target the workflow
+   `.github/workflows/self-improve-pr.yml` only, never the whole repository
+   (`harness/docs/SELF-IMPROVEMENT.md`). Without it that file's runs show `startup_failure`.
+   A private repository needs nothing.
+4. **Yarn repos:** remove `yarnPath` and `plugins` from `.yarnrc.yml` (name the yarn version in
+   `package.json`, e.g. `"packageManager": "yarn@4.5.0"`), and any proxy or certificate setting from
+   the repo's `.yarnrc.yml`, `.yarnrc` and `.npmrc` (a runner that needs a proxy sets it in its own
+   config). npm repos need nothing: the audit no longer reads the repo's `.npmrc`.
+5. **A private harness repo:** set `HARNESS_RELEASE_TOKEN` both as an Actions secret and as a
+   Dependabot secret (`gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/REPO`). A
+   pr-gate caller from before 4.0.0 needs the one line
+   `HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}` under `secrets:` (the template has it).
+6. **Self-improvement with the harness GitHub App:** put the App's bot login in the repo variable
+   `HARNESS_SI_WRITER_LOGINS` (and an agent's login in `HARNESS_AGENT_LOGINS`). A task pull request
+   counts as the task's only when one of those logins opened it; without them the judge, the
+   counters and the push job do not see it.
 
 ### Since beta.1
 
@@ -55,9 +82,10 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
   listed as `other`, not "ok"; when no caller calls this harness the run is refused (exit 1) with
   the `--replace-source` hint and nothing is written. A caller the team renamed is re-pinned where
   it is and its template is not added beside it.
-- **One harness per organisation (SETUPREL2-2).** USING has the tested steps: copy from a release
-  tag with history and without tags, reset the original's own settings, take updates by fetching one
-  tag into `refs/upstream/`. "Use this template" is no longer suggested (it cannot merge updates).
+- **One harness per organisation (SETUPREL2-2, GS3-3).** USING has the tested steps: copy a stable
+  release's `main` commit, the tag's parent `vX.Y.Z^` (the tag itself adds the original's image pin),
+  with history and without tags, reset the original's own settings, take updates by fetching one tag
+  into `refs/upstream/` and merging its parent. "Use this template" is no longer suggested (it cannot merge updates).
 - **Self-improvement doctor (SETUPREL2-6).** The subscription token's 30-day notice is a warning and
   no longer fails `setup.sh self-improve doctor`.
 - **Release checks (GATE-16).** `releasecheck verify` expects six pinned workflows (self-improve too).
@@ -75,11 +103,6 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
   that is only missing from the operator's shell (SETUP-9).
 - **Upgrade order (DOCS-4).** "Upgrading from 3.4.x" now starts with Azure, then the harness repo,
   then the product repos.
-
-### Since beta.1
-
-Self-improvement fixes (review rounds 1 and 2):
-
 - **pull_request_target has its own caller, `self-improve-pr.yml`.** GitHub blocks that event in
   public repositories by default and a blocked run fails to start as a whole (`startup_failure`),
   which stopped every self-improvement route. Copy the new template
@@ -91,8 +114,9 @@ Self-improvement fixes (review rounds 1 and 2):
   task's only from its own repository, on a reserved branch, by a harness or agent identity. The
   category counts only when the harness put the label on, and a policy start needs the harness's
   start record.
-- A missing-test change may touch only test projects. A dependency fix in the harness repo may touch
-  only package manifests, lock files and tests. A task whose fix lands in the harness repo is never
+- A missing-test change may add only test source and test project files in test projects. A
+  dependency fix in the harness repo may touch only dependency files (requirements, package, lock
+  and project files), never tests. A task whose fix lands in the harness repo is never
   started in a product repo; it becomes an issue only.
 - A dependency fix supersedes its Dependabot pull request and says so on it.
 - Detectors with no input (no history, no drill rows) say "not run: no input" instead of "nothing
@@ -114,6 +138,47 @@ Self-improvement fixes (review rounds 1 and 2):
   one is no error.
 - `self-improve doctor`: a subscription token that expires within 30 days is a warning, and `--live`
   still makes its test call. The last weekly run counts only when it succeeded.
+- **Agent test changes are test files only (SI3-1).** A `missing-test` task (and a task with no
+  provable category) may add test source files and test project files, never a test runner's or
+  build tool's settings file in a test folder (`pytest.ini`, `Directory.Build.targets`,
+  `jest.config.js`, `xunit.runner.json` and the like). HX-SELFTEST fails when one of its suites ran
+  no test, also when the others did.
+- **PR-01-JS reads `.yarnrc.yml` as YAML (GS3-1)**, as yarn does: `plugins`, `yarnPath`,
+  `npmAuditIgnoreAdvisories` and `npmAuditExcludePackages` are found in any YAML spelling (a flow or
+  JSON line, a quoted key, a byte order mark), and a file that does not read as YAML is a finding.
+  Yarn 1's `.yarnrc` keys are read the same way.
+- **The audit request cannot be sent another way (GS3-2).** The npm audit runs in a clean copy of
+  the lock file's folder (the lock file and the package files only), so the repo's `.npmrc` (a proxy,
+  `strict-ssl=false`, another certificate authority) is never read. For yarn, such a setting in
+  `.yarnrc.yml`, `.yarnrc` or (yarn 1) `.npmrc` is a finding.
+- **`HARNESS_RELEASE_TOKEN` is a Dependabot secret too (GS3-4).** A run that Dependabot starts gets
+  Dependabot secrets only; WF-01's error names both.
+- **Self-improvement push (SI3-2, SI3-3).** Every push path, the hand-overs included, acts only for
+  a task being worked on. A branch that moved (a newer attempt, a re-run of an old run) is a red job,
+  not a stop. Usage is counted once. Usage figures must be finite, not negative and believable; a
+  record that is not is skipped by the limits.
+- **`install-callers` and the pair of self-improvement callers (SI3-6, GS3-6).** A renamed
+  self-improvement caller still gets `self-improve-pr.yml`, and a caller that still holds
+  `pull_request_target` beside other triggers is named with what to remove.
+  `self-improve doctor` says when `self-improve-pr.yml` is missing while self-improvement is on or
+  enabled (SI3-7).
+
+## 4.0.0-beta.1 (22 Dec 2026)
+
+**Self-improvement and the new checks: the harness finds its own gaps and breakages, and an AI
+fixes them under people's control.** It opens one issue per root cause, has an AI review the issue
+and plan the fix, writes the code, runs the full gate until it is green, has an AI review the
+change and then asks people to review a ready pull request. People always approve and merge; no
+harness identity can. It is off by default and switched on per repo. New checks guard agent pull
+requests (HX-BOTPR), find what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY) and misuse
+(HX-SELFIMPROVE), audit npm and yarn packages (PR-01-JS), prove the app starts (PR-10, EST-10) and
+check package licences (PR-11). Releases can be betas. A team must change its callers, so this is a
+major release. The full reference: `harness/docs/SELF-IMPROVEMENT.md`; every decision behind it,
+with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
+
+**This is the first beta of 4.0.0** (a GitHub pre-release, `v4.0.0-beta.1`): only a product repo with
+`harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
+stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) too.
 
 ### What is new
 
@@ -326,9 +391,10 @@ once). The harness repo has no pin: its own workflows (estate-watch every 4 hour
 estate-azure, repo-nightly, repo-watch, drills) read only the new `HARNESS_AZURE_*` names from the
 moment 4.0.0 is on its `main`. So write the new variables before the harness repo moves, or those
 jobs send no Azure rows and a KEV match on an estate component reaches Teams only, with no SMS or
-voice page. Run these steps with `setup.sh` from a clone checked out at the release tag
-(`git checkout v4.0.0-beta.1` in the clone that holds your `setup.env`); a 3.4.x workflow ignores the new names, so this is
-safe while everything still runs 3.4.x.
+voice page. Run these steps with `setup.sh` from a checkout of the commit that will be released (a beta: its
+tag, e.g. `git checkout v4.0.0-beta.1` in the clone that holds your `setup.env`; a stable release,
+whose tag is made only after it is on `main` in step 3: the head of the release pull request); a
+3.4.x workflow ignores the new names, so this is safe while everything still runs 3.4.x.
 
 1. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
    **`github-dashboards`** (the "Self-improvement" row; the check id `repo-watch`):

@@ -195,7 +195,7 @@ them with yours.
    harness as the placeholder `OWNER/HARNESS`, and the command fills in the harness owner/repo from the
    release's `SOURCE` file, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
    harness or another organisation's copy needs no edit). `--self-improve` also copies
-   `self-improve.yml`. For a beta release it also writes `harness_channel: beta` to
+   `self-improve.yml` and `self-improve-pr.yml`. For a beta release it also writes `harness_channel: beta` to
    `.harness/updates.yml` when that file exists (on a first install it does not yet: see step 3). It commits nothing: review and commit the files. It ends with the
    `repo-baseline init` command of 1.3 (allowed actions).
    Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.1`,
@@ -204,8 +204,10 @@ them with yours.
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
    that asks for less than the harness workflow needs makes GitHub refuse the whole run.
-   `self-improve.yml` and `self-improve-pr.yml` come along with the others: they are skipped (no job
-   runs) until self-improvement is switched on (1.15), so keeping them costs nothing.
+   With `--self-improve`, `self-improve.yml` and `self-improve-pr.yml` come along with the others:
+   they are skipped (no job runs) until self-improvement is switched on (1.15). In a private
+   repository keeping them costs nothing. In a public repository set the Actions policy below first,
+   or leave `--self-improve` out until self-improvement is wanted.
    `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
    public repository GitHub blocks that event by default and its runs show `startup_failure`; the
    other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a

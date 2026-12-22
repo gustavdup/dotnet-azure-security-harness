@@ -29,6 +29,7 @@ record. Spend comes from the usage records (the provider's figures).
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -142,11 +143,15 @@ def usage_of(recs: list[Record], since: datetime | None = None, until: datetime 
             continue
         f = r.fields
         try:
-            total = total + Usage(usd=float(f.get("usd", 0)), estimated=f.get("estimated", "1") != "0",
-                                  tokens_in=int(f.get("tokens_in", 0)), tokens_out=int(f.get("tokens_out", 0)),
-                                  minutes=float(f.get("minutes", 0)))
+            one = Usage(usd=float(f.get("usd", 0)), estimated=f.get("estimated", "1") != "0",
+                        tokens_in=int(f.get("tokens_in", 0)), tokens_out=int(f.get("tokens_out", 0)),
+                        minutes=float(f.get("minutes", 0)))
         except ValueError:
             continue
+        # A record that is not a finite, non-negative figure would make every limit compare false (SI3-2).
+        if not all(math.isfinite(x) and x >= 0 for x in (one.usd, one.minutes, one.tokens_in, one.tokens_out)):
+            continue
+        total = total + one
     return total
 
 

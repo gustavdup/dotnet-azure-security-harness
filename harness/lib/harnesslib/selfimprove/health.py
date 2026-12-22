@@ -189,6 +189,7 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
                 counts["waiting"] += 1
         out["tasks"], out["last_run"] = counts, last_run(client, repo)
         out["pr_trigger_blocked"] = pr_trigger_blocked(client, repo)
+        out["pr_workflow_missing"] = pr_workflow_missing(client, repo)
         out["counters"] = limits.counters(client, repo, now, writers).__dict__
         out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
     except ghmod.GitHubError as exc:
@@ -208,6 +209,16 @@ def pr_trigger_blocked(client, repo: str) -> str:
     if runs and runs[-1].get("conclusion") == "startup_failure":
         return str(runs[-1].get("created_at") or "") or "yes"
     return ""
+
+
+def pr_workflow_missing(client, repo: str) -> bool:
+    """True when GitHub knows no workflow file self-improve-pr.yml in the repo (404), SI3-7. Any other
+    answer (found, or an error) is False: only a sure "not there" is reported."""
+    try:
+        client.request("GET", f"/repos/{repo}/actions/workflows/{SI_PR_WORKFLOW}")
+    except ghmod.GitHubError as exc:
+        return getattr(exc, "status", None) == 404
+    return False
 
 
 def last_run(client, repo: str) -> str:
@@ -341,6 +352,12 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
                    f"pull_request_target, target the workflow .github/workflows/{SI_PR_WORKFLOW} only, never the "
                    "whole repository), or keeps the repository private"
                    + ("" if (on or s["enabled"]) else " (information)"))
+    if s.get("pr_workflow_missing") and (on or s["enabled"]):
+        out.append(f".github/workflows/{SI_PR_WORKFLOW} is not in the repo: without it closed agent pull requests "
+                   "are not recorded (their tasks stay working and fill open_agent_prs), the rollback label does "
+                   "nothing and the cloud agent's held runs are never approved. Copy the caller template "
+                   f"harness/templates/caller/{SI_PR_WORKFLOW} (install-callers adds it) and keep "
+                   "pull_request_target out of self-improve.yml")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))

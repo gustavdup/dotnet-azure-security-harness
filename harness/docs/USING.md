@@ -1020,7 +1020,7 @@ The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIE
 | `TEAMS_WEBHOOK_URL` | Environment `harness-main` (and the harness repo for the estate jobs) | Teams posts from the gate, nightly, watch and estate jobs | Required without Azure; recommended otherwise |
 | `HEARTBEAT_URL` | `harness-main` | UptimeRobot heartbeat of the nightly | Optional |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | `harness-main` | Heartbeat of the repo watch | Optional |
-| `HARNESS_RELEASE_TOKEN` (4.0.0) | The product repo (a repo secret; the pr-gate caller passes it by name) | Only for a private harness repo: a fine-grained token with Contents: read on the harness repo alone. WF-01 reads the harness releases with it in that one step (the job token cannot read another private repo); without it WF-01 is ERROR there | Only when the harness repo is private |
+| `HARNESS_RELEASE_TOKEN` (4.0.0) | The product repo, twice: an Actions secret and a Dependabot secret of the same name (`gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/REPO`; a run Dependabot starts gets Dependabot secrets only). The pr-gate caller passes it by name | Only for a private harness repo: a fine-grained token with Contents: read on the harness repo alone. WF-01 reads the harness releases with it in that one step (the job token cannot read another private repo); without it WF-01 is ERROR there | Only when the harness repo is private |
 | `BASELINE_TOKEN` | `harness-main` (or a repo secret) | The nightly's reader token: GH-BASELINE, GH-ACCESS, EST-07 | Recommended (without it parts show ERROR) |
 | `ESTATE_READER_TOKEN` | `harness-main` | A separate token for the alerts read (EST-07) | Optional |
 | `ESTATE_GITHUB_TOKEN` | Environment `harness-main`, harness repo | GH-ORG and EST-09 | For those checks |
@@ -1522,14 +1522,19 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
   "Use this template" gives a repo with one new commit and no shared history: git then refuses to
   merge a later release of the original ("refusing to merge unrelated histories"), so a template
   copy can never take updates. GitHub's importer copies every tag, and the original's `v*` tags would
-  clash with your own releases and fail your HX-RELEASE for ever. Make the copy from a release tag
-  instead, into a new empty private repo:
+  clash with your own releases and fail your HX-RELEASE for ever. Make the copy from a stable release
+  instead, into a new empty private repo. A release tag is not on the original's `main`: it is the
+  released `main` commit plus one commit that pins the original's harness image in the reusable
+  workflows. Copy and merge that `main` commit, the tag's parent `vX.Y.Z^`, never the tag itself (the
+  pin would make your gate pull the original's image, and every later merge would conflict on it). Take
+  stable releases only: a beta may be cut from another branch and share no `main` history.
 
   ```bash
   git clone --no-tags --single-branch --branch vX.Y.Z https://github.com/OWNER/dotnet-azure-security-harness harness   # OWNER: the original
   cd harness
+  git diff --stat 'vX.Y.Z^' vX.Y.Z       # only the image pin lines in .github/workflows/
+  git checkout -b main 'vX.Y.Z^'         # the released main commit, without the pin
   git tag -d vX.Y.Z                      # the clone keeps that one tag locally: drop it
-  git checkout -b main
   git remote remove origin
   git remote add origin https://github.com/example/dotnet-azure-security-harness   # example: your organisation
   git push origin main
@@ -1546,13 +1551,14 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
   through `install-callers`, and your releases record its own name ([Which harness a product repo
   calls](#10-how-the-harness-is-installed)).
 - **Taking updates from the original.** Add the original as a remote that never brings tags, fetch
-  one release tag into a ref of its own, merge it on a branch and open a pull request:
+  one release tag into a ref of its own, merge the tag's parent (the released `main` commit, without
+  the image pin) on a branch and open a pull request:
 
   ```bash
   git remote add --no-tags upstream https://github.com/OWNER/dotnet-azure-security-harness
   git fetch --no-tags upstream refs/tags/vX.Y.Z:refs/upstream/vX.Y.Z
   git checkout -b update-vX.Y.Z main
-  git merge refs/upstream/vX.Y.Z
+  git merge 'refs/upstream/vX.Y.Z^'
   ```
 
   Never `git fetch upstream --tags`: the original's `vX.Y.Z` would take the name your own release of
@@ -1560,8 +1566,10 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
   tag). After the merge, cut your own release of that version ([Harness release
   process](#24-harness-release-process-and-versioning)) and follow its CHANGELOG "Upgrading from"
   steps. Keep your own changes small and in your own files (your `.harness/`), so these merges stay
-  easy. Tested with git on local repos: the import, a release of the copy, and a merge of the
-  original's next release whose own settings the copy keeps.
+  easy. Tested with git on local repos with the release shape (a pin commit on top of `main`): the
+  import, a release of the copy, and a merge of the original's next release whose own settings the
+  copy keeps; and on this repo's real history (copy at `v3.4.1^`, merge of `v3.4.3^`: no conflict, no
+  pinned image line).
 - **Giving back.** A generic improvement goes to the original as a normal pull request. Nothing flows
   automatically in either direction.
 
@@ -2159,7 +2167,7 @@ Once a week (and on a few events) the harness looks for its own gaps and breakag
 | A coverage gap (HX-COVERAGE): a critical path without a marked test, an untested controller or application service | `critical_paths` names `sign-in` and no test carries `critical:sign-in` | `missing-test` |
 | A coverage gap a setting in the repo closes: a missing Dependabot entry, a project outside the build, a scan pointed at the wrong folder | A package ecosystem with no entry in `.github/dependabot.yml` | `repo-config` |
 | A check that reports ERROR twice in a row because the repo's own setup is missing | A file or a credential the check needs | `repo-config` |
-| A gap no setting of the repo can close | Files no tool the harness runs can scan | `new-gate`, an issue in the harness repo |
+| A gap no setting of the repo can close | Files no tool the harness runs can scan | `new-gate`: found in a product repo, an issue only in that repo (marked issue only; a person carries it over to the harness repo); found in the harness repo, a task there |
 | The harness's own breakage: a check that keeps reporting ERROR, a deprecated action or API, a drill that was not blocked | An action pin two majors behind | `harness-fix`, harness repo only |
 | A flaky test (HX-FLAKY) | A test that passed and failed on one commit | an issue only, never an agent change |
 | A person's request | `workflow_dispatch` with `task: manual`, or the label `harness-improve` on an issue | the category given |

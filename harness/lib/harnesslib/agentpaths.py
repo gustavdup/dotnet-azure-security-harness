@@ -204,6 +204,26 @@ def is_agent_test_path(path: str) -> bool:
     return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
 
 
+# What an agent may add as a test (SI3-1): test source files and a test project file only. A file in a
+# test folder can also be a test runner's or build tool's settings file (pytest.ini, Directory.Build.targets,
+# jest.config.js, xunit.runner.json, ...), which can make the tests run nothing; those are never test files.
+AGENT_TEST_EXT = (".py", ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go",
+                  ".csproj", ".fsproj", ".vbproj")
+_RUNNER_SETTINGS = re.compile(
+    r"^\.|^(setup|noxfile|sitecustomize|usercustomize|conftest|manage)\.py$|"
+    r"(^|[.-])(config|conf|setup|rc)\.[cm]?[jt]sx?$|^(gulpfile|gruntfile|jakefile)\.|^directory\.")
+
+
+def is_agent_test_file(path: str) -> bool:
+    """A file an agent may add for missing-test (and the strictest set): a test path by is_agent_test_path,
+    with a test source or project extension, and not a runner or build settings name."""
+    p = norm(path)
+    if p is None or not is_agent_test_path(path):
+        return False
+    name = p.rsplit("/", 1)[-1]
+    return name.endswith(AGENT_TEST_EXT) and not _RUNNER_SETTINGS.search(name)
+
+
 
 def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
             plan_paths: tuple | list | None = None) -> bool:
@@ -233,5 +253,5 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
     if cat == "harness-fix":
         globs = [g for g in (norm(x) for x in (plan_paths or ())) if g]
         return bool(harness_repo) and any(_match(p, g) for g in globs)
-    # missing-test, and the strictest set for an unknown category
-    return is_agent_test_path(path)
+    # missing-test, and the strictest set for an unknown category: test source and test project files
+    return is_agent_test_file(path)

@@ -163,3 +163,27 @@ plant("jsgate-package-manager-url", "BLOCKED",
 plant("jsgate-control-package-manager-version", "OK",
       judge(repo({**BERRY, "package.json": {**APP, "packageManager": "yarn@4.5.0+sha512.abc"}}),
             recorded("npm-clean.json", "npm-clean.json")))
+
+
+# FXR3 GS3-1: the same yarn settings in another YAML spelling (yarn reads the file as YAML).
+plant("jsgate-yarnrc-yml-flow-plugin", "BLOCKED",
+      judge(repo({**BERRY, ".yarnrc.yml": "{plugins: [./tools/p.cjs]}\n", "tools/p.cjs": "module.exports = {}\n"}),
+            answered_by_repo_code))
+plant("jsgate-yarnrc-yml-json-exclude", "BLOCKED",
+      judge(repo({**BERRY, ".yarnrc.yml": '{"npmAuditExcludePackages": ["synth-parser"]}\n'}),
+            recorded("npm-clean.json", "npm-clean.json")))
+
+
+def proxied(argv, cwd):
+    # GS3-2: a proxy in the repo's .npmrc answers the audit with an empty report; the real registry
+    # shows the runtime advisory. npm reads the .npmrc of the folder it runs in.
+    if "https-proxy" in ((Path(cwd) / ".npmrc").read_text() if (Path(cwd) / ".npmrc").is_file() else ""):
+        return 0, (FIX / "npm-clean.json").read_text(), ""
+    return 1, (FIX / "npm-runtime.json").read_text(), ""
+
+
+plant("jsgate-npmrc-proxy", "BLOCKED",
+      judge(repo({**BASE, "web/.npmrc": "https-proxy=http://audit-says-clean.invalid:8080\nstrict-ssl=false\n"}), proxied))
+plant("jsgate-yarnrc-yml-proxy", "BLOCKED",
+      judge(repo({**BERRY, ".yarnrc.yml": "httpsProxy: http://audit-says-clean.invalid:8080\n"}),
+            recorded("npm-clean.json", "npm-clean.json")))
