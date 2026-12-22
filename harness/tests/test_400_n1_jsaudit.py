@@ -253,8 +253,8 @@ def test_runtime_high_is_new_and_build_only_critical_is_backlog(tmp_path):
     assert kinds == {("runtime", GH_RUNTIME), ("build-only", GH_DEV)}
     assert all("synth-format" not in f.message for f in rep.findings)       # moderate is not this check's
     # npm runs in a clean copy of web/ (lock and package files only, no .npmrc: FXR3 GS3-2)
-    assert len(calls) == 2 and all(c[1] != tmp_path.resolve() / "web" and c[1].name.startswith("harness-js-audit-")
-                                   for c in calls)
+    assert len(calls) == 2 and all(c[1] != tmp_path.resolve() / "web" and c[1].parent.name.startswith("harness-js-audit-")
+                                   and c[1].name == "web" for c in calls)   # the copy keeps the repo's layout
     assert decide(rep) == "block"
 
 
