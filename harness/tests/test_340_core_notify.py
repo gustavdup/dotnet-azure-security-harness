@@ -584,11 +584,11 @@ def test_add_repo_runs_github_alerts_when_it_is_built(tmp_path):
 
 
 def test_add_repo_leaves_a_repos_own_client_id_alone(tmp_path):
-    p, calls, after, _ = run(tmp_path, ["add-repo", "o/svc"], repo_vars={"o/svc AZURE_CLIENT_ID": FOREIGN_CLIENT},
+    p, calls, after, _ = run(tmp_path, ["add-repo", "o/app"], repo_vars={"o/app AZURE_CLIENT_ID": FOREIGN_CLIENT},
                              stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"}, steps=GA_NOOP)
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert touched(calls, OWN_LOGIN) == [] and after["vars"]["o/svc AZURE_CLIENT_ID"] == FOREIGN_CLIENT
-    assert ("HARNESS_AZURE_CLIENT_ID", "o/svc") in gh_var(calls, "set")
+    assert touched(calls, OWN_LOGIN) == [] and after["vars"]["o/app AZURE_CLIENT_ID"] == FOREIGN_CLIENT
+    assert ("HARNESS_AZURE_CLIENT_ID", "o/app") in gh_var(calls, "set")
 
 
 def test_add_repo_without_core_stops(tmp_path):
@@ -703,3 +703,25 @@ def test_a_deployed_notify_without_its_drift_record_is_refused_until_overwrite_d
     p, calls, _, _ = run(tmp_path / "b", ["--overwrite-drift", "notify"], notify_record=False)
     assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
     assert [c for c in calls if c["tool"] == "az" and "harness-notify-drift" in c["argv"] and "create" in c["argv"]]
+
+
+def test_add_repo_on_a_connected_repo_writes_the_renamed_variables(tmp_path):
+    """4.0.0 upgrade (CHANGELOG step 4): add-repo on a repo that is already connected (its credential
+    exists) creates no second credential and writes the three HARNESS_AZURE_* variables, leaving the
+    3.4.0 AZURE_* values for the owner to delete by hand."""
+    from test_fix330_F_setup_exports import install_vars
+    old = {f"o/app {k}": v for k, v in (("AZURE_CLIENT_ID", "aaaaaaaa-0000-0000-0000-000000000001"),
+                                         ("AZURE_TENANT_ID", TENANT), ("AZURE_SUBSCRIPTION_ID", SUB))}
+    p, calls, after, _ = run(tmp_path, ["add-repo", "o/app"], repo_vars=old,
+                             stub_env={"STUB_FICS": "repo:o/app:environment:harness-main,repo:o/first:environment:harness-main",
+                                       "STUB_FIC_ROWS": "github-o-app-existing|repo:o/app:environment:harness-main"},
+                             steps=GA_NOOP)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert "REFUSED" not in p.stdout
+    # The existing credential is written again under its own name (an update in place), never a second one.
+    made = [c["argv"] for c in created_credentials(calls)]
+    assert [a[a.index("--name") + 1] for a in made] == ["github-o-app-existing"]
+    for v in ("HARNESS_AZURE_CLIENT_ID", "HARNESS_AZURE_TENANT_ID", "HARNESS_AZURE_SUBSCRIPTION_ID"):
+        assert (v, "o/app") in gh_var(calls, "set"), v
+    assert {k: after["vars"][k] for k in old} == old and touched(calls, OWN_LOGIN) == []
+    assert install_vars   # the helper module loads (the same stub values)
