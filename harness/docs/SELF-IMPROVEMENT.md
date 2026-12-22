@@ -374,9 +374,14 @@ per task, hours to green and to merge, stops and waits by reason, and the schedu
 
 ## 9. Still open
 
+The 3.x plan numbered seven build items: 1 scheduled drills (built in 4.0.0, `drills.yml`), 2 the
+coverage drift check (built: HX-COVERAGE and the coverage detector), 3 escape tracking, 4
+effectiveness numbers, 5 accepted risks with review dates, 6 the upgrade helper, 7 AI-drafted
+improvement pull requests (built: self-improvement, sections 1 to 8). Items 3 to 6 are open:
+
 ### Escape tracking
 
-**Why:** the rule set should grow from real misses, not guesses. Automates the escape rule above.
+Item 3. **Why:** the rule set should grow from real misses, not guesses. Automates the escape rule above.
 
 - Issue template and label `harness-escape`.
 - Nightly check: an open `harness-escape` issue older than 30 days with no linked merged pull
@@ -385,7 +390,7 @@ per task, hours to green and to merge, stops and waits by reason, and the schedu
 
 ### Effectiveness numbers
 
-**Why:** without numbers nobody can tell whether a rule helps or only adds noise.
+Item 4. **Why:** without numbers nobody can tell whether a rule helps or only adds noise.
 
 - Per check: blocks, warnings, suppressions and dismissals (false positive signal), time to fix by
   severity, warn-to-block conversions, drill pass rate, escapes.
@@ -394,7 +399,7 @@ per task, hours to green and to merge, stops and waits by reason, and the schedu
 
 ### Accepted risks with review dates
 
-**Why:** an advisory with no fix needs a recorded decision, not a permanent open alert, and that
+Item 5. **Why:** an advisory with no fix needs a recorded decision, not a permanent open alert, and that
 decision must come back for review.
 
 - Time-limited acceptance records in the same model as `suppressions.yml`: owner, approver, reason,
@@ -402,7 +407,7 @@ decision must come back for review.
 
 ### Upgrade helper
 
-**Why:** some releases need hand edits beyond the version bump, so product repos lag behind.
+Item 6. **Why:** some releases need hand edits beyond the version bump, so product repos lag behind.
 
 - A manual workflow in a product repo reads the CHANGELOG upgrade steps for the target version and
   opens one pull request with the mechanical edits, listing the manual steps that remain. Effort: M.
