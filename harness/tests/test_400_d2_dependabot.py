@@ -126,7 +126,7 @@ updated-dependencies:
   dependency-version: 13.0.3
   dependency-type: direct:production
   update-type: version-update:semver-major
-...
+..."""
 
 
 GROUP_MSG = """Bump the minor-patch group with 2 updates
