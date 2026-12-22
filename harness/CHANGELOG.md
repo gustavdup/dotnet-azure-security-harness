@@ -873,6 +873,32 @@ From the 3.3.0 review fixes (planned as 3.3.1):
     starts again on focus. The skill runs `repo-baseline init` with an answers file (or leaves it to
     the person's terminal) and asks which repo is the harness repo.
 
+- **3.4.0 third review fixes.**
+  - Teardown stops when an export this install created cannot be deleted: nothing else is deleted
+    (the workspace and the group stay, so the export never points at a deleted workspace), the run
+    prints the delete command to run by hand and ends with exit 3.
+  - When the exports cannot be read and nothing else keeps the workspace and the group, teardown ends
+    "not complete, the workspace and the group were kept" with exit 3, not "done". The by-hand
+    `az group delete` line is printed only for `teardown all` with nothing else left in the group;
+    otherwise the plan says to run the teardown again as someone who can read the exports. The
+    teardown card and the setup guide name the read rights: Reader on the subscription and Security
+    Administrator in Entra.
+  - A teardown that keeps the core resources (held for the Azure and Entra part, or for an export)
+    keeps the core and notify deployment records too, so `status` still shows them installed. The plan
+    names every export that sends to the workspace, and an export whose name has a space is read whole.
+  - `github-alerts` (and `upgrade`) refuse when `alert-<stem>-estate-jobs-missed` exists but
+    `ESTATE_REPO` is empty: set `ESTATE_REPO` to the harness repo, or run with `--remove-stale-rules`
+    to delete the rule. `status` and `upgrade` say when the estate reader identity exists but
+    `ESTATE_REPO` is empty.
+  - `ESTATE_REPO` is described the same everywhere: empty means no `estate-jobs-missed` rule and
+    `core-reader` refuses; never a product repo.
+  - V-6b treats an address with no country that is special-use (0.0.0.0/8, loopback, link-local,
+    100.64.0.0/10, IPv6 loopback, link-local and unique local) as internal, like a private address.
+  - Guide: "Read more" labels to Setup guide part 2 leave the number out too, and the journey's links
+    name the section instead of a number.
+  - The harness repo's self-test job may run 20 minutes (was 10): the suite had grown past 9 minutes
+    and a slower runner cancelled it.
+
 ## 3.3.0 (16 Dec 2026)
 
 **One release: solid, readable, watched, and reviewed end to end.** 3.3.0 holds what was planned as

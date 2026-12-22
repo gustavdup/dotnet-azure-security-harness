@@ -863,7 +863,7 @@ jobs:
     needs: [mode]
     if: inputs.selftest && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20                # 3.4.0 round 3: the suite passed 9 minutes; 10 cancelled it
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read

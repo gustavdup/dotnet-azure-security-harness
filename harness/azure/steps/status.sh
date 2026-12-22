@@ -61,6 +61,17 @@ status_dashboards() {  # the portal links of the installed dashboards (the skill
   else say "   (Azure and Entra is not installed: harness/azure/setup.sh estate-dashboard)"; fi
 }
 
+status_reader_state() {  # status_reader_state STATE: round 3 R3-4, the identity exists but ESTATE_REPO is empty
+  if [ -z "$(estate_repo)" ] && declare -F core_reader_vars >/dev/null; then
+    core_reader_vars; core_reader_identity
+    if [ -n "$ER_PRINCIPAL" ]; then
+      printf 'identity %s exists, but ESTATE_REPO is empty: set it to the harness repo in %s' "$ER_ID" "$CONFIG"
+      return 0
+    fi
+  fi
+  printf '%s' "$1"
+}
+
 status_reader() {  # the estate reader identity and its object id (the Global Administrator's card in the guide)
   say ""
   if ! declare -F core_reader_vars >/dev/null; then return 0; fi
@@ -102,6 +113,7 @@ cmd_status() {
   for s in $STEPS_ALL; do
     f="$(fn "$s")"
     state="$(status_step_state "$s")"
+    if [ "$s" = core-reader ] && [ "$state" != installed ]; then state="$(status_reader_state "$state")"; fi
     case " $STEPS_OPTIONAL " in *" $s "*) [ "$state" = installed ] || state="$state (optional)" ;; esac
     printf ' %-18s %-7s %s\n' "$s" "$(kv SPART "$f")" "$state"
     case "$s" in github-dashboards) gh_dash="$state" ;; estate-dashboard) est_dash="$state" ;; esac

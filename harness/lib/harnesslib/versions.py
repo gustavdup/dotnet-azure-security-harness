@@ -10,6 +10,9 @@ HX-VERSIONS (repo-nightly, rollout mode block-new):
     or updates.yml and dependabot.yml disagree (jobs, schedule, the three groups per job);
 - backlog findings (they warn):
     a component more than `behind_warn_days` behind the oldest newer release;
+    (4.0.0) the harness release of a product repo follows its updates.yml harness_channel: a stable
+    repo never sees a beta; a beta repo is BEHIND on a newer beta and WARN while it stays on a beta
+    after the final shipped; a beta pin on the stable channel is a FAIL (harness_pin_not_release);
     a product repo's caller (pr-gate, codeql, dependabot-auto-merge) whose triggers leave out the
     repo's default branch (`branches: [main]` on a repo whose default branch is not main);
     a Dependabot pull request, single or grouped, open longer than `pr_open_warn_days`
@@ -27,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, astuple, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -311,6 +314,101 @@ def newer(a: tuple, b: tuple) -> bool:
     return tuple(list(a) + [0] * (n - len(a))) > tuple(list(b) + [0] * (n - len(b)))
 
 
+# --------------------------------------------------------------------------- harness releases (4.0.0)
+# A harness release is X.Y.Z (stable) or X.Y.Z-beta.N (beta, N >= 1; a GitHub pre-release). Order:
+# X.Y.Z-beta.1 < X.Y.Z-beta.2 < X.Y.Z < X.Y.(Z+1)-beta.1. A product repo follows one channel
+# (.harness/updates.yml harness_channel): stable takes only X.Y.Z, beta takes both.
+
+CHANNELS = ("stable", "beta")
+HARNESS_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?$")
+
+
+@dataclass(frozen=True, order=True)
+class HarnessVersion:
+    """A parsed harness release. Compares in release order (a beta sorts before its final)."""
+    major: int
+    minor: int
+    patch: int
+    final: int        # 1 for X.Y.Z, 0 for a beta of it
+    beta: int         # N of -beta.N; 0 for a final
+
+    @property
+    def is_beta(self) -> bool:
+        return not self.final
+
+    @property
+    def base(self) -> str:
+        return f"{self.major}.{self.minor}.{self.patch}"
+
+    def __str__(self) -> str:
+        return self.base + (f"-beta.{self.beta}" if self.is_beta else "")
+
+
+def parse_harness_version(v: str) -> HarnessVersion | None:
+    """'4.0.0', 'v4.0.0-beta.2' -> HarnessVersion; anything else (rc, beta without a number, a
+    leading zero, four parts) -> None."""
+    m = HARNESS_VERSION.match(str(v or "").strip().removeprefix("v"))
+    if not m:
+        return None
+    beta = int(m.group(4) or 0)
+    return HarnessVersion(int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if beta else 1, beta)
+
+
+def is_beta(v: str) -> bool:
+    p = parse_harness_version(v)
+    return bool(p and p.is_beta)
+
+
+def channel_allows(channel: str, v: str) -> bool:
+    """A stable repo takes only final releases; a beta repo takes both."""
+    p = parse_harness_version(v)
+    return bool(p) and (channel == "beta" or not p.is_beta)
+
+
+def pin_channel_problem(version: str, channel: str) -> str:
+    """'' when a caller may pin the harness release `version` on this channel, else why not."""
+    p = parse_harness_version(version)
+    if p is None:
+        return f"'{version}' is not a harness release version (X.Y.Z or X.Y.Z-beta.N)"
+    if p.is_beta and channel != "beta":
+        return (f"v{p} is a beta (pre-release) but .harness/updates.yml harness_channel is {channel}: pin the newest "
+                "stable release, or opt in with harness_channel: beta (python -P -m harnesslib.channel set --channel beta)")
+    return ""
+
+
+def harness_release_state(pinned: str, releases: list[tuple[str, bool]], channel: str) -> tuple[str, str, str]:
+    """(state, latest on this channel, note) for the harness pin of a product repo.
+    releases: (tag or version, is GitHub pre-release) for every published release.
+    - stable: betas are invisible (a stable repo is never behind because a beta exists);
+    - beta: the newest beta or final counts; a beta pin whose final (same X.Y.Z) or any newer final
+      exists is WARN "move to the final release" (a beta repo must not stay on a beta after it shipped).
+    state is PASS, BEHIND or WARN; ERROR when the pin cannot be read."""
+    p = parse_harness_version(pinned)
+    if p is None:
+        return "ERROR", "", f"pinned version {pinned!r} is not X.Y.Z or X.Y.Z-beta.N"
+    seen = []
+    for tag, prerelease in releases:
+        r = parse_harness_version(tag)
+        if r is None or (prerelease and not r.is_beta) or (r.is_beta and not prerelease):
+            continue  # a beta must be a GitHub pre-release and a final must not: anything else is not a release here
+        if channel_allows(channel, str(r)):
+            seen.append(r)
+    if not seen:
+        return "ERROR", "", f"no {channel} harness release could be read"
+    latest = max(seen)
+    if p.is_beta:
+        finals = [r for r in seen if not r.is_beta and r > p]
+        if finals:
+            f = min(finals)
+            return "WARN", str(latest), (f"on beta v{p}, but the final release v{f} has shipped: move to v{max(finals)} "
+                                         f"(Dependabot proposes it; or python -P -m harnesslib.channel set --channel {channel})")
+        if p.is_beta and channel != "beta":
+            return "WARN", str(latest), f"on beta v{p} with harness_channel {channel}: {pin_channel_problem(str(p), channel)}"
+    if latest > p:
+        return "BEHIND", str(latest), f"v{latest} is out ({channel} channel)"
+    return "PASS", str(latest), ""
+
+
 @dataclass
 class Pin:
     key: str              # component id, or <component id>:<package>
@@ -335,8 +433,12 @@ def resolve_pins(repo: Path, c: Component, usage: Usage) -> list[Pin]:
         if not vers or "" in usage.actions.get(c.id.lower(), set()):
             return [Pin(c.id, c.name, "no version comment", file=f,
                         problem="pinned by SHA without a '# vX.Y.Z' comment; the version cannot be compared")]
-        good = [v for v in vers if vtuple(v)]
-        low = min(good, key=lambda v: _pad(vtuple(v))) if good else vers[0]
+        if c.type == "harness":   # 4.0.0: a harness pin may be a beta (X.Y.Z-beta.N)
+            good = [v for v in vers if parse_harness_version(v)]
+            low = min(good, key=parse_harness_version) if good else vers[0]
+        else:
+            good = [v for v in vers if vtuple(v)]
+            low = min(good, key=lambda v: _pad(vtuple(v))) if good else vers[0]
         shown = low if len(vers) == 1 else f"{low} (also {', '.join(v for v in vers if v != low)})"
         return [Pin(c.id, c.name, shown, version=low, package=c.id, file=f)]
     if src == "app:global_json":   # the app's SDK pin, wherever <settings>/app.yml puts it
@@ -413,6 +515,27 @@ def github_releases(gh_get, repo: str, tag_prefix: str | None = None) -> list[Re
         vt = vtuple(tag)
         if vt:
             out.append(Release(tag, vt, _ts(r.get("published_at") or r.get("created_at"))))
+    if not out:
+        raise LookupFailed(f"GitHub releases for {repo}: no release tag could be read")
+    return out
+
+
+def harness_releases(gh_get, repo: str) -> list[tuple[Release, bool]]:
+    """Every published harness release, betas included: (Release with vt = the HarnessVersion
+    tuple, is a GitHub pre-release). A beta tag that is not marked pre-release, or a final that is,
+    is left out (release.yml marks every beta, and only betas)."""
+    code, body = gh_get(f"/repos/{repo}/releases?per_page=100")
+    if code != 200 or not isinstance(body, list):
+        raise LookupFailed(f"GitHub releases for {repo}: HTTP {code}")
+    out = []
+    for r in body:
+        if not isinstance(r, dict) or r.get("draft"):
+            continue
+        hv = parse_harness_version(str(r.get("tag_name") or ""))
+        pre = bool(r.get("prerelease"))
+        if hv is None or pre != hv.is_beta:
+            continue
+        out.append((Release(str(hv), astuple(hv), _ts(r.get("published_at") or r.get("created_at"))), pre))
     if not out:
         raise LookupFailed(f"GitHub releases for {repo}: no release tag could be read")
     return out
@@ -708,15 +831,38 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
     if c.latest_from in (None, "none"):
         row.update(state="NOT_TRACKED", latest="-", note=c.reason)
         return row
-    pv = vtuple(pin.version)
-    if not pv:
-        row.update(state="ERROR", note=f"pinned version {pin.version or pin.pinned!r} cannot be compared")
-        return row
-    try:
-        rels = _releases(c, pin, lk)
-    except LookupFailed as exc:
-        row.update(state="ERROR", note=str(exc))
-        return row
+    channel_warn = ""
+    if c.type == "harness" and isinstance(c.latest_from, dict) and c.latest_from.get("github_release"):
+        # 4.0.0: the harness release, on the repo's channel (updates.yml harness_channel). A stable
+        # repo never sees a beta (so it is never behind because one exists); a beta repo sees both,
+        # and a beta pin is WARN once its final (or a newer final) has shipped.
+        channel = str(cfg.get("harness_channel") or "stable")
+        hv = parse_harness_version(pin.version)
+        if hv is None:
+            row.update(state="ERROR", note=f"pinned version {pin.version or pin.pinned!r} is not X.Y.Z or X.Y.Z-beta.N")
+            return row
+        try:
+            hrels = harness_releases(lk.gh_get, c.latest_from["github_release"])
+        except LookupFailed as exc:
+            row.update(state="ERROR", note=str(exc))
+            return row
+        rels = [r for r, _ in hrels if channel_allows(channel, r.version)]
+        if not rels:
+            row.update(state="ERROR", note=f"no {channel} release of {c.latest_from['github_release']} could be read")
+            return row
+        pv = astuple(hv)
+        st, _, why = harness_release_state(pin.version, [(r.version, pre) for r, pre in hrels], channel)
+        channel_warn = why if st == "WARN" else ""
+    else:
+        pv = vtuple(pin.version)
+        if not pv:
+            row.update(state="ERROR", note=f"pinned version {pin.version or pin.pinned!r} cannot be compared")
+            return row
+        try:
+            rels = _releases(c, pin, lk)
+        except LookupFailed as exc:
+            row.update(state="ERROR", note=str(exc))
+            return row
     latest = max(rels, key=lambda r: _pad(r.vt))
     newer_rels = [r for r in rels if newer(r.vt, pv)]
     row["latest"] = latest.version
@@ -772,6 +918,10 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
         notes.append(f"{days} days behind (limit {behind_warn})")
     if row.get("_pr_age", 0) > pr_warn:
         notes.append(f"update pull request open {row['_pr_age']} days (limit {pr_warn})")
+    if channel_warn:
+        if row["state"] != "FAIL":
+            row["state"] = "WARN"
+        notes.append(channel_warn)
     row.pop("_pr_age", None)
     row["note"] = "; ".join(notes) or (c.reason if c.reason else "")
     return row
@@ -946,7 +1096,7 @@ def caller_branch_rows(lk: Lookups, repo: Path, repo_name: str) -> list[dict]:
 
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
-_VCOMMENT = re.compile(r"^v?(\d+\.\d+\.\d+)$")
+_VCOMMENT = re.compile(r"^v?(\d+\.\d+\.\d+(?:-beta\.[1-9][0-9]*)?)$")
 
 
 def tag_commit(lk: Lookups, source: str, tag: str) -> tuple[str | None, str]:
@@ -970,7 +1120,7 @@ def tag_commit(lk: Lookups, source: str, tag: str) -> tuple[str | None, str]:
     return None, "tag chain too long"
 
 
-def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
+def caller_pin_rows(lk: Lookups, repo: Path, source: str, channel: str = "stable") -> list[dict]:
     """FAIL rows for HX-VERSIONS: a caller pins the harness by a commit that is not the commit of
     the release its version comment names, names a tag the source does not have, or has no version
     comment. WF-01 accepts any 40-hex commit of the approved source at pull request time, so this is
@@ -992,6 +1142,10 @@ def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
                                                           "cannot tell whether it is a release; pin a release commit with its version comment"})
             continue
         tag = f"v{vm.group(1)}"
+        wrong = pin_channel_problem(vm.group(1), channel)
+        if wrong:   # 4.0.0: a beta pin only on the beta channel
+            rows.append({**base, "state": "FAIL", "note": f"harness pinned at {sha[:12]} '# {comment}': {wrong}"})
+            continue
         if tag not in seen:
             try:
                 seen[tag] = tag_commit(lk, source, tag)
@@ -1058,7 +1212,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
                          present)
 
     usage = scan_usage(repo)
-    cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd)}
+    cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd), "harness_channel": upd.harness_channel}
     for c in comps:
         # Pending pull requests are looked for among the component's own update job only.
         mine = [p for p in prs or [] if (pr_job(p, upd.jobs) or U.UpdateJob("", "", "", [])).id == c.updated_by]
@@ -1069,7 +1223,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         rep.tokens = token_rows(lk.token_probe, tokens, now, int(cfg.get("token_warn_days", 14)))
 
     if harness_source:
-        rep.callers = caller_branch_rows(lk, repo, repo_name) + caller_pin_rows(lk, repo, harness_source)
+        rep.callers = caller_branch_rows(lk, repo, repo_name) + caller_pin_rows(lk, repo, harness_source, upd.harness_channel)
 
     rows = rep.components + rep.jobs + rep.tokens + rep.callers
     fails = [r for r in rows if r["state"] == "FAIL"]
@@ -1098,7 +1252,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         if any(r in rep.components and r["state"] == "FAIL" for r in fails):
             reasons.append("security_fix_waiting")
         if any(r in rep.callers and r.get("id") == "harness-pin" for r in fails):
-            reasons.append("harness_pin_not_release")
+            reasons.append("harness_pin_not_release")   # 4.0.0: also a beta pin on the stable channel
         if rep.inventory:
             reasons.append("inventory_drift")
         detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + error_note
