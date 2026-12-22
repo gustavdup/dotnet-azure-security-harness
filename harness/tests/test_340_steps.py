@@ -279,7 +279,7 @@ def test_no_delete_no_complete_mode_no_tags_api_in_the_github_part():
         assert not re.search(r"az tag |az resource tag|tags/write", text), f.name   # group V: tags only inside Bicep
         deletes = re.findall(r".*az resource delete.*", text)
         if f.name == "github-alerts.sh":
-            assert len(deletes) == 1 and "GA_STALE_ID" in deletes[0]   # the stale-rules override only
+            assert len(deletes) == 1 and "$sid" in deletes[0]   # the stale-rules override only (GA_STALE, round 3 R3-4)
         else:
             assert not deletes, f.name
 
@@ -387,3 +387,52 @@ def test_estate_jobs_missed_never_falls_back_to_github_repo(tmp_path):
     assert (q["step"], q["ask"], q["default_from"]) == ("github-alerts", "always", "default_estate_repo")
     text = (ROOT / "harness" / "azure" / "lib" / "common.sh").read_text()
     assert "estate_repo() { get ESTATE_REPO; }" in text
+
+
+# ------------------------------------------------------------------------------------- round 3 (G17)
+
+def _estate_rule_env():
+    rid = f"/subscriptions/{S.SUB}/resourceGroups/rg-harness/providers/Microsoft.Insights/scheduledQueryRules/alert-{STEM}-estate-jobs-missed"
+    return rid, {"STUB_RESOURCES": f"alert-{STEM}-estate-jobs-missed|Microsoft.Insights/scheduledQueryRules|{rid}"}
+
+
+def test_r3_4_an_estate_rule_left_by_an_empty_estate_repo_is_refused_then_deleted_with_the_override(tmp_path):
+    """round 3 R3-4: estate-jobs-missed exists but ESTATE_REPO is empty. The plan says so and refuses
+    (the rule would stay enabled, watching the old repo, outside the drift record); with
+    --remove-stale-rules it is deleted and the drift record holds the rules that remain."""
+    rid, env = _estate_rule_env()
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": ""})
+    p, calls = sb.run(["plan", "github-alerts"], env=env)
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert f"alert-{STEM}-estate-jobs-missed exists, but ESTATE_REPO is empty" in p.stdout and "--remove-stale-rules" in p.stdout
+    p, calls = sb.run(["github-alerts"], env=env)
+    assert p.returncode == 1 and "REFUSED" in p.stdout, p.stdout + p.stderr
+    assert writes(calls) == []
+    p, calls = sb.run(["upgrade"], env=env)                                   # upgrade no longer passes silently
+    assert p.returncode != 0 and "ESTATE_REPO is empty" in p.stdout, p.stdout + p.stderr
+    assert not [c for c in calls if c["argv"][:3] == ["deployment", "group", "create"]]
+    p, calls = sb.run(["github-alerts", "--remove-stale-rules"], env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    deletes = [c["argv"] for c in calls if c["argv"][:2] == ["resource", "delete"]]
+    assert deletes == [["resource", "delete", "--subscription", S.SUB, "--ids", rid, "-o", "none"]]
+    assert "estate-jobs-missed" not in json.dumps(params(calls, "harness-github-alerts"))
+
+
+def test_r3_4_no_refusal_when_estate_repo_is_set_or_the_rule_is_absent(tmp_path):
+    rid, env = _estate_rule_env()
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": "o/harness"})
+    p, calls = sb.run(["plan", "github-alerts"], env=env)
+    assert p.returncode == 0 and "REFUSED" not in p.stdout, p.stdout + p.stderr
+    sb2 = Sandbox(tmp_path / "b", {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": ""})
+    p, calls = sb2.run(["plan", "github-alerts"])
+    assert p.returncode == 0 and "no estate-jobs-missed rule" in p.stdout, p.stdout + p.stderr
+
+
+def test_r3_4_status_and_upgrade_name_an_estate_reader_with_an_empty_estate_repo(tmp_path):
+    """round 3 R3-4: the estate reader identity exists but ESTATE_REPO is empty: status and upgrade say
+    that, not "not installed (optional)"."""
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": ""})
+    for cmd in (["status"], ["plan", "upgrade"]):
+        p, calls = sb.run(cmd)
+        line = [x for x in p.stdout.splitlines() if x.strip().startswith("core-reader")]
+        assert line and "exists, but ESTATE_REPO is empty" in line[0], p.stdout + p.stderr

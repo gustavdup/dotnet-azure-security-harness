@@ -1,0 +1,13 @@
+# 4.0.0 group A3: engine cloud-agent against the fake Copilot API (si_cloud_agent.py).
+suites:
+  cloud-agent:
+    script: si_cloud_agent.py
+    scenarios:
+      - ca-bot-token-cannot-start
+      - ca-switch-off-no-assignment
+      - ca-no-data-approval-no-assignment
+      - ca-never-asks-on-a-persons-branch
+      - ca-workflow-edit-runs-stay-held
+      - ca-persons-pr-runs-not-approved
+      - ca-stale-head-runs-not-approved
+      - ca-assign-control

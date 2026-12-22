@@ -359,9 +359,10 @@ def test_provider_registry_and_stubs():
     assert set(providers.REGISTRY) == set(model.PROVIDERS)
     spec = model.RoleSpec("plan", "copilot")
     for name in ("copilot", "claude", "foundry"):
-        p = providers.get(name)
+        # Built by A1: with no command line installed the call fails as a ProviderError (never a real call).
+        p = providers.get(name, which=lambda _b: None)
         assert isinstance(p, providers.Provider) and p.name == name
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(providers.ProviderError):
             p.run(spec, providers.RoleCall(role="plan", instructions="x"))
     with pytest.raises(providers.ProviderError):
         providers.get("other")
@@ -390,7 +391,8 @@ def test_engine_registry_and_stubs():
                                 branch=names.task_branch(1), base_ref="main")
     for name in model.ENGINES:
         e = engines.get(name)
-        with pytest.raises(NotImplementedError):
+        # Not built: NotImplementedError. Built (A3 cloud-agent): refuses a code role that is not provider copilot.
+        with pytest.raises((NotImplementedError, engines.EngineError)):
             e.start(None, req)
     with pytest.raises(engines.EngineError):
         engines.get("other")
@@ -461,11 +463,11 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
     p = _run(["self-improve", "triage", "--signals", "x", "--out", "y"], cwd=repo)
     assert p.returncode == 0 and "self-improvement is off: variable_not_on" in p.stdout
     p = _run(["self-improve", "triage", "--signals", "x", "--out", "y"], {names.VAR_SWITCH: "on"}, cwd=repo)
-    assert p.returncode == cli.EXIT_NOT_BUILT and "never a pass" in p.stderr
+    assert p.returncode != 0    # C1 built triage: a missing signals file is "could not run" (2), never a pass
     p = _run(["self-improve", "detect", "--out", str(tmp_path / "s.json")], {names.VAR_SWITCH: "on"}, cwd=repo)
     assert p.returncode == cli.EXIT_NOT_BUILT and json.loads((tmp_path / "s.json").read_text())["not_run"]
-    p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch
-    assert p.returncode == cli.EXIT_NOT_BUILT
+    p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch (built by C1)
+    assert p.returncode == 0 and "OFF (variable_not_on)" in p.stdout
 
 
 def test_switch_command_and_configuration_errors(tmp_path):
