@@ -556,3 +556,24 @@ def test_sigate2_6_every_self_improve_job_gets_the_names_it_reads():
     wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
     for name in (names.VAR_SWITCH, names.VAR_AGENT_LOGINS, names.VAR_WRITER_LOGINS):
         assert name in wf["env"], name
+
+
+# ---------------------------------------------------------------- SI-19, SI-20
+
+def test_si19_never_send_ignores_case():
+    s = _settings()
+    for p in ("certs/Site.PFX", "certs/site.pfx", ".ENV", "config/.Env", "keys/Id_RSA"):
+        assert s.never_send(p) is s.never_send(p.lower()), p
+    assert s.never_send("certs/Site.PFX") and s.never_send(".ENV")
+    assert not s.never_send("src/App/Program.cs")
+
+
+def test_si20_approve_runs_refuses_when_not_every_changed_file_was_read(tmp_path, monkeypatch):
+    from harnesslib.selfimprove.engines.base import EngineError
+    g, n, s = _a3_world(tmp_path)
+    pr = g.as_actor("copilot-swe-agent[bot]").request("POST", f"/repos/{REPO}/pulls", {
+        "title": "x", "head": "copilot/fix", "base": "main", "body": f"Fixes #{n}", "_head_sha": "e" * 40})
+    g.repo(REPO)["pulls"][str(pr["number"])]["changed_files"] = 3001          # more than the API lists
+    monkeypatch.setattr(botpr, "judge", lambda *a, **k: botpr.Verdict(True))
+    with pytest.raises(EngineError, match="changed files could be read"):
+        CA.approve(g, g, REPO, pr["number"], "e" * 40, tmp_path, s, False)

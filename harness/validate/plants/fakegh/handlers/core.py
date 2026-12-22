@@ -248,6 +248,7 @@ def _pr_out(r, pr):
     i = r["issues"][str(pr["number"])]
     out.update(title=i["title"], body=i["body"], state=i["state"], user=i["user"],
                labels=[{"name": n} for n in i["labels"]])
+    out.setdefault("changed_files", len(pr.get("files") or []))     # as GitHub counts them
     return out
 
 

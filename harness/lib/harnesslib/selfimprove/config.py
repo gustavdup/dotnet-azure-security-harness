@@ -139,11 +139,13 @@ class Settings:
         return own + tuple(g for g in SECRET_FILES if g not in own)
 
     def never_send(self, path: str) -> bool:
-        p = str(path).replace("\\", "/")
+        # Case ignored (SI-19): fnmatch follows the OS (case-sensitive on the Linux runners), and
+        # certs/Site.PFX or .ENV is the same secret as certs/site.pfx or .env. Ignoring case only withholds more.
+        p = str(path).replace("\\", "/").lower()
         while p.startswith(("./", "/")):
             p = p[2:] if p.startswith("./") else p[1:]
-        return any(fnmatch.fnmatch(p, g) or fnmatch.fnmatch("/" + p, g) or fnmatch.fnmatch(p, g.removeprefix("**/"))
-                   for g in self.never_send_globs())
+        return any(fnmatch.fnmatchcase(p, g) or fnmatch.fnmatchcase("/" + p, g) or fnmatch.fnmatchcase(p, g.removeprefix("**/"))
+                   for g in (str(x).lower() for x in self.never_send_globs()))
 
 
 def _merge(base: dict, over: dict) -> dict:

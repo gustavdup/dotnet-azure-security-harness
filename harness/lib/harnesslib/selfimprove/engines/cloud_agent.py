@@ -334,6 +334,12 @@ def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo:
     from ... import botpr
     n = int(pr["number"])
     files = list(gh.paginate(f"/repos/{repo}/pulls/{n}/files"))
+    want = pr.get("changed_files")
+    if not isinstance(want, int) or len(files) < want:
+        # Every changed file must be seen before runs are approved (SI-20): the files API stops at
+        # 3,000 and paging at 1,000; the count GitHub reports is the check.
+        raise EngineError(f"#{n}: {len(files)} of {want if isinstance(want, int) else 'an unknown number of'} "
+                          "changed files could be read; the guard cannot see the rest, so nothing is approved")
     commits = list(gh.paginate(f"/repos/{repo}/pulls/{n}/commits"))
     authors = sorted({str((c.get("author") or {}).get("login") or (c.get("commit") or {}).get("author", {}).get("name", ""))
                       for c in commits} - {""})
