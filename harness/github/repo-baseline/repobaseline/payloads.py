@@ -330,6 +330,8 @@ def deployment_branch_policies(env_cfg: dict, default_branch: str) -> list[dict]
     if env_cfg["deploy_from"] == "any":
         return []
     wanted = [{"name": default_branch, "type": "branch"}]
+    wanted += [{"name": p, "type": "branch"} for p in env_cfg.get("deploy_branch_patterns") or []
+               if p != default_branch]
     wanted += [{"name": p, "type": "tag"} for p in env_cfg["deploy_tag_patterns"]]
     return wanted
 

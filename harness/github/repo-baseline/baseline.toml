@@ -69,6 +69,16 @@ code_security = "auto"
 # the default branch. Elsewhere only the light check runs and reports "Draft verdict", never
 # "Final verdict". Not set reads as "main".
 gate_branches = "main"
+# 4.0.0 self-improvement variables (names in harness/lib/harnesslib/selfimprove/names.py). A value
+# here is set by --apply and checked by verify; "" or left out = not managed here (setup sets it, and
+# verify does not judge it). HARNESS_AGENT_LOGINS: the agent identities HX-BOTPR judges, comma
+# separated. HARNESS_FULL_DRAFT_AUTHORS: logins whose draft pull requests run the full gate. The ids
+# (HARNESS_SI_APP_ID, HARNESS_SI_AZURE_*, HARNESS_SI_FOUNDRY_RESOURCE, HARNESS_SI_ANTHROPIC_*) are
+# not secret. Never a secret here: the four HARNESS_SI_* secrets are environment secrets in
+# harness-self-improve (verify FAILs secrets.self_improve on one at repo or organisation level).
+# Never HARNESS_SELF_IMPROVE, the master switch (off by default): `setup.sh self-improve on|off` sets
+# it, and this file is refused if it names it.
+self_improve = { HARNESS_AGENT_LOGINS = "", HARNESS_FULL_DRAFT_AUTHORS = "" }
 
 [security]
 # Dependabot alerts must be on: EST-07 reads them and HX-VERSIONS relies on Dependabot.
@@ -175,7 +185,9 @@ admin_bypass = true
 
 [environments.dev]
 # Deploys to dev come from the default branch only. Setting "any" lets any
-# branch a developer pushes use the dev OIDC identity.
+# branch a developer pushes use the dev OIDC identity. deploy_branch_patterns (4.0.0) adds more
+# branches on top of the default branch, for example ["feature/**"]; never on harness-main or
+# harness-self-improve.
 deploy_from = "default_branch"   # default_branch | any
 deploy_tag_patterns = []
 required_reviewers = []
@@ -196,6 +208,20 @@ deploy_tag_patterns = ["v*"]
 required_reviewers = ["CHANGE-ME-dev-lead", "CHANGE-ME-developer-2"]
 reviewer_teams = []      # org team slugs, for example "release-approvers"
 prevent_self_review = true
+wait_timer = 0
+
+[environments.harness-self-improve]
+# 4.0.0 self-improvement: holds every self-improvement secret (HARNESS_SI_COPILOT_TOKEN,
+# HARNESS_SI_AGENT_TOKEN, HARNESS_SI_ANTHROPIC_API_KEY, HARNESS_SI_APP_PRIVATE_KEY; the owner enters
+# them, never this tool). Default branch only (the floor), so a workflow on a pull request branch
+# cannot read them; no reviewers (the weekly run cannot wait for a person). verify checks it whatever
+# this file lists (env.harness-self-improve.floor), and FAILs when self-improvement is on and it does
+# not exist.
+deploy_from = "default_branch"
+deploy_tag_patterns = []
+required_reviewers = []
+reviewer_teams = []
+prevent_self_review = false
 wait_timer = 0
 
 [environments.harness-main]
@@ -277,6 +303,17 @@ paths = [
   "**/*.targets",
   "/.githooks/",
   "/.harness/",
+  # 4.0.0: agent-locked paths outside /.github/ and .harness/ (codeowners.floor checks each).
+  "AGENTS.md",
+  "CLAUDE.md",
+  "**/.claude/",
+  ".gitattributes",
+  ".gitmodules",
+  "action.yml",
+  "action.yaml",
+  ".gitleaksignore",
+  ".semgrepignore",
+  ".trivyignore",
 ]
 
 # .github/dependabot.yml comes from harness/templates/dependabot/dependabot.yml and follows
@@ -286,6 +323,12 @@ paths = [
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing
 # ones, verify fails on a missing one). List a label here to set its colour and description.
 dependabot_file = ".github/dependabot.yml"
+# 4.0.0: every self-improvement label (harness-si, si:<category>, harness-waiting, harness-go-ahead,
+# harness-working, harness-needs-human, harness-raise:attempts and :budget, harness-improve,
+# si-reject:<reason>, si-rollback, si:snooze, si:wontfix) is required, with the colour and
+# description from harness/lib/harnesslib/selfimprove/names.py. Created even while self-improvement
+# is off, so a person can label before it is switched on.
+self_improve = true
 label = [
   { name = "dependencies", color = "0366d6", description = "Dependency update (Dependabot)" },
   { name = "nuget", color = "004880", description = "NuGet packages" },
