@@ -1,0 +1,30 @@
+# 4.0.0 group G1: HX-BOTPR, an agent pull request cannot weaken a gate (g1_botpr.py).
+suites:
+  botpr:
+    script: g1_botpr.py
+    scenarios:
+      - botpr-workflow-edit
+      - botpr-codescan-value-goahead
+      - botpr-codescan-run-step
+      - botpr-other-workflow-value
+      - botpr-codescan-no-goahead
+      - botpr-codescan-product-repo
+      - botpr-suppression
+      - botpr-inline-suppression
+      - botpr-test-deleted
+      - botpr-test-skipped
+      - botpr-rollout-lowered
+      - botpr-plant-removed
+      - botpr-lock-set-shrunk
+      - botpr-self-improve-settings
+      - botpr-agents-md
+      - botpr-person-pr-not-judged
+      - botpr-forged-label-person
+      - botpr-agent-plain-branch
+      - botpr-agent-commit-person-pr
+      - botpr-no-go-ahead
+      - botpr-no-task
+      - botpr-outside-category
+      - botpr-dependency-fix-ok
+      - botpr-dependabot-not-judged
+      - botpr-runner-patch-workflow

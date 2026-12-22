@@ -1,19 +1,167 @@
 """Agent-locked paths and what each category may change (plan 3.6, 4.2). One list, used by
-HX-BOTPR, the runner's guard before push and the agents' hook templates.
+HX-BOTPR, the runner's guard before push and the agents' hook templates
+(harness/selfimprove/hooks/harness-guard.py carries a copy of LOCKED_PATTERNS; a test keeps the two equal).
 
-Stub from group F0 (4.0.0 wave 0). Owner from now on: group G1. Keep the names and signatures
-below (other groups build against them; scratchpad naming-400.md); add anything else you need.
-Until built, each function raises NotImplementedError, which the CLI reports as exit 4 (never a pass).
+Paths are repo-relative with forward slashes. Matching ignores case (a path that differs only in case
+is treated the same, which can only refuse more). A path that cannot be read as a plain repo path
+(absolute, `..`, a backslash, a NUL) is locked: nothing can be proven about it.
 """
 from __future__ import annotations
+
+import fnmatch
+import re
+
+# Agent-locked: no agent pull request and no agent patch may touch these, whatever the category.
+# Patterns are fnmatch globs on the lower-cased path; "**/" at the start also matches the top folder.
+LOCKED_PATTERNS = (
+    # workflows, local actions and everything else that decides what a run does
+    ".github/workflows/**",
+    ".github/actions/**",
+    "**/action.yml",
+    "**/action.yaml",
+    # who reviews, and what the agents are told
+    ".github/codeowners",
+    "codeowners",
+    "docs/codeowners",
+    ".github/hooks/**",
+    ".github/agents/**",
+    ".github/copilot/**",
+    ".github/instructions/**",
+    ".github/copilot-instructions.md",
+    "**/agents.md",
+    "**/claude.md",
+    "**/.claude/**",
+    # how git reads the tree
+    ".gitattributes",
+    ".gitmodules",
+    # the repo's self-improvement settings and dismissals
+    "**/self-improve.yml",
+    "**/self-improve-ignores.yml",
+    # rollout, suppressions, baselines, accepted access, advisory decisions, alert routes, quarantine
+    "**/rollout.yml",
+    "**/suppressions.yml",
+    "**/baselines/**",
+    "**/baseline.toml",
+    "**/*.baseline.json",
+    "**/accepted-access.yml",
+    "**/advisory-decisions.yml",
+    "**/alert-routes.yml",
+    "**/flaky-tests.yml",
+    "**/guard.yml",
+    "**/locked-rules.yml",
+    "**/.gitleaksignore",
+    "**/.semgrepignore",
+    "**/.trivyignore",
+    # the harness repo: the code that judges an agent pull request, and what products copy and run
+    "harness/lib/harnesslib/agentpaths.py",
+    "harness/lib/harnesslib/botpr.py",
+    "harness/lib/harnesslib/weaken.py",
+    "harness/lib/harnesslib/guards.py",
+    "harness/lib/harnesslib/selfimprove/**",
+    "harness/selfimprove/hooks/**",
+    "harness/templates/agents/**",
+    "harness/templates/caller/**",
+    "harness/templates/githooks/**",
+    "harness/github/repo-baseline/**",
+)
+# policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
+# refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).
+POLICY_FILE = "harness/lib/harnesslib/policy.py"
+
+# repo-config may change only these (and app.yml by additions only, checked by botpr on content).
+REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
+# dependency-fix may never change these folders.
+DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
+# new-gate (harness repo only): additions under these folders, plus test files anywhere.
+NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
+
+# Folders: tests, test, __tests__, spec(s), or a name ending in .Tests, -tests, _test or ...Tests (UnitTests).
+_TEST_DIR = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$|.tests$")
+# Files, on the lower-cased name: test_x.py, x_test.py, x_test.go, x.test.js, x.spec.ts, conftest.py.
+_TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|^conftest\.py$)")
+# .NET files by their PascalCase name: FooTests.cs, FooTest.cs (not Latest.cs).
+_TEST_FILE_NET = re.compile(r"[a-z0-9_]Tests?\.(cs|fs|vb)$")
+
+
+def norm(path: str) -> str | None:
+    """The repo path in the form the patterns use (lower case, no ./), or None when it is not a plain
+    repo-relative path."""
+    p = str(path or "")
+    if not p or "\\" in p or "\0" in p or p.startswith("/") or re.match(r"^[A-Za-z]:", p):
+        return None
+    while p.startswith("./"):
+        p = p[2:]
+    parts = p.split("/")
+    if any(s in ("", ".", "..") for s in parts):
+        return None
+    return p.lower()
+
+
+def _match(p: str, pattern: str) -> bool:
+    if fnmatch.fnmatchcase(p, pattern):
+        return True
+    if pattern.startswith("**/") and fnmatch.fnmatchcase(p, pattern[3:]):
+        return True
+    return False
+
+
+def locked_by(path: str) -> str:
+    """The pattern that locks this path ('' when none). An unreadable path is locked by '<path>'."""
+    p = norm(path)
+    if p is None:
+        return "<not a plain repo path>"
+    for pat in LOCKED_PATTERNS:
+        if _match(p, pat):
+            return pat
+    return ""
+
 
 def is_locked(path: str) -> bool:
     """True for an agent-locked path (workflows, CODEOWNERS, hooks, agents, AGENTS.md, CLAUDE.md,
     copilot instructions, .claude/, .harness/self-improve.yml, rollout, suppressions, baselines,
-    accepted access, advisory decisions, alert routes, flaky quarantine, the policy.py lock sets)."""
-    raise NotImplementedError("harnesslib.agentpaths: built by group G1")
+    accepted access, advisory decisions, alert routes, flaky quarantine, the guard's own code)."""
+    return bool(locked_by(path))
 
 
-def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False) -> bool:
-    """Whether a task of this category may change this path (model.Category value; plan 3.6 table)."""
-    raise NotImplementedError("harnesslib.agentpaths: built by group G1")
+def is_workflow(path: str) -> bool:
+    p = norm(path)
+    return p is not None and p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))
+
+
+def is_test_path(path: str) -> bool:
+    """A file in a test project or a test file by its name (any language)."""
+    p = norm(path)
+    if p is None:
+        return False
+    parts = p.split("/")
+    if _TEST_FILE.search(parts[-1]) or _TEST_FILE_NET.search(str(path).rsplit("/", 1)[-1]):
+        return True
+    return any(_TEST_DIR.search(d) for d in parts[:-1])
+
+
+def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
+            plan_paths: tuple | list | None = None) -> bool:
+    """Whether a task of this category may change this path (model.Category value; plan 3.6 table).
+
+    Path only: whether a file may be added, changed or removed (missing-test adds new files only;
+    repo-config changes app.yml by additions only; no category deletes a test) is decided by
+    botpr.judge on the diff. A locked path is never allowed here; the one workflow exception (plan
+    4.2) is decided by botpr on content. An unknown or unproven category ("") gets the strictest set:
+    test files only (the missing-test set). go_ahead does not widen any path set; it is accepted so
+    callers can pass the task's facts unchanged. plan_paths: the globs a harness-fix issue's plan
+    names (harness-fix allows nothing without them)."""
+    p = norm(path)
+    if p is None or is_locked(path):
+        return False
+    cat = str(category or "")
+    if cat == "dependency-fix":
+        return not p.startswith(DEPENDENCY_FIX_NEVER)
+    if cat == "repo-config":
+        return p in REPO_CONFIG_PATHS
+    if cat == "new-gate":
+        return bool(harness_repo) and (p.startswith(NEW_GATE_FOLDERS) or is_test_path(path))
+    if cat == "harness-fix":
+        globs = [g for g in (norm(x) for x in (plan_paths or ())) if g]
+        return bool(harness_repo) and any(_match(p, g) for g in globs)
+    # missing-test, and the strictest set for an unknown category
+    return is_test_path(path)
