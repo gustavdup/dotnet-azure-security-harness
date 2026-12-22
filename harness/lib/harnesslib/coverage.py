@@ -372,6 +372,8 @@ class Coverage:
     workflows: list = field(default_factory=list)    # repo workflow paths read
     unresolved: list = field(default_factory=list)   # settings that could not be read (plain words)
     incomplete: list = field(default_factory=list)   # called workflows of this repo or the harness that could not be read
+    harness_unreadable: list = field(default_factory=list)  # harness workflows called with no harness workflows folder
+    harness_dirs: list = field(default_factory=list)  # where the harness's reusable workflows were read from
 
 
 def harness_workflow_dirs(harness_home: Path) -> list[Path]:
@@ -383,6 +385,13 @@ def harness_workflow_dirs(harness_home: Path) -> list[Path]:
         out.append(Path(env))
     out += [Path(harness_home) / "workflows", Path(harness_home).parent / ".github" / "workflows"]
     return [d for d in out if d.is_dir()]
+
+
+# Where the harness's reusable workflows are looked for, in plain words (the ERROR detail names them).
+HARNESS_WORKFLOWS_LOOKED = ("$HARNESS_WORKFLOWS_DIR", "<harness home>/workflows (the harness image ships them)",
+                            "<harness home>/../.github/workflows (the harness repo)")
+# The outcome of the nightly's fallback checkout of the harness's workflows (repo-nightly sets it).
+CHECKOUT_ENV = "HARNESS_WORKFLOWS_CHECKOUT"
 
 
 def _load_wf(path: Path) -> dict | None:
@@ -650,6 +659,7 @@ class _Reader:
         self.app_env, self.harness_repo = app_env, harness_repo.lower()
         self.cov = Coverage()
         self.hdirs = harness_workflow_dirs(harness_home)
+        self.cov.harness_dirs = [str(d) for d in self.hdirs]
         self._seen = set()
 
     # ----------------------------------------------------------------- reusable workflow references
@@ -669,6 +679,9 @@ class _Reader:
             doc = _load_wf(d / m.group(2))
             if doc:
                 return doc, "harness", f"harness:{m.group(2)}"
+        if not self.hdirs:
+            self.cov.harness_unreadable.append(m.group(2))
+            return None, "harness", f"{uses}: no harness workflows folder here to read {m.group(2)} from"
         return None, "harness", f"{uses}: the harness workflow {m.group(2)} could not be read"
 
     def walk(self, wf: dict, where: str, owner: str, inputs: dict, depth: int = 0) -> bool:
@@ -1088,6 +1101,21 @@ def find_gaps(repo_root: Path, harness_home: Path, app=None, *, default_setup=No
     return inventory(repo_root, harness_home, app, default_setup=default_setup, harness_repo=harness_repo).gaps
 
 
+HARNESS_UNREADABLE = "harness_workflows_unreadable"
+
+
+def harness_unreadable_detail(workflows, harness_repo: str = "", checkout: str | None = None) -> str:
+    """The ERROR detail (fits the 300-character result line) when the repo calls harness workflows and
+    no copy of them is readable: the fix first, then what could not be read and what failed."""
+    checkout = os.environ.get(CHECKOUT_ENV, "") if checkout is None else checkout
+    hx = harness_repo or "the harness repo"
+    tried = {"failure": f" The checkout of {hx} failed (its token cannot read it).",
+             "success": " The checkout held no workflows."}.get(checkout, "")
+    return (f"Fix: pin a harness release whose image ships workflows/ (4.0.0+), or give the nightly a reader "
+            f"token (BASELINE_TOKEN or ESTATE_READER_TOKEN) with Contents: read on {hx}.{tried} "
+            f"Not readable: {', '.join(sorted(set(workflows)))}")
+
+
 def add_args(command: str, parser) -> None:
     parser.add_argument("--repo-root", default="", help="the checkout to inventory [the working folder]")
 
@@ -1127,6 +1155,14 @@ def main(a) -> int:
     total = max(rep.items, len(gaps), 1)
     for g in gaps:
         print(f"{CHECK_ID}: {g.identity}: {g.detail}")
+    unreadable = rep.coverage.harness_unreadable if rep.coverage else []
+    if unreadable:
+        # Skip is not pass: the gates this repo calls cannot be read, so nothing can be said about what
+        # they cover. ERROR (never NOT_RUN or PASS), with the fix in the detail.
+        detail = harness_unreadable_detail(unreadable, paths.source())
+        result.finish(results, CHECK_ID, "ERROR", HARNESS_UNREADABLE, new_findings=len(gaps), detail=detail[:300])
+        print(f"{CHECK_ID}: ERROR {HARNESS_UNREADABLE}: {detail}. Looked in: {'; '.join(HARNESS_WORKFLOWS_LOOKED)}")
+        return 2
     if incomplete:
         result.finish(results, CHECK_ID, "ERROR", "inventory_incomplete", new_findings=len(gaps),
                       detail=f"called workflows that could not be read: {'; '.join(incomplete)}"[:300])

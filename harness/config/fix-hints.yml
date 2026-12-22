@@ -252,7 +252,14 @@ reasons:
   # HX-COVERAGE (4.0.0, group D1).
   "HX-COVERAGE:coverage_gaps": "The repo holds files, packages or pipelines no check covers; see the findings and the self-improvement issue."
   "HX-COVERAGE:inventory_failed": "tool-capabilities.yml or a workflow could not be read; see the detail, then re-run the nightly."
-  "HX-COVERAGE:inventory_incomplete": "A called harness workflow could not be read (HARNESS_WORKFLOWS_DIR checkout failed, or the harness repo is private to this job token); see the detail."
+  "HX-COVERAGE:inventory_incomplete": "A called workflow (of this repo or the harness) could not be read; see the detail for which one."
+  "HX-COVERAGE:harness_workflows_unreadable": "The harness workflows this repo calls cannot be read. Pin a harness release whose image ships workflows/ (4.0.0 or later), or give the nightly a reader token (BASELINE_TOKEN or ESTATE_READER_TOKEN) with Contents: read on the harness repo."
+  # HX-SELFIMPROVE (4.0.0, groups C1 and FX1).
+  "HX-SELFIMPROVE:merge_by_harness": "A harness or agent identity merged a pull request. Check the ruleset and who holds the tokens; switch self-improvement off until explained."
+  "HX-SELFIMPROVE:activity_while_off": "Self-improvement work happened while it was switched off (see the findings). Check for a second workflow, a token in use elsewhere, or an agent acting on its own; close or revert what it did."
+  "HX-SELFIMPROVE:credentials_missing": "Add the named secrets or variables to the harness-self-improve environment, or switch self-improvement off."
+  "HX-SELFIMPROVE:agent_instructions_stale": "Run python -m harnesslib agents-md --write and merge the change."
+  "HX-SELFIMPROVE:self_improve_off": "Self-improvement is off; the nightly still watches for activity while off. Nothing to do unless you want it on."
   # Any check switched off in rollout.yml (4.0.0, group N4).
   "*:switched_off": "Switched off in rollout.yml (enabled: false); remove that entry to run it again."
 
@@ -296,7 +303,7 @@ checks:
   HX-COVERAGE: { what: "The repo holds code or files that no check looks at.", fix: "See the detail for what is uncovered; the self-improvement issue for it proposes the change." }
   HX-FLAKY: { what: "A test passed and failed on the same code, or a quarantine expired.", fix: "Fix the test, or quarantine it for at most 30 days in flaky-tests.yml with an owner." }
   EST-10: { what: "The app on the default branch did not start last night.", fix: "Open the {job} log for the first exception; the change that broke it merged since the last green night." }
-  HX-SELFIMPROVE: { what: "Self-improvement saw misuse, a cap reached, stale agent instructions, or credentials missing while switched on.", fix: "See the detail; set the repo variable HARNESS_SELF_IMPROVE to off if anything is unexpected." }
+  HX-SELFIMPROVE: { what: "Self-improvement saw misuse, activity while switched off, stale agent instructions, or credentials missing while switched on.", fix: "See the detail; set the repo variable HARNESS_SELF_IMPROVE to off if anything is unexpected." }
 
 dependabot:
   NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)." }

@@ -553,7 +553,7 @@ def test_nightly_blocks_on_a_gateproof_fail_and_on_its_missing_result(tmp_path, 
         (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
         (root / b["file"]).write_text("{}")
     ids = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "AW-HEARTBEAT", "HX-VERSIONS",
-           "HX-COVERAGE", "HX-FLAKY", "EST-10"]   # 4.0.0
+           "HX-COVERAGE", "HX-FLAKY", "EST-10", "HX-SELFIMPROVE"]   # 4.0.0
     res = tmp_path / "res"
     for cid in ids + ["EST-04", "EST-05"]:
         RS.finish(res, cid, "PASS", "ok", 1, 1)

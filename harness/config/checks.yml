@@ -168,6 +168,12 @@ workflows:
           title: "The app starts (nightly)", group: "Tests", tool: "Startup smoke test", internal: false,
           protects: "A merged change that stops the app from starting, found the same night",
           turn_on: "List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template" }
+      # FX1: in the nightly so it also runs while self-improvement is off (activity while off fails;
+      # nothing seen is not configured, never a pass). Optional: off is a repo's normal state.
+      - { id: HX-SELFIMPROVE, name: "Self-improvement health (misuse, activity while off, stale agent instructions)", owner: "[Security owner]", card: gate-drift, optional: true,
+          title: "Self-improvement is safe and healthy", group: "Pipeline and exceptions", tool: "Self-improvement controller", internal: true,
+          protects: "Agent activity while switched off, a go-ahead from someone not allowed, a merge by a harness identity, or a cap reached unnoticed",
+          turn_on: "Switch self-improvement on (repo variable HARNESS_SELF_IMPROVE = on, enabled: true in .harness/self-improve.yml); while off the nightly still fails on any harness activity" }
 
   # Job 2, the repo advisory watch: the manifest's scope: repo components.
   repo-watch:
@@ -181,16 +187,14 @@ workflows:
           protects: "A new advisory for software we run going unnoticed for days",
           turn_on: "List the repo's own components (scope: repo, the default) in its stack-manifest.yml; a manifest of only shared services (scope: estate) is watched by the harness repo's estate watch" }
 
-  # 4.0.0: the self-improvement workflow (self-improve.yml, off unless HARNESS_SELF_IMPROVE is on).
+  # 4.0.0: the self-improvement workflow (self-improve.yml, off unless HARNESS_SELF_IMPROVE is on). Its
+  # health check, HX-SELFIMPROVE, runs in repo-nightly: every night, switched on or off (FX1).
   self-improve:
     file: self-improve.yml
     scope: repo
     reusable: true
     azure_read: false
-    checks:
-      - { id: HX-SELFIMPROVE, name: "Self-improvement health (caps, misuse, stale agent instructions, credentials)", owner: "[Security owner]", card: gate-drift,
-          title: "Self-improvement is safe and healthy", group: "Pipeline and exceptions", tool: "Self-improvement controller", internal: true,
-          protects: "Agent activity while switched off, a go-ahead from someone not allowed, a merge by a harness identity, or a cap reached unnoticed" }
+    checks: []
 
   # Job 3a, the GitHub estate nightly (harness repo only): estate checks that need no Azure login.
   estate-github:
