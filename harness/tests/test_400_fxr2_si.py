@@ -536,3 +536,23 @@ def test_sigate2_5_no_head_commit_never_trusts_a_merge_head(merged_repo):
     assert botpr._diff_base(repo, base, head) == tip
     src = (HARNESS / "lib" / "harnesslib" / "botpr.py").read_text()
     assert 'raise FactsError("the event names no head commit (pull_request.head.sha)")' in src
+
+
+# ---------------------------------------------------------------- SIGATE2-6: a variable the workflow did not pass
+
+def test_sigate2_6_in_actions_a_variable_not_passed_is_unknown_not_empty():
+    from harnesslib.selfimprove import gh as G
+    client = G.HttpGitHub("x", read_only=True)
+    env = {"GITHUB_ACTIONS": "true", names.VAR_SWITCH: ""}
+    assert G.live_variable(client, REPO, names.VAR_SWITCH, env) == ""             # passed, unset: empty
+    with pytest.raises(G.GitHubError, match="not passed by the workflow"):
+        G.live_variable(client, REPO, names.VAR_AGENT_LOGINS, env)
+    with pytest.raises(G.GitHubError):
+        G.job_variable(client, REPO, names.VAR_AGENT_LOGINS, env)
+    assert G.job_variable(client, REPO, names.VAR_AGENT_LOGINS, dict(env, **{names.VAR_AGENT_LOGINS: "bot"})) == "bot"
+
+
+def test_sigate2_6_every_self_improve_job_gets_the_names_it_reads():
+    wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
+    for name in (names.VAR_SWITCH, names.VAR_AGENT_LOGINS, names.VAR_WRITER_LOGINS):
+        assert name in wf["env"], name
