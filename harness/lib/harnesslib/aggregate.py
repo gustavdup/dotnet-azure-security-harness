@@ -14,6 +14,11 @@ Rules (harness/README.md#reading-the-results):
 - BASELINE (a first run recorded a baseline) is quiet: listed, never a pass, never over a BLOCK or an
   ERROR, and only for the checks and reasons in result.BASELINE_ALLOWED (anything else blocks).
 - A FAIL is turned into block or warn by the rollout mode of its gate.
+- A check rollout.yml switches off (`enabled: false`, 4.0.0) is not evaluated: its row says so on
+  every run (NOT_CONFIGURED, reason switched_off, the owner and the note), never a pass. The lock
+  table refuses the switch for the secrets, workflow hardening and build checks (policy.py). With
+  `base_switched_off` given (the base commit's switches), a pull request cannot switch off a check
+  for itself: the switch counts from the next pull request after it merges.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
@@ -56,6 +61,7 @@ FLIP_NOTICE_DAYS = 14
 RESULTS_TAMPERED = "results_changed_after_seal"
 RESULTS_UNREADABLE = "result_files_unreadable"
 UNTRUSTED_REASON = {TAMPERED: "results_not_trusted", UNVERIFIED: "results_not_verified"}
+SWITCHED_OFF = "switched_off"
 
 
 @dataclass
@@ -203,9 +209,12 @@ def aggregate(
     digests: dict[str, str] | None = None,
     draft: bool = False,
     light: bool = False,
+    base_switched_off: set[str] | None = None,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
-    read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
+    read from central_dir, the harness's own config. checks.yml is read from central_dir only.
+    base_switched_off: on a pull request, the checks the base commit's rollout.yml switches off (None:
+    not known, a push: this run's own rollout.yml decides)."""
     now = now or datetime.now(timezone.utc)
     central_dir = central_dir or _central_for(config_dir)
 
@@ -223,6 +232,9 @@ def aggregate(
         baseline_errors = P.check_baselines(P.load_yaml(f("rollout.yml")), today, repo_root or config_dir.parent.parent)
         expected = registry.expected(workflow, event, tiers)
         off_by_tier = registry.off_by_tier(workflow, event, tiers)
+        off_problems = P.switched_off_problems(rollout, registry)
+        if off_problems:
+            raise P.RolloutError(off_problems)
     except P.PolicyError as exc:
         v.errors.extend(getattr(exc, "problems", None) or [str(exc)])
         return v
@@ -270,9 +282,21 @@ def aggregate(
         v.run_id, v.commit = any_r.run_id, any_r.commit
 
     pending_locked: list[dict] = []
+    switched_off = rollout.switched_off()
     for c in expected:
         r = results.get(c.id)
         gate = rollout.gate(c.id)
+        self_off = ""
+        if gate.kind == "off":
+            if base_switched_off is not None and c.id not in base_switched_off:
+                # Switched off by this pull request itself: it still runs here, so the change that
+                # switches a check off is checked by it. The switch counts once it is on the base.
+                gate = P.Gate(c.id, "block")
+                self_off = "enabled: false in this pull request counts from the next one after it merges; checked here"
+            else:
+                v.rows.append(switched_off_row(c, switched_off[c.id]))
+                v.not_configured.append(f"{c.id} ({c.name})")
+                continue
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
         if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
             # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
@@ -289,6 +313,8 @@ def aggregate(
             days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
             turn_on=c.turn_on,
         )
+        if self_off:
+            row.detail = f"{self_off}; {row.detail}".rstrip("; ")
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
         if outcome != "PASS" and r is not None:
             all_found = findings_for(c.id)
@@ -353,6 +379,14 @@ def aggregate(
         for g in v.warn_gates:
             g["owner"] = P.apply_owners(str(g.get("owner", "")), role_owners)
     return v
+
+
+def switched_off_row(c: P.CheckDef, gate: P.Gate) -> Row:
+    """The row of a check rollout.yml switches off: listed on every run, never a pass."""
+    return Row(check_id=c.id, name=c.name, owner=gate.owner or c.owner, card=c.card, status="NOT_RUN",
+               outcome="NOT_CONFIGURED", reason=SWITCHED_OFF, mode=gate.mode_text, severity=c.severity,
+               detail=f"Switched off for this repository in rollout.yml (enabled: false) by {gate.owner}: {gate.note}"[:300],
+               turn_on=f"Remove `enabled: false` from {c.id} under `gates:` in .harness/rollout.yml")
 
 
 def stray_findings(findings_dir: Path, jobs: set[str]) -> list[str]:
