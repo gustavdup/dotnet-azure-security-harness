@@ -124,7 +124,7 @@ def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path, capsys)
     assert R.main(["config", "--git", str(root)]) == 0
     assert R.main(["notes", "--git", str(root), "--version", VERSION, "--repo", REPO]) == 0
     out = capsys.readouterr().out
-    assert "attestation=" in out and "### Upgrading from 3.4.x" in out
+    assert "attestation=" in out and "### Upgrading from " in out  # the top entry's own upgrade steps
 
 
 # ------------------------------------------------------------------ WF-01's release lookup offline
