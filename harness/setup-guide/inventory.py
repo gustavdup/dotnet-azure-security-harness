@@ -62,14 +62,11 @@ HARNESS_INTERNAL: dict[str, str] = {
 # inputs, schedules, variables, secrets). Q1 writes the guide entries in wave 2 and removes the line.
 PENDING_WORKFLOWS: dict[str, str] = {
     "drills.yml": "4.0.0 scheduled drills (TODO rows 29, 55); the guide section is written by group Q1 in wave 2",
-}
-
-# 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
-# secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
-# removes this entry (then every item of the workflow needs its guide entry again).
-PENDING_WORKFLOWS.update({   # one dict with R1's above (a second assignment dropped drills.yml)
+    # 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
+    # secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
+    # removes this entry (then every item of the workflow needs its guide entry again).
     "self-improve.yml": "4.0.0 self-improvement workflow and caller; the guide section is written by group Q1 in wave 2",
-})
+}
 
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
@@ -97,6 +94,19 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # and removes these two lines.
     ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
     ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 Z1 (Azure rules SI-1 to SI-5 and their alert-routes.yml items): pending, like PENDING_GUIDE;
+    # Q1 writes the guide entries in wave 2 and removes these lines.
+    ("alert-rule", "si1-guard-violation"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si2-misuse"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si3-cap-reached"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si3-stops-this-week"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si4-weekly-run-missed"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si5-drill-not-blocked"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-1"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-2"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-3"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-4"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-5"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     # 4.0.0 I1 (agent instructions): pending, like PENDING_GUIDE; Q1 writes the guide entry (agents-md --write)
     # in wave 2 and removes this line.
     ("team-file", "self-improve-agent.md"): "4.0.0 generated agent instructions block template; the guide entry is written by group Q1 in wave 2",

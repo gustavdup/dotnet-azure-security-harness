@@ -18,6 +18,13 @@ query failed: a dashboard bug or a schema mismatch), LINKS (3.3.1: the query ran
 column that one of the panel's data links names, or its link_* column). Exit 1 when any panel is ERROR
 or LINKS. The Resource Graph panels need the az extension resource-graph (checked first, never
 installed by this script: `az extension add -n resource-graph`).
+
+  panel_queries.py --workspace-id GUID --subscription SUB --si-plants
+
+4.0.0 (group Z1): runs the Self-improvement panels of Harness health on planted rows instead (the
+table is shadowed by a datatable, as rules_kql.py does: nothing is written, the workspace's own rows
+are not read) and checks what each panel shows. Prints `si<TAB>panel<TAB>OK|WRONG|ERROR<TAB>detail`;
+exit 1 unless every one is OK. --print-si prints those queries and runs nothing (no Azure).
 """
 from __future__ import annotations
 
@@ -101,16 +108,128 @@ def plain(q: str, days: int, subscription: str = "", workspace: str = "") -> str
     return q
 
 
+# ---------------------------------------------------------------------------------------------- 4.0.0 SI plants
+
+def _rules_kql():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rules_kql_pq", Path(__file__).with_name("rules_kql.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def si_rows() -> list[dict]:
+    """Planted self-improvement rows (harnesslib/collect.py SI_COLUMNS; switch stored as switch_state)."""
+    K = _rules_kql()
+    ev, st = K.si_event, K.si_status
+    dep = dict(category="dependency-fix")
+    return [
+        st("o/a", 30, switch_state="off", switch_reason="variable_not_on", snoozed=0, dismissed=0),
+        st("o/a", 2, switch_state="on", switch_reason="on", provider="claude", code_engine="runner", start_policy="low-risk",
+           open_tasks=3, waiting=1, working=1, needs_human=1, snoozed=2, dismissed=1, stops_7d=1, auto_starts_today=1,
+           open_agent_prs=1, spend_day_usd=0.75, spend_month_usd=4.5, last_run=K.ago(days=1)),
+        st("o/b", 3, switch_state="off", switch_reason="variable_not_on", snoozed=0, dismissed=0),
+        ev(age_min=600, stage="issue", outcome="ok", reason="opened", issue_number=1, **dep),
+        ev(age_min=590, stage="start", outcome="ok", issue_number=1, provider="claude", model="auto", effort="high", **dep),
+        ev(age_min=580, stage="attempt", outcome="ok", issue_number=1, attempt=1, spend_usd=0.5, minutes=20, **dep),
+        ev(age_min=470, stage="attempt", outcome="ok", issue_number=1, attempt=2, spend_usd=0.25, minutes=20, **dep),
+        ev(age_min=350, stage="ready", outcome="ok", issue_number=1, pr_number=11, **dep),
+        ev(age_min=100, stage="outcome", outcome="merged", issue_number=1, pr_number=11, **dep),
+        ev(age_min=500, stage="start", outcome="ok", issue_number=2, **dep),
+        ev(age_min=490, stage="attempt", outcome="ok", issue_number=2, attempt=1, spend_usd=5.0, minutes=30, **dep),
+        ev(age_min=480, stage="stop", outcome="stopped", reason="limit_budget", issue_number=2, **dep),
+        ev(age_min=50, stage="outcome", outcome="rejected", reason="wrong-fix", issue_number=2, pr_number=12, **dep),
+        ev(age_min=40, stage="snooze", outcome="ok", reason="snoozed until 2027-01-30", issue_number=3, actor="owner"),
+        ev(age_min=30, stage="dismiss", outcome="refused", reason="not_a_writer", issue_number=3, actor="someone"),
+        K.drill_row("D05", "FAIL", "high", "not_blocked"),
+        K.drill_row("D06", "FAIL", "medium", "wrong_reason"),
+        K.drill_row("E01", "PASS", "low", "blocked"),
+    ]
+
+
+def _one(rows, **want) -> bool:
+    return any(all(str(r.get(k)) == str(v) for k, v in want.items()) for r in rows)
+
+
+# Panel title -> (what it must show, a test on the rows the panel returns).
+SI_CHECKS = {
+    "Self-improvement per repo: on or off, tasks and limits":
+        ("o/a on with 2 snoozed and 1 dismissed, o/b off",
+         lambda r: len(r) == 2 and _one(r, Repository="o/a", Switch="on", Snoozed=2, Dismissed=1)
+         and _one(r, Repository="o/b", Switch="off")),
+    "Tasks per category: accepted and rejected, attempts, time, cost":
+        ("dependency-fix: 1 merged, 1 rejected, 50% accepted, 1.5 attempts per task",
+         lambda r: _one(r, Category="dependency-fix", Merged=1, Rejected=1) and
+         any(r_.get("Accepted (%)") == 50 and r_.get("Attempts per task") == 1.5 for r_ in r)),
+    "Stops and waits by reason (limits hit)":
+        ("limit_budget stopped, a limit", lambda r: _one(r, Reason="limit_budget", Kind="stopped", Limit="yes")),
+    "Snoozed and dismissed suggestions":
+        ("a snooze and a refused dismissal on issue 3", lambda r: _one(r, Action="snooze", Issue=3)
+         and _one(r, Action="dismiss", Outcome="refused")),
+    "Scheduled drills (each must be blocked)":
+        ("DRILL-D05 not blocked, DRILL-D06 failed, DRILL-E01 blocked",
+         lambda r: len(r) == 3 and _one(r, Drill="DRILL-D05", Result="not blocked") and _one(r, Drill="DRILL-D06", Result="failed")
+         and _one(r, Drill="DRILL-E01", Result="blocked")),
+    "Self-improvement steps (audit, newest 200)":
+        ("every planted step", lambda r: len(r) == 12),
+}
+
+
+def si_queries(dashboard: Path, days: int = 7, subscription: str = "", workspace: str = ""):
+    """(title, query) of each Self-improvement panel, shadowed by the planted rows."""
+    K = _rules_kql()
+    src = (ROOT / "harness/azure/core/results.bicep").read_text()
+    cols = re.findall(r"\{ name: '(\w+)', type: '(\w+)' \}", src.split("var columns = [")[1].split("\n]")[0])
+    shim = K.Tree.table_shim("HarnessResults_CL", cols, si_rows())
+    for title, kind, q in queries(dashboard):
+        if title in SI_CHECKS and kind == "logs":
+            yield title, shim + plain(q, days, subscription, workspace)
+
+
+def si_plants(a) -> int:
+    dash = Path(a.dashboards) / "health.json"
+    bad, seen = 0, set()
+    for title, q in si_queries(dash, max(a.days, 30), a.subscription, a.workspace_resource_id):
+        seen.add(title)
+        what, ok = SI_CHECKS[title]
+        if a.print_si:
+            print(f"// {title}: {what}\n{q}\n")
+            continue
+        p = subprocess.run(["az", "monitor", "log-analytics", "query", "--subscription", a.subscription, "-w", a.workspace_id,
+                            "--analytics-query", q, "-o", "json"], capture_output=True, text=True)
+        if p.returncode != 0:
+            bad += 1
+            err = re.sub(r"\s+", " ", p.stderr)[-200:]
+            print(f"si\t{title}\tERROR\t{err}")
+            continue
+        rows = json.loads(p.stdout or "[]")
+        good = ok(rows)
+        bad += not good
+        print(f"si\t{title}\t{'OK' if good else 'WRONG'}\t{what}; rows: {json.dumps(rows)[:300]}")
+    for title in sorted(set(SI_CHECKS) - seen):
+        bad += 1
+        print(f"si\t{title}\tERROR\tpanel not on {dash.name}")
+    return 1 if bad else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--workspace-id", required=True, help="the workspace customerId (GUID)")
-    ap.add_argument("--subscription", required=True)
+    ap.add_argument("--workspace-id", default="", help="the workspace customerId (GUID)")
+    ap.add_argument("--subscription", default="")
     ap.add_argument("--workspace-resource-id", default="",
                     help="the workspace resource id (/subscriptions/.../workspaces/NAME), put in for $workspace")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--dashboards", default=str(ROOT / "harness/azure/dashboards"))
     ap.add_argument("--skip", action="append", default=[], help="a dashboard key (file stem) to leave out")
+    ap.add_argument("--si-plants", action="store_true", help="4.0.0: the Self-improvement panels on planted rows")
+    ap.add_argument("--print-si", action="store_true", help="print the --si-plants queries, run nothing")
     a = ap.parse_args()
+    if a.print_si:
+        return si_plants(a)
+    if not (a.workspace_id and a.subscription):
+        ap.error("--workspace-id and --subscription are required")
+    if a.si_plants:
+        return si_plants(a)
     errors = 0
     files = [d for d in sorted(Path(a.dashboards).glob("*.json")) if d.stem not in a.skip]
     has_arg = any(kind == "arg" for d in files for _, kind, _ in queries(d))

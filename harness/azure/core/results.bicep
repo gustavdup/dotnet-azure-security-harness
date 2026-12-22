@@ -71,6 +71,17 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 // due, dedup_key or route, so the overdue and paging rules cannot match them either
 // (harnesslib/collect.py SEND_COLUMNS, tested in test_collect.py).
 //   finding_issue   the GitHub issue for a finding: issue_number, check_id, severity, kev, due, state
+// Schema 4 (4.0.0) adds the self-improvement rows (harnesslib/collect.py SI_COLUMNS):
+//   self_improve_event   one row per step of a task (plan 4.7): issue_number, pr_number, dedup_key (the
+//                        task's fingerprint), category, stage, actor, provider, model, effort,
+//                        effort_honoured, attempt, outcome, reason, check_id, prompt_sha256, prompt_bytes,
+//                        spend_usd, spend_estimated, minutes
+//   self_improve_status  one row per repo per night, sent when the switch is off too: switch_state,
+//                        switch_reason, provider, code_engine, start_policy, open_tasks, waiting, working,
+//                        needs_human, snoozed, dismissed, stops_7d, auto_starts_today, open_agent_prs,
+//                        spend_day_usd, spend_month_usd, last_run, outcome
+// Neither carries due, route, page or state, so the overdue and paging rules cannot match them; the
+// rules SI-1 to SI-4 in ../github/alerts.bicep read them (SI-5 reads the drills workflow's alert rows).
 // The rules in ../github/alerts.bicep that read check rows (verdict failed on main, missed runs) filter on
 // RecordType == "check", so none of these new types can fire them or keep them quiet. One rule
 // (main-verdict-missing, 3.3.0) fires on a workflow_run row of a pr-gate push with no check row:
@@ -162,6 +173,35 @@ var columns = [
   { name: 'head_branch', type: 'string' }
   { name: 'billable_minutes', type: 'int' }
   { name: 'row_count', type: 'int' }
+  // 4.0.0 (schema 4): the self-improvement rows (harnesslib/collect.py SI_COLUMNS, sent by
+  // `python -m harnesslib.collect si-send`). The status row's switch is stored as switch_state.
+  { name: 'category', type: 'string' }
+  { name: 'stage', type: 'string' }
+  { name: 'actor', type: 'string' }
+  { name: 'provider', type: 'string' }
+  { name: 'model', type: 'string' }
+  { name: 'effort', type: 'string' }
+  { name: 'effort_honoured', type: 'boolean' }
+  { name: 'prompt_sha256', type: 'string' }
+  { name: 'prompt_bytes', type: 'int' }
+  { name: 'spend_usd', type: 'real' }
+  { name: 'spend_estimated', type: 'boolean' }
+  { name: 'minutes', type: 'int' }
+  { name: 'switch_state', type: 'string' }
+  { name: 'switch_reason', type: 'string' }
+  { name: 'code_engine', type: 'string' }
+  { name: 'start_policy', type: 'string' }
+  { name: 'open_tasks', type: 'int' }
+  { name: 'waiting', type: 'int' }
+  { name: 'working', type: 'int' }
+  { name: 'needs_human', type: 'int' }
+  { name: 'snoozed', type: 'int' }
+  { name: 'dismissed', type: 'int' }
+  { name: 'stops_7d', type: 'int' }
+  { name: 'auto_starts_today', type: 'int' }
+  { name: 'open_agent_prs', type: 'int' }
+  { name: 'spend_day_usd', type: 'real' }
+  { name: 'spend_month_usd', type: 'real' }
 ]
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
@@ -231,7 +271,7 @@ output dcrImmutableId string = dcr.properties.immutableId
 output dcrResourceId string = dcr.id
 
 @description('Schema level of HarnessResults_CL and the DCR stream. setup.sh copies it to the Actions variable HARNESS_AZURE_SCHEMA of each connected repo; rows of a newer schema are sent only when it is high enough.')
-output schemaVersion int = 3
+output schemaVersion int = 4
 
 @description('The revision of step core this deployment is (param stepRevision).')
 output stepRevision int = stepRevision

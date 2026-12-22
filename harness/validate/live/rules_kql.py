@@ -24,10 +24,12 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 NOW = datetime.now(timezone.utc)
-KT = {"datetime": "datetime", "string": "string", "int": "int", "boolean": "bool", "bool": "bool", "dynamic": "dynamic"}
+KT = {"datetime": "datetime", "string": "string", "int": "int", "boolean": "bool", "bool": "bool", "dynamic": "dynamic",
+      "real": "real"}
 
 # The template files, in the order their rules are read (a suffix is defined in exactly one).
 RULE_FILES = ("github/alerts.bicep", "notify/notify.bicep", "estate/alerts.bicep")
@@ -142,7 +144,10 @@ class Tree:
         """`let <table>` with typed columns [(name, type)] and rows (dicts)."""
         def lit(v, t):
             if v is None:
-                return {"datetime": "datetime(null)", "string": '""', "int": "int(null)", "boolean": "bool(null)", "bool": "bool(null)"}[t]
+                return {"datetime": "datetime(null)", "string": '""', "int": "int(null)", "boolean": "bool(null)", "bool": "bool(null)",
+                        "real": "real(null)"}[t]
+            if t == "real":
+                return f"real({float(v)})"
             return {"datetime": f"datetime({v})", "string": json.dumps(str(v)), "int": f"int({v})",
                     "boolean": "true" if v else "false", "bool": "true" if v else "false"}[t]
         head = ", ".join(f"['{n}']:{KT[t]}" if n.startswith("_") else f"{n}:{KT[t]}" for n, t in cols)
@@ -164,6 +169,78 @@ class Tree:
 ACTIVITY_COLS = [("TimeGenerated", "datetime"), ("ActivityStatusValue", "string"), ("OperationNameValue", "string"),
                  ("Authorization", "string"), ("_ResourceId", "string"), ("Caller", "string"),
                  ("CallerIpAddress", "string"), ("CorrelationId", "string")]
+
+
+def si_event(age_min=3, **kw):
+    """A self_improve_event row age_min minutes old (minutes is a column of the row)."""
+    return dict(RecordType="self_improve_event", repo="o/a", workflow="self-improve", run_id="7", TimeGenerated=ago(minutes=age_min), **kw)
+
+
+def si_status(repo, hours, **kw):
+    return dict(RecordType="self_improve_status", repo=repo, workflow="repo-nightly", run_id="8", TimeGenerated=ago(hours=hours), **kw)
+
+
+def drill_row(drill, status, severity, outcome):
+    """One row of the scheduled drills workflow (group R1) as HarnessResults_CL holds it: the notify
+    envelope with notify.py's AZURE_COLUMN_RENAMES applied (read from its source, so this script needs no
+    harness dependencies) and None values left out, as harnesslib.notify.azure_row sends it."""
+    import ast
+    src = (Path(__file__).resolve().parents[2] / "lib" / "harnesslib" / "notify.py").read_text()
+    renames = ast.literal_eval(re.search(r"^AZURE_COLUMN_RENAMES = (\{.*?\})\n", src, re.S | re.M).group(1))
+    record = "result" if status == "PASS" else "alert"
+    row = ({
+        "workflow": "drills", "run_id": "9", "repo": "o/harness", "commit": "c" * 40, "RecordType": record,
+        "state": None if record == "result" else "Open", "route": "summary", "schema_version": 1,
+        "check_id": f"DRILL-{drill}", "source": "drill", "severity": severity, "status": status,
+        "confidence": "high", "title": f"Drill {drill} on o/test", "summary": f"{outcome}: synthetic drill",
+        "component_id": "o/test", "advisory_id": "", "url": "", "run_url": "https://github.com/o/harness/actions/runs/9",
+        "dedup_key": f"drill:{drill}:o/test", "page": False, "timestamp": ago(minutes=3), "TimeGenerated": ago(minutes=3)})
+    return {renames.get(k, k): v for k, v in row.items() if v is not None}
+
+
+def si_plants():
+    """(name, rule, rows, want, key) per SI plant and control (4.0.0, group Z1); rules_kql's judge_rows runs them."""
+    ev, st = si_event, si_status
+    old = ago(days=9)
+    return [
+        ("P-SI1 guard: HX-BOTPR protected_path on an attempt, and a patch refused before push", "si1-guard-violation",
+         [ev(stage="attempt", outcome="stopped", reason="protected_path", check_id="HX-BOTPR", issue_number=4),
+          ev(stage="stop", outcome="stopped", reason="patch_refused", issue_number=5)],
+         [("protected_path",), ("patch_refused",)], ("reason",)),
+        ("C-SI1 control: a red attempt for a build failure, and a guard row from yesterday", "si1-guard-violation",
+         [ev(stage="attempt", outcome="stopped", reason="same_failure", issue_number=4),
+          ev(age_min=26 * 60, stage="stop", outcome="stopped", reason="check_weakened", issue_number=6)], [], ("reason",)),
+        ("P-SI2 misuse: a go-ahead from someone not allowed, and a merge by a harness identity", "si2-misuse",
+         [ev(stage="misuse", outcome="refused", reason="go_ahead_not_valid", issue_number=4, actor="someone"),
+          ev(stage="outcome", outcome="error", reason="merge_by_harness", pr_number=9)],
+         [("go_ahead_not_valid",), ("merge_by_harness",)], ("reason",)),
+        ("C-SI2 control: a valid go-ahead and a snooze by a writer", "si2-misuse",
+         [ev(stage="go-ahead", outcome="ok", issue_number=4, actor="owner"), ev(stage="snooze", outcome="ok", issue_number=4)],
+         [], ("reason",)),
+        ("P-SI3 cap: a task stopped on its budget, and an issue waits on the daily starts", "si3-cap-reached",
+         [ev(stage="stop", outcome="stopped", reason="limit_budget", issue_number=4),
+          ev(stage="go-ahead", outcome="waiting", reason="auto_starts_per_day", issue_number=5)],
+         [("limit_budget",), ("auto_starts_per_day",)], ("reason",)),
+        ("C-SI3 control: a wait for a high-risk go-ahead and a stop on the same failure twice", "si3-cap-reached",
+         [ev(stage="go-ahead", outcome="waiting", reason="high_risk", issue_number=4),
+          ev(stage="stop", outcome="stopped", reason="same_failure", issue_number=5)], [], ("reason",)),
+        ("P-SI3w week: repo B reports three stopped tasks in 7 days, repo A one", "si3-stops-this-week",
+         [st("o/a", 2, stops_7d=1), st("o/b", 30, stops_7d=0), st("o/b", 3, stops_7d=3)], [("o/b",)], ("repo",)),
+        ("C-SI3w control: repo B was at three, its newest row says two", "si3-stops-this-week",
+         [st("o/b", 30, stops_7d=3), st("o/b", 3, stops_7d=2)], [], ("repo",)),
+        ("P-SI4 missed run: repo B on, last run 9 days ago; repo C on, never ran", "si4-weekly-run-missed",
+         [st("o/a", 2, switch_state="on", last_run=ago(days=2)), st("o/b", 2, switch_state="on", last_run=old),
+          st("o/c", 2, switch_state="on", last_run="")], [("o/b",), ("o/c",)], ("repo",)),
+        ("C-SI4 control: repo B off with an old run, repo A on and ran 7 days ago", "si4-weekly-run-missed",
+         [st("o/a", 2, switch_state="on", last_run=ago(days=7)), st("o/b", 2, switch_state="off", last_run=old),
+          st("o/b", 30, switch_state="on", last_run=old)], [], ("repo",)),
+        ("P-SI5 drill: a planted problem passed the gate (FAIL, high)", "si5-drill-not-blocked",
+         [drill_row("D05", "FAIL", "high", "not_blocked")], [("DRILL-D05",)], ("check_id",)),
+        ("C-SI5 control: blocked (PASS), blocked by the wrong check (FAIL, medium), could not judge (ERROR)",
+         "si5-drill-not-blocked",
+         [drill_row("D05", "PASS", "low", "blocked"), drill_row("D06", "FAIL", "medium", "wrong_reason"),
+          drill_row("RUN", "ERROR", "medium", "could_not_judge")], [], ("check_id",)),
+    ]
 
 
 def plants(t):
@@ -247,6 +324,11 @@ def plants(t):
                    [delivery("sent")], [("W-6",)], key=("check_id",))
         judge_rows("C-N1 control: escalation cancelled (acknowledged or resolved), no backup page", "page-not-acknowledged",
                    [delivery("cancelled")], [], key=("check_id",))
+
+    # 4.0.0 (group Z1): the self-improvement rules SI-1 to SI-5 on the rows of harnesslib/collect.py
+    # SI_COLUMNS (the status row's switch is stored as switch_state).
+    for plant in si_plants():
+        judge_rows(*plant)
 
     # 3.3.1 (K3): W-4b and W-4c silent (on request since 3.4.0, estate/alerts.bicep). The live rule sees
     # 48 hours at most, so a row 30 h old keeps it quiet and a row 3 or 8 days old does not: a tenant

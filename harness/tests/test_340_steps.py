@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 AZURE = ROOT / "harness" / "azure"
 QUESTIONS = json.loads((AZURE / "setup-questions.json").read_text())
 RULES_GITHUB = QUESTIONS["rules"]["github"]
+# The revision of step core this harness ships (4.0.0 raised it): the sandbox has it deployed.
+CORE_REV = str(next(s["revision"] for s in QUESTIONS["steps"] if s["id"] == "core"))
 STEM = "harness"   # rg-harness
 
 STEPS_AZ = S.AZ   # the shared stub knows the GitHub part (test_fix330_F_setup._GITHUB_PART)
@@ -46,7 +48,7 @@ class Sandbox:
         start = len(calls_file.read_text().splitlines()) if calls_file.exists() else 0
         e = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp), "STUB_DIR": str(self.stub), "STUB_SUB": S.SUB,
              "STUB_TENANT": S.TENANT, "STUB_REPO": S.REPO, "LANG": "C", "STUB_INSTALLED": INSTALLED,
-             "STUB_RULES_GITHUB": json.dumps(RULES_GITHUB), "STUB_REV_harness_core": "1",
+             "STUB_RULES_GITHUB": json.dumps(RULES_GITHUB), "STUB_REV_harness_core": CORE_REV,
              # notify is deployed at the shipped revision (3.4.0 G12 raised it for the page-text group)
              "STUB_REV_harness_notify": str(next(s["revision"] for s in QUESTIONS["steps"] if s["id"] == "notify"))}
         e.update(env or {})
@@ -101,7 +103,7 @@ def test_github_alerts_deploys_only_its_rules_and_its_drift_record(tmp_path):
     # round 2 B1 (replaces round 1 S1): no ESTATE_REPO is never GITHUB_REPO: no estate rule for a product repo
     assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" not in names
     assert pr.get("estateRepo", "") == ""
-    assert "10 harness rules in rg-harness, W-4 included" in p.stdout
+    assert "16 harness rules in rg-harness, W-4 included" in p.stdout
 
 
 def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
@@ -219,7 +221,7 @@ def test_upgrade_redeploys_only_the_github_part_and_says_it_pages_first(tmp_path
     assert "github-alerts (the harness alert rules)" in out
     for s in ("estate-logs", "estate-alerts", "estate-dashboard", "estate-vpn"):
         assert re.search(rf"^ {s}\s.*never touched by upgrade$", out, re.M), s
-    assert re.search(r"^ core\s+core\s+installed, revision 1 \(current\)\s+skipped$", out, re.M)
+    assert re.search(rf"^ core\s+core\s+installed, revision {CORE_REV} \(current\)\s+skipped$", out, re.M)
     assert not [c for c in writes(calls) if c["argv"][:3] != ["deployment", "group", "create"]]
 
 
@@ -239,7 +241,7 @@ step_core_check() { say "CHECK core"; }
 """
 
 
-@pytest.mark.parametrize("rev, included", [("1", False), ("0", True), ("", True)])
+@pytest.mark.parametrize("rev, included", [(CORE_REV, False), (str(int(CORE_REV) - 1), True), ("0", True), ("", True)])
 def test_upgrade_includes_core_only_when_its_revision_rose(tmp_path, rev, included):
     sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"}, steps={"core.sh": FAKE_CORE})
     p, calls = sb.run(["upgrade"], env={"STUB_REV_harness_core": rev})

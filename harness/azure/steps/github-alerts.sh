@@ -84,11 +84,12 @@ step_github_alerts_plan() {
   paging_check || true
   if paging_text_missing github-alerts; then refuse "$PAGING_TEXT_WHY"; fi
   names="$(github_alerts_names)"
+  daily_watch_repos >/dev/null   # read once in this shell (one gh read per run)
   say "   harness/azure/github/alerts.bicep -> $(printf '%s\n' "$names" | grep -c .) rules alert-$STEM-<name>, every $(gpart_get FREQUENCY_MINUTES) minutes or hourly, each to the group of its"
   say "   alert-routes.yml level: W-6 (and the overdue KEV rule) $(paging_rule_level W-6), W-4 $(paging_rule_level W-4), the others notify ($(get AG_NOTIFY_NAME)):"
   say "     $(printf '%s\n' "$names" | sed "s/^alert-$STEM-//" | tr '\n' ' ')"
   say "   W-4 (monitoring changed, page): $GA_W4_TEXT"
-  say "   Missed-run rules: $( [ "$missed" = yes ] && echo on || echo 'created disabled (MISSED_RUN_RULES=no)'); repos expected to report: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(repo watch once a day: $(get DAILY_WATCH_REPOS))")"
+  say "   Missed-run rules: $( [ "$missed" = yes ] && echo on || echo 'created disabled (MISSED_RUN_RULES=no)'); repos expected to report: $(expected_repos | tr '\n' ' ')$( [ -n "$(daily_watch_repos)" ] && echo "(repo watch once a day, 30 hours: $(daily_watch_repos))")"
   if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of ESTATE_REPO $estate: estate-jobs-missed (expects their rows from $estate)"
   else say "   Estate jobs: no estate-jobs-missed rule (ESTATE_REPO is empty; set it to the harness repo to watch the estate jobs)"; fi
   say "   Security rules (finding opened, item overdue, exploited vulnerability overdue): $sec"
@@ -116,7 +117,7 @@ github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 60
     "pageLevels:json=$(paging_levels_json)" \
     "evaluationFrequencyMinutes:int=$(gpart_get FREQUENCY_MINUTES)" "missedRunRulesEnabled:bool=$(gpart_get MISSED_RUN_RULES)" \
     "securityRulesEnabled:bool=$(gpart_get SECURITY_ALERT_RULES)" "activityRulesEnabled:bool=$GA_W4" \
-    "expectedRepos:csv=$(expected_repos | tr '\n' ',')" "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" \
+    "expectedRepos:csv=$(expected_repos | tr '\n' ',')" "dailyWatchRepos:csv=$(daily_watch_repos)" \
     "estateRepo=$(estate_repo)" "tags:json=$tags"
   printf '%s' "$f"
 }
@@ -127,6 +128,7 @@ step_github_alerts_apply() {
   github_alerts_w4
   [ "$GA_W4" != later ] || GA_W4=no
   paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
+  daily_watch_repos >/dev/null
   local pf; pf="$(github_alerts_params)"
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_alerts" -f "$HERE/github/alerts.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv

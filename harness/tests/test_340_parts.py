@@ -71,7 +71,7 @@ def test_status_shows_progress_parts_links_and_the_reader_and_writes_nothing(tmp
     out = p.stdout
     assert re.search(r"core\s+core\s+installed", out) and re.search(r"estate-vpn\s+estate\s+not installed \(optional\)", out)
     assert "Progress: every step of 'all' is installed" in out
-    assert "core (the harness's):    12" in out and "github (the harness's):  14" in out
+    assert "core (the harness's):    12" in out and "github (the harness's):  20" in out
     assert "not the harness's (no harness tag, never touched): 1" in out
     assert "not supported, install 3.4.0 fresh; teardown keeps them): st-old" in out
     assert "repo:o/app:environment:harness-main" in out
