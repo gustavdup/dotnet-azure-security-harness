@@ -611,6 +611,78 @@
         "az"
       ],
       "why": "Setup sometimes needs temporary rights; this shows which ones to remove afterwards."
+    },
+    {
+      "id": "self-improve",
+      "number": 27,
+      "part": "",
+      "kind": "command",
+      "optional": true,
+      "title": "Self-improvement: settings, switch, status and doctor",
+      "what": "settings: one .harness/self-improve.yml per repo (and the Copilot files for engine cloud-agent) in a local folder for a pull request. on and off: the repo variable HARNESS_SELF_IMPROVE. status and doctor: switch, provider, roles, credentials present (names only), limits, channel. No Azure.",
+      "needs": [],
+      "roles": [
+        "GitHub repo admin (on and off set a repo variable; doctor lists environment secret names)"
+      ],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan self-improve on",
+        "apply": "harness/azure/setup.sh self-improve settings",
+        "check": "harness/azure/setup.sh doctor"
+      },
+      "by_hand": [
+        {
+          "text": "Copy harness/templates/settings/self-improve.yml to .harness/self-improve.yml in the repo, fill it in and merge it by pull request; then set the repo variable HARNESS_SELF_IMPROVE to on (Settings > Secrets and variables > Actions > Variables).",
+          "az": "gh variable set HARNESS_SELF_IMPROVE -R <OWNER/REPO> -b on"
+        }
+      ],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "gh"
+      ],
+      "why": "Self-improvement is off until a repo's settings file says enabled and the master switch variable is on; this command does both sides without editing a default branch."
+    },
+    {
+      "id": "self-improve-foundry",
+      "number": 28,
+      "part": "",
+      "kind": "command",
+      "optional": true,
+      "title": "Optional: Claude in Microsoft Foundry for self-improvement (plan only)",
+      "what": "Shows the plan (az deployment group what-if) for a Microsoft Foundry resource, a Claude model deployment and the role for the self-improvement identity. 4.0.0 never deploys it: apply refuses until the owner approves the cost.",
+      "needs": [],
+      "roles": [
+        "Reader on the resource group (what-if)"
+      ],
+      "deployment": "",
+      "template_files": [
+        "harness/azure/selfimprove/foundry.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "4b00816f03d7ef23",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan self-improve-foundry",
+        "apply": "harness/azure/setup.sh plan self-improve-foundry",
+        "check": ""
+      },
+      "by_hand": [
+        {
+          "text": "Review the template and its what-if before any deployment; deploying it is the owner's decision (cost).",
+          "az": "az deployment group what-if -g <RESOURCE_GROUP> -n harness-self-improve-foundry -f harness/azure/selfimprove/foundry.bicep -p accountName=<name> principalId=<object id>"
+        }
+      ],
+      "side_effects": [
+        "None in 4.0.0: plan only (what-if). A later deployment creates a billed Foundry resource."
+      ],
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "Provider foundry runs Claude in the team's own Azure tenant with no stored key (OIDC); the resource is shown here so the owner can approve it."
     }
   ],
   "keys": [
@@ -2588,6 +2660,1189 @@
       "example": "",
       "comment": [],
       "targets": [],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REPOS",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Repos for self-improvement (OWNER/REPO, comma separated): the switch, the settings file and doctor act on these",
+      "help": "4.0.0. Offered: GITHUB_REPO. setup.sh self-improve on and off set the repo variable HARNESS_SELF_IMPROVE on each; settings writes one .harness/self-improve.yml per repo for a pull request.",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
+      "check_on_load": true,
+      "default": "=GITHUB_REPO",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "a/b",
+        "a/b,c/d"
+      ],
+      "invalid": [
+        "a",
+        "a/b,"
+      ],
+      "example": "",
+      "comment": [
+        "# 4.0.0 self-improvement (setup.sh self-improve settings|on|off|status|doctor). Repos it acts on,",
+        "# OWNER/REPO comma separated. Empty: GITHUB_REPO."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_SWITCH",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Self-improvement for these repos: off (default) or on",
+      "help": "Off by default. on writes enabled: true in each repo's .harness/self-improve.yml; the repo variable HARNESS_SELF_IMPROVE is the master switch and stays off until you run setup.sh self-improve on (it refuses a repo whose file on the default branch is not enabled or has no data approval). Both must be on.",
+      "pattern": "^(off|on)$",
+      "check_on_load": true,
+      "default": "off",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "off",
+        "on"
+      ],
+      "invalid": [
+        "yes",
+        "ON"
+      ],
+      "example": "off",
+      "comment": [
+        "# off | on: enabled: in each repo's .harness/self-improve.yml. The master switch, the repo variable",
+        "# HARNESS_SELF_IMPROVE, is set only by setup.sh self-improve on (and off)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_PROVIDER",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "AI provider for every role: copilot, claude or foundry",
+      "help": "copilot: Copilot CLI (and the Copilot cloud agent with engine cloud-agent). claude: Claude Code with an Anthropic API key in environment harness-self-improve. foundry: Claude in Microsoft Foundry on Azure, no stored key.",
+      "pattern": "^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "copilot",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "copilot",
+        "claude",
+        "foundry"
+      ],
+      "invalid": [
+        "fake",
+        "openai"
+      ],
+      "example": "copilot",
+      "comment": [
+        "# copilot | claude | foundry: the provider of every role (a role may name its own below)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CODE_ENGINE",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Code engine: runner (a harness job writes the patch, the guard checks it before any push) or cloud-agent (Copilot cloud agent, provider copilot only)",
+      "help": "runner is the default (decision D1): no personal token, effort honoured, the patch is checked before it reaches a branch. cloud-agent needs a person's token HARNESS_SI_AGENT_TOKEN and the two Copilot files on the default branch (setup.sh self-improve settings stages them).",
+      "pattern": "^(runner|cloud-agent)$",
+      "check_on_load": true,
+      "default": "runner",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "runner",
+        "cloud-agent"
+      ],
+      "invalid": [
+        "agent",
+        "cloud"
+      ],
+      "example": "runner",
+      "comment": [
+        "# runner | cloud-agent (provider copilot only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_START",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "When work may start without a person's go-ahead: never, low-risk or always",
+      "help": "never for the first week (every issue waits for a go-ahead label), then low-risk (dependency fixes and new tests start on their own). always is not recommended.",
+      "pattern": "^(never|low-risk|always)$",
+      "check_on_load": true,
+      "default": "never",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "never",
+        "low-risk",
+        "always"
+      ],
+      "invalid": [
+        "low",
+        "sometimes"
+      ],
+      "example": "never",
+      "comment": [
+        "# never | low-risk | always. never for the first week, then low-risk."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CREATE_ISSUE_PROVIDER",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Provider of the create_issue role (empty: SI_PROVIDER)",
+      "help": "The create_issue role explains a signal in the issue. Empty: the provider above. Roles may mix providers.",
+      "pattern": "^$|^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "claude"
+      ],
+      "invalid": [
+        "fake"
+      ],
+      "example": "",
+      "comment": [
+        "# Role create_issue (explains a signal in the issue): provider (empty: SI_PROVIDER), model (a provider model id or auto), effort."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CREATE_ISSUE_MODEL",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Model of the create_issue role (a provider model id, or auto)",
+      "help": "auto lets the provider choose. Ids change often: setup.sh self-improve doctor shows what the provider cannot honour; the guide links the model lists.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$",
+      "check_on_load": true,
+      "default": "auto",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "auto",
+        "claude-sonnet-5-6",
+        "gpt-5.1"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "auto",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CREATE_ISSUE_EFFORT",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Effort of the create_issue role: low, medium, high, xhigh or max",
+      "help": "A provider that cannot honour it says so in the run summary and in doctor (the Copilot cloud agent has no effort setting).",
+      "pattern": "^(low|medium|high|xhigh|max)$",
+      "check_on_load": true,
+      "default": "medium",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "low",
+        "max"
+      ],
+      "invalid": [
+        "extreme",
+        ""
+      ],
+      "example": "medium",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_ISSUE_PROVIDER",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Provider of the review_issue role (empty: SI_PROVIDER)",
+      "help": "The review_issue role checks the issue is real and scoped. Empty: the provider above. Roles may mix providers.",
+      "pattern": "^$|^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "claude"
+      ],
+      "invalid": [
+        "fake"
+      ],
+      "example": "",
+      "comment": [
+        "# Role review_issue (checks the issue is real and scoped): provider (empty: SI_PROVIDER), model (a provider model id or auto), effort."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_ISSUE_MODEL",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Model of the review_issue role (a provider model id, or auto)",
+      "help": "auto lets the provider choose. Ids change often: setup.sh self-improve doctor shows what the provider cannot honour; the guide links the model lists.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$",
+      "check_on_load": true,
+      "default": "auto",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "auto",
+        "claude-sonnet-5-6",
+        "gpt-5.1"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "auto",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_ISSUE_EFFORT",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Effort of the review_issue role: low, medium, high, xhigh or max",
+      "help": "A provider that cannot honour it says so in the run summary and in doctor (the Copilot cloud agent has no effort setting).",
+      "pattern": "^(low|medium|high|xhigh|max)$",
+      "check_on_load": true,
+      "default": "high",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "low",
+        "max"
+      ],
+      "invalid": [
+        "extreme",
+        ""
+      ],
+      "example": "high",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_PLAN_PROVIDER",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Provider of the plan role (empty: SI_PROVIDER)",
+      "help": "The plan role writes the plan a person approves. Empty: the provider above. Roles may mix providers.",
+      "pattern": "^$|^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "claude"
+      ],
+      "invalid": [
+        "fake"
+      ],
+      "example": "",
+      "comment": [
+        "# Role plan (writes the plan a person approves): provider (empty: SI_PROVIDER), model (a provider model id or auto), effort."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_PLAN_MODEL",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Model of the plan role (a provider model id, or auto)",
+      "help": "auto lets the provider choose. Ids change often: setup.sh self-improve doctor shows what the provider cannot honour; the guide links the model lists.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$",
+      "check_on_load": true,
+      "default": "auto",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "auto",
+        "claude-sonnet-5-6",
+        "gpt-5.1"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "auto",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_PLAN_EFFORT",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Effort of the plan role: low, medium, high, xhigh or max",
+      "help": "A provider that cannot honour it says so in the run summary and in doctor (the Copilot cloud agent has no effort setting).",
+      "pattern": "^(low|medium|high|xhigh|max)$",
+      "check_on_load": true,
+      "default": "high",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "low",
+        "max"
+      ],
+      "invalid": [
+        "extreme",
+        ""
+      ],
+      "example": "high",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CODE_PROVIDER",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Provider of the code role (empty: SI_PROVIDER)",
+      "help": "The code role writes the change and its tests. Empty: the provider above. Roles may mix providers.",
+      "pattern": "^$|^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "claude"
+      ],
+      "invalid": [
+        "fake"
+      ],
+      "example": "",
+      "comment": [
+        "# Role code (writes the change and its tests): provider (empty: SI_PROVIDER), model (a provider model id or auto), effort."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CODE_MODEL",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Model of the code role (a provider model id, or auto)",
+      "help": "auto lets the provider choose. Ids change often: setup.sh self-improve doctor shows what the provider cannot honour; the guide links the model lists.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$",
+      "check_on_load": true,
+      "default": "auto",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "auto",
+        "claude-sonnet-5-6",
+        "gpt-5.1"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "auto",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_CODE_EFFORT",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Effort of the code role: low, medium, high, xhigh or max",
+      "help": "A provider that cannot honour it says so in the run summary and in doctor (the Copilot cloud agent has no effort setting).",
+      "pattern": "^(low|medium|high|xhigh|max)$",
+      "check_on_load": true,
+      "default": "high",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "low",
+        "max"
+      ],
+      "invalid": [
+        "extreme",
+        ""
+      ],
+      "example": "high",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_PROVIDER",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Provider of the review role (empty: SI_PROVIDER)",
+      "help": "The review role reviews the green change. Empty: the provider above. Roles may mix providers.",
+      "pattern": "^$|^(copilot|claude|foundry)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "claude"
+      ],
+      "invalid": [
+        "fake"
+      ],
+      "example": "",
+      "comment": [
+        "# Role review (reviews the green change): provider (empty: SI_PROVIDER), model (a provider model id or auto), effort."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_MODEL",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Model of the review role (a provider model id, or auto)",
+      "help": "auto lets the provider choose. Ids change often: setup.sh self-improve doctor shows what the provider cannot honour; the guide links the model lists.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$",
+      "check_on_load": true,
+      "default": "auto",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "auto",
+        "claude-sonnet-5-6",
+        "gpt-5.1"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "auto",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_EFFORT",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Effort of the review role: low, medium, high, xhigh or max",
+      "help": "A provider that cannot honour it says so in the run summary and in doctor (the Copilot cloud agent has no effort setting).",
+      "pattern": "^(low|medium|high|xhigh|max)$",
+      "check_on_load": true,
+      "default": "high",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "low",
+        "max"
+      ],
+      "invalid": [
+        "extreme",
+        ""
+      ],
+      "example": "high",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_COPILOT_CODE_REVIEW",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Copilot code review as an extra on agent pull requests: off, lite, balanced, max or adaptive",
+      "help": "An optional extra next to the harness's own review role; its model is chosen by GitHub.",
+      "pattern": "^(off|lite|balanced|max|adaptive)$",
+      "check_on_load": true,
+      "default": "off",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "off",
+        "max"
+      ],
+      "invalid": [
+        "on"
+      ],
+      "example": "off",
+      "comment": [
+        "# off | lite | balanced | max | adaptive (review role only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_MAX_ATTEMPTS",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Fix attempts per issue (1 to 6)",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[1-6]$",
+      "check_on_load": true,
+      "default": "3",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "1",
+        "6"
+      ],
+      "invalid": [
+        "0",
+        "7"
+      ],
+      "example": "3",
+      "comment": [
+        "# Limits (plan 3.6): per issue, then global. Defaults: the recommended values for a small team."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_BUDGET_USD",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "AI budget per issue in USD",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,4}(\\.[0-9]{1,2})?$",
+      "check_on_load": true,
+      "default": "5",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "5",
+        "2.50"
+      ],
+      "invalid": [
+        "-1",
+        "five"
+      ],
+      "example": "5",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_ACTIONS_MINUTES",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Actions minutes per issue",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[1-9][0-9]{0,3}$",
+      "check_on_load": true,
+      "default": "90",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "90"
+      ],
+      "invalid": [
+        "0",
+        "x"
+      ],
+      "example": "90",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_WALL_HOURS",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Hours from start to stop per issue (1 to 168)",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])$",
+      "check_on_load": true,
+      "default": "24",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "24",
+        "168"
+      ],
+      "invalid": [
+        "0",
+        "169"
+      ],
+      "example": "24",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REVIEW_ROUNDS",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "AI review rounds per issue (0 to 2)",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-2]$",
+      "check_on_load": true,
+      "default": "2",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "0",
+        "2"
+      ],
+      "invalid": [
+        "3"
+      ],
+      "example": "2",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_AUTO_STARTS_PER_DAY",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Automatic starts per day (all repos' issues wait after this)",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,3}$",
+      "check_on_load": true,
+      "default": "3",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "3"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "3",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_AUTO_STARTS_PER_WEEK",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Automatic starts per week",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,3}$",
+      "check_on_load": true,
+      "default": "8",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "8"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "8",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_OPEN_AGENT_PRS",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Open agent pull requests at a time",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,2}$",
+      "check_on_load": true,
+      "default": "2",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "2"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "2",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_SPEND_USD_PER_DAY",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "AI spend per day in USD",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,5}(\\.[0-9]{1,2})?$",
+      "check_on_load": true,
+      "default": "10",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "10"
+      ],
+      "invalid": [
+        "-1"
+      ],
+      "example": "10",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_SPEND_USD_PER_MONTH",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "AI spend per month in USD",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,6}(\\.[0-9]{1,2})?$",
+      "check_on_load": true,
+      "default": "50",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "50"
+      ],
+      "invalid": [
+        "-1"
+      ],
+      "example": "50",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_ISSUES_PER_RUN",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "New issues per run",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,2}$",
+      "check_on_load": true,
+      "default": "3",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "3"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "3",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_REOPEN_COOLDOWN_DAYS",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Days before a closed suggestion may be raised again",
+      "help": "When a limit is reached the task stops (per issue) or new issues wait for a person's go-ahead (the global limits). The provider's own budget is the hard stop behind the monthly figure.",
+      "pattern": "^[0-9]{1,3}$",
+      "check_on_load": true,
+      "default": "30",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "30"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "30",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_GO_AHEAD_BY",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Who may give the go-ahead and raise limits (GitHub logins, comma separated; empty: repo admins)",
+      "help": "Only a person with write or admin access counts; a bot never does.",
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}(,[A-Za-z0-9][A-Za-z0-9-]{0,38})*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "alice",
+        "alice,bob-2"
+      ],
+      "invalid": [
+        "a b",
+        "x[bot]"
+      ],
+      "example": "",
+      "comment": [
+        "# Logins who may give the go-ahead (label harness-go-ahead) and raise limits. Empty: repo admins."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_DATA_APPROVALS",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Data approval per repo: OWNER/REPO=LOGIN@YYYY-MM-DD, comma separated (who decided that repo's code may go to the provider, and when)",
+      "help": "No AI call is made for a repo without it, and setup.sh self-improve on refuses that repo. Leave a repo out until the team has decided; never filled in for you.",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+=[A-Za-z0-9][A-Za-z0-9-]{0,38}@[0-9]{4}-[0-9]{2}-[0-9]{2}(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+=[A-Za-z0-9][A-Za-z0-9-]{0,38}@[0-9]{4}-[0-9]{2}-[0-9]{2})*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "o/app=alice@2027-01-04",
+        "o/a=al@2027-01-04,o/b=bo@2027-01-05"
+      ],
+      "invalid": [
+        "o/app=alice",
+        "o/app=alice@4.1.2027",
+        "alice@2027-01-04"
+      ],
+      "example": "",
+      "comment": [
+        "# Per repo: OWNER/REPO=LOGIN@YYYY-MM-DD (data.approved_by and data.approved_on). Empty: no approval yet."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_STARTUP_SMOKE",
+      "step": "self-improve",
+      "ask": "always",
+      "question": "Startup smoke gate (PR-10) scope: dependency-and-agent (default), all pull requests, or off",
+      "help": "dependency-and-agent: Dependabot and agent pull requests and any change to a startup file (decision D7). It goes in .harness/app.yml startup_smoke.run_on; settings prints the lines.",
+      "pattern": "^(off|all|dependency-and-agent)$",
+      "check_on_load": true,
+      "default": "dependency-and-agent",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "off",
+        "all",
+        "dependency-and-agent"
+      ],
+      "invalid": [
+        "some"
+      ],
+      "example": "dependency-and-agent",
+      "comment": [
+        "# off | all | dependency-and-agent: .harness/app.yml startup_smoke.run_on."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "HARNESS_CHANNEL",
+      "step": "self-improve",
+      "ask": "advanced",
+      "question": "Harness release channel of these repos: stable (default) or beta",
+      "help": "beta takes pre-releases (vX.Y.Z-beta.N) until the final ships. It is .harness/updates.yml harness_channel, written in a clone of the repo by python -P -m harnesslib.channel set --channel beta (setup.sh self-improve status shows each repo's channel and the command).",
+      "pattern": "^(stable|beta)$",
+      "check_on_load": true,
+      "default": "stable",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "stable",
+        "beta"
+      ],
+      "invalid": [
+        "prerelease"
+      ],
+      "example": "stable",
+      "comment": [
+        "# stable | beta: .harness/updates.yml harness_channel. setup.sh self-improve status compares it and",
+        "# names the command (python -P -m harnesslib.channel set --channel beta) to run in a clone."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_FOUNDRY_ACCOUNT",
+      "step": "self-improve-foundry",
+      "ask": "always",
+      "question": "Name of the Microsoft Foundry (AI Services) account for provider foundry",
+      "help": "Used only by the plan of setup.sh self-improve-foundry (what-if); nothing is deployed in 4.0.0.",
+      "pattern": "^$|^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "ai-harness-si"
+      ],
+      "invalid": [
+        "-a",
+        "A_B"
+      ],
+      "example": "",
+      "comment": [
+        "# Optional, plan only: setup.sh self-improve-foundry (what-if of a Foundry account for provider foundry)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_FOUNDRY_MODEL",
+      "step": "self-improve-foundry",
+      "ask": "always",
+      "question": "Claude model to deploy in Foundry (a Foundry model name)",
+      "help": "Used only by the plan of setup.sh self-improve-foundry (what-if); nothing is deployed in 4.0.0.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "check_on_load": true,
+      "default": "claude-sonnet-5-6",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "claude-sonnet-5-6"
+      ],
+      "invalid": [
+        "",
+        "a b"
+      ],
+      "example": "claude-sonnet-5-6",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SI_FOUNDRY_PRINCIPAL_ID",
+      "step": "self-improve-foundry",
+      "ask": "always",
+      "question": "Object id of the identity the self-improvement workflow signs in with (gets Cognitive Services User on the account)",
+      "help": "Used only by the plan of setup.sh self-improve-foundry (what-if); nothing is deployed in 4.0.0.",
+      "pattern": "^$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "00000000-0000-0000-0000-000000000000"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
       "when": "",
       "default_from": ""
     }
