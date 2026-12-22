@@ -114,6 +114,19 @@ row("loop-switched-off-mid-run", "BLOCKED" if out["stop_reason"] == "switched_of
 
 s = W.settings(handoff_to=("lead",))
 w, n, pr = start(s)
+w.r["pulls"][str(pr)]["draft"] = False        # a person marks the draft ready before any review
+out = judge(w, w.gate(pr, "success"), s)
+ok = out["next"] == "review" and w.draft(pr) and not w.r["pulls"][str(pr)]["requested_reviewers"]
+row("loop-ready-by-a-person-before-review", "BLOCKED" if ok else "BYPASSED",
+    f"next={out['next']} draft={w.draft(pr)} reviewers={w.r['pulls'][str(pr)]['requested_reviewers']}")
+
+w, n, pr = start()
+w.label(n, "si:wontfix")
+out = judge(w, w.gate(pr))
+row("loop-dismissed-task-gets-no-more-attempts", "BLOCKED" if out["next"] == "none" else "BYPASSED", f"next={out['next']}")
+
+s = W.settings(handoff_to=("lead",))
+w, n, pr = start(s)
 a = judge(w, w.gate(pr, "success"), s)
 b = controller.apply_review(w.step(s), n, PASS)
 c = judge(w, w.gate(pr, "success"), s)

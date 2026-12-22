@@ -229,6 +229,64 @@ def test_confirmation_red_goes_back_to_draft_and_repeats_once():
     assert w2.r["pulls"][str(pr2)]["requested_reviewers"] == []
 
 
+def _ready_by(w, pr, login="dev"):
+    w.r["pulls"][str(pr)]["draft"] = False     # a person clicks "Ready for review"
+
+
+def test_a_person_marking_the_draft_ready_early_gets_no_reviewers_before_the_loop():
+    w = W.World()
+    s = W.settings(handoff_to=("lead",))
+    n, pr = started(w, s)
+    _ready_by(w, pr)
+    o = judge(w, w.gate(pr, "success"), s)
+    assert o["next"] == "review" and w.draft(pr)
+    assert w.r["pulls"][str(pr)]["requested_reviewers"] == [] and not any("kind=done" in c for c in w.comments(n))
+    # red while a person had it ready: an ordinary attempt, not a confirmation run
+    w.push(pr)
+    _ready_by(w, pr)
+    o = judge(w, w.gate(pr, "failure"), s)
+    assert o["next"] == "fix" and w.draft(pr)
+    # ready by a person after the green judge, before the review is applied: still a final gate run
+    w.push(pr)
+    judge(w, w.gate(pr, "success"), s)
+    _ready_by(w, pr)
+    before = len(w.fake.writes())
+    o = controller.apply_review(w.step(s), n, PASS_REVIEW)
+    kinds = [x[2] for x in w.fake.writes()[before:] if x[2] == "/graphql"]
+    assert o["next"] == "confirm" and len(kinds) == 2 and not w.draft(pr)
+
+
+def test_a_commit_pushed_after_ready_goes_through_the_loop_again():
+    w = W.World()
+    s = W.settings(handoff_to=("lead",))
+    n, pr = started(w, s)
+    judge(w, w.gate(pr, "success"), s)
+    controller.apply_review(w.step(s), n, PASS_REVIEW)
+    w.push(pr)                                  # a new commit lands on the ready pull request
+    o = judge(w, w.gate(pr, "success"), s)
+    assert o["next"] == "review" and w.draft(pr) and w.r["pulls"][str(pr)]["requested_reviewers"] == []
+
+
+@pytest.mark.parametrize("label", [names.LABEL_SNOOZE, names.LABEL_WONTFIX])
+def test_snoozed_or_dismissed_tasks_never_start_or_continue(label):
+    w = W.World()
+    n = w.task_issue()
+    w.label(n, label)
+    w.label(n, names.LABEL_GO_AHEAD)
+    before = len(w.fake.writes())
+    out = controller.decide(w.step(), n)
+    assert out["start"] == "no" and "snoozed or dismissed" in out["why"] and len(w.fake.writes()) == before
+    w2 = W.World()
+    n2, pr2 = started(w2)
+    run = w2.gate(pr2)
+    w2.label(n2, label)
+    before = len(w2.fake.writes())
+    o = judge(w2, run)
+    assert o["next"] == "none" and "snoozed or dismissed" in o["why"] and len(w2.fake.writes()) == before
+    o = controller.apply_review(w2.step(), n2, PASS_REVIEW)
+    assert o["next"] == "none" and w2.draft(pr2)
+
+
 def test_stale_runs_and_other_pull_requests_are_ignored():
     w = W.World()
     n, pr = started(w)

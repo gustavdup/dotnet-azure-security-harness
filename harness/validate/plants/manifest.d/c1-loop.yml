@@ -12,4 +12,6 @@ suites:
       - loop-daily-spend-cap-reached
       - loop-confirmation-red-twice
       - loop-switched-off-mid-run
+      - loop-ready-by-a-person-before-review
+      - loop-dismissed-task-gets-no-more-attempts
       - loop-green-reviewed-ends-ready-control

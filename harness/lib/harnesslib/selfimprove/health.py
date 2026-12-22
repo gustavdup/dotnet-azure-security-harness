@@ -58,7 +58,7 @@ def credentials(settings, env: dict) -> dict:
     for role in Role:
         spec = settings.role(role.value)
         p = _provider(spec.provider)
-        creds = tuple(getattr(p, "credentials", ()) or ()) or PROVIDER_CREDENTIALS.get(spec.provider, ())
+        creds = tuple(getattr(p, "credentials", ()) or ()) if p is not None else PROVIDER_CREDENTIALS.get(spec.provider, ())
         need += [c for c in creds if c not in need]
         if role is Role.CODE:
             need += [c for c in ENGINE_CREDENTIALS.get(spec.engine, ()) if c not in need]

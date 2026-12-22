@@ -410,6 +410,9 @@ def _decide(step: Step, n: int, out: dict) -> None:
     if f.issue.get("state") != "open":
         out["why"] = "the issue is closed"
         return
+    if _ignored(f):
+        out["why"] = "the suggestion is snoozed or dismissed by a person: no work starts"
+        return
     if task.state == TaskState.NEEDS_HUMAN.value:
         _maybe_resume(step, f, out)
         return
@@ -444,6 +447,12 @@ def _decide(step: Step, n: int, out: dict) -> None:
         _wait(step, f, reason, out, c)
         return
     _start(step, f, "policy", out)
+
+
+def _ignored(f: ghfacts.Facts) -> bool:
+    """si:snooze or si:wontfix on the issue (Addendum A1): a person said not now or not at all. Nothing
+    starts or continues; the issue engine (C2) closes it and records the dismissal."""
+    return names.LABEL_SNOOZE in f.labels or names.LABEL_WONTFIX in f.labels
 
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
@@ -607,13 +616,23 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if str((f.pr.get("head") or {}).get("sha", "")) != sha:
         out["why"] = "a newer commit is on the pull request; this run is stale"
         return
+    if _ignored(f):
+        out["why"] = "the suggestion is snoozed or dismissed by a person: no more attempts"
+        return
     if any(r.kind == "done" and r.fields.get("sha") == sha for r in f.records):
         out["why"] = "already done for this commit"
         return
     jobs = [] if results else list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
     v = classify(run, results, jobs, findings_dir)
-    ready = not f.pr.get("draft")
     confirmed_red = any(r.kind == "confirm" and r.fields.get("sha") == sha for r in f.records)
+    # Ready means the harness marked this very commit ready (its record), never just the draft flag: a
+    # person marking the draft ready early, or a commit pushed after the harness marked it ready, gets
+    # no reviewers before the full loop (green, AI review, final verdict) has run on that commit.
+    ready = any(r.kind == "ready" and r.fields.get("sha") == sha for r in f.records) and not f.pr.get("draft")
+    if not f.pr.get("draft") and not ready:
+        to_draft(step, int(f.pr["number"]))
+        f.pr["draft"] = True
+        step.notes.append(f"the pull request was ready without the harness marking {sha[:7]} ready: back to draft")
     lim = step.limits_for(f)
     outcome = {"green": "ok", "guard": "refused", "infra": "error"}.get(v.kind, "refused")
     step.row(Stage.ATTEMPT.value, outcome, v.guard_reason or v.kind, task, check_id=GUARD_CHECK if v.kind == "guard" else "")
@@ -625,7 +644,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     # 3. green
     if v.kind == "green":
         if ready or confirmed_red:
-            _finish(step, f, sha, ready, out)
+            _finish(step, f, sha, not f.pr.get("draft"), out)
             return
         ghfacts.record(step.gh, step.repo, n, "attempt", f"Attempt {task.attempts} on {sha[:7]}: the full gate is green.",
                        sha=sha, attempt=task.attempts, result="green")
@@ -687,6 +706,9 @@ def failure_text(task, lines: list) -> str:
 
 
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
+    if not f.pr.get("draft"):
+        # someone marked it ready already: back to draft first, so marking it ready fires the final gate run
+        to_draft(step, int(f.pr["number"]))
     mark_ready(step, int(f.pr["number"]))
     ghfacts.record(step.gh, step.repo, f.task.issue_number, "ready",
                    f"Marked ready for review on {sha[:7]} ({why}). The full gate runs on this commit; reviewers are "
@@ -779,8 +801,11 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     f = step.facts(n)
     task = f.task
     if not f.is_task or f.pr is None or f.pr.get("state") != "open" or \
-            task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value):
+            task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value):
         out["why"] = f"nothing to review: the task is {task.state}"
+        return
+    if _ignored(f):
+        out["why"] = "the suggestion is snoozed or dismissed by a person: the review is not applied"
         return
     out["pr_number"] = int(f.pr["number"])
     review, usage = parse_review(raw)
