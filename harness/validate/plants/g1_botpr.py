@@ -158,8 +158,10 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     from harnesslib import botpr, result  # noqa: PLC0415
     work.mkdir(parents=True, exist_ok=True)
     repo = work / "repo"
-    if settings_text is not None:
-        base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
+    # The base commit's settings: self-improvement enabled unless a plant says otherwise (a policy
+    # start counts only then).
+    settings_text = "enabled: true\n" if settings_text is None else settings_text
+    base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
     base, head = make_repo(repo, base_files, edits)
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,

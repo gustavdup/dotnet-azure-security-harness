@@ -392,8 +392,13 @@ def test_main_commits_not_all_read_is_error(tmp_path, goahead_from_timeline, mon
         e["pull_request"]["commits"] = 300
         return e
     monkeypatch.setattr(G, "event", more)
-    s, r, d = run(tmp_path, base_files=G.DEP_BASE, edits=G.DEP_FIX)
+    # A person's pull request: the commits decide whether an agent took part, so all must be read.
+    s, r, d = run(tmp_path, base_files=G.DEP_BASE, edits=G.DEP_FIX, author=G.PERSON, author_type="User",
+                  head_ref="fix/build")
     assert s == "ERROR" and "commits" in d
+    # An agent's pull request is judged anyway: its commits are not needed, so 300 is no error (GATE-9).
+    s, r, d = run(tmp_path / "agent", base_files=G.DEP_BASE, edits=G.DEP_FIX)
+    assert (s, r) == ("PASS", ""), d
 
 
 def test_command_line_registered(tmp_path):

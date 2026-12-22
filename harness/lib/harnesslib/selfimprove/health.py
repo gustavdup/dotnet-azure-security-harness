@@ -212,7 +212,7 @@ def pr_trigger_blocked(client, repo: str) -> str:
 
 def last_run(client, repo: str) -> str:
     """When self-improvement last ran on its schedule: the newest completed scheduled run of the
-    caller (SI_WORKFLOW_FILES); without one, when the switch variable was last set (turned on). ""
+    caller (SI_WORKFLOW_FILES) that succeeded; without one, when the switch variable was last set (turned on). ""
     when neither is known. SI-4 fires when the switch is on and this is empty or older than 8 days."""
     newest = ""
     for wf in SI_WORKFLOW_FILES:
@@ -224,6 +224,8 @@ def last_run(client, repo: str) -> str:
         for run in data.get("workflow_runs") or []:
             if run.get("event") not in (None, "schedule") or (run.get("status") not in (None, "completed")):
                 continue
+            if run.get("conclusion") not in (None, "success"):
+                continue          # a weekly run that always fails is no "last run" (SETUP-8)
             newest = max(newest, str(run.get("updated_at") or run.get("created_at") or ""))
     if newest:
         return newest
@@ -371,7 +373,7 @@ def cmd_doctor(a) -> int:
     print("\nProblems:" if found else "\nNo problems found.")
     for p in found:
         print(f"  - {p}")
-    real = [p for p in found if not p.endswith("(information)")]
+    real = [p for p in found if not p.endswith(("(information)", "(warning, it still works)"))]
     return 1 if real else 0
 
 

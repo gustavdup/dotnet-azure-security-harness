@@ -109,6 +109,11 @@ Self-improvement fixes (review rounds 1 and 2):
   failure. Owner teams are asked to review, and a refused review request is reported, not raised.
 - `never_send` ignores case. Run approval needs every changed file to be read. An event that does
   nothing never replaces a pending run of the same issue.
+- HX-BOTPR: a task issue counts only when a harness writer login opened it, and a policy start needs
+  self-improvement enabled. An agent's pull request is judged without reading its commits, so a long
+  one is no error.
+- `self-improve doctor`: a subscription token that expires within 30 days is a warning, and `--live`
+  still makes its test call. The last weekly run counts only when it succeeded.
 
 ### What is new
 

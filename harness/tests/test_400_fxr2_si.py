@@ -896,3 +896,56 @@ def test_prt_doctor_says_when_github_blocked_the_trigger():
     assert hit and not hit[0].endswith("(information)") and "self-improve-pr.yml only" in hit[0]
     off = H.problems(dict(st, switch="off", enabled=False), s, {})       # off: every pull request shows it
     assert [p for p in off if "Actions policy" in p and p.endswith("(information)")]
+
+
+# ---------------------------------------------------------------- handed over by bucket GS
+
+def test_gate13_policy_start_needs_the_settings_enabled(tmp_path):
+    fx = _filled(tmp_path)
+    assert fx.started_by_policy is True
+    (tmp_path / "si.yml").write_text("enabled: false\nstart: always\n")
+    g = fakeapi.FakeGitHub.empty(REPO)
+    n = g.request("POST", f"/repos/{REPO}/issues", {"title": "t", "body": names.issue_marker("f" * 24),
+                                                     "labels": [names.LABEL_TASK, names.category_label("harness-fix")]})["number"]
+    g.request("POST", f"/repos/{REPO}/issues/{n}/comments", {"body": ghfacts.marker("start", by="policy")})
+    fx = botpr.fill_task(g, REPO, n, g.request("GET", f"/repos/{REPO}/issues/{n}"), config.load(tmp_path / "si.yml"),
+                         botpr.PrFacts(repo=REPO, pr_number=9, author_login="copilot-swe-agent[bot]",
+                                       author_type="Bot", head_ref="copilot/x"))
+    assert fx.started_by_policy is False
+
+
+def test_gate13_a_task_issue_must_be_opened_by_a_writer_login():
+    g = fakeapi.FakeGitHub.empty(REPO)
+    n = g.as_actor("some-other[bot]").request("POST", f"/repos/{REPO}/issues", {
+        "title": "t", "body": names.issue_marker("f" * 24), "labels": [names.LABEL_TASK]})["number"]
+    g.repo(REPO)["issues"][str(n)]["user"]["type"] = "Bot"
+    pr = g.as_actor("copilot-swe-agent[bot]").request("POST", f"/repos/{REPO}/pulls", {
+        "title": "x", "head": "harness-si/1-x", "base": "main", "body": names.MARK_PR.format(issue=n)})
+    pr = g.request("GET", f"/repos/{REPO}/pulls/{pr['number']}")
+    pr["user"]["type"] = "Bot"
+    fx = botpr.gather(g, REPO, {"pull_request": pr}, [], _settings(), agent_logins=("copilot-swe-agent[bot]",))
+    assert any("not opened by the harness" in x for x in fx.notes)
+
+
+def test_setup8_last_run_counts_only_successful_scheduled_runs():
+    from harnesslib.selfimprove import health as H
+
+    class C:
+        def request(self, method, path, params=None, **k):
+            if "/actions/workflows/" in path:
+                return {"workflow_runs": [
+                    {"event": "schedule", "status": "completed", "conclusion": "failure", "updated_at": "2026-12-21T03:50:00Z"},
+                    {"event": "schedule", "status": "completed", "conclusion": "success", "updated_at": "2026-12-07T03:50:00Z"}]}
+            return {}
+    assert H.last_run(C(), REPO) == "2026-12-07T03:50:00Z"
+
+
+def test_setuprel2_6_a_token_near_expiry_is_a_warning_and_the_live_call_still_runs(monkeypatch):
+    from datetime import date, timedelta
+    from harnesslib.selfimprove.providers import claude_subscription as CS
+    made = (date.today() - timedelta(days=CS.TOKEN_LIFE_DAYS - 10)).isoformat()
+    p = CS.ClaudeSubscription()
+    monkeypatch.setattr(p, "live_check", lambda spec: ["live: called"])
+    env = {names.SECRET_CLAUDE_OAUTH_TOKEN: "x", names.VAR_CLAUDE_OAUTH_TOKEN_CREATED: made}
+    out = p.doctor(_settings().role("code"), env, live=True)
+    assert any(x.endswith(CS.WARNING) and "expires on" in x for x in out) and "live: called" in out

@@ -563,13 +563,16 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
                     changed_files=list(changed))
     if not facts.author_login or facts.author_type not in ("Bot", "User", "Organization"):
         raise FactsError("the event names no pull request author")
-    try:
-        commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
-    except ghmod.GitHubError as exc:
-        raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
-    want = pr.get("commits")
-    if isinstance(want, int) and len(commits) < want:
-        raise FactsError(f"{len(commits)} of {want} commits could be read")
+    if applies(facts, list(agent_logins)):
+        commits = []          # judged anyway: an agent's commit authors change nothing (GATE-9)
+    else:
+        try:
+            commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
+        except ghmod.GitHubError as exc:
+            raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
+        want = pr.get("commits")
+        if isinstance(want, int) and len(commits) < want:
+            raise FactsError(f"{len(commits)} of {want} commits could be read")
     for c in commits:
         for who in ("author", "committer"):
             login = ((c or {}).get(who) or {}).get("login")
@@ -597,8 +600,10 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         problems.append(f"issue #{n} has no {names.LABEL_TASK} label")
     if not names.fingerprint_from_body(str(issue.get("body") or "")):
         problems.append(f"issue #{n} is not a harness task issue (no marker)")
-    if str(iuser.get("type")) != "Bot" or str(iuser.get("login") or "").lower() == facts.author_login.lower():
-        problems.append(f"issue #{n} was not opened by the harness")
+    from .selfimprove import ghfacts
+    if (str(iuser.get("type")) != "Bot" or str(iuser.get("login") or "") not in ghfacts.writer_logins()
+            or str(iuser.get("login") or "").lower() == facts.author_login.lower()):
+        problems.append(f"issue #{n} was not opened by the harness")       # a writer login only (GATE-13)
     if issue.get("pull_request"):
         problems.append(f"#{n} is a pull request, not an issue")
     # A task is an agent's: a person's pull request (on a reserved branch, or naming a task in its body)
@@ -641,7 +646,10 @@ def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> P
         # Started by the policy only when the harness recorded that start (SI-13), not derived from labels.
         recorded = any(r.kind == "start" and r.fields.get("by") == "policy"
                        for r in ghfacts.records(gh, repo, n, writers))
-        facts.started_by_policy = bool(enabled and policy_ok and recorded and names.LABEL_WAITING not in labels)
+        # The settings must have self-improvement enabled too (GATE-13). The master switch is not read
+        # here: the start record exists only because the controller ran with it on.
+        facts.started_by_policy = bool(settings.enabled and enabled and policy_ok and recorded
+                                       and names.LABEL_WAITING not in labels)
     return facts
 
 
