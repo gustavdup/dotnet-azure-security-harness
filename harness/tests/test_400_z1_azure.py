@@ -30,7 +30,9 @@ AZURE = HARNESS / "azure"
 LIVE = HARNESS / "validate" / "live"
 GITHUB_ALERTS = (AZURE / "github" / "alerts.bicep").read_text()
 RESULTS = (AZURE / "core" / "results.bicep").read_text()
-SI_TYPES = (C.SI_EVENT, C.SI_STATUS, C.SI_DRILL)
+SI_TYPES = (C.SI_EVENT, C.SI_STATUS)
+# SI-5 reads the scheduled drills workflow's notify rows (group R1), not a self-improvement row type.
+DRILL_RULE = "si5-drill-not-blocked"
 
 
 def _load(name: str, path: Path):
@@ -88,18 +90,31 @@ def test_rows_from_every_producer_shape_are_rebuilt_with_si_row():
     {"RecordType": C.SI_EVENT, "stage": "start", "due": "2026-01-01"},          # due would reach the overdue rules
     {"RecordType": C.SI_EVENT, "stage": "later"},
     {"RecordType": C.SI_STATUS, "open_tasks": "3"},
-    {"RecordType": C.SI_DRILL, "drill": "x", "outcome": "passed"},
-    {"RecordType": C.SI_DRILL, "outcome": "blocked"},
+    {"RecordType": "self_improve_drill", "outcome": "blocked"},               # not a self-improvement row type
     ["not", "a", "row"],
 ])
 def test_a_row_that_is_not_a_valid_si_row_is_dropped(bad):
     assert C.si_rows_from([bad]) == ([], 1)
 
 
-def test_the_drill_row():
-    r = C.si_row(C.SI_DRILL, repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="not_blocked", reason="passed")
-    assert r["RecordType"] == "self_improve_drill" and r["outcome"] == "not_blocked"
-    assert not {"due", "route", "page", "state"} & set(C.SI_COLUMNS[C.SI_DRILL])
+def test_si5_reads_only_the_drills_workflows_not_blocked_rows():
+    """R1's contract: one notify row per drill, source drill, check_id DRILL-<id>; only not_blocked is FAIL
+    with severity high. Every column SI-5 reads or shows is a HarnessResults_CL column after notify's renames."""
+    r = _rule(DRILL_RULE)
+    assert "item: 'SI-5'" in r and "deploy: true" in r and "stateful: false" in r and "${fresh}" in r
+    q = re.search(r"query: '(.*)'\n", r).group(1)
+    assert 'RecordType == "alert" and source == "drill" and status == "FAIL" and severity == "high"' in q
+    used = set(re.findall(r"\b([a-z_]+)\b", q.split("| project", 1)[1].replace(",", " ")))
+    cols = set(_columns())
+    assert used <= cols and "alert_title" in used and "title" not in used, used - cols
+    for c in ("source", "status", "severity", "check_id", "component_id"):
+        assert c in cols and c not in N.AZURE_COLUMN_RENAMES
+    row = K.drill_row("D05", "FAIL", "high", "not_blocked")
+    assert set(row) <= cols and row["alert_title"] and "title" not in row
+    DJ = _load("drill_judge_z1", LIVE / "drill_judge.py")      # the drills group's row builder
+    assert DJ.PAYLOAD_SOURCE == "drill"
+    assert [o for o, sev in DJ.SEVERITY.items() if sev == "high"] == ["not_blocked"]
+    assert DJ.OUTCOME_STATUS["not_blocked"] == "FAIL"
 
 
 def test_read_si_rows_reads_json_lines_and_json_documents(tmp_path):
@@ -201,7 +216,10 @@ def test_each_si_rule_reads_only_self_improvement_rows(suffix, item):
     assert f"item: '{item}'" in r and "deploy: true" in r
     q = re.search(r"query: '(.*)'\n", r).group(1)
     types = set(re.findall(r'RecordType == "(\w+)"', q))
-    assert types and types <= set(SI_TYPES), types
+    if suffix == DRILL_RULE:
+        assert types == {"alert"}
+    else:
+        assert types and types <= set(SI_TYPES), types
     for untrusted in ("pr_run", "pr_check", "route", "due"):
         assert untrusted not in q, (suffix, untrusted)
     if "stateful: true" in r:          # the status-row rules: one alert per repo, resolved by itself, hourly
@@ -255,7 +273,10 @@ def test_rules_kql_substitutes_the_si_rules_and_plants_use_real_columns():
             assert set(r) <= set(cols), set(r) - set(cols)
             back = {({v: k for k, v in N.AZURE_COLUMN_RENAMES.items()}.get(k, k)): v for k, v in r.items()
                     if k not in ("TimeGenerated", "RecordType")}
-            C.si_row(r["RecordType"], **back)        # a plant is a row the harness could send
+            if r["RecordType"] in SI_TYPES:
+                C.si_row(r["RecordType"], **back)    # a plant is a row the harness could send
+            else:                                    # SI-5: a drills workflow notify row
+                assert r["source"] == "drill" and r["check_id"].startswith("DRILL-") and r["RecordType"] in ("alert", "result")
     text = (LIVE / "rules_kql.py").read_text()
     assert "for plant in si_plants():" in text
 
@@ -284,7 +305,7 @@ def test_harness_health_has_the_self_improvement_row():
     assert set(PQ.SI_CHECKS) <= titles
     queries = " ".join(t["azureLogAnalytics"]["query"] for p in panels for t in p.get("targets", []))
     for want in ("switch_state", "snoozed", "dismissed", "spend_month_usd", "attempt", '"merged"', '"rejected"',
-                 "self_improve_drill", 'stage in ("snooze", "dismiss")', "open_agent_prs", "auto_starts_today"):
+                 'source == "drill"', 'stage in ("snooze", "dismiss")', "open_agent_prs", "auto_starts_today"):
         assert want in queries, want
     assert B.SI_LABEL == names.LABEL_TASK
 

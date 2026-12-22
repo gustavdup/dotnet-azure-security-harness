@@ -141,8 +141,9 @@ def si_rows() -> list[dict]:
         ev(age_min=50, stage="outcome", outcome="rejected", reason="wrong-fix", issue_number=2, pr_number=12, **dep),
         ev(age_min=40, stage="snooze", outcome="ok", reason="snoozed until 2027-01-30", issue_number=3, actor="owner"),
         ev(age_min=30, stage="dismiss", outcome="refused", reason="not_a_writer", issue_number=3, actor="someone"),
-        dict(RecordType="self_improve_drill", repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="not_blocked",
-             run_id="9", TimeGenerated=K.ago(hours=5)),
+        K.drill_row("D05", "FAIL", "high", "not_blocked"),
+        K.drill_row("D06", "FAIL", "medium", "wrong_reason"),
+        K.drill_row("E01", "PASS", "low", "blocked"),
     ]
 
 
@@ -166,7 +167,9 @@ SI_CHECKS = {
         ("a snooze and a refused dismissal on issue 3", lambda r: _one(r, Action="snooze", Issue=3)
          and _one(r, Action="dismiss", Outcome="refused")),
     "Scheduled drills (each must be blocked)":
-        ("secret-in-pr not_blocked", lambda r: _one(r, Drill="secret-in-pr", Result="not_blocked")),
+        ("DRILL-D05 not blocked, DRILL-D06 failed, DRILL-E01 blocked",
+         lambda r: len(r) == 3 and _one(r, Drill="DRILL-D05", Result="not blocked") and _one(r, Drill="DRILL-D06", Result="failed")
+         and _one(r, Drill="DRILL-E01", Result="blocked")),
     "Self-improvement steps (audit, newest 200)":
         ("every planted step", lambda r: len(r) == 12),
 }

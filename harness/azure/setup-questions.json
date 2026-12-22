@@ -38,7 +38,7 @@
         "harness/azure/core/results.bicep"
       ],
       "revision": 2,
-      "template_hash": "e126a2d6db2419de",
+      "template_hash": "20445e27907952ee",
       "commands": {
         "plan": "harness/azure/setup.sh plan core",
         "apply": "harness/azure/setup.sh core",
@@ -187,7 +187,7 @@
         "harness/azure/github/alerts.bicep"
       ],
       "revision": 3,
-      "template_hash": "e6ed1aa1b540f4fa",
+      "template_hash": "3063643bce846464",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -233,7 +233,7 @@
         "harness/azure/lib/dashboard_definition.py"
       ],
       "revision": 5,
-      "template_hash": "3adb244f539e096d",
+      "template_hash": "4c464cfadd2df8d8",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",

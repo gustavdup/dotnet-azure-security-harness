@@ -24,6 +24,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 NOW = datetime.now(timezone.utc)
@@ -179,6 +180,24 @@ def si_status(repo, hours, **kw):
     return dict(RecordType="self_improve_status", repo=repo, workflow="repo-nightly", run_id="8", TimeGenerated=ago(hours=hours), **kw)
 
 
+def drill_row(drill, status, severity, outcome):
+    """One row of the scheduled drills workflow (group R1) as HarnessResults_CL holds it: the notify
+    envelope with notify.py's AZURE_COLUMN_RENAMES applied (read from its source, so this script needs no
+    harness dependencies) and None values left out, as harnesslib.notify.azure_row sends it."""
+    import ast
+    src = (Path(__file__).resolve().parents[2] / "lib" / "harnesslib" / "notify.py").read_text()
+    renames = ast.literal_eval(re.search(r"^AZURE_COLUMN_RENAMES = (\{.*?\})\n", src, re.S | re.M).group(1))
+    record = "result" if status == "PASS" else "alert"
+    row = ({
+        "workflow": "drills", "run_id": "9", "repo": "o/harness", "commit": "c" * 40, "RecordType": record,
+        "state": None if record == "result" else "Open", "route": "summary", "schema_version": 1,
+        "check_id": f"DRILL-{drill}", "source": "drill", "severity": severity, "status": status,
+        "confidence": "high", "title": f"Drill {drill} on o/test", "summary": f"{outcome}: synthetic drill",
+        "component_id": "o/test", "advisory_id": "", "url": "", "run_url": "https://github.com/o/harness/actions/runs/9",
+        "dedup_key": f"drill:{drill}:o/test", "page": False, "timestamp": ago(minutes=3), "TimeGenerated": ago(minutes=3)})
+    return {renames.get(k, k): v for k, v in row.items() if v is not None}
+
+
 def si_plants():
     """(name, rule, rows, want, key) per SI plant and control (4.0.0, group Z1); rules_kql's judge_rows runs them."""
     ev, st = si_event, si_status
@@ -215,14 +234,12 @@ def si_plants():
         ("C-SI4 control: repo B off with an old run, repo A on and ran 7 days ago", "si4-weekly-run-missed",
          [st("o/a", 2, switch_state="on", last_run=ago(days=7)), st("o/b", 2, switch_state="off", last_run=old),
           st("o/b", 30, switch_state="on", last_run=old)], [], ("repo",)),
-        ("P-SI5 drill: a planted problem passed the gate", "si5-drill-not-blocked",
-         [dict(RecordType="self_improve_drill", repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="not_blocked",
-               run_id="9", TimeGenerated=ago(minutes=3))], [("secret-in-pr",)], ("drill",)),
-        ("C-SI5 control: the drill was blocked, another could not run", "si5-drill-not-blocked",
-         [dict(RecordType="self_improve_drill", repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="blocked",
-               run_id="9", TimeGenerated=ago(minutes=3)),
-          dict(RecordType="self_improve_drill", repo="o/test", drill="weak-workflow", check_id="WF-02", outcome="error",
-               run_id="9", TimeGenerated=ago(minutes=3))], [], ("drill",)),
+        ("P-SI5 drill: a planted problem passed the gate (FAIL, high)", "si5-drill-not-blocked",
+         [drill_row("D05", "FAIL", "high", "not_blocked")], [("DRILL-D05",)], ("check_id",)),
+        ("C-SI5 control: blocked (PASS), blocked by the wrong check (FAIL, medium), could not judge (ERROR)",
+         "si5-drill-not-blocked",
+         [drill_row("D05", "PASS", "low", "blocked"), drill_row("D06", "FAIL", "medium", "wrong_reason"),
+          drill_row("RUN", "ERROR", "medium", "could_not_judge")], [], ("check_id",)),
     ]
 
 

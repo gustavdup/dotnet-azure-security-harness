@@ -323,9 +323,9 @@ AzureActivity
     deploy: !empty(estateRepo)
   }
   // ---- 4.0.0 self-improvement (plan 4.7): SI-1 to SI-5 -----------------------------------------
-  // They read only the rows the self-improve workflow sends from the default branch
-  // (self_improve_event, self_improve_status, self_improve_drill; harnesslib/collect.py SI_COLUMNS),
-  // never pr_run or pr_check (untrusted archives). Their items are alert-routes.yml not_wake_up
+  // SI-1 to SI-4 read only the rows the self-improve workflow sends from the default branch
+  // (self_improve_event, self_improve_status; harnesslib/collect.py SI_COLUMNS), SI-5 the alert rows of
+  // the scheduled drills workflow (default branch, harness repo); never pr_run or pr_check (untrusted archives). Their items are alert-routes.yml not_wake_up
   // entries, so they notify (e-mail and Teams on ag-<stem>-notify); the team pages one by moving its
   // item to wake_up (D8: SI-5 is the candidate). With self-improvement off no row matches and they
   // stay quiet. A log alert sees 2 days at most, so the week and 8-day conditions read the nightly
@@ -408,11 +408,13 @@ AzureActivity
   }
   {
     // A scheduled drill was not blocked by the gate (plan 3.11, D8: e-mail; page by moving SI-5 to wake_up).
+    // The drills workflow sends one notify row per drill (check_id DRILL-<id>, source drill); only
+    // not_blocked is FAIL with severity high (the other drill failures are medium: the dashboard shows them).
     suffix: 'si5-drill-not-blocked'
     item: 'SI-5'
     display: 'Security harness: a scheduled drill passed the gate (not blocked)'
     severity: 1
-    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_drill" and outcome == "not_blocked" | project TimeGenerated, repo, run_id, drill, check_id, reason'
+    query: '${tableName} | where ${fresh} | where RecordType == "alert" and source == "drill" and status == "FAIL" and severity == "high" | project TimeGenerated, repo, run_id, check_id, component_id, alert_title, summary, run_url'
     window: 'PT2H'
     frequency: freq
     stateful: false
