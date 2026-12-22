@@ -12,10 +12,10 @@ code_engine: runner             # runner | cloud-agent (cloud-agent: provider co
 start: never                    # never for the first week; then low-risk. never | low-risk | always
 roles:
   create_issue: { model: claude-opus-5-5, effort: medium }
-  review_issue: { model: claude-opus-5-5, effort: medium }
-  plan:         { model: claude-opus-5-5, effort: medium }
-  code:         { model: claude-opus-5-5, effort: medium }
-  review:       { model: claude-opus-5-5, effort: medium, copilot_code_review: "off" }
+  review_issue: { model: claude-fable-5-2, effort: high }
+  plan:         { model: claude-fable-5-2, effort: high }
+  code:         { model: claude-opus-5-5, effort: high }
+  review:       { model: claude-fable-5-2, effort: high, copilot_code_review: "off" }
 categories:
   dependency-fix: { enabled: true }
   missing-test:   { enabled: true }
