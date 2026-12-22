@@ -232,8 +232,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 5,
-      "template_hash": "4c464cfadd2df8d8",
+      "revision": 6,
+      "template_hash": "70207b13b2426f22",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -313,8 +313,8 @@
         "harness/azure/estate/dashboard.bicep",
         "harness/azure/dashboards/azure-entra.json"
       ],
-      "revision": 3,
-      "template_hash": "e4a002c7fb148dc9",
+      "revision": 4,
+      "template_hash": "fcef002dd2d3d716",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-dashboard",
         "apply": "harness/azure/setup.sh estate-dashboard",

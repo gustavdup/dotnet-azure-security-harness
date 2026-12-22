@@ -36,6 +36,9 @@
 #                       disappear since the base commit. Needs approved_by.
 #     PR-06             finding is a unit test project allowed to disappear since the base commit.
 #                       Needs approved_by.
+#     PR-11             finding is one package, nuget:<id> or npm:<name>, optionally @<version>; severity
+#                       not below the finding (denied high, copyleft medium, unknown low). Needs
+#                       approved_by.
 #     EST-07            finding is a GHSA id of a Dependabot alert (open or dismissed),
 #                       code-scanning:<alert number> for a dismissed code scanning alert, or
 #                       secret-scanning:<alert number> for a secret scanning alert resolved other

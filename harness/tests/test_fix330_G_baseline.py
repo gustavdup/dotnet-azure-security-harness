@@ -23,6 +23,8 @@ def _nightly(tmp_path, config_dir, **extra):
     _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
     R.not_configured(tmp_path / "res", "EST-04")
     R.not_configured(tmp_path / "res", "EST-05")
+    R.not_configured(tmp_path / "res", "HX-FLAKY")   # 4.0.0: optional, no test results in this repo
+    R.not_configured(tmp_path / "res", "EST-10")     # 4.0.0: optional, no startup smoke hosts
     R.finish(tmp_path / "res", "GH-ACCESS", "BASELINE", "baseline_recorded", detail="baseline recorded for collaborator")
     for cid, (st, why) in extra.items():
         R.finish(tmp_path / "res", cid.replace("_", "-"), st, why, 0, 1, new_findings=1 if st == "FAIL" else 0)

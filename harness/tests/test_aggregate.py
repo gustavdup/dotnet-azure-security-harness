@@ -8,8 +8,10 @@ from harnesslib import result as R
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT"]
-NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF", "AW-HEARTBEAT", "HX-VERSIONS"]
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
+NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF", "AW-HEARTBEAT", "HX-VERSIONS",
+                    "HX-COVERAGE"]   # 4.0.0
 
 
 def _all_pass(d: Path, ids):
@@ -233,7 +235,7 @@ def test_a_job_artifact_must_match_the_digest_its_job_published(tmp_path, config
     jobs = sorted({owners[c] for c in PR_IDS})
     digests = {j: R.results_digest(res / f"harness-results-{j}") for j in jobs}
     bt = res / "harness-results-build-test"     # sealed in stages (3.1.1)
-    digests["build-test"] = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    digests["build-test"] = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"]), R.seal(bt, ["PR-11"])])
     root = _baselines(config_dir)
     ok = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
     assert ok.exit_code == 0, ok.errors
@@ -252,7 +254,7 @@ def test_a_check_sealed_before_later_app_code_cannot_be_rewritten_by_it(tmp_path
     root = _baselines(config_dir)
     bt = res / "harness-results-build-test"
     R.finish(bt, "PR-01", "FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=1)
-    seals = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    seals = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"]), R.seal(bt, ["PR-11"])])
     jobs = sorted({owners[c] for c in PR_IDS})
     digests = {j: R.results_digest(res / f"harness-results-{j}") for j in jobs}
     digests["build-test"] = seals
@@ -270,7 +272,7 @@ def test_a_check_sealed_before_later_app_code_cannot_be_rewritten_by_it(tmp_path
     assert any("changed after they were recorded" in e for e in v.errors)
     R.finish(bt, "PR-01", "FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=1)
     assert not R.seal_problems(bt, "build-test", seals)
-    no_build_seal = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), "", R.seal(bt, ["PR-06"])])
+    no_build_seal = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), "", R.seal(bt, ["PR-06"]), R.seal(bt, ["PR-11"])])
     assert R.seal_problems(bt, "build-test", no_build_seal) == ["results of job build-test: PR-01-CA is not under any seal that job published"]
     # An extra result file under no seal is refused.
     R.finish(bt, "PR-09", "PASS", "ok", 1, 1)
@@ -284,7 +286,7 @@ def test_a_digest_value_cannot_re_key_regroup_or_replace_seals(tmp_path, config_
     from harnesslib import __main__ as M
     res, owners = _owned(tmp_path, config_dir)
     bt = res / "harness-results-build-test"
-    good = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    good = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"]), R.seal(bt, ["PR-11"])])
     assert R.seal_problems(bt, "build-test", good) == []
     sha = R.results_digest(bt)
     for bad, why in (
