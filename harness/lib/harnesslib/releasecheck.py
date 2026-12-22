@@ -70,7 +70,14 @@ MAIN = "main"
 BRANCH_CHECK = "Branch verdict"   # the gate's name for a full run on a pull request into another base
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
-MIN_PINNED = 5          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan
+MIN_PINNED = 6          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve (4.0.0)
+MIN_PINNED_3X = 5       # releases before 4.0.0 had no self-improve workflow (HX-RELEASE still checks them)
+
+
+def min_pinned(version: str) -> int:
+    """The pinned-workflow floor for a release: 6 from 4.0.0 (its betas too), 5 before."""
+    m = re.match(r"^v?([0-9]+)\.", str(version or ""))
+    return MIN_PINNED if (int(m.group(1)) if m else 4) >= 4 else MIN_PINNED_3X
 REQUIRED_CHECK = "Final verdict"
 ACTIONS_APP_ID = 15368  # GitHub Actions: the app that reports the gate's "Final verdict"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
@@ -316,8 +323,9 @@ def check_pins(git: Git, parent: str, tagged: str, repo: str, version: str) -> t
     missing = sorted(set(marked) - set(changed))
     if missing:
         return Row("pins", FAIL, f"not pinned: {', '.join(missing)}"), ""
-    if len(marked) < MIN_PINNED:
-        return Row("pins", FAIL, f"only {len(marked)} workflows carry the # harness-image line; expected at least {MIN_PINNED}"), ""
+    floor = min_pinned(version)
+    if len(marked) < floor:
+        return Row("pins", FAIL, f"only {len(marked)} workflows carry the # harness-image line; expected at least {floor}"), ""
     refs = set()
     for p in marked:
         minus, plus = git.diff_lines(parent, tagged, p)
@@ -607,8 +615,8 @@ def _token() -> str:
     return (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
 
 
-def live_gh_get(path: str):
-    token = _token()
+def live_gh_get(path: str, token: str | None = None):
+    token = _token() if token is None else token
     req = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         **({"Authorization": f"Bearer {token}"} if token else {})})

@@ -3,8 +3,8 @@
 Run from harness/lib of a harness clone (or of a released image):
 
   cd harness/lib
-  PYTHONPATH=. python3 -P -m harnesslib.channel show --repo-dir /path/to/APP
-  PYTHONPATH=. python3 -P -m harnesslib.channel set --channel beta|stable --repo-dir /path/to/APP [--source OWNER/REPO] [--dry-run]
+  PYTHONPATH=. python3.12 -P -m harnesslib.channel show --repo-dir /path/to/APP
+  PYTHONPATH=. python3.12 -P -m harnesslib.channel set --channel beta|stable --repo-dir /path/to/APP [--source OWNER/REPO] [--dry-run]
 
 -P keeps the current folder off the import path, so PYTHONPATH=. is what finds harnesslib.
 --source (OWNER/REPO of the harness) defaults to the image's SOURCE file, else to the clone's `origin`

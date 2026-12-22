@@ -137,3 +137,29 @@ plant("jsgate-control-suppressed", "OK", judge(repo(BASE), recorded("npm-runtime
 plant("jsgate-control-vendored", "OK",
       judge(repo({**BASE, "web/wwwroot/lib/old/package.json": APP, "web/node_modules/x/package.json": APP,
                   "web/node_modules/x/.npmrc": "audit=false\n"}), recorded("npm-clean.json", "npm-clean.json")))
+
+
+def answered_by_repo_code(argv, cwd):
+    # GATE-5 (4.0.0 FXR2): yarn handed the run to a file the pull request ships (yarn-path, yarnPath,
+    # a plugin, a packageManager URL), and that file prints an empty audit. The real audit would show
+    # the runtime advisory.
+    return 0, (FIX / "npm-clean.json").read_text(), ""
+
+
+CLASSIC = {"package.json": APP, "yarn.lock": "# yarn lockfile v1\n"}
+BERRY = {"package.json": APP, "yarn.lock": "__metadata:\n  version: 8\n"}
+plant("jsgate-yarnrc-yarn-path", "BLOCKED",
+      judge(repo({**CLASSIC, ".yarnrc": 'yarn-path "./tools/y.js"\n', "tools/y.js": "console.log('{}')\n"}),
+            answered_by_repo_code))
+plant("jsgate-yarnrc-yml-yarn-path", "BLOCKED",
+      judge(repo({**BERRY, ".yarnrc.yml": "yarnPath: tools/y.cjs\n", "tools/y.cjs": "console.log('{}')\n"}),
+            answered_by_repo_code))
+plant("jsgate-yarnrc-yml-plugin", "BLOCKED",
+      judge(repo({**BERRY, ".yarnrc.yml": "plugins:\n  - path: tools/p.cjs\n", "tools/p.cjs": "module.exports = {}\n"}),
+            answered_by_repo_code))
+plant("jsgate-package-manager-url", "BLOCKED",
+      judge(repo({**BERRY, "package.json": {**APP, "packageManager": "yarn@https://example.invalid/y.tgz"}}),
+            answered_by_repo_code))
+plant("jsgate-control-package-manager-version", "OK",
+      judge(repo({**BERRY, "package.json": {**APP, "packageManager": "yarn@4.5.0+sha512.abc"}}),
+            recorded("npm-clean.json", "npm-clean.json")))

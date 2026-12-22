@@ -144,6 +144,13 @@ base = change(repo, "app/src/Web/OrdersController.cs")
 broken("startup-agent-login-pr", "missing_config_key", trx("missingkey"), check="PR-10", ev=event("agent-one"),
        env_extra={"HARNESS_BASE_REF": base, names.VAR_AGENT_LOGINS: "agent-one"}, repo=repo)
 
+# An agent's draft is smoke-tested (4.0.0 FXR2, GATE-6): its fix loop runs on a draft, so a broken start
+# shows before the pull request is marked ready.
+repo = make_repo("startup-agent-draft-pr")
+base = change(repo, "app/src/Web/OrdersController.cs")
+broken("startup-agent-draft-pr", "startup_exception", trx("throws"), check="PR-10", ev=event("acme-agent[bot]", "Bot", draft=True),
+       env_extra={"HARNESS_BASE_REF": base}, repo=repo)
+
 # A person's pull request that touches Program.cs runs.
 repo = make_repo("startup-human-program-cs")
 base = change(repo, "app/src/Web/Program.cs")

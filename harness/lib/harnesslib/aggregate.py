@@ -210,11 +210,13 @@ def aggregate(
     draft: bool = False,
     light: bool = False,
     base_switched_off: set[str] | None = None,
+    base_rollout: "P.Rollout | None" = None,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only.
     base_switched_off: on a pull request, the checks the base commit's rollout.yml switches off (None:
-    not known, a push: this run's own rollout.yml decides)."""
+    not known, a push: this run's own rollout.yml decides). base_rollout: the base commit's modes; a check
+    this pull request switches off is judged with its base mode (block when the base cannot be read)."""
     now = now or datetime.now(timezone.utc)
     central_dir = central_dir or _central_for(config_dir)
 
@@ -290,9 +292,12 @@ def aggregate(
         if gate.kind == "off":
             if base_switched_off is not None and c.id not in base_switched_off:
                 # Switched off by this pull request itself: it still runs here, so the change that
-                # switches a check off is checked by it. The switch counts once it is on the base.
-                gate = P.Gate(c.id, "block")
-                self_off = "enabled: false in this pull request counts from the next one after it merges; checked here"
+                # switches a check off is checked by it, with the mode the base commit gave it (a check
+                # that warned there still warns: GATE-7). The switch counts once it is on the base.
+                base_gate = base_rollout.gate(c.id) if base_rollout is not None else None
+                gate = base_gate if base_gate is not None and base_gate.kind != "off" else P.Gate(c.id, "block")
+                self_off = (f"enabled: false in this pull request counts from the next one after it merges; checked here "
+                            f"with the base commit's mode ({gate.mode_text})")
             else:
                 v.rows.append(switched_off_row(c, switched_off[c.id]))
                 v.not_configured.append(f"{c.id} ({c.name})")

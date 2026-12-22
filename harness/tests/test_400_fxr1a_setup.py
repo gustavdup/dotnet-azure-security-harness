@@ -124,9 +124,10 @@ def test_doctor_reads_the_token_date_as_a_value(tmp_path):
 
 
 def test_doctor_warns_when_the_token_is_about_to_expire(tmp_path):
+    # FXR2 SETUPREL2-6: a warning, not a problem: the token still works, doctor exits 0.
     made = (date.today() - timedelta(days=350)).isoformat()
     p = _sub_box(tmp_path, made).run(["self-improve", "doctor"])
-    assert p.returncode == 1 and "expires on" in p.stdout, p.stdout
+    assert p.returncode == 0 and "expires on" in p.stdout and "(warning, it still works)" in p.stdout, p.stdout
 
 
 def test_doctor_with_no_date_is_information_only(tmp_path):
@@ -152,3 +153,49 @@ def test_report_never_gives_the_token_date_the_value_1(tmp_path):
     (d / "switch").write_text("on\n")
     _text, problems, _c = SIS.report(d, REPO)
     assert not any("is not a date" in p for p in problems), problems
+
+
+# ------------------------------------------------------------------------------- FXR2 SETUP-11 / SETUP-5
+
+
+def test_settings_for_runner_after_cloud_agent_removes_the_staged_copilot_files(tmp_path):
+    import selfimprove_setup as SIS
+    box = Z.Box(tmp_path, {"SI_CODE_ENGINE": "cloud-agent"})
+    assert box.run(["self-improve", "settings"]).returncode == 0
+    staged = [box.staged() / dst for dst in SIS.COPILOT_FILES.values()]
+    assert all(f.is_file() for f in staged)
+    text = box.cfg.read_text().replace("SI_CODE_ENGINE='cloud-agent'", "SI_CODE_ENGINE='runner'")
+    box.cfg.write_text(text)
+    p = box.run(["self-improve", "settings"])
+    assert p.returncode == 0, p.stdout
+    assert not any(f.exists() for f in staged), p.stdout
+    assert "code engine is not cloud-agent" in p.stdout
+
+
+def test_doctor_without_a_repo_in_setup_env_shows_the_soft_line(tmp_path):
+    box = Z.Box(tmp_path, {"GITHUB_REPO": "", "SI_REPOS": ""})
+    p = box.run(["doctor"])
+    assert "error: no repo" not in p.stdout + p.stderr, p.stdout + p.stderr
+    assert "no repo in setup.env" in p.stdout and "Azure:" in p.stdout, p.stdout
+
+
+def test_setup_report_shows_no_snoozed_count_it_did_not_read(tmp_path):
+    # FXR2 SETUP-9 a
+    import selfimprove_setup as SIS
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / names.SETTINGS_FILE).write_text(Z.settings_yaml(provider="claude-subscription"))
+    (d / "switch").write_text("on\n")
+    text, _p, _c = SIS.report(d, REPO)
+    assert not any(ln.lstrip().startswith("snoozed ") for ln in text), text
+    assert any("not read by setup" in ln for ln in text)
+
+
+def test_live_doctor_does_not_count_a_key_missing_from_this_shell(tmp_path, monkeypatch):
+    # FXR2 SETUP-9 c: the repo has the secret; the operator's shell does not.
+    made = (date.today() - timedelta(days=100)).isoformat()
+    box = _sub_box(tmp_path, made)
+    p = box.run(["self-improve", "doctor", "--live"])
+    lines = [ln for ln in p.stdout.splitlines() if "live:" in ln and "set the secret" in ln]
+    assert all(ln.rstrip().endswith("(information)") for ln in lines), p.stdout
+    assert p.returncode == 0, p.stdout

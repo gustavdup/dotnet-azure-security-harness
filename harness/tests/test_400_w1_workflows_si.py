@@ -614,13 +614,16 @@ def test_the_channel_is_read_from_the_repo_settings_and_unreadable_means_stable(
 
 
 class FakeReleases:
-    def __init__(self, tags=None, releases=None, fail=()):
+    def __init__(self, tags=None, releases=None, fail=(), repo_visible=True):
         self.tags, self.releases, self.fail, self.calls = tags or {}, releases or {}, set(fail), []
+        self.repo_visible = repo_visible
 
     def __call__(self, path):
         self.calls.append(path)
         if path in self.fail:
             return 500, None
+        if path == f"/repos/{SRC}":
+            return (200, {"full_name": SRC}) if self.repo_visible else (404, None)
         m = re.fullmatch(rf"/repos/{SRC}/git/ref/tags/(.+)", path)
         if m:
             sha = self.tags.get(m.group(1))
@@ -671,7 +674,7 @@ def test_the_release_check_runs_only_when_asked(monkeypatch):
 
     def fake(path):
         calls.append(path)
-        return 404, None
+        return (200, {}) if path == f"/repos/{SRC}" else (404, None)   # a readable repo with no such tag
     import harnesslib.releasecheck as rc
     monkeypatch.setattr(rc, "live_gh_get", fake)
     monkeypatch.delenv(G.RELEASE_CHECK_ENV, raising=False)

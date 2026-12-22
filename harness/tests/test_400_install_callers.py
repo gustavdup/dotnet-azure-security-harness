@@ -136,12 +136,10 @@ def test_other_harness_repo_left_alone_unless_replaced(tmp_path):
     old = (HARNESS / "templates" / "caller" / "repo-watch.yml").read_text().replace(
         "OWNER/HARNESS", "acme/old-harness").replace("CHANGE-ME-40-char-commit-sha", "b" * 40)
     app = _app(tmp_path, {".github/workflows/repo-watch.yml": old})
+    # FXR2 SETUPREL2-3: no existing caller calls this harness, one calls another: refused, nothing written.
     code, text = _run(app, home, "--apply")
-    assert code == 0
-    assert _wf(app)["repo-watch.yml"] == old
-    assert "calls acme/old-harness, not acme/harness: not changed" in text and "--replace-source acme/old-harness" in text
-    git(app, "add", "-A")
-    git(app, "commit", "-q", "-m", "x")
+    assert code == 1 and "no caller calls acme/harness" in text and "--replace-source acme/old-harness" in text
+    assert _wf(app) == {"repo-watch.yml": old}
     code, text = _run(app, home, "--apply", "--replace-source", "acme/old-harness")
     assert code == 0 and f"acme/harness/.github/workflows/repo-watch.yml@{sha} # v4.0.0" in _wf(app)["repo-watch.yml"]
 
@@ -249,3 +247,32 @@ def test_documented_command_runs_from_a_scratch_folder(tmp_path):
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"@{sha} # v4.0.0" in _wf(app)["pr-gate.yml"]
+
+
+def test_a_foreign_caller_next_to_own_ones_is_reported_as_other(tmp_path):
+    # FXR2 SETUPREL2-3: never "ok, already vX" for a caller that was not moved.
+    home, sha = _harness(tmp_path)
+    tpl = HARNESS / "templates" / "caller"
+    own = tpl.joinpath("pr-gate.yml").read_text().replace("OWNER/HARNESS", "acme/harness").replace(
+        "CHANGE-ME-40-char-commit-sha", sha).replace("# vX.Y.Z", "# v4.0.0")
+    old = tpl.joinpath("repo-watch.yml").read_text().replace("OWNER/HARNESS", "acme/old-harness").replace(
+        "CHANGE-ME-40-char-commit-sha", "b" * 40)
+    app = _app(tmp_path, {".github/workflows/pr-gate.yml": own, ".github/workflows/repo-watch.yml": old})
+    code, text = _run(app, home)
+    assert code == 0
+    assert "other  .github/workflows/repo-watch.yml: calls acme/old-harness (not changed)" in text, text
+    assert "ok     .github/workflows/repo-watch.yml" not in text
+
+
+def test_a_renamed_caller_is_repinned_where_it_is_and_not_duplicated(tmp_path):
+    # FXR2 SETUPREL2-4: a team's security-gate.yml calls the gate; no second pr-gate.yml is added.
+    home, sha = _harness(tmp_path)
+    old = (HARNESS / "templates" / "caller" / "pr-gate.yml").read_text().replace("OWNER/HARNESS", "acme/harness").replace(
+        "CHANGE-ME-40-char-commit-sha", "c" * 40).replace("# vX.Y.Z", "# v3.4.3")
+    app = _app(tmp_path, {".github/workflows/security-gate.yml": old})
+    code, text = _run(app, home, "--apply")
+    assert code == 0, text
+    wf = _wf(app)
+    assert "pr-gate.yml" not in wf and "keep   .github/workflows/pr-gate.yml: not added, security-gate.yml" in text
+    assert f"acme/harness/.github/workflows/pr-gate.yml@{sha} # v4.0.0" in wf["security-gate.yml"]
+    assert "repin  .github/workflows/security-gate.yml (v3.4.3 -> v4.0.0)" in text

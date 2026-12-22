@@ -41,6 +41,8 @@ jobs:
       draft-quick-checks: true # drafts run the quick checks only; they report "Draft verdict", never "Final verdict"
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      # Only for a private harness repo: a read-only token for it (WF-01's release check). Not set: the job token.
+      HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
 
   verdict:
     # The one required status check. It passes only when the harness verdict passed; the fix-it

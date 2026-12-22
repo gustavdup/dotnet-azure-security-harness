@@ -270,11 +270,23 @@ teardown_record_delete() {  # teardown_record_delete NAME...: deployment records
 
 teardown_vars() {  # the GitHub variables on every connected repo, only where they hold this install's value (3.3.0 final, R3-6)
   local r v cur want ours
+  local owned
   for r in $TD_REPOS; do
     ours=no
+    # The tenant and subscription ids are the same for every install in the subscription: equal value is
+    # not ownership. Those two go only when the repo's client id or DCR id is this install's (SETUP-7).
+    owned=no
+    for v in HARNESS_AZURE_CLIENT_ID AZURE_MONITOR_DCR_ID; do
+      cur="$(var_get "$r" "$v")" || continue
+      eval "want=\${VAL_$v:-}"
+      if [ -n "$want" ] && [ "$cur" = "$want" ]; then owned=yes; fi
+    done
     for v in $HARNESS_VARS; do
       cur="$(var_get "$r" "$v")" || continue
       eval "want=\${VAL_$v:-}"
+      case "$v" in HARNESS_AZURE_TENANT_ID|HARNESS_AZURE_SUBSCRIPTION_ID)
+        if [ "$owned" != yes ]; then say "$v on $r: kept (its client id and DCR id are not this install's)"; continue; fi ;;
+      esac
       if [ -n "$want" ] && [ "$cur" = "$want" ]; then
         if gh variable delete "$v" --repo "$r" 2>/dev/null; then say "deleted $v on $r"; else say "$v on $r: not deleted"; fi
         if [ "$v" = AZURE_MONITOR_DCR_ID ]; then ours=yes; fi
