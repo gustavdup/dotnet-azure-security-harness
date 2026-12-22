@@ -2,6 +2,7 @@
 the command line. Fake GitHub and fake results only."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -372,7 +373,7 @@ def test_triage_dedupes_caps_and_respects_ignores(c2):
     ign = config.Ignores(active={dismissed.fingerprint: object()})
     sigs = [_sig("coverage:a:1"), _sig("coverage:a:1"), _sig("coverage:b:2"), _sig("coverage:c:3"), dismissed,
             _sig("coverage:accepted:x"), _sig("coverage:t:1", "missing-test"),
-            _sig("coverage:other:1", target_repo="acme/other")]
+            dataclasses.replace(_sig("coverage:other:1"), repo="acme/other")]     # found in another repo
     out = controller.triage(w.step(s), sigs, ign)
     assert out["opened"] == 2 and out["updated"] == 1
     why = {x["identity"]: x["why"] for x in out["skipped"]}
@@ -399,7 +400,7 @@ def _cli(tmp_path, args, state, extra=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "GITHUB_"))}
     env.update({"PYTHONPATH": str(HARNESS / "lib"), "HARNESS_HOME": str(HARNESS), names.VAR_SWITCH: "on",
                 "HARNESS_SI_FAKEGH": str(state), "GITHUB_REPOSITORY": W.REPO,
-                "GITHUB_OUTPUT": str(tmp_path / "gh_out")}, **(extra or {}))
+                "GITHUB_OUTPUT": str(tmp_path / "gh_out"), names.VAR_WRITER_LOGINS: W.APP}, **(extra or {}))
     return subprocess.run([sys.executable, "-m", "harnesslib", "self-improve", *args], env=env, capture_output=True,
                           text=True, cwd=str(tmp_path))
 

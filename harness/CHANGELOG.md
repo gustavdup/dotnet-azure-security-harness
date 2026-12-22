@@ -76,6 +76,45 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
 - **Upgrade order (DOCS-4).** "Upgrading from 3.4.x" now starts with Azure, then the harness repo,
   then the product repos.
 
+### Since beta.1
+
+Self-improvement fixes (review rounds 1 and 2):
+
+- **pull_request_target has its own caller, `self-improve-pr.yml`.** GitHub blocks that event in
+  public repositories by default and a blocked run fails to start as a whole (`startup_failure`),
+  which stopped every self-improvement route. Copy the new template
+  `harness/templates/caller/self-improve-pr.yml` and remove `pull_request_target` from your
+  `self-improve.yml` caller: WF-01 now refuses it beside other triggers (`wf-si-prt-split`).
+  `self-improve doctor` says when GitHub blocked a run; an owner allows the event with an Actions
+  policy (SELF-IMPROVEMENT.md).
+- HX-BOTPR and the cloud agent's run approval read the same task facts. A pull request counts as a
+  task's only from its own repository, on a reserved branch, by a harness or agent identity. The
+  category counts only when the harness put the label on, and a policy start needs the harness's
+  start record.
+- A missing-test change may touch only test projects. A dependency fix in the harness repo may touch
+  only package manifests, lock files and tests. A task whose fix lands in the harness repo is never
+  started in a product repo; it becomes an issue only.
+- A dependency fix supersedes its Dependabot pull request and says so on it.
+- Detectors with no input (no history, no drill rows) say "not run: no input" instead of "nothing
+  found". The scan restores the gate and nightly history first.
+- Issue bodies with CRLF line ends keep their evidence sections. A body that lost the headings is
+  written again, never half-replaced. Long manual requests are quoted in full, wrapped.
+- The base for HX-BOTPR's diff and settings is the merge's first parent. An event with no head commit
+  is an error.
+- A variable the workflow did not pass reads as unknown, never as empty.
+- Push: only for a task being worked on. The branch comes from its pull request, and a push error
+  hands the task over. The parent commit must be a commit id, and the facts file is checked. A crash
+  is exit 2, never "no".
+- Fixes after a review, and resumes, record the right attempt number. A resume gets the last
+  failure. Owner teams are asked to review, and a refused review request is reported, not raised.
+- `never_send` ignores case. Run approval needs every changed file to be read. An event that does
+  nothing never replaces a pending run of the same issue.
+- HX-BOTPR: a task issue counts only when a harness writer login opened it, and a policy start needs
+  self-improvement enabled. An agent's pull request is judged without reading its commits, so a long
+  one is no error.
+- `self-improve doctor`: a subscription token that expires within 30 days is a warning, and `--live`
+  still makes its test call. The last weekly run counts only when it succeeded.
+
 ### What is new
 
 - **Self-improvement** (`self-improve.yml`, a reusable workflow with a caller template;

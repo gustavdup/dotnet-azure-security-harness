@@ -41,11 +41,14 @@ DEFAULT_WRITERS = ("github-actions[bot]",)
 WRITERS_ENV = names.VAR_WRITER_LOGINS            # extra harness bot logins (the harness App), comma separated
 GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templates/caller/pr-gate.yml); gate.yml in the harness repo
 MARK_PREFIX = "<!-- harness-si:c1 "
-KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop")
+KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot")
 _MARK = re.compile(r"^<!-- harness-si:c1 kind=([a-z]+)((?: [a-z_]+=[A-Za-z0-9._:/@+\-\[\]]*)*) -->$")
 _FIELD = re.compile(r" ([a-z_]+)=([A-Za-z0-9._:/@+\-\[\]]*)")
 _VALUE = re.compile(r"[^A-Za-z0-9._:/@+\-\[\]]+")
 _PR_MARK = re.compile(r"^<!-- harness-si:pr issue=(\d+) -->$")
+_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
+# The cloud agent's own logins (botpr.KNOWN_AGENT_LOGINS); more in the variable HARNESS_AGENT_LOGINS.
+KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
 
 
 def writer_logins(env: dict | None = None) -> frozenset:
@@ -199,19 +202,75 @@ def is_task_issue(issue: dict, writers) -> bool:
             and names.fingerprint_from_body(issue.get("body", "")) is not None)
 
 
-def pr_issue_number(pr: dict) -> int | None:
-    """The task issue a harness pull request belongs to: its body's first line is names.MARK_PR and its
-    head branch is in a reserved branch space (harness-si/ or copilot/)."""
+def agent_logins(env: dict | None = None) -> frozenset:
+    """The cloud agent's logins (lower case): the known Copilot logins and HARNESS_AGENT_LOGINS."""
+    env = os.environ if env is None else env
+    extra = re.split(r"[\s,]+", str(env.get(names.VAR_AGENT_LOGINS, "") or ""))
+    return frozenset(x.lower() for x in (*KNOWN_AGENT_LOGINS, *extra) if x)
+
+
+def pr_task_claim(head_ref: str, body: str) -> int | None:
+    """The task issue a pull request's text names (no trust in it yet): the harness marker on the
+    body's first line; on a copilot/ branch also one closing keyword ("Fixes #n"), which is what the
+    cloud agent writes (it never sees the marker). Both, and different: None."""
+    m = _PR_MARK.match(str(body or "").split("\n", 1)[0].strip())
+    marked = int(m.group(1)) if m else None
+    closes = None
+    if str(head_ref or "").startswith(names.COPILOT_BRANCH_PREFIX):
+        found = {int(n) for n in _CLOSES.findall(str(body or ""))}
+        closes = found.pop() if len(found) == 1 else None
+    if marked is not None and closes is not None and marked != closes:
+        return None
+    return marked if marked is not None else closes
+
+
+def same_repo_head(pr: dict, repo: str) -> bool:
+    """The pull request's head branch is in this repo (never a fork's)."""
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    return bool(repo) and str(head_repo or "").lower() == str(repo).lower()
+
+
+def pr_issue_number(pr: dict, repo: str | None = None, writers=None, agents=None) -> int | None:
+    """The task issue a harness pull request belongs to (SI-7, SI-12): the head branch is in a reserved
+    branch space (harness-si/ or copilot/) of this repo, the body names the task (pr_task_claim), and the
+    author is the harness (a writer login, on harness-si/) or the cloud agent (an agent login). A
+    copilot/ pull request also needs the issue assigned to its author: callers that read the issue
+    check that (agent_owns_issue). repo None: the marker only, nothing about who wrote it (health's
+    "is this tied to the harness" question)."""
     ref = str((pr.get("head") or {}).get("ref", ""))
     if not ref.startswith(names.RESERVED_BRANCH_PREFIXES):
         return None
-    m = _PR_MARK.match((pr.get("body") or "").split("\n", 1)[0].strip())
-    return int(m.group(1)) if m else None
+    if repo is None:
+        m = _PR_MARK.match(str(pr.get("body") or "").split("\n", 1)[0].strip())
+        return int(m.group(1)) if m else None
+    n = pr_task_claim(ref, str(pr.get("body") or ""))
+    if n is None:
+        return None
+    if not same_repo_head(pr, repo):
+        return None
+    login = str((pr.get("user") or {}).get("login", ""))
+    writers = writer_logins() if writers is None else writers
+    agents = agent_logins() if agents is None else agents
+    if ref.startswith(names.BRANCH_PREFIX):
+        ok = login in writers or login.lower() in agents
+    else:
+        ok = login.lower() in agents
+    return n if ok else None
 
 
-def find_pr(gh, repo: str, issue_number: int) -> dict | None:
-    """The task's pull request (newest when several; open ones first)."""
-    found = [p for p in gh.paginate(f"/repos/{repo}/pulls", {"state": "all"}) if pr_issue_number(p) == issue_number]
+def agent_owns_issue(pr: dict, issue: dict) -> bool:
+    """A copilot/ pull request belongs to the issue only when the issue is assigned to its author."""
+    if not str((pr.get("head") or {}).get("ref", "")).startswith(names.COPILOT_BRANCH_PREFIX):
+        return True
+    login = str((pr.get("user") or {}).get("login", "")).lower()
+    return login in {str((a or {}).get("login", "")).lower() for a in issue.get("assignees") or [] if isinstance(a, dict)}
+
+
+def find_pr(gh, repo: str, issue_number: int, issue: dict | None = None, writers=None) -> dict | None:
+    """The task's pull request (newest when several; open ones first): pr_issue_number names the
+    issue, and a copilot/ one is assigned the issue (when the issue is given)."""
+    found = [p for p in gh.paginate(f"/repos/{repo}/pulls", {"state": "all"})
+             if pr_issue_number(p, repo, writers) == issue_number and (issue is None or agent_owns_issue(p, issue))]
     if not found:
         return None
     found.sort(key=lambda p: (p.get("state") == "open", int(p.get("number", 0))))
@@ -287,7 +346,7 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     if start:
         task.started_by = start.fields.get("by", "")
         task.started_at = iso(start.at)
-    pr = find_pr(gh, repo, issue_number)
+    pr = find_pr(gh, repo, issue_number, issue, writers)
     f.pr = pr
     since = start.at if start else None
     if pr:

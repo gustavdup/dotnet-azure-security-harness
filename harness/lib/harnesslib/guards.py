@@ -351,6 +351,10 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
 
 RELEASE_CHECK_ENV = "HARNESS_WF_RELEASE_CHECK"
 SELF_IMPROVE = "self-improve.yml"
+# pull_request_target lives alone in this file (it calls SELF_IMPROVE): GitHub blocks the event in
+# public repositories by default and a blocked run fails to start whole, so it must never share a
+# file with the other self-improvement triggers (wf-si-prt-split).
+SELF_IMPROVE_PR = "self-improve-pr.yml"
 _PIN_COMMENT = r"^\s*-?\s*uses:\s*['\"]?{ref}['\"]?\s*#\s*(\S+)"
 
 
@@ -504,13 +508,23 @@ def _self_improve_caller(doc: dict, source: str) -> bool:
     return True
 
 
+def _local_self_improve_caller(doc: dict) -> bool:
+    """The harness repo's self-improve-pr.yml: every job is the local call of its own self-improve.yml
+    (whose rules self_improve_problems checks), with no steps of its own."""
+    jobs = doc.get("jobs") or {}
+    if not isinstance(jobs, dict) or not jobs:
+        return False
+    return all(isinstance(job, dict) and "steps" not in job and "runs-on" not in job
+               and str(job.get("uses", "")).strip() == f"./.github/workflows/{SELF_IMPROVE}" for job in jobs.values())
+
+
 def _prt_accepted(path: str, doc: dict, harness_source: str) -> bool:
     """pull_request_target is refused (wf-pull-request-target) except for self-improvement: in a
-    product repo its caller as above; in the harness repo its own self-improve.yml, whose rules
-    self_improve_problems checks (default-branch checkout only, no event text in run:)."""
+    product repo its caller as above; in the harness repo self-improve-pr.yml calling its own
+    self-improve.yml (default-branch checkout only, no event text in run:)."""
     if harness_source:
         return _self_improve_caller(doc, harness_source)
-    return path.rsplit("/", 1)[-1] == SELF_IMPROVE
+    return path.rsplit("/", 1)[-1] == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
 
 
 SI_SWITCH_JOB = "si-switch"
@@ -647,7 +661,13 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         if "pull_request_target" in events and not _prt_accepted(path, doc, harness_source):
             problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"
                                + (f"; only the self-improvement caller may (every job a pinned call of {harness_source}'s "
-                                  "self-improve.yml, no steps of its own)" if harness_source else "")))
+                                  "self-improve.yml, no steps of its own)" if harness_source else
+                                  f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, may")))
+        elif "pull_request_target" in events and events - {"pull_request_target"}:
+            problems.append(_P("wf-si-prt-split", path, f"{path}: pull_request_target shares a workflow with other "
+                               f"triggers ({', '.join(sorted(events - {'pull_request_target'}))}): GitHub blocks "
+                               "pull_request_target in public repositories by default and a blocked run fails to start "
+                               f"as a whole; keep it alone in {SELF_IMPROVE_PR}"))
         if not harness_source and path.rsplit("/", 1)[-1] == SELF_IMPROVE:
             problems += self_improve_problems(path, doc)
         if doc.get("permissions", None) != {}:
@@ -714,6 +734,7 @@ WF_RULES = (
     ("wf-verdict-placement", "is not in the workflow that calls the harness pr-gate"),
     ("wf-verdict-name-expression", "is an expression that could render as"),
     ("wf-pull-request-target", "uses pull_request_target"),
+    ("wf-si-prt-split", "pull_request_target shares a workflow"),
     ("wf-harness-ref", "calls the harness at"),
     ("wf-harness-source", "which is not the approved harness source"),
     ("wf-harness-source", "calls a local workflow"),

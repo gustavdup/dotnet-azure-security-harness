@@ -47,6 +47,12 @@ class DetectContext:
     now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     results_dir: Path | None = None # result files of the run that triggered this (workflow_run), if any
     event: dict = field(default_factory=dict)   # the event payload (facts only: numbers, ids, logins)
+    notes: list = field(default_factory=list)   # "source: why" for a part of a detector that had no input
+
+
+class NoInput(Exception):
+    """A detector found none of the files it reads: it did not run (SI-6). Said as "not run", never
+    as a clean "0 signals"."""
 
 
 @dataclass
@@ -54,9 +60,11 @@ class DetectRun:
     signals: list = field(default_factory=list)
     not_run: list = field(default_factory=list)     # "kind: why"
     failed: list = field(default_factory=list)      # "kind: error" (a detector raised)
+    no_input: list = field(default_factory=list)    # "kind: why" (the detector, or a part of it, had nothing to read)
 
     def to_dict(self) -> dict:
-        return {"version": 1, "signals": [s.to_dict() for s in self.signals], "not_run": self.not_run + self.failed}
+        return {"version": 1, "signals": [s.to_dict() for s in self.signals], "not_run": self.not_run + self.failed,
+                "no_input": [x[:300] for x in self.no_input]}
 
 
 def run(ctx: DetectContext, only: list[str] | None = None) -> DetectRun:
@@ -65,15 +73,20 @@ def run(ctx: DetectContext, only: list[str] | None = None) -> DetectRun:
     for kind in kinds:
         if kind not in DETECTORS:
             raise ValueError(f"unknown detector {kind!r} (one of {', '.join(DETECTORS)})")
+        ctx.notes = []
         try:
             mod = importlib.import_module(f"{__package__}.{DETECTORS[kind]}")
             found = mod.detect(ctx)
+        except NoInput as exc:
+            out.no_input.append(f"{kind}: not run: {exc}")
+            continue
         except NotImplementedError as exc:
             out.not_run.append(f"{kind}: not built yet ({exc})")
             continue
         except Exception as exc:  # noqa: BLE001 - one detector failing never hides the others
             out.failed.append(f"{kind}: {type(exc).__name__}: {str(exc)[:200]}")
             continue
+        out.no_input += [f"{kind}: part not run: {n}" for n in ctx.notes]
         for s in found or []:
             if not isinstance(s, Signal):
                 out.failed.append(f"{kind}: returned {type(s).__name__}, not a Signal")

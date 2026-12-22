@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,7 +40,7 @@ from .. import collect, paths, result
 from ..policy import load_yaml
 from . import config, dedupe, detect, detect_dependabot, flaky, ghfacts, goahead, limits, names
 from . import gh as ghmod
-from .model import (REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
+from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
                     check_schema)
 
 EXIT_OK, EXIT_NO, EXIT_ERROR = 0, 1, 2
@@ -241,13 +242,28 @@ def _people(logins) -> list:
 
 
 def request_reviewers(step: Step, f: ghfacts.Facts) -> list:
+    """Ask the owners.yml reviewers and teams (else handoff_to) to review. Returns what was asked, in
+    words ("" items never); a refusal (422: a reviewer without access) is said, not raised (SI-22)."""
     r = _route(step, f.task, f.pr)
-    reviewers = _people(list(getattr(r, "reviewers", []) or []) or list(step.settings.handoff_to))
+    reviewers = _people(list(getattr(r, "reviewers", []) or []))
+    teams = [str(t).split("/", 1)[-1] for t in (getattr(r, "teams", []) or []) if str(t).strip()]
+    if not reviewers and not teams:
+        reviewers = _people(list(step.settings.handoff_to))
     author = str(((f.pr or {}).get("user") or {}).get("login", ""))
     reviewers = [x for x in reviewers if x != author]
-    if reviewers:
-        step.gh.request("POST", f"/repos/{step.repo}/pulls/{f.pr['number']}/requested_reviewers", {"reviewers": reviewers})
-    return reviewers
+    if not reviewers and not teams:
+        return []
+    body = {"reviewers": reviewers}
+    if teams:
+        body["team_reviewers"] = teams
+    try:
+        step.gh.request("POST", f"/repos/{step.repo}/pulls/{f.pr['number']}/requested_reviewers", body)
+    except ghmod.GitHubError as exc:
+        if exc.status != 422:
+            raise
+        step.notes.append(f"GitHub refused the review request (422): {str(exc.message)[:200]}")
+        return []
+    return reviewers + [f"team {t}" for t in teams]
 
 
 # ---------------------------------------------------------------- stop and hand over (plan 3.8)
@@ -357,9 +373,13 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
     for s in signals:
         try:
             target = s.target_repo or s.repo
-            if target != step.repo:
+            if target != step.repo and s.repo != step.repo:
                 skip(s, "elsewhere", f"belongs to {target}")
                 continue
+            if target != step.repo:
+                # Found here, fixed in another repo (the harness repo): this repo's token cannot write
+                # there, so the issue is opened here, issue only, and names the repo the fix lands in (SI-9).
+                s = dataclasses.replace(s, issue_only=True)
             if not step.settings.category_enabled(s.category):
                 skip(s, "category_off", "the category is switched off: reported, not acted on")
                 continue
@@ -380,6 +400,7 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                     skip(s, "issues_per_run", "the limit of new issues per run is reached; next run")
                     continue
             n = issues.open_or_update(step.gh, step.repo, s, step.settings)
+            _dependabot_record(step, int(n), s)
         except config.SwitchedOff:
             stop_reason = StopReason.SWITCHED_OFF.value
             break
@@ -395,6 +416,49 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                  dedup_key=s.fingerprint, category=s.category)
     return {"version": 1, "repo": step.repo, "tasks": tasks, "skipped": skipped, "opened": opened, "updated": updated,
             "skipped_count": len(skipped), "stop_reason": stop_reason, "rows": step.rows, "notes": step.notes}
+
+
+def _dependabot_record(step: Step, n: int, signal) -> None:
+    """For a dependency fix, the Dependabot pull request and head commit the fix starts from, kept as
+    a harness record on the issue: decide names the branch harness-si/dep-<n> from it (SI-5), and a
+    resume reads it again (the signal is gone by then). Written again only when Dependabot moved."""
+    d = signal.data or {}
+    if signal.category != "dependency-fix" or signal.issue_only or not str(d.get("dependabot_pr") or "").isdigit():
+        return
+    pr, sha = int(d["dependabot_pr"]), str(d.get("head_sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return
+    last = ghfacts.last(ghfacts.records(step.reader, step.repo, n, step.writers), "dependabot")
+    if last and last.fields.get("pr") == str(pr) and last.fields.get("head_sha") == sha:
+        return
+    ghfacts.record(step.gh, step.repo, n, "dependabot",
+                   f"The fix starts at Dependabot's pull request #{pr} (commit {sha[:12]}), on branch "
+                   f"`{names.dependency_fix_branch(pr)}`.", pr=pr, head_sha=sha)
+
+
+def _last_red_text(step: Step, f: ghfacts.Facts) -> str:
+    """The failure summary the harness wrote with the newest red attempt record ('' when none)."""
+    red = [r for r in f.records if r.kind == "attempt" and r.fields.get("result") == "red" and r.comment_id]
+    if not red:
+        return ""
+    try:
+        c = step.reader.request("GET", f"/repos/{step.repo}/issues/comments/{int(red[-1].comment_id)}") or {}
+    except ghmod.GitHubError:
+        return ""
+    if str((c.get("user") or {}).get("login", "")) not in step.writers:
+        return ""
+    return str(c.get("body") or "").split("\n", 1)[-1].strip()[:6000]
+
+
+def _task_branch(f: ghfacts.Facts) -> str:
+    """The branch work starts on: the task pull request's branch, else harness-si/dep-<n> for a
+    dependency fix the harness recorded a Dependabot pull request for (SI-5), else harness-si/<n>-<slug>."""
+    if f.task.branch:
+        return f.task.branch
+    rec = ghfacts.last(f.records, "dependabot") if f.task.category == "dependency-fix" else None
+    if rec and str(rec.fields.get("pr", "")).isdigit():
+        return names.dependency_fix_branch(int(rec.fields["pr"]))
+    return names.task_branch(f.task.issue_number, f.issue.get("title", ""))
 
 
 def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
@@ -424,6 +488,8 @@ def cmd_decide(a) -> int:
     except ghmod.GitHubError as exc:
         print(f"decide: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if data.get("failure"):
+        data["failure_file"] = _failure_file(a, data["failure"])
     _write_out(a, data, ("start", "engine", "wait_reason", "stop_reason", "branch", "issue_number", "started_by"), step.env)
     return EXIT_OK if data["start"] == "yes" else EXIT_NO
 
@@ -462,7 +528,16 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine)
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
-               branch=f.task.branch or names.task_branch(f.task.issue_number, f.issue.get("title", "")))
+               branch=_task_branch(f))
+    if kind == "resume":
+        # The attempt it makes, its pull request and why the last gate run was red (SI-21, SI-16).
+        out["attempt"] = f.task.attempts + 1
+        if f.pr and f.pr.get("state") == "open":
+            out["pr_number"] = int(f.pr["number"])
+        failure = _last_red_text(step, f)
+        if failure:
+            out["failure"] = ("Work resumes after a person raised a limit. The last full gate run was red "
+                              "(harness-written summary):\n\n" + failure)
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
     step.row(Stage.START.value, "ok", kind, f.task, provider=spec.provider, model=spec.model, effort=spec.effort)
@@ -496,6 +571,10 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     """An open task that has not started: data approval, the plan, the go-ahead, the policy, the limits."""
     from . import issues
     task, n = f.task, f.task.issue_number
+    if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central():
+        # A harness-repo category found in a product repo is issue only (SI-9): no go-ahead starts it here.
+        out["why"] = f"a {task.category} task changes the harness repo: a person fixes it there; nothing starts here"
+        return
     if not step.settings.category_enabled(task.category):
         out["why"] = "the category is switched off: reported, not acted on"
         return
@@ -762,7 +841,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
         out["why"] = "the run has not finished"
         return
     pr = _run_pr(step, run)
-    n = ghfacts.pr_issue_number(pr) if pr else None
+    n = ghfacts.pr_issue_number(pr, step.repo, step.writers) if pr else None
     if not n:
         out["why"] = "not a self-improvement pull request"
         return
@@ -900,7 +979,8 @@ def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> N
                f"{' (estimated)' if task.usage.estimated else ''}. Actions minutes: {task.usage.minutes:.0f}.")
     step.gh.request("POST", f"/repos/{step.repo}/issues/{f.pr['number']}/comments", {"body": summary})
     ghfacts.record(step.gh, step.repo, task.issue_number, "done",
-                   f"Final verdict green on {sha[:7]}; reviewers asked: {', '.join(reviewers) or 'code owners'}.", sha=sha)
+                   f"Final verdict green on {sha[:7]}; reviewers asked: "
+                   f"{', '.join(reviewers) or 'none (no reviewer could be asked: a person asks for a review)'}.", sha=sha)
     task.state = TaskState.READY.value
     _status(step, task, [f"Ready for a person's review: final verdict green on {sha[:7]}"])
     step.row(Stage.HANDOFF.value, "ok", "ready_for_review", task)
@@ -993,6 +1073,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
         out["why"] = "the suggestion is snoozed or dismissed by a person: the review is not applied"
         return
     out["pr_number"] = int(f.pr["number"])
+    out["attempt"] = task.attempts          # the fix after the review is the next attempt (SI-21)
     review, usage = parse_review(raw)
     if usage is not None:
         ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)

@@ -95,7 +95,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     """A fake GitHub with (optionally) a harness task issue and the pull request. (fake, pr number, issue number)."""
     sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
     import fakeapi  # noqa: PLC0415
-    from harnesslib.selfimprove import model, names  # noqa: PLC0415
+    from harnesslib.selfimprove import ghfacts, model, names  # noqa: PLC0415
     f = fakeapi.FakeGitHub.empty(REPO)
     r = f.repo(REPO)
     r["collaborators"][PERSON] = "admin"
@@ -113,6 +113,10 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
             r["issues"][str(issue)]["assignees"] = [author]
         if go_ahead:
             f.as_actor(PERSON).request("POST", f"/repos/{REPO}/issues/{issue}/labels", {"labels": [names.LABEL_GO_AHEAD]})
+        else:
+            # the harness's start record: the start policy began this task (HX-BOTPR reads it, SI-13)
+            f.as_actor(HARNESS_BOT).request("POST", f"/repos/{REPO}/issues/{issue}/comments",
+                                            {"body": ghfacts.marker("start", by="policy") + "\nWork starts (policy)."})
     pr_body = (names.MARK_PR.format(issue=issue) + "\nFixes #%s\n" % issue) if (issue and body_issue) else "a change\n"
     pr = f.as_actor(author).request("POST", f"/repos/{REPO}/pulls", {"title": "change", "head": head_ref, "base": "main",
                                                                      "body": pr_body})
@@ -128,7 +132,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
 
 def event(n: int, author: str, author_type: str, head_ref: str, base: str, head: str, body: str, commits: int = 1) -> dict:
     return {"pull_request": {"number": n, "user": {"login": author, "type": author_type}, "body": body,
-                             "head": {"ref": head_ref, "sha": head}, "base": {"ref": "main", "sha": base},
+                             "head": {"ref": head_ref, "sha": head, "repo": {"full_name": REPO}}, "base": {"ref": "main", "sha": base},
                              "commits": commits}, "repository": {"full_name": REPO}}
 
 
@@ -154,8 +158,10 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     from harnesslib import botpr, result  # noqa: PLC0415
     work.mkdir(parents=True, exist_ok=True)
     repo = work / "repo"
-    if settings_text is not None:
-        base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
+    # The base commit's settings: self-improvement enabled unless a plant says otherwise (a policy
+    # start counts only then).
+    settings_text = "enabled: true\n" if settings_text is None else settings_text
+    base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
     base, head = make_repo(repo, base_files, edits)
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,
@@ -177,6 +183,7 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
 
 
 DEP_BASE = {"src/App/App.csproj": '<Project><ItemGroup><PackageReference Include="Lib" Version="1.0.0" /></ItemGroup></Project>\n',
+            "tests/App.Tests/App.Tests.csproj": '<Project><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" /></ItemGroup></Project>\n',
             "tests/App.Tests/AppTests.cs": "public class AppTests {\n  [Fact] public void A() {}\n  [Fact] public void B() {}\n}\n",
             ".harness/suppressions.yml": "version: 1\nsuppressions: []\n",
             ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: block }\n",

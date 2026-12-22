@@ -127,8 +127,9 @@ def merged(tmp_path):
 
 def test_gate3_the_change_is_measured_from_the_merge_commits_first_parent(merged):
     repo, a, c = merged
-    assert botpr._diff_base(repo, a) == c
-    changed = [p for _, p in botpr._diff_raw(repo, botpr._diff_base(repo, a))]
+    head = _git(repo, "rev-parse", "HEAD^2")
+    assert botpr._diff_base(repo, a, head) == c
+    changed = [p for _, p in botpr._diff_raw(repo, botpr._diff_base(repo, a, head))]
     assert changed == ["tests/BTests.cs"]
     stale = [p for _, p in botpr._diff_raw(repo, a)]       # what the stale base.sha gave
     assert ".github/workflows/x.yml" in stale and "src/A.cs" in stale

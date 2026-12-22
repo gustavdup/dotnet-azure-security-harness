@@ -186,8 +186,11 @@ def live_variable(gh, repo: str, name: str, env: dict | None = None):
     if token:
         return read_variable(HttpGitHub(token, read_only=True), repo, name)
     if str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true" and isinstance(gh, HttpGitHub):
-        value = env.get(name)
-        return None if value is None else str(value)
+        # `${{ vars.X }}` gives "" for an unset variable, so a name missing from the environment means
+        # the workflow did not pass it: unknown, never "off" or "nobody" (SIGATE2-6).
+        if name not in env:
+            raise GitHubError(0, f"{name} was not passed by the workflow (env: ${{{{ vars.{name} }}}})", "env")
+        return str(env.get(name))
     return read_variable(gh, repo, name)
 
 

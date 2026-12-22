@@ -252,9 +252,62 @@ def _exists(root, rel) -> bool:
     return p.is_symlink() or p.exists()
 
 
+_PROJECT_EXT = (".csproj", ".fsproj", ".vbproj")
+_NET_SOURCE_EXT = (".cs", ".fs", ".vb", ".razor", ".cshtml")
+# A test project: the test SDK, the MSTest SDK, IsTestProject, or a test framework package.
+_TEST_PROJECT = re.compile(r"microsoft\.net\.test\.sdk|mstest\.sdk|<istestproject>\s*true|"
+                           r"include\s*=\s*\"(xunit|nunit|mstest)", re.IGNORECASE)
+
+
+def _projects_in(roots, folder: str) -> dict:
+    """{project file rel path: text} of the .NET project files directly in this folder, over every root
+    (the first root that has a file gives its text)."""
+    out: dict = {}
+    for root in roots:
+        d = Path(root) / folder if folder else Path(root)
+        try:
+            entries = sorted(d.iterdir()) if d.is_dir() and not d.is_symlink() else []
+        except OSError:
+            entries = []
+        for e in entries:
+            if e.name.lower().endswith(_PROJECT_EXT) and e.is_file() and not e.is_symlink():
+                rel = (folder + "/" if folder else "") + e.name
+                out.setdefault(rel, e.read_bytes().decode("utf-8", errors="replace"))
+    return out
+
+
+def test_project_problem(rel: str, roots) -> str:
+    """Why a new file an agent adds as a test is not in a test project ('' when it is; SI-4). A name
+    that looks like a test is not enough: an SDK project compiles every source file below its folder,
+    so every .NET project above the file must be a test project, and a .NET source file must have one.
+    roots: the trees to look in (the head first, then the base and the full checkout)."""
+    parts = rel.split("/")
+    found = False
+    if rel.lower().endswith(_PROJECT_EXT):
+        for root in roots:
+            p = Path(root) / rel
+            if p.is_file() and not p.is_symlink():
+                if not _TEST_PROJECT.search(p.read_bytes().decode("utf-8", errors="replace")):
+                    return f"{rel}: a project file that is not a test project"
+                break
+    for i in range(len(parts) - 1, -1, -1):
+        folder = "/".join(parts[:i])
+        for proj, text in _projects_in(roots, folder).items():
+            if proj == rel:
+                continue
+            found = True
+            if not _TEST_PROJECT.search(text):
+                return f"{rel}: inside project {proj}, which is not a test project (it would build into the app)"
+    if not found and rel.lower().endswith(_NET_SOURCE_EXT):
+        return f"{rel}: no test project holds this file"
+    return ""
+
+
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple, plan_paths) -> list:
-    """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules)."""
+          editable_workflow_kinds: tuple, plan_paths, tree_root=None) -> list:
+    """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
+    tree_root: the full checkout at the base when base_root and head_root hold only the changed files
+    (the project files a new test file sits in are read from it)."""
     from .selfimprove import model
     fails: list = []
     in_category = []
@@ -298,6 +351,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: not allowed for {cat or 'a task with no provable category'}"))
         elif cat in new_files_only and not added:
             fails.append(("outside_category", f"{rel}: {cat or 'a task with no provable category'} may add new files only"))
+        elif cat in new_files_only and test_project_problem(rel, [r for r in (head_root, tree_root, base_root) if r]):
+            fails.append(("outside_category", test_project_problem(rel, [r for r in (head_root, tree_root, base_root) if r])))
         elif cat == "repo-config" and (deleted or weaken._removed_lines(base_t, head_t)):   # noqa: SLF001
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
@@ -424,7 +479,8 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
                            capture_output=True, env=env, check=False)
         if a.returncode != 0:
             return Verdict(False, "protected_path", [f"protected_path: patch not applied: {a.stderr.decode(errors='replace')[:200]}"])
-        return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths))
+        return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths,
+                              tree_root=repo_root))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -454,7 +510,7 @@ def plan_paths_from_body(body: str) -> list:
     out: list = []
     inside, pending, fence = False, False, ""
     for line in (body or "").split("\n"):
-        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        m = re.match(r"^[ \t]*(`{3,}|~{3,})", line)      # the fence rule of issues.ai_text (SIGATE2-7)
         if m:
             if not fence:
                 fence = m.group(1)[0] * 3
@@ -481,12 +537,13 @@ def plan_paths_from_body(body: str) -> list:
 
 
 def task_from_pr(head_ref: str, body: str) -> tuple:
-    """(issue number or None, note). From the reserved branch harness-si/<n>-... or the pull request
-    marker on the body's first line; both present and different: None."""
+    """(issue number or None, note). From the reserved branch harness-si/<n>-... or the body
+    (ghfacts.pr_task_claim: the marker on the first line, or on a copilot/ branch one closing keyword,
+    which is what the cloud agent writes; SI-7); both present and different: None. gather then checks
+    who wrote it and, for copilot/, that the issue is assigned to the author."""
+    from .selfimprove import ghfacts
     b = _TASK_BRANCH.match(str(head_ref or ""))
-    first = (body or "").split("\n", 1)[0].strip()
-    m = _MARK_PR.fullmatch(first)
-    nb, nm = (int(b.group(1)) if b else None), (int(m.group(1)) if m else None)
+    nb, nm = (int(b.group(1)) if b else None), ghfacts.pr_task_claim(head_ref, body)
     if nb is not None and nm is not None and nb != nm:
         return None, f"the branch names issue #{nb} and the body names #{nm}"
     n = nb if nb is not None else nm
@@ -506,13 +563,16 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
                     changed_files=list(changed))
     if not facts.author_login or facts.author_type not in ("Bot", "User", "Organization"):
         raise FactsError("the event names no pull request author")
-    try:
-        commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
-    except ghmod.GitHubError as exc:
-        raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
-    want = pr.get("commits")
-    if isinstance(want, int) and len(commits) < want:
-        raise FactsError(f"{len(commits)} of {want} commits could be read")
+    if applies(facts, list(agent_logins)):
+        commits = []          # judged anyway: an agent's commit authors change nothing (GATE-9)
+    else:
+        try:
+            commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
+        except ghmod.GitHubError as exc:
+            raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
+        want = pr.get("commits")
+        if isinstance(want, int) and len(commits) < want:
+            raise FactsError(f"{len(commits)} of {want} commits could be read")
     for c in commits:
         for who in ("author", "committer"):
             login = ((c or {}).get(who) or {}).get("login")
@@ -521,6 +581,10 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     n, note = task_from_pr(facts.head_ref, str(pr.get("body") or ""))
     if n is None:
         facts.notes.append(note)
+        return facts
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    if str(head_repo or "").lower() != repo.lower():
+        facts.notes.append(f"the head branch is in {head_repo or 'an unknown repository'}, not in {repo}: not a task's pull request")
         return facts
     try:
         issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
@@ -536,8 +600,10 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         problems.append(f"issue #{n} has no {names.LABEL_TASK} label")
     if not names.fingerprint_from_body(str(issue.get("body") or "")):
         problems.append(f"issue #{n} is not a harness task issue (no marker)")
-    if str(iuser.get("type")) != "Bot" or str(iuser.get("login") or "").lower() == facts.author_login.lower():
-        problems.append(f"issue #{n} was not opened by the harness")
+    from .selfimprove import ghfacts
+    if (str(iuser.get("type")) != "Bot" or str(iuser.get("login") or "") not in ghfacts.writer_logins()
+            or str(iuser.get("login") or "").lower() == facts.author_login.lower()):
+        problems.append(f"issue #{n} was not opened by the harness")       # a writer login only (GATE-13)
     if issue.get("pull_request"):
         problems.append(f"#{n} is a pull request, not an issue")
     # A task is an agent's: a person's pull request (on a reserved branch, or naming a task in its body)
@@ -552,12 +618,24 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     if problems:
         facts.notes += problems
         return facts
+    fill_task(gh, repo, n, issue, settings, facts)
+    return facts
+
+
+def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> PrFacts:
+    """The task's facts on PrFacts once the pull request is proven to be the task's: the category,
+    the scope a harness-fix may change, the go-ahead and "started by the start policy". One function
+    for HX-BOTPR and the cloud agent's run approval (SI-7), so the two never judge differently."""
+    from .selfimprove import ghfacts, goahead, model, names
+    labels = [str((x or {}).get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
     facts.task_issue = n
-    cats = [lbl[len(names.CATEGORY_LABEL_PREFIX):] for lbl in labels if lbl.startswith(names.CATEGORY_LABEL_PREFIX)]
-    cats = [c for c in cats if c in {x.value for x in model.Category}]
-    facts.category = cats[0] if len(cats) == 1 else ""
-    if len(cats) != 1:
-        facts.notes.append(f"issue #{n}: {len(cats)} category labels, so the strictest set applies")
+    writers = ghfacts.writer_logins()
+    # The category counts only when the harness put the label on (SI-13): a person who swaps it
+    # gets the strictest set, as in the controller and the push guard (ghfacts.trusted_category).
+    cat, trusted = ghfacts.trusted_category(ghfacts.label_events(gh, repo, n), labels, writers)
+    facts.category = cat if trusted else ""
+    if not trusted:
+        facts.notes.append(f"issue #{n}: no single category label put on by the harness, so the strictest set applies")
     facts.allowed_paths = plan_paths_from_body(str(issue.get("body") or ""))
     ga = goahead.check(gh, repo, n, settings)          # NotImplementedError or an API error: ERROR, never PASS
     facts.go_ahead = bool(ga.valid)
@@ -565,7 +643,13 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         low = model.RISK[model.Category(facts.category)] == model.Risk.LOW
         enabled = (settings.categories.get(facts.category) or {}).get("enabled", True)
         policy_ok = settings.start == "always" or (settings.start == "low-risk" and low)
-        facts.started_by_policy = bool(enabled and policy_ok and names.LABEL_WAITING not in labels)
+        # Started by the policy only when the harness recorded that start (SI-13), not derived from labels.
+        recorded = any(r.kind == "start" and r.fields.get("by") == "policy"
+                       for r in ghfacts.records(gh, repo, n, writers))
+        # The settings must have self-improvement enabled too (GATE-13). The master switch is not read
+        # here: the start record exists only because the controller ran with it on.
+        facts.started_by_policy = bool(settings.enabled and enabled and policy_ok and recorded
+                                       and names.LABEL_WAITING not in labels)
     return facts
 
 
@@ -619,6 +703,19 @@ def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple
     return (n, issue), ""
 
 
+def _merge_first_parent(repo: Path, head_sha: str) -> str:
+    """The first parent of HEAD when HEAD is GitHub's merge commit for this head ('' otherwise)."""
+    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
+                       capture_output=True, text=True, check=False)
+    ids = p.stdout.split()
+    if p.returncode == 0 and len(ids) > 3:
+        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    if (p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids)
+            and re.fullmatch(r"[0-9a-f]{40}", head_sha or "") and ids[2] == head_sha):
+        return ids[1]
+    return ""
+
+
 def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
     """The commit the pull request's change is measured from (FX-R1a, GATE-3). In a pull_request run
     HEAD is GitHub's merge commit, built on the base branch as it is now; the event's base.sha is not
@@ -627,15 +724,11 @@ def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
     The first parent is trusted only when the second is the pull request's head (head_sha, from the
     event): a head that is itself a merge commit, checked out directly, is not mistaken for GitHub's.
     Otherwise, and for HEAD with one parent: the merge base of the event base and HEAD.
-    The settings are still read from the event base (older, trusted)."""
-    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
-                       capture_output=True, text=True, check=False)
-    ids = p.stdout.split()
-    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids) \
-            and (not head_sha or ids[2] == head_sha):
-        return ids[1]
-    if p.returncode == 0 and len(ids) > 3:
-        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    No head_sha: never the first parent (SIGATE2-5: a head that is itself a merge would hide the
+    agent's own side). The settings are read from the same first parent when it is used (SIGATE2-4)."""
+    fp = _merge_first_parent(repo, head_sha)
+    if fp:
+        return fp
     mb = subprocess.run(["git", "-C", str(repo), "merge-base", base, "HEAD"], capture_output=True, text=True, check=False)
     found = mb.stdout.strip()
     if mb.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", found):
@@ -709,7 +802,12 @@ def main(a) -> int:
         if not repo:
             raise FactsError("the repository is not known (GITHUB_REPOSITORY)")
         head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+            raise FactsError("the event names no head commit (pull_request.head.sha)")      # SIGATE2-5
         since = _diff_base(repo_root, base, head_sha)   # the merge commit's first parent, not the stale base.sha
+        # The settings from the base branch as it is now when that is known (SIGATE2-4): a team that
+        # tightened .harness/self-improve.yml after the pull request was opened is obeyed.
+        settings_at = _merge_first_parent(repo_root, head_sha) or base
         raw = _diff_raw(repo_root, since)
         changed = [p for _, p in raw]
         agent_logins = parse_agent_logins(os.environ.get(names.VAR_AGENT_LOGINS, ""))
@@ -718,7 +816,7 @@ def main(a) -> int:
         with tempfile.TemporaryDirectory(prefix="botpr-") as d:
             d = Path(d)
             settings_rel = os.path.relpath(config.repo_settings_file(), repo_root)
-            _base_tree(repo_root, base, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
+            _base_tree(repo_root, settings_at, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
             settings = config.load(d / "settings" / settings_rel,
                                    allow_fake=bool(os.environ.get(ghmod.FAKE_ENV)))
             facts = gather(gh, repo, event, changed, settings, agent_logins)

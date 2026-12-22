@@ -347,9 +347,15 @@ def commit_and_push(gh, repo: str, branch: str, parent: str, contents: dict, mod
     return sha
 
 
-def pr_body(issue_number: int, attempt: int, spec: RoleSpec | None, honoured: dict, files: list) -> str:
+def pr_body(issue_number: int, attempt: int, spec: RoleSpec | None, honoured: dict, files: list,
+            supersedes: int | None = None, start_sha: str = "") -> str:
     n = int(issue_number)
-    lines = [names.MARK_PR.format(issue=n), f"Fixes #{n}", "",
+    lines = [names.MARK_PR.format(issue=n), f"Fixes #{n}", ""]
+    if supersedes:
+        lines += [f"Supersedes #{int(supersedes)}: this branch starts at Dependabot's commit {start_sha[:12]} and adds "
+                  "the fix on top, so the update itself is exactly Dependabot's. When this merges, the Dependabot "
+                  "pull request is closed.", ""]
+    lines += [
              "Draft pull request opened by the harness (engine runner). The full gate runs on every attempt; "
              "the harness marks it ready only when the gate is green and the AI review passed. "
              "A person reviews and merges it; the harness never approves or merges.", ""]
@@ -367,6 +373,23 @@ def pr_body(issue_number: int, attempt: int, spec: RoleSpec | None, honoured: di
 def _writers(env: dict) -> frozenset:
     extra = [x.strip() for x in str(env.get("HARNESS_SI_WRITER_LOGINS", "")).split(",") if x.strip().endswith("[bot]")]
     return frozenset({"github-actions[bot]", *extra})
+
+
+class TaskNotWorking(EngineError):
+    """The task is not being worked on (stopped, done or never started): nothing is pushed or written."""
+
+
+def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) -> None:
+    """Push only for a task the harness is working on (SI-16): the harness-working label and, of the
+    harness's start, resume, stop and done records, the newest is a start or resume. A re-run of an
+    old run (its old start artifact) after the task stopped pushes nothing."""
+    from .. import ghfacts
+    labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
+    newest = ghfacts.last(ghfacts.records(gh, repo, int(issue_number), _writers(env)), "start", "resume", "stop", "done")
+    if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
+        state = newest.kind if newest else "no start record"
+        raise TaskNotWorking(f"#{issue_number} is not being worked on ({state}"
+                             f"{'' if names.LABEL_WORKING in labels else ', no ' + names.LABEL_WORKING + ' label'})")
 
 
 def task_facts(gh, repo: str, issue_number: int, env: dict) -> dict:
@@ -584,6 +607,14 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     meta = meta or {}
     notes: list = []
     facts = task_facts(gh, repo, issue_number, env)
+    require_working(gh, repo, issue_number, facts["issue"], env)
+    if not branch:
+        # A fix attempt names no branch: the task's open pull request says it, not the issue title a
+        # person may have changed since (SI-16).
+        from .. import ghfacts
+        pr_now = ghfacts.find_pr(gh, repo, int(issue_number), facts["issue"], _writers(env))
+        ref = str(((pr_now or {}).get("head") or {}).get("ref") or "")
+        branch = ref if ref.startswith(names.BRANCH_PREFIX) else ""
     branch = check_branch(branch or names.task_branch(issue_number, facts["title"]))
     if dependabot_pr is None and branch.startswith(names.BRANCH_PREFIX + "dep-"):
         dependabot_pr = int(branch.rsplit("-", 1)[1])
@@ -611,7 +642,7 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         files = parse_patch(raw, settings.never_send)
         out.files = [f.path for f in files]
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
-              tuple(w.get("kind") for w in settings.agent_editable_workflows if isinstance(w, dict) and w.get("kind")),
+              tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
               plan_paths(facts["issue"].get("body", "")))
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
@@ -628,9 +659,15 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         new = gh.request("POST", f"/repos/{repo}/pulls", {
             "title": _one_line(f"harness-si #{int(issue_number)}: {facts['title']}", 120), "head": branch,
             "base": default, "draft": True, "maintainer_can_modify": False,
-            "body": pr_body(issue_number, attempt, spec, meta.get("honoured") or {}, out.files)}) or {}
+            "body": pr_body(issue_number, attempt, spec, meta.get("honoured") or {}, out.files,
+                            supersedes=dependabot_pr, start_sha=parent)}) or {}
         out.pr_number, out.created_pr = int(new["number"]), True
         gh.request("POST", f"/repos/{repo}/issues/{out.pr_number}/labels", {"labels": [names.LABEL_TASK]})
+        if dependabot_pr:
+            # The one comment the Dependabot pull request gets (SI-5, plan 3.7).
+            gh.request("POST", f"/repos/{repo}/issues/{int(dependabot_pr)}/comments", {"body": (
+                f"The harness opened #{out.pr_number} for this update: it starts at this pull request's commit "
+                f"{parent[:12]} and adds the fix. This pull request is closed when #{out.pr_number} merges.")})
     return out
 
 
@@ -693,6 +730,9 @@ def add_args(command: str, parser) -> None:
         parser.add_argument("--meta", default="", help="the patch's facts file (default: PATCH.json)")
         parser.add_argument("--branch", default="", help="the task branch (default: from the issue)")
         parser.add_argument("--dependabot-pr", type=int, default=0, help="dependency fix: the Dependabot pull request")
+        parser.add_argument("--handover", default="", choices=["", "patch_refused"],
+                            help="hand the task over with this stop reason and push nothing (the workflow found "
+                                 "the AI job's artifact unusable, e.g. a parent that is not a commit id)")
         parser.add_argument("--rows", default=os.environ.get("HARNESS_SI_ROWS", ""), help="append audit rows (JSON lines)")
 
 
@@ -849,6 +889,25 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     return EXIT_NO
 
 
+_META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
+               "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
+               "error": str}
+
+
+def _check_meta(meta) -> None:
+    """The facts file comes from the AI job's artifact: its shape is checked before any use (SI-14)."""
+    if not isinstance(meta, dict):
+        raise ValueError("not an object")
+    for key, typ in _META_TYPES.items():
+        if key in meta and meta[key] is not None and not isinstance(meta[key], typ):
+            raise ValueError(f"{key} is not a {typ.__name__}")
+        if typ is int and isinstance(meta.get(key), bool):
+            raise ValueError(f"{key} is not a number")
+    for k, v in (meta.get("usage") or {}).items():
+        if not isinstance(v, (int, float, bool)):
+            raise ValueError(f"usage.{k} is not a number")
+
+
 def cmd_push(a) -> int:
     """self-improve push (the no-AI job): guard the patch, push, open or update the draft pull request."""
     from ... import paths
@@ -858,17 +917,25 @@ def cmd_push(a) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     task = _task_file(getattr(a, "task", ""))
     meta_path = getattr(a, "meta", "") or (str(a.patch) + ".json")
-    meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
+    try:
+        meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
+        _check_meta(meta)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
+        return EXIT_ERROR
     if meta and int(meta.get("issue") or a.issue) != int(a.issue):
         print(f"push: the patch is for #{meta.get('issue')}, not #{a.issue}", file=sys.stderr)
         return EXIT_ERROR
     rows = getattr(a, "rows", "")
+    client = None
     try:
         inner = ghmod.client()
 
         def check():
             config.require_live(inner, repo, os.environ, settings)   # unreadable: exit 2 (FX-R1a, SI-2)
         client = ghmod.GuardedGitHub(inner, check)
+        if getattr(a, "handover", ""):
+            meta = dict(meta, refused=a.handover, failed="")
         if any(meta.get(k) for k in HANDOVER_KEYS):
             return _handover(client, settings, repo, int(a.issue), meta, rows)
         out = run_push(client, settings, repo, int(a.issue), a.patch, a.workdir, harness_repo=paths.is_central(),
@@ -878,7 +945,24 @@ def cmd_push(a) -> int:
         print(f"self-improvement is off: {exc} (push stopped before the next write)")
         _outputs({"pushed": "false", "refused": StopReason.SWITCHED_OFF.value})
         return EXIT_OK
-    except (EngineError, ghmod.GitHubError, OSError, ValueError) as exc:
+    except TaskNotWorking as exc:
+        print(f"push: {exc}: nothing pushed", file=sys.stderr)
+        _outputs({"pushed": "false", "refused": "not_working"})
+        return EXIT_NO
+    except EngineError as exc:
+        # The push could not go ahead (the branch moved, a checkout mismatch, an unusable patch): the
+        # task stops with the reason instead of staying "working" with nobody told (SI-16).
+        print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
+        if client is None:
+            return EXIT_ERROR
+        try:
+            return _handover(client, settings, repo, int(a.issue),
+                             {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                              "attempt": meta.get("attempt")}, rows)
+        except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
+            print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
+            return EXIT_ERROR
+    except (ghmod.GitHubError, OSError, ValueError) as exc:
         print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
         return EXIT_ERROR
     for n in out.notes:

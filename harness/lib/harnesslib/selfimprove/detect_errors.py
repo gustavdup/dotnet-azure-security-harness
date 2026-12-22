@@ -148,8 +148,12 @@ def signal_for(ctx, check_id: str, reason: str, why: str, recs: list, cards: dic
 
 
 def detect(ctx) -> list:
+    from .detect import NoInput
+    files = history_files(ctx)
+    if not files:
+        raise NoInput("no gate or nightly history file (history/*.json under HARNESS_HISTORY_DIR or the results)")
     records: list = []
-    for p in history_files(ctx):
+    for p in files:
         records += load_records(p)
     if not records:
         return []

@@ -127,6 +127,9 @@ NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
 
 # Folders: tests, test, __tests__, spec(s), or a name ending in .Tests, -tests, _test or ...Tests (UnitTests).
 _TEST_DIR = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$|.tests$")
+# The same for what an agent may add (SI-4): "...Tests" only in PascalCase (UnitTests, not contests).
+_TEST_DIR_STRICT = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$", re.IGNORECASE)
+_TEST_DIR_PASCAL = re.compile(r"[a-z0-9]Tests?$")
 # Files, on the lower-cased name: test_x.py, x_test.py, x_test.go, x.test.js, x.spec.ts, conftest.py.
 _TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|^conftest\.py$)")
 # .NET files by their PascalCase name: FooTests.cs, FooTest.cs (not Latest.cs).
@@ -189,6 +192,19 @@ def is_test_path(path: str) -> bool:
     return any(_TEST_DIR.search(d) for d in parts[:-1])
 
 
+def is_agent_test_path(path: str) -> bool:
+    """is_test_path with the stricter folder rule for what an agent may add (SI-4). Whether the file
+    sits in a test project, not in an app project, is decided by botpr on the tree (project files)."""
+    p = norm(path)
+    if p is None:
+        return False
+    parts, orig = p.split("/"), str(path).split("/")
+    if _TEST_FILE.search(parts[-1]) or _TEST_FILE_NET.search(orig[-1]):
+        return True
+    return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
+
+
+
 def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
             plan_paths: tuple | list | None = None) -> bool:
     """Whether a task of this category may change this path (model.Category value; plan 3.6 table).
@@ -218,4 +234,4 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         globs = [g for g in (norm(x) for x in (plan_paths or ())) if g]
         return bool(harness_repo) and any(_match(p, g) for g in globs)
     # missing-test, and the strictest set for an unknown category
-    return is_test_path(path)
+    return is_agent_test_path(path)

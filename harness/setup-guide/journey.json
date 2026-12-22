@@ -102,7 +102,7 @@
    "title": "Copy the callers and settings into the product repo",
    "who": "any developer, reviewed by the dev lead",
    "time": "45 minutes",
-   "why": "Seven short caller workflows run the harness (the seventh, self-improve.yml, stays skipped until self-improvement is switched on); the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
+   "why": "Eight short caller workflows run the harness (the last two, self-improve.yml and self-improve-pr.yml, stay skipped until self-improvement is switched on); the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
    "needs": [
     "1.1 done",
     "A clone of the product repo on a new branch"
@@ -127,7 +127,7 @@
      "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
     }
    ],
-   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml and self-improve.yml, each pinned to the SHA with # v4.0.0-beta.1; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
+   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml, self-improve.yml and self-improve-pr.yml, each pinned to the SHA with # v4.0.0-beta.1; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
    "if_fails": "Default branch not `main`: `repo-baseline init` (1.3) rewrites the callers' `branches:` lines, or see the table in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). No infra folder: `infra_dir: none`. No unit test project: PR-06 shows NOT_CONFIGURED.",
    "see": [
     "#setup-11-copy-the-callers-and-settings-in",

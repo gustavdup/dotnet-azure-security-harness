@@ -38,16 +38,46 @@ class Refused(Exception):
     """A request from an allowed person that cannot be taken (the reason is shown, no task is opened)."""
 
 
-def _quoted(text: str, prefix: str = "", lines: int = MAX_REQUEST_LINES) -> list:
+def _shown_len(s: str) -> int:
+    from . import sanitize
+    return len(sanitize.text(s, limit=10 ** 6))
+
+
+def _quoted(text: str, prefix: str = "", lines: int = MAX_REQUEST_LINES, where: str = "the request") -> list:
     """A person's words as quoted evidence: one or more lines of code `manual`, each capped by
     model.Evidence and sanitised where it is shown (sanitize.evidence_line, issues._evidence_text).
-    Never used for a title, a label or a command."""
-    words = " ".join(str(text or "").split())
+    Never used for a title, a label or a command. Lines are cut at a space so that each one still
+    fits once it is sanitised (escaping makes text longer), so nothing is lost at a line end; when
+    the text needs more lines than allowed, the last line says how much is left out (SIGATE2-2)."""
+    words = str(text or "").split()
     if not words:
         return []
-    size = MAX_MESSAGE - len(prefix)
-    chunks = [words[i:i + size] for i in range(0, len(words), size)][:max(1, lines)]
-    return [Evidence(code="manual", message=prefix + c) for c in chunks]
+    lines = max(1, lines)
+    chunks, cur = [], ""
+    for w in words:
+        while w:
+            cand = (cur + " " + w) if cur else w
+            if _shown_len(prefix + cand) <= MAX_MESSAGE:
+                cur, w = cand, ""
+            elif cur:
+                chunks.append(cur)
+                cur = ""
+            else:                       # one word longer than a line: cut it
+                k = len(w)
+                while k > 1 and _shown_len(prefix + w[:k]) > MAX_MESSAGE:
+                    k = max(1, k * 3 // 4)
+                chunks.append(w[:k])
+                w = w[k:]
+    if cur:
+        chunks.append(cur)
+    if len(chunks) <= lines:
+        return [Evidence(code="manual", message=prefix + c) for c in chunks]
+    kept = chunks[:max(1, lines - 1)] if lines > 1 else chunks[:1]
+    left = sum(len(c) + 1 for c in chunks[len(kept):])
+    out = [Evidence(code="manual", message=prefix + c) for c in kept]
+    if lines > 1:
+        out.append(Evidence(code="manual", message=f"(the text is cut here: {left} more characters; read {where})"))
+    return out
 
 
 def _agent_logins(gh, repo: str) -> set:
@@ -115,8 +145,8 @@ def _from_issue_number(ctx, number: int, category: str, requested_by: str) -> li
         return []
     if permission(ctx.gh, ctx.repo, login) not in WRITE:
         return []
-    title = _quoted(issue.get("title"), "Issue title: ", 1)
-    body = _quoted(issue.get("body"), "Issue body: ", MAX_REQUEST_LINES - 2)
+    title = _quoted(issue.get("title"), "Issue title: ", 1, f"issue #{number}")
+    body = _quoted(issue.get("body"), "Issue body: ", MAX_REQUEST_LINES - 2, f"issue #{number}")
     if not title and not body:
         raise Refused(f"issue #{number} has no title or body to work from: not taken, no task opened")
     evidence = [Evidence(code="manual", message=f"See issue #{number}. Its title and body follow as quoted data.")]

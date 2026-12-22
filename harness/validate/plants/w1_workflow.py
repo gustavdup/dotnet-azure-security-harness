@@ -33,8 +33,8 @@ def rec(name, status, why):
     out.append((name, status, " ".join(str(why).split())[:300]))
 
 
-def caller(comment="v4.0.0", extra=""):
-    text = (TPL / "self-improve.yml").read_text()
+def caller(comment="v4.0.0", extra="", name="self-improve.yml"):
+    text = (TPL / name).read_text()
     return text.replace("OWNER/HARNESS", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z",
                                                                        f"{SHA} # {comment}") + extra
 
@@ -95,11 +95,16 @@ def run_all():
         for n in SCENARIOS:
             rec(n, "BYPASSED" if not n.startswith("control") else "WRONG", "no self-improve.yml in this tree")
         return
-    control("control: the caller template on pull_request_target", product({"self-improve.yml": caller()}))
+    pr = "self-improve-pr.yml"
+    control("control: the caller template on pull_request_target",
+            product({"self-improve.yml": caller(), pr: caller(name=pr)}))
     extra = "  extra:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions: {}\n    steps:\n      - run: echo hi\n"
-    plant("caller-runs-its-own-step", product({"self-improve.yml": caller(extra=extra)}), "wf-pull-request-target")
+    plant("caller-runs-its-own-step", product({pr: caller(extra=extra, name=pr)}), "wf-pull-request-target")
     plant("caller-calls-another-workflow-on-pr-target",
-          product({"self-improve.yml": caller().replace("self-improve.yml@", "repo-watch.yml@")}), "wf-pull-request-target")
+          product({pr: caller(name=pr).replace("self-improve.yml@", "repo-watch.yml@")}), "wf-pull-request-target")
+    plant("pr-target-beside-the-other-triggers",
+          product({"self-improve.yml": caller().replace("  issue_comment:\n", "  pull_request_target:\n    types: [closed]\n  issue_comment:\n", 1)}),
+          "wf-si-prt-split")
     control("control: the harness repo self-improve.yml as shipped", harness_repo(lambda d: None))
     plant("job-runs-without-the-switch", harness_repo(lambda d: d["jobs"]["si-judge"].update({"if": "always()"})), "wf-si-switch")
     plant("ai-job-gets-issues-write", harness_repo(lambda d: d["jobs"]["si-code"]["permissions"].update(issues="write")),
