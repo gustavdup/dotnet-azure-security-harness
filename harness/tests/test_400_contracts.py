@@ -501,20 +501,22 @@ def test_new_check_ids_are_registered_switched_on_and_expected():
     where = {cid: reg.workflow_of(cid) for cid in NEW_IDS}
     assert where == {"HX-BOTPR": "pr-gate", "PR-01-JS": "pr-gate", "PR-10": "pr-gate", "PR-11": "pr-gate",
                      "HX-COVERAGE": "repo-nightly", "HX-FLAKY": "repo-nightly", "EST-10": "repo-nightly",
-                     "HX-SELFIMPROVE": "self-improve"}
+                     "HX-SELFIMPROVE": "repo-nightly"}   # FX1: runs every night, also when switched off
     tiers = {"central": True, "code_security": True, "secret_protection": True}
     def ids(wf, event):
         return {c.id for c in reg.expected(wf, event, tiers)} & NEW_IDS
     assert ids("pr-gate", "pull_request") == {"HX-BOTPR", "PR-01-JS", "PR-10", "PR-11"}
     assert ids("pr-gate", "push") == {"PR-01-JS", "PR-10", "PR-11"}     # HX-BOTPR judges pull requests only
-    assert ids("repo-nightly", "schedule") == {"HX-COVERAGE", "HX-FLAKY", "EST-10"}
-    assert ids("self-improve", "schedule") == {"HX-SELFIMPROVE"}
+    assert ids("repo-nightly", "schedule") == {"HX-COVERAGE", "HX-FLAKY", "EST-10", "HX-SELFIMPROVE"}
+    assert ids("self-improve", "schedule") == set()
     assert {c["id"] for c in checktable.load()} >= NEW_IDS
     assert {c.id: c.job for c in reg.workflows["pr-gate"] if c.id in NEW_IDS} == {
         "HX-BOTPR": "policy", "PR-01-JS": "js-audit", "PR-10": "startup-smoke", "PR-11": "build-test"}
     # Not run where a repo has nothing to check: listed as not configured, never a block (optional).
-    assert {c for c in NEW_IDS if reg.find(c).optional} == {"PR-01-JS", "PR-10", "PR-11", "HX-FLAKY", "EST-10"}
-    assert all(reg.find(c).turn_on for c in ("PR-01-JS", "PR-10", "PR-11", "HX-FLAKY", "EST-10"))
+    # HX-SELFIMPROVE (FX1): switched off is not configured (never a pass); activity while off still fails.
+    assert {c for c in NEW_IDS if reg.find(c).optional} == {"PR-01-JS", "PR-10", "PR-11", "HX-FLAKY", "EST-10",
+                                                          "HX-SELFIMPROVE"}
+    assert all(reg.find(c).turn_on for c in ("PR-01-JS", "PR-10", "PR-11", "HX-FLAKY", "EST-10", "HX-SELFIMPROVE"))
 
 
 def test_planned_must_be_true(tmp_path):

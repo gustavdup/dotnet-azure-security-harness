@@ -96,6 +96,7 @@ jobs:
       contents: read
       actions: read            # AW-HEARTBEAT, HX-VERSIONS and GH-GATEPROOF read workflow runs (Dependabot "dynamic" runs too)
       pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age; GH-GATEPROOF: merged ones
+      issues: read             # HX-SELFIMPROVE: task issues, harness records and labels (also when self-improvement is off)
       security-events: read    # EST-07 code scanning alerts (Tier 1)
       vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
       id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
@@ -331,18 +332,26 @@ jobs:
             echo "${c//-/_}=$w" >> "$GITHUB_OUTPUT"
             [ "$w" = true ] || echo "::notice title=$c::planned (4.0.0): it runs and shows its result here, but nothing judges it until checks.yml switches it on"
           done
-      # HX-COVERAGE reads the harness's reusable workflows to see what they scan. A product repo's
-      # harness tree comes from the image (harness/ only), so the workflows of the same harness commit
-      # are checked out beside it (read only; HARNESS_WORKFLOWS_DIR). Without them HX-COVERAGE is
-      # ERROR inventory_incomplete, never a pass. The harness repo reads its own checkout.
-      - name: The harness's workflows at the pinned commit (product repos)
+      # HX-COVERAGE reads the harness's reusable workflows to see what they scan. The harness image
+      # ships them (/harness/workflows, the same commit as the tree), so a product repo reads them
+      # with the access it already has to the image, also when the harness repo is private. Only an
+      # image without them (built before 4.0.0) falls back to a checkout of the harness repo at the
+      # pinned commit, with the nightly's reader token (the job token cannot read another private
+      # repo). Neither readable: HX-COVERAGE is ERROR harness_workflows_unreadable with the fix, never
+      # a pass. The harness repo reads its own checkout.
+      - name: Does the harness tree ship its workflows
+        id: hxhome
+        if: always()
+        run: if [ -d "$HARNESS_HOME/workflows" ]; then echo "has=true"; else echo "has=false"; fi >> "$GITHUB_OUTPUT"
+      - name: The harness's workflows at the pinned commit (product repos, image without them)
         id: hxwf
-        if: always() && env.HARNESS_CENTRAL != '1'
+        if: always() && env.HARNESS_CENTRAL != '1' && steps.hxhome.outputs.has != 'true'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.ESTATE_READER_TOKEN || secrets.BASELINE_TOKEN || github.token }}
           path: harness-out/harness-workflows
           sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: false
@@ -352,6 +361,7 @@ jobs:
         continue-on-error: ${{ steps.wired.outputs.HX_COVERAGE != 'true' }}
         env:
           HXWF: ${{ steps.hxwf.outcome == 'success' && 'harness-out/harness-workflows/.github/workflows' || '' }}
+          HARNESS_WORKFLOWS_CHECKOUT: ${{ steps.hxwf.outcome }}
         run: |
           if [ -n "$HXWF" ]; then export HARNESS_WORKFLOWS_DIR="$GITHUB_WORKSPACE/$HXWF"; fi
           python -m harnesslib coverage --out harness-out/archive/coverage.json
@@ -398,6 +408,16 @@ jobs:
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json
+      # HX-SELFIMPROVE (FX1): every night, switched on or off. Off: any self-improvement activity since
+      # it went off (a task issue opened or worked, an agent pull request opened or pushed to, a
+      # self-improvement label put on by a harness or agent identity) fails; nothing seen is "not
+      # running", never a pass. Always: a merge by a harness or agent identity fails. Read only.
+      - name: HX-SELFIMPROVE self-improvement health (misuse, activity while off)
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
+        run: python -m harnesslib self-improve health --nightly
 
       - name: Aggregate
         if: always()

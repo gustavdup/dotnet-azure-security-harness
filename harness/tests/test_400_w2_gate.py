@@ -431,7 +431,8 @@ def test_the_nightly_wired_step_covers_its_checks(tmp_path):
 def test_coverage_reads_the_harness_workflows_of_the_pinned_commit_in_product_repos():
     est = _nightly()["estate"]
     co = next(s for s in est["steps"] if s.get("id") == "hxwf")
-    assert co["if"] == "always() && env.HARNESS_CENTRAL != '1'"
+    # FX1: only when the image does not ship them (test_400_fx1_nightly.py), with the reader token.
+    assert co["if"] == "always() && env.HARNESS_CENTRAL != '1' && steps.hxhome.outputs.has != 'true'"
     assert co["with"]["repository"] == "${{ job.workflow_repository }}"
     assert co["with"]["ref"] == "${{ job.workflow_sha }}"
     assert co["with"]["persist-credentials"] is False and co["continue-on-error"] is True

@@ -307,6 +307,75 @@ def _agent_logins(client, repo) -> set:
     return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
 
 
+# Harness records that mean work was done (a wait or a stop record is the harness standing still).
+WORK_RECORDS = ("start", "resume", "attempt", "usage", "review", "confirm", "ready", "done")
+
+
+def si_label(name: str) -> bool:
+    """A self-improvement label (the finding-issues label has its own switch and is not one)."""
+    return name != names.LABEL_FINDING and (name in names.LABELS or name.startswith(
+        (names.CATEGORY_LABEL_PREFIX, names.REJECT_LABEL_PREFIX)))
+
+
+def watch_since(client, repo: str, now):
+    """Start of the window watched for activity while off: the last 26 hours (a scheduled nightly may
+    start late), but never before the switch variable last changed, so work done while it was still on
+    is not reported after a person switches it off."""
+    since = now - timedelta(hours=ACTIVITY_WINDOW_HOURS + 2)
+    try:
+        v = client.request("GET", f"/repos/{repo}/actions/variables/{names.VAR_SWITCH}") or {}
+    except ghmod.GitHubError as exc:
+        if exc.status == 404:
+            return since          # never set: off all along
+        raise
+    changed = ghfacts.parse_time(v.get("updated_at") or v.get("created_at"))
+    return max(since, changed) if changed and changed <= now else since
+
+
+def _agent_pr(pr: dict, item: dict, writers, agents) -> bool:
+    login = str((item.get("user") or pr.get("user") or {}).get("login", ""))
+    return (str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES)
+            or ghfacts.pr_issue_number(pr) is not None or login in writers or login.lower() in agents)
+
+
+def activity_while_off(client, repo: str, env: dict, since, agents: set | None = None) -> list:
+    """(where, what) for every piece of self-improvement work GitHub recorded since `since`: a task
+    issue opened by the harness, a harness work record on it, an agent pull request opened or pushed
+    to, or a self-improvement label put on by a harness or agent identity. A person's own labels
+    (a snooze, a go-ahead) are not harness activity."""
+    writers = ghfacts.writer_logins(env)
+    agents = _agent_logins(client, repo) if agents is None else agents
+    out = []
+    for item in client.paginate(f"/repos/{repo}/issues", {"state": "all", "since": ghfacts.iso(since)}, max_pages=2):
+        n = int(item["number"])
+        created = ghfacts.parse_time(item.get("created_at"))
+        if "pull_request" in item:
+            pr = client.request("GET", f"/repos/{repo}/pulls/{n}") or {}
+            if _agent_pr(pr, item, writers, agents):
+                if created and created >= since:
+                    out.append((f"pull request #{n}", f"agent pull request #{n} opened at {ghfacts.iso(created)}"))
+                else:
+                    pushed = [t for t in (ghfacts.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
+                                          for c in client.paginate(f"/repos/{repo}/pulls/{n}/commits", max_pages=3))
+                              if t and t >= since]
+                    if pushed:
+                        out.append((f"pull request #{n}", f"agent pull request #{n}: commit pushed at {ghfacts.iso(max(pushed))}"))
+        elif ghfacts.is_task_issue(item, writers):
+            if created and created >= since:
+                out.append((f"issue #{n}", f"task issue #{n} opened at {ghfacts.iso(created)}"))
+            recent = [r for r in ghfacts.records(client, repo, n, writers) if r.at >= since and r.kind in WORK_RECORDS]
+            if recent:
+                out.append((f"issue #{n}", f"issue #{n}: {recent[-1].kind} recorded at {ghfacts.iso(recent[-1].at)}"))
+        for e in ghfacts.label_events(client, repo, n):
+            name = str((e.get("label") or {}).get("name", ""))
+            who = str((e.get("actor") or {}).get("login", ""))
+            at = ghfacts.parse_time(e.get("created_at"))
+            if e.get("event") == "labeled" and si_label(name) and (who in writers or who.lower() in agents) \
+                    and at and at >= since:
+                out.append((f"#{n}", f"#{n}: label {name} added by {who} at {ghfacts.iso(at)}"))
+    return list(dict.fromkeys(out))
+
+
 def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
     """(reason, detail) pairs found from GitHub's own records."""
     out = []
@@ -322,16 +391,9 @@ def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
                                              or login in writers or login.lower() in agents):
             out.append(("merge_by_harness", f"pull request #{pr['number']} was merged by {login}"))
     if not switch_on:
-        since = now - timedelta(hours=ACTIVITY_WINDOW_HOURS)
-        for issue in client.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK,
-                                                                  "since": ghfacts.iso(since)}, max_pages=2):
-            if not ghfacts.is_task_issue(issue, writers):
-                continue
-            recent = [r for r in ghfacts.records(client, repo, int(issue["number"]), writers)
-                      if r.at >= since and r.kind in ("start", "resume", "attempt", "ready", "done", "usage")]
-            if recent:
-                out.append(("activity_while_off", f"issue #{issue['number']}: {recent[-1].kind} recorded at "
-                                                  f"{ghfacts.iso(recent[-1].at)} while switched off"))
+        since = watch_since(client, repo, now)
+        out += [("activity_while_off", f"{what} while switched off")
+                for _where, what in activity_while_off(client, repo, env, since, agents)]
     return out
 
 
@@ -350,9 +412,25 @@ def stale_instructions(home: Path, root: Path) -> str | None:
     return "" if block.strip() == str(want).strip() else "the agent instructions block in AGENTS.md is stale"
 
 
+OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
+
+
+def add_args(command: str, parser) -> None:
+    if command == "health":
+        parser.add_argument("--nightly", action="store_true",
+                            help="the repo nightly's run: also when switched off (activity while off), and no "
+                                 "credential check (the self-improvement secrets are not in the nightly)")
+
+
 def cmd_health(a) -> int:
+    """HX-SELFIMPROVE. Every run: a merge by a harness or agent identity fails. Switched off: any
+    self-improvement activity since it went off fails (activity_while_off); nothing found is NOT_RUN
+    self_improve_off, shown as not running, never a PASS (nothing self-improvement does was checked
+    as healthy). Switched on: stale agent instructions fail, and outside the nightly missing credentials."""
     env = dict(os.environ)
+    nightly = bool(getattr(a, "nightly", False))
     results_dir = Path(env.get("HARNESS_RESULTS_DIR") or RESULTS)
+    findings_dir = Path(env.get("HARNESS_FINDINGS_DIR") or results_dir.parent / "findings")
     result.start(results_dir, CHECK_ID)
     settings = _settings(env)
     repo = str(env.get("GITHUB_REPOSITORY", "")).strip()
@@ -366,7 +444,7 @@ def cmd_health(a) -> int:
     on = s["switch"] == "on"
     fails, notes, total = [], [], 0
     try:
-        total += 2
+        total += 1 if on else 2
         fails += misuse(client, repo, env, ghfacts.parse_time(client.now()) if callable(getattr(client, "now", None))
                         else ghfacts.utcnow(), on)
     except ghmod.GitHubError as exc:
@@ -374,10 +452,11 @@ def cmd_health(a) -> int:
         print(f"{CHECK_ID}: ERROR github_unreadable")
         return 2
     if on:
-        total += 1
-        missing = [k for k, v in s["credentials"].items() if not v]
-        if missing:
-            fails.append(("credentials_missing", "switched on without " + ", ".join(missing)))
+        if not nightly:
+            total += 1
+            missing = [k for k, v in s["credentials"].items() if not v]
+            if missing:
+                fails.append(("credentials_missing", "switched on without " + ", ".join(missing)))
         stale = stale_instructions(paths.home(), paths.repo())
         if stale is not None:
             total += 1
@@ -387,14 +466,20 @@ def cmd_health(a) -> int:
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):
         notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
+    result.write_findings(findings_dir, CHECK_ID, [
+        {"file": None, "line": None, "rule": f"{CHECK_ID}:{r}", "message": d} for r, d in fails])
     detail = "; ".join([d for _r, d in fails] + notes)[:900]
     if fails:
         result.finish(results_dir, CHECK_ID, "FAIL", fails[0][0], passed=max(0, total - len(fails)), total=total,
                       new_findings=len(fails), detail=detail)
         print(f"{CHECK_ID}: FAIL {fails[0][0]}: {detail}")
         return 1
-    else:
-        result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen")
-        print(f"{CHECK_ID}: PASS")
+    if not on:
+        off = (f"self-improvement is off ({s['switch_reason']}); watched for harness activity while off and "
+               f"for merges by a harness identity: none found")
+        result.finish(results_dir, CHECK_ID, "NOT_RUN", OFF_REASON, detail="; ".join([off] + notes)[:900])
+        print(f"{CHECK_ID}: off: {off}")
+        return 0
+    result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen")
+    print(f"{CHECK_ID}: PASS")
     return 0
-
