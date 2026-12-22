@@ -118,7 +118,7 @@ def test_security_checks_come_from_the_registry():
 
 MSG = """Bump Newtonsoft.Json from 12.0.3 to 13.0.3
 
-Bumps [Newtonsoft.Json](https://github.com/x/y) from 12.0.3 to 13.0.3.
+Bumps [Newtonsoft.Json](https://example.test/pkg) from 12.0.3 to 13.0.3.
 
 ---
 updated-dependencies:
