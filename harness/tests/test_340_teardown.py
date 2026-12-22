@@ -448,7 +448,8 @@ def test_teardown_harness_keeps_the_estate_part_and_what_it_pages_through(tmp_pa
     assert ["esc-principal", "Monitoring Reader", f"/subscriptions/{S.SUB}"] in roles
     assert not [r for r in roles if r[0] == "reader-principal"]               # ARM keeps them: deleted explicitly
     assert "--role Reader --scope /providers/Microsoft.aadiam" in p.stdout and "Global Administrator" in p.stdout
-    assert {"harness-core", "harness-notify", "harness-core-reader"} <= records_deleted(calls)
+    assert "harness-core-reader" in records_deleted(calls)
+    assert not {"harness-core", "harness-notify"} & records_deleted(calls)     # round 3 N4: held, so kept
     assert "harness-estate-alerts" not in records_deleted(calls)
     gone = {k for k in vars_ if k not in g.gh["vars"]}
     assert f"{S.REPO} AZURE_CLIENT_ID" in gone and f"{S.REPO} HARNESS_AZURE_SCHEMA" in gone
@@ -507,11 +508,15 @@ def test_an_export_listing_that_fails_keeps_the_workspace_and_the_group(tmp_path
     st["fail"] = ["diagnosticSettings?"]
     g = Group(tmp_path, st)
     p, calls = g.run(["teardown", target, "--confirm-group", RG])
-    assert p.returncode == 0, p.stdout + p.stderr
+    # round 3 R3-2: the run says it is not complete (exit 3), never "done"
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert f"Teardown {target}: not complete" in p.stdout and f"Teardown {target} done" not in p.stdout
     assert not [c for c in calls if c["argv"][:2] == ["group", "delete"]] and g.state["group"] is not None
     assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "delete"]]
     assert "log-harness" in g.names() and "could not read the Entra diagnostic settings" in p.stdout
-    assert f"az group delete -n {RG}" in p.stdout
+    # round 3 R3-1: the by-hand group delete only for all; harness says to run again with the rights
+    assert (f"az group delete -n {RG}" in p.stdout) is (target == "all")
+    assert ("run this teardown again" in p.stdout) is (target == "harness")
 
 
 def test_teardown_all_keeps_the_group_for_another_teams_export_to_the_workspace(tmp_path):
@@ -523,7 +528,7 @@ def test_teardown_all_keeps_the_group_for_another_teams_export_to_the_workspace(
     assert p.returncode == 0, p.stdout + p.stderr
     assert g.state["group"] is not None and "log-harness" in g.names()
     assert g.state["sub_exports"] == [["diag-platform-activity", WS_ID]]
-    assert "diag-platform-activity still sends to log-harness (this install did not create them)" in p.stdout
+    assert "diag-platform-activity still sends to log-harness (this install did not create it)" in p.stdout
 
 
 def test_teardown_all_deletes_this_installs_export_even_when_setup_env_says_no(tmp_path):
@@ -654,3 +659,114 @@ def test_names_that_could_change_a_query_are_refused_before_any_write(tmp_path, 
         p, calls = g.run(args)
         assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (args, p.stderr)
         assert writes(calls) == []
+
+
+# ------------------------------------------------------------------------------------- round 3 (G17)
+
+def test_r3_1_a_harness_teardown_that_keeps_the_estate_part_never_prints_the_group_delete(tmp_path):
+    """round 3 R3-1: the Entra listing fails on a full install. The Azure and Entra part stays, so the
+    plan never tells the person to delete the group by hand (that deletes what they chose to keep),
+    and the reason names the resources that stay first."""
+    st = install_state()
+    st["fail"] = ["diagnosticSettings?"]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["plan", "teardown", "harness"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "az group delete" not in p.stdout and "run this teardown again as" in p.stdout
+    assert "kept (it also holds resources that stay; also could not read the Entra" in p.stdout
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0 and "Teardown harness done." in p.stdout, p.stdout + p.stderr   # not "not complete": the estate part keeps it anyway
+
+
+def test_r3_1_all_with_an_untagged_resource_never_prints_the_group_delete(tmp_path):
+    st = install_state(untagged=[res("other-team-app", "Microsoft.Web/sites")])
+    st["fail"] = ["diagnosticSettings?"]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["plan", "teardown", "all"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "az group delete" not in p.stdout and "run this teardown again as" in p.stdout
+
+
+def test_r3_2_github_only_install_without_read_rights_ends_not_complete(tmp_path):
+    """round 3 R3-2: both listings fail on a GitHub-only install: the workspace and the group stay, the
+    run ends "not complete" with exit 3, the second run too."""
+    st = install_state(estate=False, reader=False)
+    st["fail"] = ["diagnosticSettings?", "monitor diagnostic-settings subscription list"]
+    g = Group(tmp_path, st, cfg_over={"ACTIVITY_LOG_EXPORT": "no", "ENTRA_EXPORT": "no"})
+    for _ in range(2):
+        p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+        assert p.returncode == 3, p.stdout + p.stderr
+        assert "Teardown harness: not complete, the workspace log-harness and the group rg-harness were kept" in p.stdout
+        assert "done." not in p.stdout and g.state["group"] is not None and "log-harness" in g.names()
+
+
+def test_r3_3_a_failed_delete_of_this_installs_export_stops_before_anything_else(tmp_path):
+    """round 3 R3-3: this install's own export could not be deleted. Nothing else is deleted (the
+    workspace and the group stay, so the export does not point at a deleted workspace); exit 3 and the
+    by-hand delete command."""
+    st = install_state()
+    st["sub_exports"] = [["diag-harness-activity-log", WS_ID]]
+    st["fail"] = ["monitor diagnostic-settings subscription delete"]
+    g = Group(tmp_path, st)
+    before = g.names()
+    p, calls = g.run(["teardown", "all", "--confirm-group", RG])
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert "STOPPED" in p.stdout and "Nothing but the" in p.stdout and "done." not in p.stdout
+    assert f'az monitor diagnostic-settings subscription delete --subscription {S.SUB} -n "diag-harness-activity-log" --yes' in p.stdout
+    assert g.state["group"] is not None and g.names() == before
+    deletes = [c for c in writes(calls) if "delete" in c["argv"]]
+    assert [c["argv"][:4] for c in deletes] == [["monitor", "diagnostic-settings", "subscription", "delete"]]
+
+
+def test_r3_3_an_entra_delete_that_fails_stops_too(tmp_path):
+    st = install_state()
+    entra = "diag-harness-entra-audit-" + S.SUB[:4]
+    st["entra_exports"] = [[entra, WS_ID]]
+    st["fail"] = ["--method delete"]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["teardown", "all", "--confirm-group", RG])
+    assert p.returncode == 3 and "STOPPED" in p.stdout, p.stdout + p.stderr
+    assert f"diagnosticSettings/{entra}?api-version" in p.stdout
+    assert g.state["group"] is not None and not deleted_ids(calls)
+
+
+def test_r3_n3_an_export_name_with_a_space_is_handled_whole(tmp_path):
+    """round 3 N3: one name per line, so another team's export whose name has a space is read whole
+    (kept, not split into two names that are each "not found")."""
+    st = install_state()
+    st["sub_exports"] = [["Platform activity", WS_ID]]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["teardown", "all", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Platform activity: kept, this install did not create it" in p.stdout
+    assert "Platform: not found" not in p.stdout and "activity: not found" not in p.stdout
+    assert g.state["sub_exports"] == [["Platform activity", WS_ID]] and g.state["group"] is not None
+
+
+def test_r3_n2_the_plan_names_every_export_to_the_workspace_not_two_fixed_names(tmp_path):
+    g = Group(tmp_path, install_state())
+    p, calls = g.run(["plan", "teardown", "all"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "every one that sends to log-harness and that this install created" in p.stdout
+    assert "harness-activity-log and Entra export harness-entra" not in p.stdout
+
+
+def test_r3_n4_a_held_teardown_keeps_the_core_and_notify_records(tmp_path):
+    """round 3 N4: the core resources stay (held for the estate part), so their deployment records stay
+    and status still shows core and notify installed."""
+    g = Group(tmp_path, install_state())
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    gone = records_deleted(calls)
+    assert not gone & {"harness-core", "harness-notify", "harness-notify-drift"}, gone
+    assert {"harness-github-alerts", "harness-github-dashboards"} <= gone
+    assert "harness-core" in g.state["records"] and "harness-notify" in g.state["records"]
+    assert "Deployment records of core and notify: kept with the held resources" in p.stdout
+
+
+def test_r3_n4_with_nothing_held_the_core_records_go(tmp_path):
+    g = Group(tmp_path, install_state(estate=False), cfg_over={"ESCALATION": "no"})
+    st = g.state; st["group"] = {"managed-by": "", "harness-install": ""}; g.save(st)   # group kept, nothing held
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {"harness-core", "harness-notify"} <= records_deleted(calls)

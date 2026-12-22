@@ -34,6 +34,8 @@ cmd_upgrade() {
         if step_installed "$s"; then state="installed"; else state="not installed"; fi
         this="DEPLOY"; list="$list $s" ;;
       estate-*) state="the team's (Azure and Entra)"; this="never touched by upgrade" ;;
+      core-reader)   # round 3 R3-4: say so when the identity exists but ESTATE_REPO is empty
+        state="$(status_reader_state "optional, run by name")"; this="never touched by upgrade (run harness/azure/setup.sh $s)" ;;
       *) state="optional, run by name"; this="never touched by upgrade (run harness/azure/setup.sh $s)" ;;
     esac
     printf ' %-18s %-7s %-40s %s\n' "$s" "$part" "$state" "$this"

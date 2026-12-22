@@ -767,7 +767,7 @@ itself so a later run finds the same resources: never change them by hand.
 | `SECURITY_ALERT_RULES` | Rules for open critical or high findings and overdue items | yes | Rarely |
 | `RECOMMENDED` | Use the recommended settings (never asked; `--advanced` asks every key) | yes | Never |
 | `ESTATE_PARTS` | `all` installs the Azure and Entra starter rules and dashboard; `none` skips them | all | When another team owns Azure alerting |
-| `ESTATE_REPO` | The repo that runs the estate jobs | `GITHUB_REPO` | Set to the harness repo |
+| `ESTATE_REPO` | The repo that runs the estate jobs (the harness repo) | empty: no `estate-jobs-missed` rule, and `core-reader` refuses; never a product repo | Set to the harness repo |
 | `ESTATE_ENVIRONMENT` | The estate jobs' GitHub environment | `harness-estate` | Rarely |
 | `ESTATE_READER_IDENTITY_NAME` | `id-<stem>-estate-reader` (recorded) | recorded | Never |
 | `USES_FORTIGATE` | Does the team run a FortiGate? Turns on the FortiGate questions | no | Yes when it does |
@@ -1313,7 +1313,7 @@ check them for your region.
 | Delivery records | `deliveries.jsonl` in the run archive and `RecordType=delivery` rows | As above |
 
 Retention is never lowered unless you pass `--lower-retention`. Example queries:
-[SETUP-GUIDE 2.11](SETUP-GUIDE.md#211-confirm-rows-arrive) and [6.5](SETUP-GUIDE.md#65-where-results-live).
+SETUP-GUIDE, [Confirm rows arrive](SETUP-GUIDE.md#211-confirm-rows-arrive) and [Where results live](SETUP-GUIDE.md#65-where-results-live).
 
 ## 23. Testing the harness
 
