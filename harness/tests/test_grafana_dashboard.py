@@ -344,7 +344,8 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         assert len(stats) == (4 if key == "azure-entra" else 6) and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
         "Advisories", "Azure and Entra", "What the words mean"]
-    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "What the words mean"]
+    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "Self-improvement",
+                                                                         "What the words mean"]
     assert [p["title"] for p in ACTIVITY["panels"] if p["type"] == "row"] == ["What the words mean"]
     assert [p["title"] for p in AZ_ENTRA["panels"] if p["type"] == "row"] == [
         "Azure alerts", "Entra and control plane", "Log exports", "VPN sign-ins", "What the words mean"]
