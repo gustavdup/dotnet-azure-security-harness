@@ -690,6 +690,19 @@ def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple
     return (n, issue), ""
 
 
+def _merge_first_parent(repo: Path, head_sha: str) -> str:
+    """The first parent of HEAD when HEAD is GitHub's merge commit for this head ('' otherwise)."""
+    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
+                       capture_output=True, text=True, check=False)
+    ids = p.stdout.split()
+    if p.returncode == 0 and len(ids) > 3:
+        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    if (p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids)
+            and re.fullmatch(r"[0-9a-f]{40}", head_sha or "") and ids[2] == head_sha):
+        return ids[1]
+    return ""
+
+
 def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
     """The commit the pull request's change is measured from (FX-R1a, GATE-3). In a pull_request run
     HEAD is GitHub's merge commit, built on the base branch as it is now; the event's base.sha is not
@@ -698,15 +711,11 @@ def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
     The first parent is trusted only when the second is the pull request's head (head_sha, from the
     event): a head that is itself a merge commit, checked out directly, is not mistaken for GitHub's.
     Otherwise, and for HEAD with one parent: the merge base of the event base and HEAD.
-    The settings are still read from the event base (older, trusted)."""
-    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
-                       capture_output=True, text=True, check=False)
-    ids = p.stdout.split()
-    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids) \
-            and (not head_sha or ids[2] == head_sha):
-        return ids[1]
-    if p.returncode == 0 and len(ids) > 3:
-        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    No head_sha: never the first parent (SIGATE2-5: a head that is itself a merge would hide the
+    agent's own side). The settings are read from the same first parent when it is used (SIGATE2-4)."""
+    fp = _merge_first_parent(repo, head_sha)
+    if fp:
+        return fp
     mb = subprocess.run(["git", "-C", str(repo), "merge-base", base, "HEAD"], capture_output=True, text=True, check=False)
     found = mb.stdout.strip()
     if mb.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", found):
@@ -780,7 +789,12 @@ def main(a) -> int:
         if not repo:
             raise FactsError("the repository is not known (GITHUB_REPOSITORY)")
         head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+            raise FactsError("the event names no head commit (pull_request.head.sha)")      # SIGATE2-5
         since = _diff_base(repo_root, base, head_sha)   # the merge commit's first parent, not the stale base.sha
+        # The settings from the base branch as it is now when that is known (SIGATE2-4): a team that
+        # tightened .harness/self-improve.yml after the pull request was opened is obeyed.
+        settings_at = _merge_first_parent(repo_root, head_sha) or base
         raw = _diff_raw(repo_root, since)
         changed = [p for _, p in raw]
         agent_logins = parse_agent_logins(os.environ.get(names.VAR_AGENT_LOGINS, ""))
@@ -789,7 +803,7 @@ def main(a) -> int:
         with tempfile.TemporaryDirectory(prefix="botpr-") as d:
             d = Path(d)
             settings_rel = os.path.relpath(config.repo_settings_file(), repo_root)
-            _base_tree(repo_root, base, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
+            _base_tree(repo_root, settings_at, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
             settings = config.load(d / "settings" / settings_rel,
                                    allow_fake=bool(os.environ.get(ghmod.FAKE_ENV)))
             facts = gather(gh, repo, event, changed, settings, agent_logins)

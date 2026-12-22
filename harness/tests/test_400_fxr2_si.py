@@ -483,3 +483,56 @@ def test_sigate2_2_quoted_lines_fit_after_sanitising_and_a_long_text_says_it_was
     assert left == len(text) - len(kept)
     short = DM._quoted("add a retry", "Issue body: ", 8, "issue #40")
     assert [e.message for e in short] == ["Issue body: add a retry"]
+
+
+# ---------------------------------------------------------------- SIGATE2-4, -5: HX-BOTPR's base and settings
+
+def _git(repo, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True,
+                          env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+                               "GIT_COMMITTER_EMAIL": "t@example.invalid", "PATH": "/usr/bin:/bin:/usr/local/bin",
+                               "HOME": str(repo)}).stdout.strip()
+
+
+@pytest.fixture
+def merged_repo(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / ".harness").mkdir()
+    (repo / ".harness" / "self-improve.yml").write_text("start: low-risk\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-qb", "agent")
+    (repo / "t.txt").write_text("agent\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "agent")
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    (repo / ".harness" / "self-improve.yml").write_text("start: never\n")      # tightened after the PR opened
+    _git(repo, "commit", "-qam", "tighten")
+    tip = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "--detach", tip)
+    _git(repo, "merge", "-q", "--no-ff", "-m", "M", "agent")
+    return repo, base, head, tip
+
+
+def test_sigate2_4_settings_are_read_from_the_base_branch_as_it_is_now(merged_repo, tmp_path):
+    repo, base, head, tip = merged_repo
+    at = botpr._merge_first_parent(repo, head) or base
+    assert at == tip
+    botpr._base_tree(repo, at, [".harness/self-improve.yml"], tmp_path / "s")
+    assert (tmp_path / "s" / ".harness" / "self-improve.yml").read_text() == "start: never\n"
+    src = (HARNESS / "lib" / "harnesslib" / "botpr.py").read_text()
+    assert "_base_tree(repo_root, settings_at, [settings_rel]" in src
+
+
+def test_sigate2_5_no_head_commit_never_trusts_a_merge_head(merged_repo):
+    repo, base, head, tip = merged_repo
+    assert botpr._merge_first_parent(repo, "") == ""
+    assert botpr._diff_base(repo, base, "") == _git(repo, "merge-base", base, "HEAD")
+    assert botpr._diff_base(repo, base, head) == tip
+    src = (HARNESS / "lib" / "harnesslib" / "botpr.py").read_text()
+    assert 'raise FactsError("the event names no head commit (pull_request.head.sha)")' in src
