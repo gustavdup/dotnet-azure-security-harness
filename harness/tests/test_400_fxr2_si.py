@@ -759,3 +759,68 @@ def test_si13_a_category_label_a_person_swapped_is_not_trusted(tmp_path):
 def test_si13_started_by_policy_needs_the_harness_start_record(tmp_path):
     assert _filled(tmp_path).started_by_policy is True
     assert _filled(tmp_path, start=False).started_by_policy is False
+
+
+# ---------------------------------------------------------------- SI-17: events that do nothing never replace a pending run
+
+def test_si17_the_concurrency_group_lists_exactly_the_routes_that_act():
+    import json
+    import re
+    wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
+    group = wf["concurrency"]["group"]
+    route = (HARNESS / "bin" / "si-route.sh").read_text()
+    issue_labels = set(json.loads(re.search(r"fromJSON\('(\[[^']*\])'\)", group).group(1)))
+    acting = set()
+    for line in re.findall(r"^\s*([a-z:|-]+)\) route=(?:resume|manual|ignore)", route, re.M):
+        acting |= set(line.split("|"))
+    assert issue_labels == acting
+    for cmd in re.search(r'case "\$first" in ([^)]*)\)', route).group(1).split("|"):
+        assert f"startsWith(github.event.comment.body, '{cmd}')" in group
+    assert "'si-rollback'" in group and "'si-reject:'" in group and "si-reject:*) route=outcome" in route
+    for prefix in re.search(r'reserved\(\) \{ case "\$1" in ([^)]*)\)', route).group(1).split("|"):
+        assert f"startsWith(github.event.workflow_run.head_branch, '{prefix.rstrip('*')}')" in group
+    assert "format('none-{0}', github.run_id)" in group and wf["concurrency"]["cancel-in-progress"] is False
+
+
+# ---------------------------------------------------------------- SI-16: no push for a task that is not being worked on
+
+@pytest.mark.parametrize("records,label,ok", [
+    (["start"], True, True),
+    (["start", "stop", "resume"], True, True),
+    (["start", "stop"], True, False),          # an old run re-run after the task stopped
+    (["start"], False, False),
+    ([], True, False),
+])
+def test_si16_push_requires_a_working_task(records, label, ok):
+    g = fakeapi.FakeGitHub.empty(REPO)
+    labels = [names.LABEL_TASK] + ([names.LABEL_WORKING] if label else [])
+    n = g.request("POST", f"/repos/{REPO}/issues", {"title": "t", "body": names.issue_marker("e" * 24), "labels": labels})["number"]
+    for kind in records:
+        g.request("POST", f"/repos/{REPO}/issues/{n}/comments", {"body": ghfacts.marker(kind, by="policy")})
+    issue = g.request("GET", f"/repos/{REPO}/issues/{n}")
+    env = {names.VAR_WRITER_LOGINS: ""}
+    if ok:
+        runner.require_working(g, REPO, n, issue, env)
+    else:
+        with pytest.raises(runner.TaskNotWorking):
+            runner.require_working(g, REPO, n, issue, env)
+
+
+def test_si16_an_engine_error_in_push_hands_the_task_over(monkeypatch):
+    import argparse
+    from harnesslib.selfimprove import gh as G
+    seen = {}
+    monkeypatch.setattr(runner, "_settings", lambda: _settings())
+    monkeypatch.setattr(G, "client", lambda *a, **k: object())
+
+    def moved(*a, **k):
+        raise runner.EngineError("the checkout is at aaa, the branch at bbb")
+    monkeypatch.setattr(runner, "run_push", moved)
+    monkeypatch.setattr(runner, "_handover", lambda c, s, r, n, meta, rows: seen.update(meta=meta) or 1)
+    a = argparse.Namespace(issue=4, patch="/nonexistent/change.patch", workdir="/tmp", task="", meta="", rows="",
+                           branch="", dependabot_pr=0, handover="")
+    assert runner.cmd_push(a) == 1
+    assert seen["meta"]["refused"] == "patch_refused" and "branch at bbb" in seen["meta"]["error"]
+    monkeypatch.setattr(runner, "run_push", lambda *a, **k: (_ for _ in ()).throw(runner.TaskNotWorking("#4 stop")))
+    seen.clear()
+    assert runner.cmd_push(a) == 1 and not seen                 # a stopped task: nothing written

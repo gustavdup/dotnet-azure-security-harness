@@ -119,9 +119,21 @@ env:
   SI_COPILOT_CLI: "@github/copilot@1.0.129"
 
 concurrency:
-  # One run per issue, pull request or branch at a time; runs are never cancelled (a cancelled run
-  # could leave a half-written status).
-  group: self-improve-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_branch || github.run_id }}
+  # One run per issue, pull request or branch at a time; a running run is never cancelled (a
+  # cancelled run could leave a half-written status). GitHub keeps only ONE pending run per group: a
+  # newer event replaces the pending one (SI-17). So an event that si-route.sh routes to "none" (any
+  # other label or comment, the harness's own status comments, a green run on a branch that is not a
+  # task branch) gets its own group and never pushes out a waiting raise, go-ahead or check-error
+  # run. A replaced pending run still loses nothing for labels: decide reads every label on the issue.
+  # Keep the lists here in step with si-route.sh (test_400_fxr2_si checks it).
+  group: >-
+    self-improve-${{
+    ((github.event_name == 'issues' && !contains(fromJSON('["harness-go-ahead","harness-raise:attempts","harness-raise:budget","harness-improve","si:snooze","si:wontfix"]'), github.event.label.name))
+    || (github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/snooze') && !startsWith(github.event.comment.body, '/wontfix'))
+    || (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name != 'si-rollback' && !startsWith(github.event.label.name, 'si-reject:'))
+    || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'failure' && !startsWith(github.event.workflow_run.head_branch, 'harness-si/') && !startsWith(github.event.workflow_run.head_branch, 'copilot/')))
+    && format('none-{0}', github.run_id)
+    || github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_branch || github.run_id }}
   cancel-in-progress: false
 
 jobs:

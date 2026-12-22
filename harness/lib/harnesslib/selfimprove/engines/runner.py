@@ -375,6 +375,23 @@ def _writers(env: dict) -> frozenset:
     return frozenset({"github-actions[bot]", *extra})
 
 
+class TaskNotWorking(EngineError):
+    """The task is not being worked on (stopped, done or never started): nothing is pushed or written."""
+
+
+def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) -> None:
+    """Push only for a task the harness is working on (SI-16): the harness-working label and, of the
+    harness's start, resume, stop and done records, the newest is a start or resume. A re-run of an
+    old run (its old start artifact) after the task stopped pushes nothing."""
+    from .. import ghfacts
+    labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
+    newest = ghfacts.last(ghfacts.records(gh, repo, int(issue_number), _writers(env)), "start", "resume", "stop", "done")
+    if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
+        state = newest.kind if newest else "no start record"
+        raise TaskNotWorking(f"#{issue_number} is not being worked on ({state}"
+                             f"{'' if names.LABEL_WORKING in labels else ', no ' + names.LABEL_WORKING + ' label'})")
+
+
 def task_facts(gh, repo: str, issue_number: int, env: dict) -> dict:
     """The task issue as the push job trusts it: written by the harness, open, one category label a
     harness identity applied. An unproven category is "" (the guard's strictest set)."""
@@ -590,6 +607,14 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     meta = meta or {}
     notes: list = []
     facts = task_facts(gh, repo, issue_number, env)
+    require_working(gh, repo, issue_number, facts["issue"], env)
+    if not branch:
+        # A fix attempt names no branch: the task's open pull request says it, not the issue title a
+        # person may have changed since (SI-16).
+        from .. import ghfacts
+        pr_now = ghfacts.find_pr(gh, repo, int(issue_number), facts["issue"], _writers(env))
+        ref = str(((pr_now or {}).get("head") or {}).get("ref") or "")
+        branch = ref if ref.startswith(names.BRANCH_PREFIX) else ""
     branch = check_branch(branch or names.task_branch(issue_number, facts["title"]))
     if dependabot_pr is None and branch.startswith(names.BRANCH_PREFIX + "dep-"):
         dependabot_pr = int(branch.rsplit("-", 1)[1])
@@ -902,6 +927,7 @@ def cmd_push(a) -> int:
         print(f"push: the patch is for #{meta.get('issue')}, not #{a.issue}", file=sys.stderr)
         return EXIT_ERROR
     rows = getattr(a, "rows", "")
+    client = None
     try:
         inner = ghmod.client()
 
@@ -919,7 +945,24 @@ def cmd_push(a) -> int:
         print(f"self-improvement is off: {exc} (push stopped before the next write)")
         _outputs({"pushed": "false", "refused": StopReason.SWITCHED_OFF.value})
         return EXIT_OK
-    except (EngineError, ghmod.GitHubError, OSError, ValueError) as exc:
+    except TaskNotWorking as exc:
+        print(f"push: {exc}: nothing pushed", file=sys.stderr)
+        _outputs({"pushed": "false", "refused": "not_working"})
+        return EXIT_NO
+    except EngineError as exc:
+        # The push could not go ahead (the branch moved, a checkout mismatch, an unusable patch): the
+        # task stops with the reason instead of staying "working" with nobody told (SI-16).
+        print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
+        if client is None:
+            return EXIT_ERROR
+        try:
+            return _handover(client, settings, repo, int(a.issue),
+                             {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                              "attempt": meta.get("attempt")}, rows)
+        except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
+            print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
+            return EXIT_ERROR
+    except (ghmod.GitHubError, OSError, ValueError) as exc:
         print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
         return EXIT_ERROR
     for n in out.notes:

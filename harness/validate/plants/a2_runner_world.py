@@ -65,11 +65,17 @@ class World:
         self.issue = self.open_issue(category)
         self.n = 0
 
-    def open_issue(self, category: str, author: str = "github-actions[bot]") -> int:
+    def open_issue(self, category: str, author: str = "github-actions[bot]", working: bool = True) -> int:
         labels = [names.LABEL_TASK] + ([names.category_label(category)] if category else [])
+        if working:
+            labels.append(names.LABEL_WORKING)
         issue = self.fake.as_actor(author).request("POST", f"/repos/{REPO}/issues", {
             "title": "Add a test for calc", "body": names.issue_marker(FP) + "\n## What failed or is missing\nA test.",
             "labels": labels})
+        if working:     # the controller started it: the push job pushes only for a task being worked on
+            from harnesslib.selfimprove import ghfacts  # noqa: PLC0415
+            self.fake.as_actor(author).request("POST", f"/repos/{REPO}/issues/{issue['number']}/comments",
+                                               {"body": ghfacts.marker("start", by="policy")})
         return int(issue["number"])
 
     def checkout(self, sha: str) -> Path:
