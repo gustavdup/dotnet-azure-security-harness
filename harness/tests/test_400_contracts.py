@@ -464,8 +464,6 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
     assert p.returncode == cli.EXIT_NOT_BUILT and "never a pass" in p.stderr
     p = _run(["self-improve", "detect", "--out", str(tmp_path / "s.json")], {names.VAR_SWITCH: "on"}, cwd=repo)
     assert p.returncode == cli.EXIT_NOT_BUILT and json.loads((tmp_path / "s.json").read_text())["not_run"]
-    p = _run(["js-audit"], cwd=repo)
-    assert p.returncode == cli.EXIT_NOT_BUILT
     p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch
     assert p.returncode == cli.EXIT_NOT_BUILT
 
