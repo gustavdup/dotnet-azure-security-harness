@@ -1,0 +1,6 @@
+{
+  "name": "fixture-web-assets",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Front-end assets of the fixture app; the PR-01-JS audit reads package-lock.json"
+}
