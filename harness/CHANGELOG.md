@@ -256,6 +256,9 @@ Self-improvement fixes (review rounds 1 and 2):
   HX-VERSIONS messages, the fix hint, the template comments, the setup question help and
   `setup.sh self-improve status` show the working form. SETUP-GUIDE 1.15, the guide and the setup
   skill run `plan --apply` (which makes the environment) before putting the secrets in it.
+- **Release build retries the image push.** ghcr.io sometimes answers "unknown blob" to
+  `docker push`; the build step now tries the staging push (`rc-<commit>`) up to 4 times before it
+  fails. A retry cannot use up a version.
 
 ### Breaking changes
 
