@@ -498,9 +498,10 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, 
            branch: str | None = None) -> tuple[list[Row], str]:
     """(rows, pinned image reference or '').
     4.0.0: a beta tag (vX.Y.Z-beta.N) may sit on a commit of a gate branch. Its branch is `branch`
-    when given, else main when X is on main, else the branch its release build ran on. A deleted
-    gate branch (merged and removed) is accepted on GitHub's record that X is the merge commit of a
-    pull request into it (the reviewed row); a stable tag must be on main."""
+    when given, else the branch its release build ran on (main when no run can be found and X is
+    on main). A gate branch that was deleted or rebased since is accepted on GitHub's record that X
+    is the merge commit of a pull request into it with the full gate passed (the reviewed row);
+    built and attested still need that branch. A stable tag must be on main."""
     m = TAG.match(tag)
     if not m:
         return [Row("tag", FAIL, f"{tag!r} is not vX.Y.Z or vX.Y.Z-beta.N")], ""
@@ -515,12 +516,18 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, 
     rows = [Row("lineage", PASS, f"{tag} = {tagged[:12]}, release commit on {parent[:12]}"), check_version(git, tagged, version)]
     if branch is None:
         branch = MAIN
-        if is_beta(version) and not (git.commit(main_ref) and git.is_ancestor(parent, main_ref)):
+        if is_beta(version):
+            # The branch its release build ran on, first: a gate branch merged into main later (merge
+            # commit) puts X on main too, but its review and attestation are the gate branch's.
             found, problem = build_branch(gh_get, repo, parent)
-            if problem:
-                rows.append(Row("branch", ERROR if "HTTP" in problem else FAIL, problem))
+            if found:
+                branch = found
+            elif "HTTP" in problem:
+                rows.append(Row("branch", ERROR, problem))
                 return rows, ""
-            branch = found
+            elif not (git.commit(main_ref) and git.is_ancestor(parent, main_ref)):
+                rows.append(Row("branch", FAIL, problem))
+                return rows, ""
     if branch != MAIN and not is_beta(version):
         rows.append(Row("branch", FAIL, f"a stable release is cut from {MAIN} only, not {branch}"))
         return rows, ""
@@ -530,9 +537,12 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, 
     else:
         ref = branch_ref(branch)
         on = check_on_main(git, parent, ref, branch)
-        if on.outcome == ERROR and reviewed.outcome == PASS:
-            on = Row("on branch", PASS, f"{branch} is not in the clone (merged and deleted?); GitHub records "
-                                        f"{parent[:12]} as the merge commit of a pull request into {branch}")
+        if on.outcome != PASS and reviewed.outcome == PASS:
+            # The gate branch was deleted, or rebased after the beta: GitHub's record that X is the
+            # merge commit of a pull request into it (full gate passed) is the lineage, together with
+            # the release run on that branch (built) and the attestation from refs/heads/<branch>.
+            on = Row("on branch", PASS, f"{branch} no longer holds {parent[:12]} ({on.detail}); GitHub records it "
+                                        f"as the merge commit of a pull request into {branch}")
         rows += [Row("branch", PASS, f"beta {version} from {branch}"), on]
     rows.append(reviewed)
     pins, ref = check_pins(git, parent, tagged, repo, version)

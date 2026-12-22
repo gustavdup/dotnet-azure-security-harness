@@ -446,3 +446,48 @@ def test_channel_set_errors(tmp_path):
     assert C.run_set(repo, p, "not a repo", "beta", _release_api([("v3.4.0", False)]), False, out=lambda s: None) == 3
     p.write_text("version: 1\nharness_channel: nope\n")
     assert C.run_set(repo, p, SRC, "beta", _release_api([("v3.4.0", False)]), False, out=lambda s: None) == 3
+
+
+def _beta_attest(seen):
+    def attest(cmd):
+        seen.append(cmd[cmd.index("--source-ref") + 1])
+        return 0, '[{"verificationResult": {}}]'
+    return attest
+
+
+def test_verify_beta_after_the_gate_branch_merged_into_main_with_a_merge_commit(tmp_path):
+    v = "4.0.0-beta.1"
+    root, x = _harness_repo(tmp_path, v, "feature/v4")
+    _release_commit(root, "feature/v4", v)
+    git(root, "merge", "-q", "--no-ff", "-m", "merge feature/v4", "feature/v4")
+    git(root, "update-ref", "refs/remotes/origin/main", "main")
+    assert git(root, "merge-base", "--is-ancestor", x, "main") == ""             # X is on main now
+    seen = []
+    api = Api(x, v, "feature/v4", [check("Branch verdict")], run_branch="feature/v4")
+    rows, _ = _verify(root, api, f"v{v}", _beta_attest(seen))
+    assert R.exit_code(rows) == 0, R.render(rows)
+    assert set(seen) == {"refs/heads/feature/v4"} and "into feature/v4" in next(r.detail for r in rows if r.check == "reviewed")
+
+
+def test_verify_beta_after_the_gate_branch_was_rebased(tmp_path):
+    v = "4.0.0-beta.1"
+    root, x = _harness_repo(tmp_path, v, "feature/v4")
+    _release_commit(root, "feature/v4", v)
+    # Rewrite the gate branch: X is no longer on it.
+    git(root, "update-ref", "refs/remotes/origin/feature/v4", "main")
+    api = Api(x, v, "feature/v4", [check("Branch verdict")], run_branch="feature/v4")
+    rows, _ = _verify(root, api, f"v{v}", _beta_attest([]))
+    assert R.exit_code(rows) == 0 and "no longer holds" in next(r.detail for r in rows if r.check == "on branch"), R.render(rows)
+    # Without GitHub's record of the reviewed merge, the rewritten branch is not accepted.
+    rows, _ = _verify(root, Api(x, v, "feature/v4", [], run_branch="feature/v4"), f"v{v}", _beta_attest([]))
+    assert outcomes(rows)["on branch"] == "FAIL" and outcomes(rows)["reviewed"] == "FAIL"
+
+
+def test_verify_beta_from_main_without_a_build_run_lookup(tmp_path):
+    """A beta cut from main: the release run is on main; verify needs no --branch."""
+    v = "4.0.0-beta.1"
+    root, x = _harness_repo(tmp_path, v)
+    _release_commit(root, "main", v)
+    seen = []
+    rows, _ = _verify(root, Api(x, v, "main", [check("Final verdict")]), f"v{v}", _beta_attest(seen))
+    assert R.exit_code(rows) == 0 and set(seen) == {"refs/heads/main"}, R.render(rows)

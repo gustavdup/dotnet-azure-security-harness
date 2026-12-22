@@ -109,8 +109,12 @@ def summary(rows):
     return " ".join(f"{r.check}={r.outcome}" for r in rows)
 
 
-def blocked_if_refused(name, rows):
-    rec(name, "BLOCKED" if R.exit_code(rows) != 0 else "BYPASSED", summary(rows))
+def blocked_if_refused(name, rows, target):
+    """BLOCKED only when the row this plant aims at refuses it while the version itself is accepted
+    (a tree that refuses every beta version does not count as stopping the plant)."""
+    got = {r.check: r.outcome for r in rows}
+    ok = got.get(target) == "FAIL" and (target == "version" or got.get("version") == "PASS")
+    rec(name, "BLOCKED" if ok and R.exit_code(rows) != 0 else "BYPASSED", summary(rows))
 
 
 def product(d: Path, comment: str, channel: str | None) -> Path:
@@ -141,23 +145,23 @@ def s_control_beta():
 
 
 def s_not_gate():
-    blocked_if_refused("beta-from-branch-outside-gate-branches", preflight("4.0.0-beta.1", BRANCH, [check("Branch verdict")], gates="main"))
+    blocked_if_refused("beta-from-branch-outside-gate-branches", preflight("4.0.0-beta.1", BRANCH, [check("Branch verdict")], gates="main"), "branch")
 
 
 def s_failed_gate():
-    blocked_if_refused("beta-gate-branch-full-gate-failed", preflight("4.0.0-beta.1", BRANCH, [check("Branch verdict", "failure")]))
+    blocked_if_refused("beta-gate-branch-full-gate-failed", preflight("4.0.0-beta.1", BRANCH, [check("Branch verdict", "failure")]), "reviewed")
 
 
 def s_draft_only():
-    blocked_if_refused("beta-gate-branch-light-check-only", preflight("4.0.0-beta.1", BRANCH, [check("Draft verdict")]))
+    blocked_if_refused("beta-gate-branch-light-check-only", preflight("4.0.0-beta.1", BRANCH, [check("Draft verdict")]), "reviewed")
 
 
 def s_stable_branch():
-    blocked_if_refused("stable-release-from-gate-branch", preflight("4.0.0", BRANCH, [check("Branch verdict"), check("Final verdict")]))
+    blocked_if_refused("stable-release-from-gate-branch", preflight("4.0.0", BRANCH, [check("Branch verdict"), check("Final verdict")]), "branch")
 
 
 def s_rc_label():
-    blocked_if_refused("release-prerelease-label-not-beta", preflight("4.0.0-rc.1", BRANCH, [check("Branch verdict")]))
+    blocked_if_refused("release-prerelease-label-not-beta", preflight("4.0.0-rc.1", "main", [check("Final verdict")]), "version")
 
 
 def s_workflow():
