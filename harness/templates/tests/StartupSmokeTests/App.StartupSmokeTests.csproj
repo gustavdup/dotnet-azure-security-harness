@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Harness startup smoke test (PR-10, EST-10). Rename to <YourApp>.StartupSmokeTests.csproj, keep the
+       .StartupSmokeTests ending (the harness finds the project by it), point the ProjectReference at the web
+       host that app.yml startup_smoke.hosts[].project names, and add the project to the solution. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>  <!-- the web host's target framework -->
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.2" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <!-- The same major version as the web host's ASP.NET Core. -->
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/App.Web.Host/App.Web.Host.csproj" />
+  </ItemGroup>
+</Project>

@@ -73,6 +73,12 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # and removes these two lines.
     ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
     ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 N2 (startup smoke PR-10, EST-10): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
+    # (the check doc is harness/github/pr-gate/PR-10-startup-smoke/README.md) and removes these four lines.
+    ("config-key", "startup_smoke"): "4.0.0 startup smoke settings (PR-10, EST-10); the guide entry is written by group Q1 in wave 2",
+    ("team-file", "App.StartupSmokeTests.csproj"): "4.0.0 startup smoke test project template; the guide entry is written by group Q1 in wave 2",
+    ("team-file", "HarnessStartupSmoke.cs"): "4.0.0 startup smoke test template (harness-owned); the guide entry is written by group Q1 in wave 2",
+    ("team-file", "SmokeSetup.cs"): "4.0.0 startup smoke test template (the app's settings); the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }
