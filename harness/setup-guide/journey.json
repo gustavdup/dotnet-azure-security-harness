@@ -102,7 +102,7 @@
    "title": "Copy the callers and settings into the product repo",
    "who": "any developer, reviewed by the dev lead",
    "time": "45 minutes",
-   "why": "Six short caller workflows run the harness; the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
+   "why": "Seven short caller workflows run the harness (the seventh, self-improve.yml, stays skipped until self-improvement is switched on); the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
    "needs": [
     "1.1 done",
     "A clone of the product repo on a new branch"
@@ -124,7 +124,7 @@
      "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
     }
    ],
-   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml and full-scan.yml, each pinned to the SHA with # v3.4.0.",
+   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml and self-improve.yml, each pinned to the SHA with # v3.4.0; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
    "if_fails": "Default branch not `main`: `repo-baseline init` (1.3) rewrites the callers' `branches:` lines, or see the table in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). No infra folder: `infra_dir: none`. No unit test project: PR-06 shows NOT_CONFIGURED.",
    "see": [
     "#setup-11-copy-the-callers-and-settings-in",
@@ -381,6 +381,78 @@
    "see": [
     "#setup-111-uptimerobot-optional"
    ]
+  },
+  {
+   "id": "gh-new-checks",
+   "number": "1.12",
+   "title": "The 4.0.0 checks: agent instructions, the app starts, licences, npm audit",
+   "who": "the dev lead",
+   "time": "30 minutes to 2 hours",
+   "why": "Agents get the harness's rules in AGENTS.md; PR-10 and EST-10 prove the app still starts after a dependency or agent change; PR-11 checks package licences and keeps an SBOM; PR-01-JS audits npm and yarn lock files. All warn until 2027-01-21.",
+   "needs": [
+    "1.7 done (the setup pull request merged)",
+    "The harness clone from 1.2 beside the app"
+   ],
+   "do": [
+    {
+     "label": "Write the agent instructions into AGENTS.md (commit them in a pull request)",
+     "cmd": "cd dotnet-security-harness/harness/lib\nHARNESS_REPO_ROOT=../../../APP python3 -m harnesslib agents-md --write"
+    },
+    {
+     "label": "Copy the startup smoke test project",
+     "cmd": "cp -R dotnet-security-harness/harness/templates/tests/StartupSmokeTests APP/tests/App.StartupSmokeTests"
+    },
+    {
+     "text": "Reference the host project in `App.StartupSmokeTests.csproj`, put the app's setup in `SmokeSetup.cs` (keep `HarnessStartupSmoke.cs` unchanged), and add `startup_smoke` with the host to `.harness/app.yml`. Details in [Setup guide: The 4.0.0 checks](#setup-114-the-400-checks-npm-audit-the-app-starts-licences)."
+    },
+    {
+     "text": "In `.harness/rollout.yml`, plan to move PR-01-JS and PR-11 to `block-new` before 2027-01-21. A check the team does not want can be switched off with `enabled: false` and a note."
+    }
+   ],
+   "success": "The next pull request's report lists PR-01-JS, PR-10 and PR-11 (PASS, a warning, or not configured with the reason); python3 -m harnesslib agents-md --check says every block is current.",
+   "if_fails": "PR-10 `smoke_template_changed`: copy HarnessStartupSmoke.cs again unchanged. PR-01-JS `lock_file_missing`: commit the lock file. A gate run refused by GitHub after the upgrade: the caller lacks issues: read.",
+   "see": [
+    "#setup-114-the-400-checks-npm-audit-the-app-starts-licences",
+    "#use-the-app-starts-startup-smoke-pr-10-est-10",
+    "#use-agent-instructions-agents-md"
+   ],
+   "optional": true
+  },
+  {
+   "id": "gh-self-improve",
+   "number": "1.13",
+   "title": "Self-improvement (off by default)",
+   "optional": true,
+   "who": "the repo admin, with the dev lead and the security owner",
+   "time": "1 to 2 hours",
+   "why": "The harness opens one issue per gap it finds and has an AI propose the fix as a draft pull request that a person reviews and merges. It stays off until the master switch is on and the repo's settings say enabled with the team's data approval.",
+   "needs": [
+    "The harness running green for a while",
+    "The team's decision on which AI provider may receive this repo's code",
+    "Who creates the GitHub App, tokens or keys (the harness never handles them)"
+   ],
+   "do": [
+    {
+     "label": "Write the settings (stages .harness/self-improve.yml for a pull request; start: never for the first week)",
+     "cmd": "harness/azure/setup.sh self-improve settings"
+    },
+    {
+     "text": "Merge the staged files by a person's pull request. Create the credentials the settings need (the GitHub App for engine runner, the agent token for cloud-agent, the provider's key or sign-in) and put every secret in the environment harness-self-improve only."
+    },
+    {
+     "text": "Put the non-secret values in `.harness/baseline.toml` `[harness_variables] self_improve`, run repo-baseline `plan --apply` (labels, environment, variables), give BASELINE_TOKEN Secrets: read, and run `agents-md --write`."
+    },
+    {
+     "label": "Switch on and prove it",
+     "cmd": "harness/azure/setup.sh self-improve on --repo OWNER/APP\nharness/azure/setup.sh self-improve doctor --repo OWNER/APP"
+    }
+   ],
+   "success": "self-improve status shows the switch on, every credential present (names only); doctor shows no problem; the nightly's HX-SELFIMPROVE row passes.",
+   "if_fails": "`self-improve on` refused: the default-branch self-improve.yml is missing, not enabled, not valid or has no data approval. A secret at repo level: move it to the environment. To stop everything at once: harness/azure/setup.sh self-improve off.",
+   "see": [
+    "#setup-115-self-improvement-optional-off-by-default",
+    "#use-31-self-improvement-the-harness-finds-and-fixes-its-own-gaps"
+   ]
   }
  ],
  "azure": {
@@ -535,6 +607,22 @@
    [
     "The scheduled jobs and what they report",
     "#use-3-scheduled-jobs-nightly-watch-and-estate-jobs"
+   ],
+   [
+    "Agent pull requests and what HX-BOTPR refuses",
+    "#use-agent-pull-requests-and-hx-botpr"
+   ],
+   [
+    "Self-improvement: go-ahead, limits, snooze and dismiss, roll back",
+    "#use-31-self-improvement-the-harness-finds-and-fixes-its-own-gaps"
+   ],
+   [
+    "Finding issues and the weekly backlog report",
+    "#use-finding-issues-and-the-weekly-backlog-report"
+   ],
+   [
+    "Switch one check off, or try harness betas",
+    "#use-switching-one-check-off-enabled-false"
    ],
    [
     "Hand-over checklist",
