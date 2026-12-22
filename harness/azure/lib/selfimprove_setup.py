@@ -153,6 +153,13 @@ def cmd_render(a, env=None) -> int:
             d.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(TEMPLATES / src, d)
             print(f"      engine cloud-agent: {d}")
+    else:
+        # SETUP-11: an earlier cloud-agent run staged the Copilot files; the staged folder now matches the engine.
+        for dst in COPILOT_FILES.values():
+            d = out / dst
+            if d.is_file():
+                d.unlink()
+                print(f"      removed from the staged folder (code engine is not cloud-agent): {d}")
     print("      .harness/app.yml (add or change in the same pull request):")
     print("        startup_smoke:")
     print(f"          run_on: {_v(env, 'SI_STARTUP_SMOKE', 'dependency-and-agent')}")
@@ -311,13 +318,28 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
         found += [f"live: {p}" for p in live_found if p not in found]
         text.append("  live check: one call per role made with the credentials in this shell")
     counted = s["switch"] == "on" or bool(settings.enabled)
-    return text, problems + found, counted
+    return text, problems + [_soft(p) for p in found], counted
+
+
+# FXR2 SETUPREL2-6: the subscription token's 30-day notice is a warning (the token still works), never a
+# problem that fails doctor; "expired" and "not a date" still count.
+_TOKEN_WARNING = re.compile(r"the Claude subscription token \(made [0-9-]+\) expires on [0-9-]+ \([0-9]+ days\)")
+WARNING = "(warning, it still works)"
+
+
+def _soft(p: str) -> str:
+    return f"{p} {WARNING}" if _TOKEN_WARNING.search(p) and not p.endswith(WARNING) else p
+
+
+def counts(p: str) -> bool:
+    """A problem line that makes doctor fail: not information, not a warning."""
+    return not (p.endswith("(information)") or p.endswith(WARNING))
 
 
 def cmd_report(a) -> int:
     text, problems, counted = report(Path(a.dir), a.repo, a.wanted_channel or "", live=bool(a.live))
     print("\n".join(text))
-    real = [p for p in problems if not p.endswith("(information)")]
+    real = [p for p in problems if counts(p)]
     if problems:
         print("  problems:" if counted else "  notes (self-improvement is off here, so none counts as a problem):")
         for p in problems:

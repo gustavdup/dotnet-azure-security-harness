@@ -31,3 +31,28 @@ def test_beta_links_point_into_the_harness_at_the_beta_tag():
     assert url.startswith("https://github.com/o/harness/blob/v4.0.0-beta.1/")
     # a version the harness never cuts is not trusted as a tag
     assert "/o/app/" in doclinks.harness_url("changelog", "https://github.com", "o/harness", "4.0.0-rc.1", "o/app")
+
+
+def test_nightly_estate_artifacts_survive_a_rerun_of_failed_jobs():
+    # GATE-10: no run attempt in the EST-06 / EST-10 artifact names, uploaded with overwrite.
+    from pathlib import Path
+    wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "repo-nightly.yml").read_text()
+    for t in ("est06", "est10"):
+        names = [ln.strip() for ln in wf.splitlines() if f"name: harness-{t}-" in ln]
+        assert names == [f"name: harness-{t}-${{{{ github.run_id }}}}"] * 2, names
+
+
+def test_agent_path_sets_follow_the_settings_folder(monkeypatch):
+    # GATE-14: a repo with settings-dir config/harness.
+    from harnesslib import agentpaths as A
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", "config/harness")
+    assert not A.allowed("dependency-fix", "config/harness/stack-manifest.yml")
+    assert not A.allowed("dependency-fix", "config/harness/semgrep-rules/x.yml")
+    assert not A.allowed("dependency-fix", ".harness/app.yml")
+    assert A.allowed("dependency-fix", "src/App/App.csproj")
+    assert A.allowed("repo-config", "config/harness/app.yml")
+    assert not A.allowed("repo-config", ".harness/app.yml")
+    monkeypatch.delenv("HARNESS_SETTINGS_DIR")
+    assert A.allowed("repo-config", ".harness/app.yml")
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", "../etc")     # not a plain repo folder: the default
+    assert A.allowed("repo-config", ".harness/app.yml")

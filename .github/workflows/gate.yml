@@ -60,8 +60,15 @@ jobs:
           docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             -t "$image:ci-$SHA" "$ctx"
           rm -rf "$ctx"
-          docker push -q "$image:ci-$SHA"
+          # ghcr.io sometimes answers a push with "unknown blob": try 3 times (10 s, then 30 s apart). Only
+          # the ci-<commit> tag is pushed here.
+          for wait in 10 30 0; do
+            docker push -q "$image:ci-$SHA" && break
+            [ "$wait" = 0 ] && { echo "::error::docker push failed 3 times"; exit 1; }
+            echo "::warning::docker push failed; trying again in $wait s"; sleep "$wait"
+          done
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
+          [[ "${ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the pushed image"; exit 1; }
           echo "ref=$image:ci-$SHA@${ref#*@}" >> "$GITHUB_OUTPUT"
           echo "Harness image for this run: \`$image:ci-$SHA@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"
 

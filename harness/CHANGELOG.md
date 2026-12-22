@@ -27,6 +27,53 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
 `harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
 stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) too.
 
+### Since beta.1
+
+- **The harness repo's bot pull requests are judged more strictly (GATE-4).** A `dependency-fix`
+  task in the harness repo may change dependency files only (requirements, lock files, project
+  files), never the gate or validation code. The weakening check now also catches a gitleaks
+  allowlist or a turned-off default rule, a Semgrep rule removed or narrowed by `paths`, a new or
+  longer `skip_allowlist` entry, a YAML key written twice, and a Python function or class defined
+  twice at the top level.
+- **PR-01-JS refuses a yarn setting that runs repo code (GATE-5).** `yarn-path` in `.yarnrc`,
+  `yarnPath` or `plugins` in `.yarnrc.yml`, and a `packageManager` that is a URL make the audit run
+  code from the pull request: the check fails with "audit-off" and says what to write instead
+  (`"packageManager": "yarn@4.5.0"`). Breaking for a Berry repo that keeps `yarnPath`. The audit
+  runs with `YARN_IGNORE_PATH=1` and without the step's GitHub command files, and the steps after it
+  run in a clean shell.
+- **PR-10 runs on drafts too (GATE-6).** A person's draft pull request is selected like any other
+  (it used to be skipped).
+- **A check that the pull request itself switches off is judged with the base commit's mode
+  (GATE-7)**, not always as `block`.
+- **A private harness repo: optional secret `HARNESS_RELEASE_TOKEN` (DOCS-5, GATE-12).** WF-01's
+  release lookup reads the harness repo with it when set; a repo the token cannot read is an error
+  that names the secret, never "no such release". The caller template passes it.
+- **`python3.12` in every documented command (SETUPREL2-1).** The channel command and the rest used
+  `python3 -P`, which needs 3.11 or later. `install-callers` says to install PyYAML in a venv when
+  it is missing, instead of a traceback.
+- **`install-callers` (SETUPREL2-3, SETUPREL2-4).** A caller that calls another harness repo is
+  listed as `other`, not "ok"; when no caller calls this harness the run is refused (exit 1) with
+  the `--replace-source` hint and nothing is written. A caller the team renamed is re-pinned where
+  it is and its template is not added beside it.
+- **One harness per organisation (SETUPREL2-2).** USING has the tested steps: copy from a release
+  tag with history and without tags, reset the original's own settings, take updates by fetching one
+  tag into `refs/upstream/`. "Use this template" is no longer suggested (it cannot merge updates).
+- **Self-improvement doctor (SETUPREL2-6).** The subscription token's 30-day notice is a warning and
+  no longer fails `setup.sh self-improve doctor`.
+- **Release checks (GATE-16).** `releasecheck verify` expects six pinned workflows (self-improve too).
+- **Pull request comment links of a beta (SETUPREL2-5)** point into the harness at its beta tag.
+- **Image push retry.** The release build and the gate's image build try `docker push` 3 times (10 s,
+  then 30 s apart) when ghcr.io answers "unknown blob"; the digest check still follows. The release
+  pushes only `rc-<commit>` there, so a retry cannot use up a version.
+- **Smaller fixes.** The nightly's EST-06 and EST-10 artifacts no longer carry the run attempt, so
+  "Re-run failed jobs" of the estate job finds them (GATE-10). The agent path sets follow the
+  caller's `settings-dir` (GATE-14). `setup.sh doctor` with no repo in setup.env shows the soft
+  self-improvement line instead of stopping (SETUP-5). `self-improve settings` removes staged
+  Copilot files when the code engine is no longer cloud-agent (SETUP-11). SELF-IMPROVEMENT says
+  `setup.sh self-improve` reads `.harness/` only (SETUP-10).
+- **Upgrade order (DOCS-4).** "Upgrading from 3.4.x" now starts with Azure, then the harness repo,
+  then the product repos.
+
 ### What is new
 
 - **Self-improvement** (`self-improve.yml`, a reusable workflow with a caller template;
@@ -171,6 +218,11 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
 
 ### Breaking changes
 
+- **HX-BOTPR fails a pull request from any bot other than Dependabot that is not a harness task**
+  (`no_task`; the check is locked and cannot be suppressed). A release bot, Renovate, a workflow
+  that opens pull requests with the job token or a person's own coding agent is blocked after the
+  upgrade. List what the repo runs before upgrading; for those changes a person opens the pull
+  request (GATE-15).
 - **The pr-gate caller must grant `issues: read` to the `harness` job.** HX-BOTPR (the agent pull
   request guard, in the policy job) reads the task issue, its labels and timeline; a called job
   cannot have more than its caller grants, so without it GitHub refuses the whole gate run. Copy
