@@ -12,6 +12,11 @@ Suites:
   gate      planted pull requests through the pr-gate jobs (wfrun.py, Docker)        1 to 2 hours
 --quick runs every suite except gate. --jobs splits the gate scenarios over N workers.
 
+4.0.0: more suites come from manifest.d/*.yml, one file per build group, so groups never edit the
+same file. A fragment holds `suites: {<name>: {script: <file>.py, scenarios: [...]}}` and may hold
+`known_issues:`; the script lives in this folder and prints the same rows. A suite or known issue
+named twice (here or in manifest.yml) is refused.
+
 Pass: every scenario in the manifest ran, every plant ended BLOCKED (or WARNED where it declares
 ROW-WARN) and every control OK; the only
 other status allowed is the one a known issue in the manifest names. A scenario that did not run,
@@ -36,6 +41,36 @@ SCRIPTS = {"baseline": ["baseline.py"], "watch": ["watch1.py", "watch2.py", "wat
 # WARNED: gate.py prints it only for a scenario that declares ROW-WARN (found, warns inside a dated
 # window) and is counted apart from BLOCKED (3.3.1 F-12).
 GOOD = {"BLOCKED", "WARNED", "OK"}
+
+
+_SCRIPT = __import__("re").compile(r"^[a-z0-9_]+\.py$")
+
+
+def load_manifest(here: Path = HERE) -> tuple[dict, dict]:
+    """manifest.yml plus the manifest.d fragments: (manifest, scripts per suite)."""
+    manifest = yaml.safe_load((here / "manifest.yml").read_text())
+    scripts = {k: list(v) for k, v in SCRIPTS.items()}
+    manifest.setdefault("known_issues", {})
+    for frag in sorted((here / "manifest.d").glob("*.yml")):
+        data = yaml.safe_load(frag.read_text()) or {}
+        if not isinstance(data, dict) or set(data) - {"suites", "known_issues"}:
+            raise SystemExit(f"{frag.name}: only suites and known_issues")
+        for name, body in (data.get("suites") or {}).items():
+            if name in manifest["suites"] or name in scripts:
+                raise SystemExit(f"{frag.name}: suite {name} is already defined")
+            if not isinstance(body, dict) or set(body) != {"script", "scenarios"}:
+                raise SystemExit(f"{frag.name}: suite {name} needs exactly script and scenarios")
+            if not _SCRIPT.match(str(body["script"])) or not (here / body["script"]).is_file():
+                raise SystemExit(f"{frag.name}: suite {name}: script {body['script']!r} is not a .py file in {here.name}/")
+            if name == "gate":
+                raise SystemExit(f"{frag.name}: the gate suite stays in manifest.yml")
+            manifest["suites"][name] = [str(x) for x in body["scenarios"] or []]
+            scripts[name] = [body["script"]]
+        for name, body in (data.get("known_issues") or {}).items():
+            if name in manifest["known_issues"]:
+                raise SystemExit(f"{frag.name}: known issue {name} is already listed")
+            manifest["known_issues"][name] = body
+    return manifest, scripts
 
 
 def parse(out: str) -> list[tuple[str, str, str]]:
@@ -79,12 +114,12 @@ def main() -> int:
     ap.add_argument("--report", default="", help="also write the summary to this file")
     a = ap.parse_args()
     tree = Path(a.tree).resolve()
-    manifest = yaml.safe_load((HERE / "manifest.yml").read_text())
+    manifest, scripts = load_manifest()
     known = manifest.get("known_issues") or {}
-    suites = [s for s in (a.suite.split(",") if a.suite else SCRIPTS) if s]
+    suites = [s for s in (a.suite.split(",") if a.suite else scripts) if s]
     if a.quick:
         suites = [s for s in suites if s != "gate"]
-    bad_suite = [s for s in suites if s not in SCRIPTS]
+    bad_suite = [s for s in suites if s not in scripts]
     if bad_suite:
         sys.exit(f"unknown suite: {', '.join(bad_suite)}")
     work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="harness-plants-"))
@@ -105,7 +140,7 @@ def main() -> int:
             if a.only:
                 expected = names
         else:
-            rows = [r for sc in SCRIPTS[s] for r in run_script(tree, sc, [], logs / f"{sc}.log")]
+            rows = [r for sc in scripts[s] for r in run_script(tree, sc, [], logs / f"{sc}.log")]
         seen = {n: (st, note) for n, st, note in rows}
         counts: dict[str, int] = {}
         problems = []

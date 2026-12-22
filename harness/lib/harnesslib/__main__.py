@@ -1977,6 +1977,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_heartbeat)
     s = sub.add_parser("history"); s.add_argument("--verdict", required=True); s.add_argument("--archive", required=True)
     s.add_argument("--history", required=True); s.add_argument("--keep-days", type=int, default=30); s.set_defaults(fn=cmd_history)
+    # 4.0.0 (F0): `self-improve <step>` and the new check commands (coverage, flaky, botpr, js-audit,
+    # startup-smoke, licences, agents-md). Names, arguments and exit codes: harnesslib/selfimprove/cli.py.
+    from .selfimprove import cli as si_cli
+    si_cli.register_self_improve(sub)
+    si_cli.register_checks(sub)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

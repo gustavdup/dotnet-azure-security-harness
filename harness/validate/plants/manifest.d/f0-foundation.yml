@@ -1,0 +1,11 @@
+# 4.0.0 group F0: the self-improvement switch and the fake GitHub (si_foundation.py).
+suites:
+  si-foundation:
+    script: si_foundation.py
+    scenarios:
+      - si-off-no-write
+      - si-settings-off-no-write
+      - si-switched-off-mid-run
+      - si-switch-near-miss
+      - si-fakegh-in-actions
+      - si-on-write-control

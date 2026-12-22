@@ -44,6 +44,13 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 
 # Left out on purpose. Key: (kind, id). Value: why no guide entry is needed.
+# 4.0.0 wave 0 (F0): settings files whose guide entries group Q1 writes in wave 2. Q1 removes each
+# line here in the same change as the guide entry; the release (REL) refuses a non-empty dict.
+PENDING_GUIDE: dict[str, str] = {
+    "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
+    "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
+}
+
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
@@ -129,6 +136,8 @@ def checks() -> list[dict]:
     cards = set()
     for wf in (data.get("workflows") or {}).values():
         for c in wf.get("checks") or []:
+            if c.get("planned") is True:   # 4.0.0: registered, not written yet (guide entry when it is wired)
+                continue
             out.append(_item("check", c["id"], _rel(f)))
             if c.get("card"):
                 cards.add(c["card"])
@@ -215,6 +224,8 @@ def config_files() -> list[dict]:
              + [REPO / "harness" / "github" / "repo-baseline" / "baseline.toml"])
     for f in files:
         name = f.name
+        if name in PENDING_GUIDE:
+            continue
         if ("team-file", name) not in seen:
             seen.add(("team-file", name))
             out.append(_item("team-file", name, _rel(f)))

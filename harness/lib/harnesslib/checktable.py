@@ -25,7 +25,8 @@ GROUPS = ("Secrets", "Dependencies", "Code", "Tests", "Infrastructure", "Pipelin
 WORKFLOW_WHEN = {"pr-gate": "Pull requests", "repo-nightly": "Nightly", "repo-watch": "Every 4 hours",
                  # 3.4.0: the estate jobs run once, in the harness repo.
                  "estate-github": "Nightly, harness repo", "estate-azure": "Nightly, harness repo (Azure)",
-                 "estate-watch": "Every 4 hours, harness repo"}
+                 "estate-watch": "Every 4 hours, harness repo",
+                 "self-improve": "Self-improvement runs"}   # 4.0.0
 BEGIN = "<!-- generated:{name} from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->"
 END = "<!-- end generated:{name} -->"
 
@@ -40,6 +41,8 @@ def load(path: Path = CHECKS) -> list[dict]:
     out = []
     for wf, body in (data.get("workflows") or {}).items():
         for c in (body or {}).get("checks") or []:
+            if c.get("planned") is True:   # 4.0.0: registered, not written yet; listed once it is wired
+                continue
             out.append(dict(c, workflow=wf))
     return out
 

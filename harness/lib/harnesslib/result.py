@@ -40,7 +40,12 @@ NOT_CONFIGURED = "not_configured"
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).
 # entra_settings_not_readable (3.4.0, EST-08): the estate reader has no role on the Entra diagnostic
 # settings yet (group V: a Global Administrator grants it once); the rest of EST-08 still ran.
-NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable")
+# not_selected (4.0.0, F0): the check runs only for some pull requests and this one was not chosen
+# (PR-10: a person's pull request that changes no startup file, plan 5.2). Never PASS: the aggregator
+# shows it as not running (optional checks only; on a required check it blocks), with DETAIL saying
+# why, e.g. "not run: human pull request, no startup files changed". Write it with not_selected().
+NOT_SELECTED = "not_selected"
+NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable", NOT_SELECTED)
 KEY_ORDER = (
     "CHECK_ID", "STATUS", "REASON", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS",
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",
@@ -183,6 +188,14 @@ def not_configured(results_dir: Path, check_id: str, detail: str = "", reason: s
     if reason not in NOT_CONFIGURED_REASONS:
         raise ContractError(f"{reason!r} is not a not-configured reason")
     return finish(results_dir, check_id, "NOT_RUN", reason, detail=detail)
+
+
+def not_selected(results_dir: Path, check_id: str, detail: str) -> Result:
+    """STATUS=NOT_RUN REASON=not_selected: a check that runs only for some pull requests was not
+    chosen for this one. detail (required) says why, in the words the report shows."""
+    if not str(detail or "").strip():
+        raise ContractError(f"{check_id}: not_selected needs a detail saying why it did not run")
+    return finish(results_dir, check_id, "NOT_RUN", NOT_SELECTED, detail=detail)
 
 
 def parse(text: str, source: str = "<text>") -> Result:
