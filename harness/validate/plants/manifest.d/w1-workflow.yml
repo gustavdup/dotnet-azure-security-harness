@@ -6,6 +6,7 @@ suites:
       - 'control: the caller template on pull_request_target'
       - caller-runs-its-own-step
       - caller-calls-another-workflow-on-pr-target
+      - pr-target-beside-the-other-triggers
       - 'control: the harness repo self-improve.yml as shipped'
       - job-runs-without-the-switch
       - ai-job-gets-issues-write
