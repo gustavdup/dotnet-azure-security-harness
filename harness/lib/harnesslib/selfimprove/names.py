@@ -26,6 +26,7 @@ REJECT_REASONS = ("wrong-fix", "not-needed", "too-big", "unsafe", "style", "othe
 LABEL_ROLLBACK = "si-rollback"               # on a merged agent pull request: open the revert pull request
 LABEL_SNOOZE = "si:snooze"                   # Addendum A1: snooze a suggestion until a date
 LABEL_WONTFIX = "si:wontfix"                 # Addendum A1: dismiss (acknowledged, will not fix)
+LABEL_FINDING = "harness-finding"           # a finding issue (row 16) or the backlog report (row 20): a filter
 
 CATEGORIES = ("dependency-fix", "missing-test", "repo-config", "new-gate", "harness-fix")   # = model.Category
 
@@ -57,6 +58,7 @@ LABELS: dict[str, tuple[str, str]] = {
     LABEL_ROLLBACK: ("b60205", "Revert this merged agent pull request"),
     LABEL_SNOOZE: ("ededed", "Suggestion snoozed until a date"),
     LABEL_WONTFIX: ("ededed", "Suggestion dismissed: acknowledged, will not fix"),
+    LABEL_FINDING: ("d93f0b", "A nightly finding to fix by its due date, or the weekly backlog report"),
 }
 
 # ------------------------------------------------------------------ repo variables (names only)
@@ -70,10 +72,13 @@ VAR_AZURE_SUBSCRIPTION_ID = "HARNESS_SI_AZURE_SUBSCRIPTION_ID"
 VAR_FOUNDRY_RESOURCE = "HARNESS_SI_FOUNDRY_RESOURCE"
 VAR_ANTHROPIC_FEDERATION_RULE_ID = "HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID"   # provider claude, key-less
 VAR_ANTHROPIC_ORGANIZATION_ID = "HARNESS_SI_ANTHROPIC_ORGANIZATION_ID"
+# Finding issues (row 16) and the weekly backlog report (row 20) are not AI: their own switch, off
+# unless exactly `on`, independent of the self-improvement master switch.
+VAR_FINDING_ISSUES = "HARNESS_FINDING_ISSUES"
 VAR_WRITER_LOGINS = "HARNESS_SI_WRITER_LOGINS"      # the harness App's bot login(s): whose records and issues count
 VARIABLES = (VAR_SWITCH, VAR_FULL_DRAFT_AUTHORS, VAR_AGENT_LOGINS, VAR_APP_ID, VAR_AZURE_CLIENT_ID,
              VAR_AZURE_TENANT_ID, VAR_AZURE_SUBSCRIPTION_ID, VAR_FOUNDRY_RESOURCE,
-             VAR_ANTHROPIC_FEDERATION_RULE_ID, VAR_ANTHROPIC_ORGANIZATION_ID, VAR_WRITER_LOGINS)
+             VAR_ANTHROPIC_FEDERATION_RULE_ID, VAR_ANTHROPIC_ORGANIZATION_ID, VAR_WRITER_LOGINS, VAR_FINDING_ISSUES)
 
 # ------------------------------------------------------------------ secrets (names only; environment secrets)
 SECRET_COPILOT_TOKEN = "HARNESS_SI_COPILOT_TOKEN"        # fine-grained PAT, "Copilot Requests" (user-owned repos)

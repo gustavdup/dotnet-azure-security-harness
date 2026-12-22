@@ -16,7 +16,8 @@ Exit codes (all commands):
   4  not built yet (a stub raised NotImplementedError); never a pass
 
 Every self-improve command except those in SWITCH_EXEMPT checks the switch first (config.switch_state
-with the repo's settings) and exits 0 with the message when it is off.
+with the repo's settings) and exits 0 with the message when it is off. The commands in
+FINDING_ISSUES_SWITCH (not AI) check their own switch, HARNESS_FINDING_ISSUES, instead.
 
 Binding contract: scratchpad naming-400.md section 2.
 """
@@ -92,6 +93,8 @@ SELF_IMPROVE: dict[str, tuple] = {
 }
 # Commands that run whatever the switch says (they only read, or report the switch itself).
 SWITCH_EXEMPT = frozenset({"switch", "status", "doctor", "health"})
+# Not AI (rows 16 and 20): their own switch, HARNESS_FINDING_ISSUES, instead of the master switch.
+FINDING_ISSUES_SWITCH = frozenset({"finding-issues", "backlog-report"})
 
 # Top-level check commands: command -> (module, function, owner group, help, contract arguments)
 CHECKS: dict[str, tuple] = {
@@ -140,8 +143,15 @@ def _settings():
 
 def _switch_gate(command: str) -> int | None:
     """None to go on; else the exit code (0 when off)."""
-    from . import config
+    from . import config, names
     from ..policy import PolicyError
+    if command in FINDING_ISSUES_SWITCH:
+        s = config.finding_issues_state(os.environ)
+        if not s.on:
+            print(f"finding issues and the backlog report are off: {s.reason} "
+                  f"({names.VAR_FINDING_ISSUES} is not on; {command} did nothing)")
+            return EXIT_OK
+        return None
     try:
         s = config.switch_state(os.environ, _settings())
     except PolicyError as exc:

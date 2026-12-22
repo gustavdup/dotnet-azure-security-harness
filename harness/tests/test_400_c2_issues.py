@@ -351,13 +351,15 @@ def test_finding_issue_caps_and_refusals(tmp_path):
 
 
 def test_cmd_finding_issues(tmp_path):
+    # Its own switch (INT-A): HARNESS_FINDING_ISSUES, not the self-improvement switch.
     repo = _repo_dir(tmp_path)
     g = fake()
-    g.repo(REPO)["variables"][names.VAR_SWITCH] = "on"
+    g.repo(REPO)["variables"][names.VAR_FINDING_ISSUES] = "on"
     state = tmp_path / "state.json"
     state.write_text(json.dumps(g.state))
     (tmp_path / "verdict.json").write_text(json.dumps(verdict([row(findings=[F1])])))
-    p = _cli(["self-improve", "finding-issues", "--verdict", str(tmp_path / "verdict.json")], state, repo)
+    p = _cli(["self-improve", "finding-issues", "--verdict", str(tmp_path / "verdict.json")], state, repo,
+             {names.VAR_SWITCH: "", names.VAR_FINDING_ISSUES: "on"})
     assert p.returncode == 0 and "opened 1" in p.stdout, p.stderr
 
 

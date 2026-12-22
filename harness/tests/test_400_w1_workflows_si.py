@@ -238,7 +238,9 @@ def test_every_command_it_calls_exists_with_the_flags_it_passes():
     used = set(re.findall(r"self-improve ([a-z-]+)", text)) - {"code"} | {"code"}
     used = {u for u in used if u in cli.SELF_IMPROVE or u in ("code",)}
     assert {"switch", "detect", "triage", "publish", "decide", "code", "push", "assign", "approve-runs", "judge",
-            "apply-review", "ignore", "backlog-report", "lessons", "health", "status"} <= used | {"code", "push", "assign"}
+            "apply-review", "ignore", "lessons", "health", "status", "outcome", "rollback"} <= used | {"code", "push", "assign"}
+    # Not AI: the repo nightly runs them under their own switch (INT-A).
+    assert not used & {"backlog-report", "finding-issues"}
     flags = {c: {o for a in p._actions for o in a.option_strings} for c, p in sub.items()}
     for cmd, args in re.findall(r"self-improve ([a-z-]+)((?:[^\n]*\\\n)*[^\n]*)", text):
         if cmd not in sub:

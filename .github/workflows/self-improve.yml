@@ -1738,12 +1738,13 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
-      - name: Weekly exception and backlog report; the monthly lessons in the first week
+      - # The weekly backlog report is not AI: the repo nightly writes it, under its own switch
+        # (HARNESS_FINDING_ISSUES), with the finding issues.
+        name: The monthly lessons in the first week
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python -m harnesslib self-improve backlog-report
           if [ "$(date -u +%-d)" -le 7 ]; then
             python -m harnesslib self-improve lessons --month "$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"
           fi
