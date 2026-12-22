@@ -365,6 +365,13 @@ def channel_allows(channel: str, v: str) -> bool:
     return bool(p) and (channel == "beta" or not p.is_beta)
 
 
+# The documented channel command (DOCS-2): run from harness/lib of a harness clone or image; -P keeps the
+# current folder off the import path, so PYTHONPATH=. is what finds harnesslib. Messages, the updates.yml
+# comment and the docs show this one string (append the channel).
+CHANNEL_SET_COMMAND = ("cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set "
+                       "--repo-dir /path/to/APP --channel")
+
+
 def pin_channel_problem(version: str, channel: str) -> str:
     """'' when a caller may pin the harness release `version` on this channel, else why not."""
     p = parse_harness_version(version)
@@ -372,7 +379,7 @@ def pin_channel_problem(version: str, channel: str) -> str:
         return f"'{version}' is not a harness release version (X.Y.Z or X.Y.Z-beta.N)"
     if p.is_beta and channel != "beta":
         return (f"v{p} is a beta (pre-release) but .harness/updates.yml harness_channel is {channel}: pin the newest "
-                "stable release, or opt in with harness_channel: beta (python -P -m harnesslib.channel set --channel beta)")
+                f"stable release, or opt in with harness_channel: beta ({CHANNEL_SET_COMMAND} beta)")
     return ""
 
 
@@ -401,7 +408,7 @@ def harness_release_state(pinned: str, releases: list[tuple[str, bool]], channel
         if finals:
             f = min(finals)
             return "WARN", str(latest), (f"on beta v{p}, but the final release v{f} has shipped: move to v{max(finals)} "
-                                         f"(Dependabot proposes it; or python -P -m harnesslib.channel set --channel {channel})")
+                                         f"(Dependabot proposes it; or {CHANNEL_SET_COMMAND} {channel})")
         if p.is_beta and channel != "beta":
             return "WARN", str(latest), f"on beta v{p} with harness_channel {channel}: {pin_channel_problem(str(p), channel)}"
     if latest > p:

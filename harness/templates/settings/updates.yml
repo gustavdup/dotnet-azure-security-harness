@@ -4,8 +4,9 @@
 version: 1
 
 # Harness releases this repo takes (4.0.0): stable (default; final releases only) or beta (also the
-# pre-releases vX.Y.Z-beta.N). Opt in or out with python -P -m harnesslib.channel set --channel <beta|stable>,
-# which also pins the callers; a beta pin on the stable channel fails WF-02 and HX-VERSIONS.
+# pre-releases vX.Y.Z-beta.N). Opt in or out from harness/lib of a harness clone with
+# PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel <beta|stable>, which also
+# pins the callers; a beta pin on the stable channel fails WF-02 and HX-VERSIONS.
 harness_channel: stable
 
 # Semgrep registry packs p/csharp and p/secrets are fetched at run time.
