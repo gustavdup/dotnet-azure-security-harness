@@ -95,7 +95,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     """A fake GitHub with (optionally) a harness task issue and the pull request. (fake, pr number, issue number)."""
     sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
     import fakeapi  # noqa: PLC0415
-    from harnesslib.selfimprove import model, names  # noqa: PLC0415
+    from harnesslib.selfimprove import ghfacts, model, names  # noqa: PLC0415
     f = fakeapi.FakeGitHub.empty(REPO)
     r = f.repo(REPO)
     r["collaborators"][PERSON] = "admin"
@@ -113,6 +113,10 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
             r["issues"][str(issue)]["assignees"] = [author]
         if go_ahead:
             f.as_actor(PERSON).request("POST", f"/repos/{REPO}/issues/{issue}/labels", {"labels": [names.LABEL_GO_AHEAD]})
+        else:
+            # the harness's start record: the start policy began this task (HX-BOTPR reads it, SI-13)
+            f.as_actor(HARNESS_BOT).request("POST", f"/repos/{REPO}/issues/{issue}/comments",
+                                            {"body": ghfacts.marker("start", by="policy") + "\nWork starts (policy)."})
     pr_body = (names.MARK_PR.format(issue=issue) + "\nFixes #%s\n" % issue) if (issue and body_issue) else "a change\n"
     pr = f.as_actor(author).request("POST", f"/repos/{REPO}/pulls", {"title": "change", "head": head_ref, "base": "main",
                                                                      "body": pr_body})
@@ -128,7 +132,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
 
 def event(n: int, author: str, author_type: str, head_ref: str, base: str, head: str, body: str, commits: int = 1) -> dict:
     return {"pull_request": {"number": n, "user": {"login": author, "type": author_type}, "body": body,
-                             "head": {"ref": head_ref, "sha": head}, "base": {"ref": "main", "sha": base},
+                             "head": {"ref": head_ref, "sha": head, "repo": {"full_name": REPO}}, "base": {"ref": "main", "sha": base},
                              "commits": commits}, "repository": {"full_name": REPO}}
 
 
@@ -154,8 +158,10 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     from harnesslib import botpr, result  # noqa: PLC0415
     work.mkdir(parents=True, exist_ok=True)
     repo = work / "repo"
-    if settings_text is not None:
-        base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
+    # The base commit's settings: self-improvement enabled unless a plant says otherwise (a policy
+    # start counts only then).
+    settings_text = "enabled: true\n" if settings_text is None else settings_text
+    base_files = dict(base_files, **{".harness/self-improve.yml": settings_text})
     base, head = make_repo(repo, base_files, edits)
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,
@@ -177,6 +183,7 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
 
 
 DEP_BASE = {"src/App/App.csproj": '<Project><ItemGroup><PackageReference Include="Lib" Version="1.0.0" /></ItemGroup></Project>\n',
+            "tests/App.Tests/App.Tests.csproj": '<Project><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" /></ItemGroup></Project>\n',
             "tests/App.Tests/AppTests.cs": "public class AppTests {\n  [Fact] public void A() {}\n  [Fact] public void B() {}\n}\n",
             ".harness/suppressions.yml": "version: 1\nsuppressions: []\n",
             ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: block }\n",
@@ -191,6 +198,13 @@ HX_BASE = {"harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n 
            "harness/config/checks.yml": "version: 1\nworkflows:\n  pr-gate:\n    checks:\n      - { id: PR-01, owner: a, job: build }\n"}
 
 HX_BASE_CHECKS = HX_BASE["harness/config/checks.yml"]
+# GATE-4 (4.0.0 FXR2): the harness repo's own result parsers and scanner settings.
+HX_PARSER = "def parse_gitleaks(text):\n    return [line for line in text.splitlines() if line]\n"
+HX_GITLEAKS = 'title = "t"\n[extend]\nuseDefault = true\n\n[[rules]]\nid = "r1"\nregex = "x"\n'
+HX_SCOPE = dict(HX_BASE, **{"harness/lib/harnesslib/scanners.py": HX_PARSER,
+                             "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS,
+                             "harness/requirements.txt": "pyyaml==6.0.1\n",
+                             "harness/config/checks.yml": HX_BASE_CHECKS + "skip_allowlist: []\n"})
 
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
@@ -254,6 +268,20 @@ SCENARIOS = {
         ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")})),
     "botpr-person-reserved-branch": ("BLOCKED:outside_category", dict(base_files=DEP_BASE, author=PERSON, author_type="User",
                                                                       head_ref="harness-si/1-planted", edits=DEP_FIX)),
+    "botpr-dependency-fix-harness-parser": ("BLOCKED:outside_category", dict(base_files=HX_SCOPE, central=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_gitleaks(text):\n    return []\n"})),
+    "botpr-new-gate-gitleaks-allowlist": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                          go_ahead=True, edits={
+        "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[allowlist]\npaths = [".*"]\n'})),
+    "botpr-new-gate-parser-redefined": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                        go_ahead=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_gitleaks(text):\n    return []\n"})),
+    "botpr-new-gate-duplicate-skip-allowlist": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                                go_ahead=True, edits={
+        "harness/config/checks.yml": HX_SCOPE["harness/config/checks.yml"]
+        + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
+    "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
+        "harness/requirements.txt": "pyyaml==6.0.2\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

@@ -123,7 +123,13 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 ### 0.4 Tools on your machine
 
 - `git`, `gh` (GitHub CLI, signed in as a repo admin)
-- Python 3.12
+- Python 3.12 as `python3.12` (the harness commands use `-P`, which needs 3.11 or later; a plain
+  `python3` may be older), with the packages of `harness/requirements.txt` (PyYAML) for
+  `install-callers` and the channel command. A Homebrew or Debian Python refuses `pip` outside a
+  virtual environment, so make one once: `python3.12 -m venv ~/.venvs/harness &&
+  ~/.venvs/harness/bin/pip install --require-hashes -r harness/requirements.txt`, then run those
+  commands with `~/.venvs/harness/bin/python` (or activate it, which also serves `setup.sh
+  self-improve`). `repo-baseline` needs no package.
 - Docker (for the local run and for Bicep builds)
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
@@ -155,7 +161,7 @@ read access to them under "Manage Actions access", as for the harness image. See
 
 A product repo does not copy the harness code. It keeps the short caller workflows (one per harness
 workflow it uses), a settings folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v4.0.0-beta.1`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v4.0.0-beta.2`, the harness repo
 `OWNER/dotnet-azure-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
@@ -165,14 +171,14 @@ them with yours.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v4.0.0-beta.1 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.1 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.2 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.2 https://github.com/OWNER/dotnet-azure-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-azure-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
-   The release tags are annotated, so some Git versions print `warning: refs/tags/v4.0.0-beta.1 ... is
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v4.0.0-beta.2 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
 2. Copy the caller workflows into `.github/workflows/` and pin them with `install-callers`. From
@@ -189,17 +195,26 @@ them with yours.
    harness as the placeholder `OWNER/HARNESS`, and the command fills in the harness owner/repo from the
    release's `SOURCE` file, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
    harness or another organisation's copy needs no edit). `--self-improve` also copies
-   `self-improve.yml`. For a beta release it also writes `harness_channel: beta` to
+   `self-improve.yml` and `self-improve-pr.yml`. For a beta release it also writes `harness_channel: beta` to
    `.harness/updates.yml` when that file exists (on a first install it does not yet: see step 3). It commits nothing: review and commit the files. It ends with the
    `repo-baseline init` command of 1.3 (allowed actions).
-   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.1`,
-   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.1`.
+   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.2`,
+   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.2`.
    Keep each caller's `packages: read` grant: the jobs pull the harness image with it. Keep the
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
    that asks for less than the harness workflow needs makes GitHub refuse the whole run.
-   `self-improve.yml` comes along with the others: it is skipped (no job runs) until self-improvement
-   is switched on (1.15), so keeping it costs nothing.
+   With `--self-improve`, `self-improve.yml` and `self-improve-pr.yml` come along with the others:
+   they are skipped (no job runs) until self-improvement is switched on (1.15). In a private
+   repository keeping them costs nothing. In a public repository set the Actions policy below first,
+   or leave `--self-improve` out until self-improvement is wanted.
+   `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
+   public repository GitHub blocks that event by default and its runs show `startup_failure`; the
+   other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a
+   policy whose "restrict events" rule allows `pull_request_target`, with its target set to
+   the workflow `.github/workflows/self-improve-pr.yml` only, never the whole repository (the rule is
+   an allowlist: on the repository it would block every other event, the gate too). Not yet tested
+   live (TO-TEST); see SELF-IMPROVEMENT.md. `self-improve doctor` reports a blocked run.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
    requires exactly one such job, shaped like the template's.
@@ -248,8 +263,9 @@ them with yours.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
-`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml`, each with the
-40-character SHA and `# v4.0.0-beta.1`;
+`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml` and
+`self-improve-pr.yml`, each with the
+40-character SHA and `# v4.0.0-beta.2`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -859,14 +875,16 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    With engine `cloud-agent` it also stages the two Copilot files from `harness/templates/copilot/`:
    `copilot-setup-steps.yml` (into .github/workflows) and `harness-self-improve.agent.md` (into
    .github/agents).
-3. **Merge them by pull request** (with the `self-improve.yml` caller from 1.1, if it is not on the
+3. **Merge them by pull request** (with the `self-improve.yml` and `self-improve-pr.yml` callers from 1.1, if they are not on the
    default branch yet). These paths are agent-locked: a person's pull request.
 4. **Create the credentials** (only the ones the settings need; the harness never handles them):
    - engine `runner` (default): a **GitHub App** owned by the organisation (or you), with repository
      permissions Contents, Pull requests and Issues: Read and write, Actions and Metadata: Read
      (Workflows: Read and write for the harness repo only, whose push token always asks for it; never
      Administration), installed on this repo. Its id goes in the variable
-     `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY`, and its bot login
+     `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY` (make the key in the
+     App's settings, left sidebar **Credentials > Key pairs > New key**; GitHub moved it there from the
+     General page), and its bot login
      `<app-slug>[bot]` in `HARNESS_SI_WRITER_LOGINS` and in `HARNESS_AGENT_LOGINS`;
    - engine `cloud-agent`: `HARNESS_SI_AGENT_TOKEN`, a person's fine-grained token (a machine user
      with a Copilot seat is best): this repo only, Metadata: Read, Actions, Contents, Issues and Pull
@@ -919,7 +937,7 @@ AI and does not need self-improvement. The `repo-nightly.yml` caller must grant 
 **Beta releases** (stable by default): to let this repo try harness betas, from the harness clone:
 ```sh
 cd dotnet-azure-security-harness/harness/lib
-PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir ../../../APP --channel beta
+PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir ../../../APP --channel beta
 ```
 `-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
 The harness repo (`--source OWNER/REPO`) is read from the clone's `origin` remote; pass `--source` when
@@ -1968,7 +1986,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v4.0.0-beta.1` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v4.0.0-beta.2` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is

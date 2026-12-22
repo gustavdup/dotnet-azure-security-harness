@@ -1,6 +1,6 @@
 """4.0.0 FX-R1b (DOCS-2): the documented channel command works from a harness clone.
 
-`cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta`:
+`cd harness/lib && PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir APP --channel beta`:
 -P keeps the current folder off the import path (PYTHONPATH=. finds harnesslib), and --source defaults
 to the image's SOURCE file, else the clone's github.com origin remote; with neither the command stops
 (exit 3) and asks for --source. All offline: a scratch clone, a scratch app folder, and a fake GitHub
@@ -86,10 +86,10 @@ def _documented(channel: str, app: Path, shim: Path) -> str:
     """V.CHANNEL_SET_COMMAND as the docs show it, with the app folder, this interpreter and the fake
     GitHub on the path filled in."""
     cmd = f"{V.CHANNEL_SET_COMMAND} {channel}"
-    assert cmd.startswith("cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set ")
+    assert cmd.startswith("cd harness/lib && PYTHONPATH=. python3.12 -P -m harnesslib.channel set ")
     return (cmd.replace("/path/to/APP", shlex.quote(str(app)))
                .replace("PYTHONPATH=.", f"PYTHONPATH=.:{shlex.quote(str(shim))}")
-               .replace(" python3 ", f" {shlex.quote(sys.executable)} "))
+               .replace(" python3.12 ", f" {shlex.quote(sys.executable)} "))
 
 
 def _env():

@@ -73,7 +73,17 @@ def rerun(f, p, body, q):
     return 201, {}
 
 
+def get_workflow(f, p, body, q):
+    """A workflow file of the repo (SI3-7). Every file is there unless the repo state lists it under
+    actions.missing_workflows (a test of a repo without it)."""
+    a = _actions(f, p)
+    if a is None or p["file"] in a.get("missing_workflows", []):
+        return 404, {"message": "Not Found"}
+    return 200, {"id": 1, "name": p["file"], "path": f".github/workflows/{p['file']}", "state": "active"}
+
+
 ROUTES = [
+    ("GET", R + "/actions/workflows/{file}", get_workflow),
     ("GET", R + "/actions/runs", list_runs),
     ("GET", R + "/actions/runs/{run_id}", get_run),
     ("GET", R + "/actions/runs/{run_id}/jobs", run_jobs),

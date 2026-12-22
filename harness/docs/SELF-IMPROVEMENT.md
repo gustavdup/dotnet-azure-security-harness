@@ -91,6 +91,19 @@ pull request's attempt, a red Dependabot pull request, a red default-branch or s
 labels and `/snooze` or `/wontfix` comments, and `pull_request_target` on agent pull requests only
 (run approval for the cloud agent, outcomes, rollback; it never checks out pull request code).
 
+`pull_request_target` comes through a second caller, `self-improve-pr.yml`
+(`harness/templates/caller/self-improve-pr.yml`), never `self-improve.yml` itself. GitHub blocks
+`pull_request_target` in public repositories by default, and a blocked run fails to start as a whole
+(`startup_failure`): in one file it would stop the scan, the judge and every other route too. WF-01
+refuses `pull_request_target` beside any other trigger (`wf-si-prt-split`). While it is blocked, the
+cloud agent's held runs are not approved and closed agent pull requests are not recorded; the rest of
+self-improvement works. `self-improve doctor` says so when the newest `self-improve-pr.yml` run did
+not start. To allow it, an owner adds an Actions policy (repository or organisation **Settings >
+Actions > Policies**): a "restrict events" rule that allows `pull_request_target`, with the target
+the workflow `.github/workflows/self-improve-pr.yml` only (never the whole repository: a "restrict events" rule is an allowlist, and on the repository it would block every other event, the gate too). GitHub's documentation says a configured event policy takes the place of the default; that
+it unblocks these runs is not yet tested live (TO-TEST). A private repository is not blocked. Engine `runner` needs the event only for
+outcomes and rollback.
+
 ### What finds the work (detectors)
 
 | Detector | Finds | Category |
@@ -119,8 +132,8 @@ Risk is fixed in code; settings cannot change it.
 
 | Category | Risk | Fix lands in | May change | May never change |
 |---|---|---|---|---|
-| `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files | `.github/**`, `.harness/**`, harness config; tests deleted or skipped |
-| `missing-test` | low | the product repo | new files in test projects | anything outside test projects; existing tests |
+| `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
+| `missing-test` | low | the product repo | new test source files and test project files in test projects | anything outside test projects; existing tests; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only) | workflows, rollout, suppressions, baselines, accepted access |
 | `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts | the agent-locked paths |
@@ -225,7 +238,7 @@ stops with the reason.
 | `provider` | `copilot` | the default provider for every role |
 | `code_engine` | `runner` | `runner` or `cloud-agent` (Copilot only) |
 | `start` | `low-risk` (the template ships `never`) | who may begin work without a person (below) |
-| `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`, `adaptive`) for `review` |
+| `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`) for `review` |
 | `categories.<name>.enabled` | `true` | a switched-off category is reported, not acted on; `per_issue` may be overridden per category |
 | `per_issue` | 3 attempts, USD 5, 90 Actions minutes, 24 hours, 2 review rounds | the issue's limits (below) |
 | `limits` | 3 automatic starts a day, 8 a week, 2 open agent pull requests, USD 10 a day, USD 50 a month, 3 issues per run, 30 days reopen cooldown | the global limits (below) |
@@ -300,7 +313,7 @@ as open agent work from its start, before its pull request exists.
 | Master | repo variable `HARNESS_SELF_IMPROVE`: exactly `on` is on; anything else, or unset, is off (the default) | off: every job of `self-improve.yml` is skipped at job level; no AI call, no issue, no pull request, no comment. HX-COVERAGE and HX-FLAKY still report, and HX-SELFIMPROVE watches for activity while off (they are nightly checks) |
 | Per repo | the same variable per repo, and `enabled: true` in that repo's `.harness/self-improve.yml` | both must be on |
 | Per category | `categories.<name>.enabled` | signals of that category are reported, not acted on |
-| One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in |
+| One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in. It reads and stages `.harness/` only: a repo whose self-improve caller sets another `settings-dir` manages its file by hand (setup shows the defaults for it, and `on` is refused) |
 | Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
 
 The variable is checked at the start of every run and again before each AI call and each write.
@@ -400,7 +413,9 @@ quarantined test only.
   `no_go_ahead`, `check_weakened` (the weakening detector: a check removed or made optional, a lock
   set smaller, a rollout mode loosened or a date moved later, a suppression, baseline or allowlist
   line added, a plant removed or changed, a test deleted or skipped, `continue-on-error`, a new `if:`
-  or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed) or `no_task`.
+  or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed, a Gitleaks
+  or Semgrep allowlist or exclude grown, a `skip_allowlist` entry added, a scanner rule removed, a
+  settings file with a key written twice, a Python function or class defined twice) or `no_task`.
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
 - **The one workflow exception** (harness repo only, decision D5): some coverage gaps can only be

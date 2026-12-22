@@ -73,6 +73,9 @@ TOKEN_LIFE_DAYS = 365
 WARN_DAYS = 30
 
 
+WARNING = "(warning, it still works)"
+
+
 def token_expiry(created: str, today: date) -> tuple[str, str]:
     """(level, message) for the token's age from HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED. level: "" (fine),
     "info" (no date recorded), "warn" (expires within WARN_DAYS), "expired", "bad" (not YYYY-MM-DD)."""
@@ -139,7 +142,11 @@ class ClaudeSubscription(ClaudeCode):
         level, msg = token_expiry(str(env.get(names.VAR_CLAUDE_OAUTH_TOKEN_CREATED, "")), date.today())
         if level == "info":
             problems.append(f"{self.name}: {msg} (information)")
+        elif level == "warn":
+            # The token still works for up to 30 days: a warning, never a failing problem, and the
+            # live test call still runs (SETUPREL2-6; setup's report uses the same marker).
+            problems.append(f"{self.name}: {msg} {WARNING}")
         elif level:
             problems.append(f"{self.name}: {msg}")
-        real = [p for p in problems if not p.endswith("(information)")]
+        real = [p for p in problems if not p.endswith(("(information)", WARNING))]
         return problems + (self.live_check(spec) if live and not real else [])

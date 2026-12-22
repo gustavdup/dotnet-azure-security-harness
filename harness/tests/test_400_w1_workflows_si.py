@@ -25,6 +25,10 @@ from harnesslib.selfimprove import cli, names
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "self-improve.yml"
 CALLER = ROOT / "harness" / "templates" / "caller" / "self-improve.yml"
+# pull_request_target lives alone in its own caller and harness-repo file (GitHub blocks it in public
+# repositories by default; a blocked run fails to start whole).
+CALLER_PR = ROOT / "harness" / "templates" / "caller" / "self-improve-pr.yml"
+WF_PR = ROOT / ".github" / "workflows" / "self-improve-pr.yml"
 BIN = ROOT / "harness" / "bin"
 BASH = shutil.which("bash")
 JQ = shutil.which("jq")
@@ -66,8 +70,8 @@ def test_jobs_are_the_job_ids_naming_fixed():
 
 def test_triggers_cover_the_plan():
     on = _on(_doc())
-    assert set(on) == {"schedule", "workflow_dispatch", "workflow_run", "issues", "issue_comment",
-                       "pull_request_target", "workflow_call"}
+    assert set(on) == {"schedule", "workflow_dispatch", "workflow_run", "issues", "issue_comment", "workflow_call"}
+    assert set(_on(_doc(WF_PR))) == {"pull_request_target"} == set(_on(_doc(CALLER_PR)))
     assert len(on["schedule"]) == 1 and on["schedule"][0]["cron"].split()[-1] == "1"   # weekly
     assert on["issues"]["types"] == ["labeled"]
     assert on["workflow_run"]["types"] == ["completed"]
@@ -88,8 +92,9 @@ def test_caller_workflow_run_names_the_caller_templates():
 def test_caller_and_harness_file_have_the_same_triggers():
     a, b = _on(_doc()), _on(_doc(CALLER))
     assert set(a) - {"workflow_call"} == set(b)
-    for ev in ("issues", "issue_comment", "pull_request_target"):
+    for ev in ("issues", "issue_comment"):
         assert a[ev] == b[ev], ev
+    assert _on(_doc(WF_PR))["pull_request_target"] == _on(_doc(CALLER_PR))["pull_request_target"]
     assert a["workflow_dispatch"]["inputs"]["task"]["options"] == b["workflow_dispatch"]["inputs"]["task"]["options"]
 
 
@@ -489,8 +494,8 @@ def test_parent_commit_refuses_what_is_not_a_commit(tmp_path):
 # --------------------------------------------------------------------------- WF-01: the caller
 
 
-def _caller(sha: str = SHA, comment: str = "v4.0.0", extra_job: str = "") -> str:
-    text = CALLER.read_text().replace("OWNER/HARNESS", SRC)
+def _caller(sha: str = SHA, comment: str = "v4.0.0", extra_job: str = "", path: Path = CALLER_PR) -> str:
+    text = path.read_text().replace("OWNER/HARNESS", SRC)
     text = text.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # {comment}")
     return text + extra_job
 
@@ -511,31 +516,31 @@ def _rules(o) -> set:
 
 
 def test_the_caller_template_passes_wf01_with_pull_request_target():
-    o = _product({"self-improve.yml": _caller()})
+    o = _product({"self-improve.yml": _caller(path=CALLER), "self-improve-pr.yml": _caller()})
     assert o.status == "PASS", o.detail
 
 
 def test_a_caller_with_a_step_of_its_own_is_refused():
     extra = "  extra:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions: {}\n    steps:\n      - run: echo hi\n"
-    o = _product({"self-improve.yml": _caller(extra_job=extra)})
+    o = _product({"self-improve-pr.yml": _caller(extra_job=extra)})
     assert "wf-pull-request-target" in _rules(o)
 
 
 def test_a_caller_of_another_workflow_on_pull_request_target_is_refused():
     text = _caller().replace("self-improve.yml@", "pr-gate.yml@")
-    o = _product({"self-improve.yml": text})
+    o = _product({"self-improve-pr.yml": text})
     assert "wf-pull-request-target" in _rules(o)
 
 
 def test_a_caller_of_another_repos_self_improve_is_refused():
     text = _caller().replace(SRC, "evil/dotnet-azure-security-harness")
-    o = _product({"self-improve.yml": text})
+    o = _product({"self-improve-pr.yml": text})
     assert {"wf-pull-request-target", "wf-harness-source"} <= _rules(o)
 
 
 def test_a_caller_on_a_branch_is_refused():
     text = _caller().replace(f"@{SHA}", "@main")
-    o = _product({"self-improve.yml": text})
+    o = _product({"self-improve-pr.yml": text})
     assert {"wf-pull-request-target", "wf-harness-ref"} <= _rules(o)
 
 
@@ -614,13 +619,16 @@ def test_the_channel_is_read_from_the_repo_settings_and_unreadable_means_stable(
 
 
 class FakeReleases:
-    def __init__(self, tags=None, releases=None, fail=()):
+    def __init__(self, tags=None, releases=None, fail=(), repo_visible=True):
         self.tags, self.releases, self.fail, self.calls = tags or {}, releases or {}, set(fail), []
+        self.repo_visible = repo_visible
 
     def __call__(self, path):
         self.calls.append(path)
         if path in self.fail:
             return 500, None
+        if path == f"/repos/{SRC}":
+            return (200, {"full_name": SRC}) if self.repo_visible else (404, None)
         m = re.fullmatch(rf"/repos/{SRC}/git/ref/tags/(.+)", path)
         if m:
             sha = self.tags.get(m.group(1))
@@ -671,7 +679,7 @@ def test_the_release_check_runs_only_when_asked(monkeypatch):
 
     def fake(path):
         calls.append(path)
-        return 404, None
+        return (200, {}) if path == f"/repos/{SRC}" else (404, None)   # a readable repo with no such tag
     import harnesslib.releasecheck as rc
     monkeypatch.setattr(rc, "live_gh_get", fake)
     monkeypatch.delenv(G.RELEASE_CHECK_ENV, raising=False)

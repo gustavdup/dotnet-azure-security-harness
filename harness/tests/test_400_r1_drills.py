@@ -500,11 +500,14 @@ def test_detector_one_signal_per_missed_drill(tmp_path):
 def test_detector_quiet_outside_the_harness_repo_or_without_rows(tmp_path):
     _write_rows(tmp_path, [dj.make_row("D05", "not_blocked", "x", repo="o/app", expect="FAIL:PR-02-HX", now=NOW)])
     assert detect_drills.detect(_ctx(tmp_path, harness=False)) == []
+    from harnesslib.selfimprove.detect import NoInput
     ctx = _ctx(tmp_path)
     ctx.results_dir = None
-    assert detect_drills.detect(ctx) == []
+    with pytest.raises(NoInput):          # the harness repo without rows: not run, said so (SI-6)
+        detect_drills.detect(ctx)
     ctx.results_dir = tmp_path / "nothing-here"
-    assert detect_drills.detect(ctx) == []
+    with pytest.raises(NoInput):
+        detect_drills.detect(ctx)
 
 
 def test_detector_ignores_malformed_rows(tmp_path):

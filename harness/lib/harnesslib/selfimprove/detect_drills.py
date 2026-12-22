@@ -13,6 +13,7 @@ and the outcome; the row's free text is never copied into the signal.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -102,10 +103,14 @@ def signal_for(row: dict, repo: str, target_repo: str = "") -> Signal | None:
 def detect(ctx) -> list:
     """One harness-fix signal per drill that got past its check (deduplicated by drill and outcome).
     Only in the harness repo: the drills run there, and a harness fix lands there."""
-    if not ctx.is_harness_repo or not ctx.results_dir:
+    from .detect import NoInput
+    if not ctx.is_harness_repo:
         return []
+    roots = [Path(r) for r in (os.environ.get("HARNESS_DRILLS_DIR", ""), ctx.results_dir) if r]
+    if not any(_files(r) for r in roots):
+        raise NoInput(f"no {ROWS_FILE} (HARNESS_DRILLS_DIR: the newest drills run's rows artifact)")
     out: dict[str, Signal] = {}
-    for row in read_rows(ctx.results_dir):
+    for row in [row for r in roots for row in read_rows(r)]:
         s = signal_for(row, ctx.repo, ctx.harness_repo or "")
         if s is not None and s.identity not in out:
             out[s.identity] = s

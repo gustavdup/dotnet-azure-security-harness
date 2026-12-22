@@ -383,7 +383,9 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
     """HX-SELFTEST: the harness's own test suites (pytest --junitxml). Same rules as parse_trx.
 
     One JUnit XML file per suite. A suite in `expected_suites` (the file stem) with no file is a
-    FAIL, so a suite that did not run can never pass. Skipped tests count in TOTAL, not in PASSED.
+    FAIL, so a suite that did not run can never pass. A suite file that holds no test case is a FAIL too
+    (a runner settings file such as `addopts = --co` can make one suite run nothing while the others
+    still run; SI3-1). Skipped tests count in TOTAL, not in PASSED.
     Findings name the suite and the test; never the assertion message."""
     by_stem = {p.stem: p for p in paths}
     missing = [s for s in (expected_suites or []) if s not in by_stem]
@@ -391,12 +393,16 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
     failed: list[str] = []
     skipped: list[str] = []
     findings: list[dict] = []
+    empty: list[str] = []
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError) as exc:
             return Outcome("ERROR", "junit_unreadable", detail=f"{p.name}: {exc}")
-        for tc in root.iter("testcase"):
+        cases = list(root.iter("testcase"))
+        if not cases:
+            empty.append(p.stem)
+        for tc in cases:
             total += 1
             name = f"{p.stem}: {tc.get('classname', '?')}.{tc.get('name', '?')}"
             if tc.find("failure") is not None or tc.find("error") is not None:
@@ -412,6 +418,9 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
                        detail="no results for " + ", ".join(missing))
     if total == 0:
         return Outcome("FAIL", "no_tests_ran", 0, 0)
+    if empty:
+        return Outcome("FAIL", "no_tests_ran", passed, total, new_findings=len(empty),
+                       detail="no test ran in suite " + ", ".join(empty))
     if failed:
         return Outcome("FAIL", "tests_failed", passed, total, new_findings=len(failed) + len(skipped),
                        detail=_short(failed, 20), findings=findings)

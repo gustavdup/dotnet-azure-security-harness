@@ -56,6 +56,7 @@ def _provider(name: str):
 OWNER_TYPE_ENV = "HARNESS_REPO_OWNER_TYPE"      # Organization or User, when the caller knows it (setup)
 # The self-improvement caller's file name: its newest scheduled run is the status row's last_run (SI-4).
 SI_WORKFLOW_FILES = ("self-improve.yml",)
+SI_PR_WORKFLOW = "self-improve-pr.yml"        # the pull_request_target routes, apart (GitHub may block them)
 STOPS_WINDOW_DAYS = 7
 
 
@@ -187,6 +188,8 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
             else:
                 counts["waiting"] += 1
         out["tasks"], out["last_run"] = counts, last_run(client, repo)
+        out["pr_trigger_blocked"] = pr_trigger_blocked(client, repo)
+        out["pr_workflow_missing"] = pr_workflow_missing(client, repo)
         out["counters"] = limits.counters(client, repo, now, writers).__dict__
         out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
     except ghmod.GitHubError as exc:
@@ -194,9 +197,33 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
     return out
 
 
+def pr_trigger_blocked(client, repo: str) -> str:
+    """The newest run of self-improve-pr.yml when it failed to start (startup_failure): GitHub blocks
+    pull_request_target in public repositories unless an owner's Actions policy allows it. "" when
+    the newest run started, there is none, or the runs cannot be read."""
+    try:
+        data = client.request("GET", f"/repos/{repo}/actions/workflows/{SI_PR_WORKFLOW}/runs", params={"per_page": 5}) or {}
+    except ghmod.GitHubError:
+        return ""
+    runs = sorted(data.get("workflow_runs") or [], key=lambda r: str(r.get("created_at") or ""))
+    if runs and runs[-1].get("conclusion") == "startup_failure":
+        return str(runs[-1].get("created_at") or "") or "yes"
+    return ""
+
+
+def pr_workflow_missing(client, repo: str) -> bool:
+    """True when GitHub knows no workflow file self-improve-pr.yml in the repo (404), SI3-7. Any other
+    answer (found, or an error) is False: only a sure "not there" is reported."""
+    try:
+        client.request("GET", f"/repos/{repo}/actions/workflows/{SI_PR_WORKFLOW}")
+    except ghmod.GitHubError as exc:
+        return getattr(exc, "status", None) == 404
+    return False
+
+
 def last_run(client, repo: str) -> str:
     """When self-improvement last ran on its schedule: the newest completed scheduled run of the
-    caller (SI_WORKFLOW_FILES); without one, when the switch variable was last set (turned on). ""
+    caller (SI_WORKFLOW_FILES) that succeeded; without one, when the switch variable was last set (turned on). ""
     when neither is known. SI-4 fires when the switch is on and this is empty or older than 8 days."""
     newest = ""
     for wf in SI_WORKFLOW_FILES:
@@ -208,6 +235,8 @@ def last_run(client, repo: str) -> str:
         for run in data.get("workflow_runs") or []:
             if run.get("event") not in (None, "schedule") or (run.get("status") not in (None, "completed")):
                 continue
+            if run.get("conclusion") not in (None, "success"):
+                continue          # a weekly run that always fails is no "last run" (SETUP-8)
             newest = max(newest, str(run.get("updated_at") or run.get("created_at") or ""))
     if newest:
         return newest
@@ -313,6 +342,23 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
     out += not_built_problems(settings, env)
     if s.get("github_error"):
         out.append(f"GitHub could not be read: {s['github_error']}")
+    if s.get("pr_trigger_blocked"):
+        # Every pull request starts self-improve-pr.yml (its routes filter later), so a public repo
+        # shows the block with self-improvement off too: a problem only when it is on or enabled.
+        out.append(f"{SI_PR_WORKFLOW} did not start (startup_failure, {s['pr_trigger_blocked']}): GitHub blocks "
+                   "pull_request_target in public repositories by default, so the cloud agent's held runs are not "
+                   "approved and closed agent pull requests are not recorded. An owner allows the event with an "
+                   "Actions policy (Settings > Actions > Policies: a restrict-events rule allowing "
+                   f"pull_request_target, target the workflow .github/workflows/{SI_PR_WORKFLOW} only, never the "
+                   "whole repository), or keeps the repository private"
+                   + ("" if (on or s["enabled"]) else " (information)"))
+    if s.get("pr_workflow_missing") and (on or s["enabled"]):
+        out.append(f".github/workflows/{SI_PR_WORKFLOW} is not in the repo: without it closed agent pull requests "
+                   "are not recorded (their tasks stay working and fill open_agent_prs), the rollback label does "
+                   "nothing and the cloud agent's held runs are never approved. Copy the caller template "
+                   f"harness/templates/caller/{SI_PR_WORKFLOW} (install-callers adds it) and keep "
+                   "pull_request_target out of self-improve.yml. A copy under another file name is not seen "
+                   "by this check: ignore this line then")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))
@@ -345,7 +391,7 @@ def cmd_doctor(a) -> int:
     print("\nProblems:" if found else "\nNo problems found.")
     for p in found:
         print(f"  - {p}")
-    real = [p for p in found if not p.endswith("(information)")]
+    real = [p for p in found if not p.endswith(("(information)", "(warning, it still works)"))]
     return 1 if real else 0
 
 

@@ -57,9 +57,10 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
         c.spend_today_usd += ghfacts.usage_of(recs, since=day).usd
         c.spend_month_usd += ghfacts.usage_of(recs, since=month).usd
     for pr in gh.paginate(f"/repos/{repo}/pulls", {"state": "open"}):
-        if str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES):
-            n = ghfacts.pr_issue_number(pr)
-            in_flight.add(("issue", n) if n else ("pr", int(pr.get("number") or 0)))
+        # Only the harness's own: a team's own copilot/ pull request is not a task (SI-12).
+        n = ghfacts.pr_issue_number(pr, repo, writers)
+        if n:
+            in_flight.add(("issue", n))
     # A task that started counts at once, before its pull request exists (the push job opens it later
     # in the same run): otherwise several decisions in one scan would each read 0 and all start.
     c.open_agent_prs = len(in_flight)

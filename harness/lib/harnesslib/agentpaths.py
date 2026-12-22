@@ -9,6 +9,7 @@ is treated the same, which can only refuse more). A path that cannot be read as 
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 
 # Agent-locked: no agent pull request and no agent patch may touch these, whatever the category.
@@ -90,15 +91,45 @@ LOCKED_PATTERNS = (
 POLICY_FILE = "harness/lib/harnesslib/policy.py"
 
 # repo-config may change only these (and app.yml by additions only, checked by botpr on content).
+# .harness/ stands for the repo's settings folder (the caller's settings-dir, GATE-14).
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
+
+
+def settings_dir() -> str:
+    """The repo's settings folder as a pattern prefix ('.harness/' unless HARNESS_SETTINGS_DIR, the
+    caller's settings-dir that the gate checked, names another plain repo folder)."""
+    d = norm(str(os.environ.get("HARNESS_SETTINGS_DIR") or "").strip().rstrip("/"))
+    return f"{d}/" if d else ".harness/"
+
+
+def _repo_config_paths() -> tuple:
+    sd = settings_dir()
+    return tuple(sd + x[len(".harness/"):] if x.startswith(".harness/") else x for x in REPO_CONFIG_PATHS)
+
+
+def _dependency_fix_never() -> tuple:
+    return tuple(dict.fromkeys(DEPENDENCY_FIX_NEVER + (settings_dir(),)))
+# dependency-fix in the harness repo: the dependency files only. The rest of the harness repo is the
+# gate itself (result parsers, the verdict's helpers, scanner settings such as gitleaks.toml), so a
+# low-risk task that starts on its own must not reach it; a code change there is harness-fix or
+# new-gate, which need a person's go-ahead.
+DEPENDENCY_FILES = re.compile(
+    r"^(requirements[\w.-]*\.(txt|in)|package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|"
+    r"pnpm-lock\.yaml|[^/]+\.(csproj|fsproj|vbproj)|directory\.packages\.props|packages\.lock\.json|go\.mod|go\.sum)$")
+# Inside the harness repo these folders hold the gate's own test inputs and scanner settings, never a
+# dependency a task fixes.
+DEPENDENCY_FIX_NEVER_HARNESS = ("harness/github/pr-gate/", "harness/validate/")
 # new-gate (harness repo only): additions under these folders, plus test files anywhere. An existing file
 # there (not a doc or a test) may only gain lines: botpr checks that on the diff.
 NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
 
 # Folders: tests, test, __tests__, spec(s), or a name ending in .Tests, -tests, _test or ...Tests (UnitTests).
 _TEST_DIR = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$|.tests$")
+# The same for what an agent may add (SI-4): "...Tests" only in PascalCase (UnitTests, not contests).
+_TEST_DIR_STRICT = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$", re.IGNORECASE)
+_TEST_DIR_PASCAL = re.compile(r"[a-z0-9]Tests?$")
 # Files, on the lower-cased name: test_x.py, x_test.py, x_test.go, x.test.js, x.spec.ts, conftest.py.
 _TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|^conftest\.py$)")
 # .NET files by their PascalCase name: FooTests.cs, FooTest.cs (not Latest.cs).
@@ -161,6 +192,39 @@ def is_test_path(path: str) -> bool:
     return any(_TEST_DIR.search(d) for d in parts[:-1])
 
 
+def is_agent_test_path(path: str) -> bool:
+    """is_test_path with the stricter folder rule for what an agent may add (SI-4). Whether the file
+    sits in a test project, not in an app project, is decided by botpr on the tree (project files)."""
+    p = norm(path)
+    if p is None:
+        return False
+    parts, orig = p.split("/"), str(path).split("/")
+    if _TEST_FILE.search(parts[-1]) or _TEST_FILE_NET.search(orig[-1]):
+        return True
+    return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
+
+
+# What an agent may add as a test (SI3-1): test source files and a test project file only. A file in a
+# test folder can also be a test runner's or build tool's settings file (pytest.ini, Directory.Build.targets,
+# jest.config.js, xunit.runner.json, ...), which can make the tests run nothing; those are never test files.
+AGENT_TEST_EXT = (".py", ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go",
+                  ".csproj", ".fsproj", ".vbproj")
+_RUNNER_SETTINGS = re.compile(
+    r"^\.|^(setup|noxfile|sitecustomize|usercustomize|conftest|manage)\.py$|"
+    r"(^|[.-])(config|conf|setup|rc)\.[cm]?[jt]sx?$|^(gulpfile|gruntfile|jakefile)\.|^directory\.")
+
+
+def is_agent_test_file(path: str) -> bool:
+    """A file an agent may add for missing-test (and the strictest set): a test path by is_agent_test_path,
+    with a test source or project extension, and not a runner or build settings name."""
+    p = norm(path)
+    if p is None or not is_agent_test_path(path):
+        return False
+    name = p.rsplit("/", 1)[-1]
+    return name.endswith(AGENT_TEST_EXT) and not _RUNNER_SETTINGS.search(name)
+
+
+
 def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
             plan_paths: tuple | list | None = None) -> bool:
     """Whether a task of this category may change this path (model.Category value; plan 3.6 table).
@@ -177,13 +241,17 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         return False
     cat = str(category or "")
     if cat == "dependency-fix":
-        return not p.startswith(DEPENDENCY_FIX_NEVER)
+        if p.startswith(_dependency_fix_never()):
+            return False
+        if harness_repo:
+            return bool(DEPENDENCY_FILES.match(p.rsplit("/", 1)[-1])) and not p.startswith(DEPENDENCY_FIX_NEVER_HARNESS)
+        return True
     if cat == "repo-config":
-        return p in REPO_CONFIG_PATHS
+        return p in _repo_config_paths()
     if cat == "new-gate":
         return bool(harness_repo) and (p.startswith(NEW_GATE_FOLDERS) or is_test_path(path))
     if cat == "harness-fix":
         globs = [g for g in (norm(x) for x in (plan_paths or ())) if g]
         return bool(harness_repo) and any(_match(p, g) for g in globs)
-    # missing-test, and the strictest set for an unknown category
-    return is_test_path(path)
+    # missing-test, and the strictest set for an unknown category: test source and test project files
+    return is_agent_test_file(path)

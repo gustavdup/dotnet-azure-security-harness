@@ -87,10 +87,17 @@ class _Api:
 def test_this_version_is_a_beta_with_its_changelog_heading():
     assert R.VERSION.match(VERSION) and R.is_beta(VERSION) and V.is_beta(VERSION)
     text = (ROOT / "harness" / "CHANGELOG.md").read_text()
-    first = next(line for line in text.splitlines() if line.startswith("## "))
-    assert first.startswith(f"## {VERSION} (")
+    heads = [line for line in text.splitlines() if line.startswith("## ")]
+    # The next beta's entry may sit above, marked "(unreleased)", until the release bumps VERSION (FXR3).
+    if heads[0].endswith(" (unreleased)") and not heads[0].startswith(f"## {VERSION} ("):
+        nxt = heads[0][3:].split(" ")[0]
+        assert R.is_beta(nxt) and V.parse_harness_version(nxt) > V.parse_harness_version(VERSION), heads[0]
+        upcoming = R.release_notes(text, nxt, REPO)
+        assert "### Breaking changes" in upcoming and f"### Upgrading from {VERSION}" in upcoming
+        heads = heads[1:]
+    assert heads[0].startswith(f"## {VERSION} (")
     notes = R.release_notes(text, VERSION, REPO)
-    assert "### Breaking changes" in notes and "### Upgrading from 3.4.x" in notes
+    assert "### Breaking changes" in notes and "### Upgrading from" in notes
 
 
 def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path, capsys):
@@ -117,7 +124,7 @@ def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path, capsys)
     assert R.main(["config", "--git", str(root)]) == 0
     assert R.main(["notes", "--git", str(root), "--version", VERSION, "--repo", REPO]) == 0
     out = capsys.readouterr().out
-    assert "attestation=" in out and "### Upgrading from 3.4.x" in out
+    assert "attestation=" in out and "### Upgrading from " in out  # the top entry's own upgrade steps
 
 
 # ------------------------------------------------------------------ WF-01's release lookup offline

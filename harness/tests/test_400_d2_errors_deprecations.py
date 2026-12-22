@@ -97,7 +97,9 @@ def test_odd_reasons_never_reach_the_identity(tmp_path):
     res = history(tmp_path, [record(i, "schedule", {"EST-06": "Bad Reason; $(x)"}, f"2026-12-2{i}T01:00:00Z") for i in (1, 2)])
     [s] = DE.detect(ctx(tmp_path, res))
     assert s.identity == "check-error:est-06:error"
-    assert DE.detect(ctx(tmp_path, None)) == []
+    from harnesslib.selfimprove.detect import NoInput
+    with pytest.raises(NoInput):         # no history at all: not run, never a clean "0 signals" (SI-6)
+        DE.detect(ctx(tmp_path, None))
 
 
 # ---------------------------------------------------------------- deprecations: pinned actions

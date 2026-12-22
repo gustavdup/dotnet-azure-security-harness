@@ -355,9 +355,10 @@ def signal_for(repo: str, f: Flaky, today: date, security=DEFAULT_SECURITY_PROJE
 
 def detect(ctx) -> list:
     """Signals of kind flaky (issue only: a quarantine proposal, never an agent change)."""
+    from .detect import NoInput
     path = history_path(ctx)
-    if path is None:
-        return []
+    if path is None or not path.is_file():
+        raise NoInput("no flaky-test history (HARNESS_FLAKY_HISTORY: the pr-gate push runs' cache)")
     today = ctx.now.date() if ctx.now else date.today()
     security = security_patterns(ctx.repo_root)
     quarantine = quarantine_for(ctx.repo_root, today)

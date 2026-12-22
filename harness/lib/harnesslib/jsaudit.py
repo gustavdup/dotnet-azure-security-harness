@@ -17,6 +17,9 @@ installed.
   dependencies, backlog for build-only ones.
 - Audit switched off or narrowed in the repo (`audit=false` in an .npmrc, advisories or packages
   ignored in a .yarnrc.yml) is a new finding: exceptions live in suppressions.yml only.
+- Yarn settings that make `yarn` run the repo's own code (`yarn-path` in a .yarnrc, `yarnPath` or
+  `plugins` in a .yarnrc.yml, a `packageManager` in package.json that names a URL or a file) are a new
+  finding too, and yarn is then not run at all: the audit must never run code from the pull request.
 - Suppressions: suppressions.yml entries with `check: PR-01-JS` and `finding: GHSA-xxxx-xxxx-xxxx`,
   with owner, approved_by (someone else), reason, severity, created and expires, the same rules as
   the NuGet suppressions (life by severity; an entry whose severity is lower than the advisory's is
@@ -36,6 +39,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -61,7 +65,24 @@ _RANK = {"info": 0, "low": 1, "moderate": 2, "medium": 2, "high": 3, "critical":
 _GHSA = re.compile(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}", re.I)
 _FINDING = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$", re.I)
 _NPMRC_AUDIT_OFF = re.compile(r"^\s*audit\s*=\s*(false|0|no|off)\s*(?:[#;].*)?$", re.I | re.M)
-_YARNRC_IGNORE = re.compile(r"^\s*(npmAuditIgnoreAdvisories|npmAuditExcludePackages)\s*:", re.M)
+# .yarnrc.yml is YAML and yarn reads it with a YAML parser, so the harness reads it as YAML too (GS3-1):
+# a flow or JSON line, a quoted key with an escape, a byte order mark or an explicit key all name the
+# same setting. A file that does not read as a YAML mapping is a finding.
+_YARNRC_IGNORE_KEYS = ("npmAuditIgnoreAdvisories", "npmAuditExcludePackages")
+# Yarn settings that hand the run to a file in the repo: Yarn 1 `yarn-path` (.yarnrc), Yarn 2 and later
+# `yarnPath` and `plugins` (.yarnrc.yml). Yarn reads these files in the folder and every folder above.
+_YARNRC1_CODE_KEYS = ("yarn-path",)
+_YARNRC_YML_CODE_KEYS = ("yarnPath", "plugins")
+# Settings that change how the audit request reaches the registry (GS3-2): a proxy, no certificate check,
+# another certificate authority. The npm audit runs in a clean copy of the lock file's folder, so the repo's
+# .npmrc is never read there; yarn reads its own files (and Yarn 1 also .npmrc) from the folder and every
+# folder above, and the environment cannot reset every one of them, so these are findings for yarn.
+_YARNRC_YML_ROUTE_KEYS = ("httpProxy", "httpsProxy", "enableStrictSsl", "caFilePath", "httpsCaFilePath",
+                          "httpsCertFilePath", "httpsKeyFilePath", "networkSettings", "npmAuditRegistry")
+_YARNRC1_ROUTE_KEYS = ("proxy", "https-proxy", "strict-ssl", "cafile", "ca", "noproxy", "no-proxy", "cert", "key")
+# packageManager in package.json: corepack fetches the named version from the registry. A URL or a file
+# path there would make corepack run something else.
+_PACKAGE_MANAGER_OK = re.compile(r"^(npm|yarn|pnpm)@[0-9][0-9A-Za-z.+-]*$")
 # The audit asks this registry, whatever the repo's .npmrc, .yarnrc or .yarnrc.yml say: a registry
 # set in the repo could answer the audit with an empty report.
 NPM_REGISTRY = "https://registry.npmjs.org/"
@@ -230,30 +251,161 @@ def plan(root: Path) -> tuple[list[LockTarget], list[Finding]]:
     return sorted(targets.values(), key=lambda t: t.lock), findings
 
 
-def audit_switched_off(root: Path) -> list[Finding]:
-    """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages (outside vendored folders)."""
-    root = Path(root).resolve()
-    out: list[Finding] = []
+def _read_text(p: Path) -> str | None:
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return text[1:] if text.startswith("\ufeff") else text
+
+
+def _yarnrc_yml_keys(text: str) -> set | None:
+    """The top-level keys of a .yarnrc.yml (None when it is not a YAML mapping; an empty file has none)."""
+    import yaml
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if data is None:
+        return set()
+    if not isinstance(data, dict):
+        return None
+    return {str(k) for k in data}
+
+
+_RC1_KEY = re.compile(r'^\s*("(?:[^"\\]|\\.)*"|'"'"r"[^']*'|[^\s\"']+)")
+
+
+def _rc1_keys(text: str) -> set:
+    """The keys of a Yarn 1 .yarnrc or an .npmrc: the first word of each line, a quoted one read as JSON,
+    a leading -- dropped, and for .npmrc the part before '='. Lower-cased."""
+    out = set()
+    for line in text.splitlines():
+        m = _RC1_KEY.match(line)
+        if not m or m.group(1).startswith(("#", ";")):
+            continue
+        k = m.group(1)
+        if k.startswith('"'):
+            try:
+                k = json.loads(k)
+            except json.JSONDecodeError:
+                k = k.strip('"')
+        elif k.startswith("'"):
+            k = k.strip("'")
+        k = str(k).split("=", 1)[0].strip().lstrip("-").lower()
+        if k:
+            out.add(k)
+    return out
+
+
+def _rc_files(root: Path, names: tuple):
     for rel, filenames in _walk(root):
         for name in filenames:
             low = name.lower()
-            if low not in (".npmrc", ".yarnrc.yml", ".yarnrc.yaml"):
-                continue
-            p = root.joinpath(*rel) / name
-            relp = p.relative_to(root).as_posix()
+            if low in names:
+                p = root.joinpath(*rel) / name
+                yield low, p, p.relative_to(root).as_posix()
+
+
+def _has_yarn_lock(root: Path) -> bool:
+    return any(YARN_LOCK in (n.lower() for n in filenames) for _, filenames in _walk(root))
+
+
+def yarn_runs_repo_code(root: Path) -> list[Finding]:
+    """Settings that would make `yarn` run a file from the repo (4.0.0 FXR2, GATE-5): each is a new
+    finding, and run() then does not start yarn at all. A .yarnrc.yml that does not read as YAML counts
+    too: nothing can be proven about it."""
+    root = Path(root).resolve()
+    out: list[Finding] = []
+    fix = ("the audit never runs the repo's own code, so yarn was not run. Remove it and name the yarn version "
+           "in package.json instead (\"packageManager\": \"yarn@4.5.0\")")
+    for low, p, relp in _rc_files(root, (".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "package.json")):
+        text = _read_text(p)
+        if text is None:
+            continue
+        if low == "package.json":
             try:
-                text = p.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                pm = json.loads(text).get("packageManager")
+            except (json.JSONDecodeError, AttributeError):
                 continue
-            if low == ".npmrc" and _NPMRC_AUDIT_OFF.search(text):
+            if pm is not None and not _PACKAGE_MANAGER_OK.match(str(pm)):
+                out.append(Finding("audit-off", relp, f"{relp}: packageManager {str(pm)[:80]!r} is not a plain "
+                                   "name@version, so corepack would fetch and run something else; write e.g. "
+                                   "\"yarn@4.5.0\". yarn was not run", blocks=True))
+            continue
+        if low == ".yarnrc":
+            keys = _rc1_keys(text)
+            hits = [k for k in _YARNRC1_CODE_KEYS if k in keys]
+        else:
+            keys = _yarnrc_yml_keys(text)
+            if keys is None:
+                out.append(Finding("audit-off", relp, f"{relp} cannot be read as a YAML mapping, so the harness cannot "
+                                   "tell whether it makes yarn run a file from the repo; yarn was not run. Fix the file",
+                                   blocks=True))
+                continue
+            hits = [k for k in _YARNRC_YML_CODE_KEYS if k in keys]
+        for k in hits:
+            out.append(Finding("audit-off", relp, f"{relp} sets {k}, which makes yarn run a file from the repo; {fix}",
+                               blocks=True))
+    return out
+
+
+def audit_switched_off(root: Path) -> list[Finding]:
+    """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages, and (when yarn audits a lock
+    file) a yarn or .npmrc setting that sends the audit request another way (outside vendored folders)."""
+    root = Path(root).resolve()
+    out: list[Finding] = []
+    yarn = _has_yarn_lock(root)
+    route = ("changes how the audit request reaches the public registry (a proxy, no certificate check or "
+             "another certificate authority), so an answer could come from somewhere else; remove it from the "
+             "repo (a runner that needs a proxy sets it in the runner's own config)")
+    for low, p, relp in _rc_files(root, (".npmrc", ".yarnrc", ".yarnrc.yml", ".yarnrc.yaml")):
+        text = _read_text(p)
+        if text is None:
+            continue
+        if low == ".npmrc":
+            if _NPMRC_AUDIT_OFF.search(text):
                 out.append(Finding("audit-off", relp, f"{relp} switches npm audit off (audit=false); remove the line. "
                                    "An advisory the team accepts is a dated PR-01-JS suppression in suppressions.yml",
                                    blocks=True))
-            elif low != ".npmrc":
-                for m in _YARNRC_IGNORE.finditer(text):
-                    out.append(Finding("audit-off", relp, f"{relp} sets {m.group(1)}, which hides advisories from the audit; "
+            if yarn:
+                for k in sorted(_rc1_keys(text) & set(_YARNRC1_ROUTE_KEYS)):
+                    out.append(Finding("audit-off", relp, f"{relp} sets {k}, which yarn reads too and which {route}",
+                                       blocks=True))
+        elif low == ".yarnrc":
+            for k in sorted(_rc1_keys(text) & set(_YARNRC1_ROUTE_KEYS)):
+                out.append(Finding("audit-off", relp, f"{relp} sets {k}, which {route}", blocks=True))
+        else:
+            keys = _yarnrc_yml_keys(text)
+            if keys is None:
+                continue        # reported by yarn_runs_repo_code; yarn is not run
+            for k in _YARNRC_IGNORE_KEYS:
+                if k in keys:
+                    out.append(Finding("audit-off", relp, f"{relp} sets {k}, which hides advisories from the audit; "
                                        "remove it and use a dated PR-01-JS suppression in suppressions.yml", blocks=True))
+            for k in _YARNRC_YML_ROUTE_KEYS:
+                if k in keys:
+                    out.append(Finding("audit-off", relp, f"{relp} sets {k}, which {route}", blocks=True))
     return out
+
+
+def clean_copy(root: Path, t: LockTarget, dest: Path) -> Path:
+    """Copy the lock file and the manifests in its folder (and below, for workspaces) into dest, keeping
+    their places, and nothing else: no .npmrc, so a proxy, a certificate setting or any other repo setting
+    cannot change where the npm audit asks (GS3-2). Links are not followed. Returns the folder to run in."""
+    lock_dir = (root / t.lock).parent
+    for rel in [t.lock, *t.manifests]:
+        src = root / rel
+        try:
+            inner = src.relative_to(lock_dir)
+        except ValueError:
+            continue
+        if src.is_symlink() or not src.is_file():
+            continue
+        out = dest / inner
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(src.read_bytes())
+    return dest
 
 
 # --------------------------------------------------------------------------- running the audit
@@ -280,10 +432,16 @@ def audit_env(base: dict | None = None) -> dict:
     env = dict(os.environ if base is None else base)
     env.update({"npm_config_ignore_scripts": "true", "npm_config_audit": "true", "npm_config_fund": "false",
                 "npm_config_update_notifier": "false", "npm_config_progress": "false",
+                "npm_config_strict_ssl": "true", "YARN_ENABLE_STRICT_SSL": "true",
                 "YARN_ENABLE_SCRIPTS": "false", "YARN_ENABLE_PROGRESS_BARS": "false", "YARN_ENABLE_TELEMETRY": "0",
                 "YARN_IGNORE_SCRIPTS": "true", "CI": "true",
+                # never hand over to a yarn binary the repo names (yarn-path, yarnPath)
+                "YARN_IGNORE_PATH": "1", "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
                 "npm_config_registry": NPM_REGISTRY, "YARN_REGISTRY": YARN_REGISTRY,
                 "YARN_NPM_REGISTRY_SERVER": YARN_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY.rstrip("/")})
+    # The job's command files: the audit has no business writing to them.
+    for k in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+        env.pop(k, None)
     return env
 
 
@@ -502,21 +660,28 @@ def run(root: Path, suppressions_file: Path | None, today: date, runner=None) ->
         return Report("NOT_RUN", result.NOT_CONFIGURED, detail="no package.json outside vendored folders")
     sup = load_suppressions(suppressions_file, today) if suppressions_file else Suppressions()
     targets, findings = plan(root)
-    findings = audit_switched_off(root) + findings + sup.problems
+    yarn_code = yarn_runs_repo_code(root)
+    findings = audit_switched_off(root) + yarn_code + findings + sup.problems
     rep = Report("PASS", "ok", findings=findings)
     errors: list[str] = []
     for t in targets:
+        if yarn_code and t.manager.startswith("yarn"):
+            rep.notes.append(f"{t.lock} not audited: the repo's yarn settings would run its own code")
+            continue
         cwd = (root / t.lock).parent
         try:
             per_mode = {}
-            for runtime_only in (True, False):
-                code, out, err = runner(commands(t.manager, runtime_only), cwd)
-                try:
-                    per_mode[runtime_only] = parse_audit(out)
-                except AuditError as exc:
-                    hint = (err or "").strip().splitlines()[-1:] or [""]
-                    raise AuditError(f"{exc} (exit {code}) {hint[0][:150]}".strip()) from None
-        except AuditError as exc:
+            with tempfile.TemporaryDirectory(prefix="harness-js-audit-") as tmp:
+                if t.manager == "npm":
+                    cwd = clean_copy(root, t, Path(tmp))
+                for runtime_only in (True, False):
+                    code, out, err = runner(commands(t.manager, runtime_only), cwd)
+                    try:
+                        per_mode[runtime_only] = parse_audit(out)
+                    except AuditError as exc:
+                        hint = (err or "").strip().splitlines()[-1:] or [""]
+                        raise AuditError(f"{exc} (exit {code}) {hint[0][:150]}".strip()) from None
+        except (AuditError, OSError) as exc:
             errors.append(f"{t.lock}: {exc}")
             continue
         rep.audited.append(t.lock)

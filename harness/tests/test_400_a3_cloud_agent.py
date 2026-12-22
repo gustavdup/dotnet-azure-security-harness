@@ -46,7 +46,9 @@ def world(person="alice", perm="write"):
     r = f.repo(REPO)
     r["variables"][names.VAR_SWITCH] = "on"
     r["collaborators"][person] = perm
-    issue = f.request("POST", f"/repos/{REPO}/issues", {"title": "Add tests for the parser", "body": "the task"})
+    # A harness task issue (marker, opened by the workflow token).
+    issue = f.request("POST", f"/repos/{REPO}/issues", {"title": "Add tests for the parser",
+                                                         "body": names.issue_marker("a" * 24) + "\nthe task"})
     f.request("POST", f"/repos/{REPO}/issues/{issue['number']}/labels",
               {"labels": [names.LABEL_TASK, names.category_label("missing-test")]})
     return f, issue["number"]
@@ -245,16 +247,18 @@ def test_iterate_sends_the_failure_summary_and_never_on_a_persons_branch(tmp_pat
 def test_linked_issue_and_proven_task():
     f, n = world()
     assert CA.linked_issue({"body": names.MARK_PR.format(issue=5) + "\nFixes #9"}) == 5
-    assert CA.linked_issue({"body": "Fixes #3 and closes #4"}) is None
-    assert CA.linked_issue({"body": "see #3"}) is None
-    assert CA.proven_task(f, REPO, {"body": f"Fixes #{n}"}) == (n, "missing-test")
-    other = f.request("POST", f"/repos/{REPO}/issues", {"title": "a person's issue", "body": ""})["number"]
-    assert CA.proven_task(f, REPO, {"body": f"Fixes #{other}"}) == (None, "")      # not a harness task
-    f.request("POST", f"/repos/{REPO}/issues/{other}/labels",
-              {"labels": [names.LABEL_TASK, names.category_label("missing-test"), names.category_label("new-gate")]})
-    assert CA.proven_task(f, REPO, {"body": f"Fixes #{other}"}) == (None, "")      # two categories: not provable
+    assert CA.linked_issue({"head": {"ref": "copilot/x"}, "body": "Fixes #3 and closes #4"}) is None
+    assert CA.linked_issue({"head": {"ref": "copilot/x"}, "body": "see #3"}) is None
+    assert CA.linked_issue({"head": {"ref": "fix/x"}, "body": "Fixes #3"}) is None        # copilot/ only
     pr = open_pr(f, "copilot/x", f"Fixes #{n}")
+    got0 = f.request("GET", f"/repos/{REPO}/pulls/{pr}")
+    assert CA.proven_task(f, REPO, got0)[0] is None                 # not assigned to the agent: not its task
+    f.repo(REPO)["issues"][str(n)]["assignees"] = ["copilot-swe-agent[bot]"]
+    got = f.request("GET", f"/repos/{REPO}/pulls/{pr}")
+    assert CA.proven_task(f, REPO, got)[:2] == (n, "missing-test")
     assert CA.task_pr(f, REPO, n)["number"] == pr
+    other = f.request("POST", f"/repos/{REPO}/issues", {"title": "a person's issue", "body": ""})["number"]
+    assert CA.proven_task(f, REPO, dict(got, body=f"Fixes #{other}"))[0] is None       # not a harness task
 
 
 # ---------------------------------------------------------------- approve-runs
@@ -275,6 +279,7 @@ def _agent_pr(f, n, sha="e" * 40):
              {"filename": "src/Old.cs", "status": "removed", "sha": "0" * 40},
              {"filename": "tests/ParserTests.cs", "status": "added", "sha": a3_agents.add_blob(f, REPO, "test\n")}]
     commits = [{"sha": sha, "author": {"login": "copilot-swe-agent[bot]"}}]
+    f.repo(REPO)["issues"][str(n)]["assignees"] = ["copilot-swe-agent[bot]"]     # as assign() leaves it
     return open_pr(f, "copilot/fix-parser", f"Fixes #{n}", sha=sha, files=files, commits=commits)
 
 
@@ -337,7 +342,7 @@ def test_approve_runs_never_for_a_persons_pr_a_stale_head_or_a_closed_pr(tmp_pat
     f, n = world()
     monkeypatch.setattr(botpr, "judge", lambda *a, **k: botpr.Verdict(True))
     head = "feature/mine" if case == "person_branch" else "copilot/fix"
-    pr = open_pr(f, head, f"Fixes #{n}", sha="e" * 40, actor="bob")
+    pr = open_pr(f, head, f"Fixes #{n}", sha="e" * 40, actor="bob" if case == "person_branch" else "copilot-swe-agent[bot]")
     if case == "closed":
         f.request("PATCH", f"/repos/{REPO}/pulls/{pr}", {"state": "closed"})
     a3_agents.hold_run(f, REPO, "e" * 40, head)

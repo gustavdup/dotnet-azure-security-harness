@@ -248,6 +248,7 @@ def _pr_out(r, pr):
     i = r["issues"][str(pr["number"])]
     out.update(title=i["title"], body=i["body"], state=i["state"], user=i["user"],
                labels=[{"name": n} for n in i["labels"]])
+    out.setdefault("changed_files", len(pr.get("files") or []))     # as GitHub counts them
     return out
 
 
@@ -276,7 +277,8 @@ def create_pull(f, p, body, q):
     n = issue["number"]
     r["issues"][str(n)]["pull_request"] = {"url": f"/repos/{p['owner']}/{p['repo']}/pulls/{n}"}
     r["pulls"][str(n)] = {"number": n, "draft": bool(body.get("draft", False)), "merged": False, "merged_at": None,
-                          "merged_by": None, "head": {"ref": body["head"], "sha": body.get("_head_sha", "0" * 40)},
+                          "merged_by": None, "head": {"ref": body["head"], "sha": body.get("_head_sha", "0" * 40),
+                                   "repo": {"full_name": body.get("_head_repo") or f"{p['owner']}/{p['repo']}"}},
                           "base": {"ref": body["base"]}, "requested_reviewers": [], "files": [], "commits": []}
     return 201, _pr_out(r, r["pulls"][str(n)])
 

@@ -92,8 +92,10 @@ def test_outside_category(tmp_path):
 
 
 def test_missing_test_adds_new_files_only(tmp_path):
-    b, h, ch = trees(tmp_path, {"tests/A.Tests/ATests.cs": "[Fact] a\n"}, {"tests/A.Tests/ATests.cs": "[Fact] a\n[Fact] b\n",
-                                                                          "tests/A.Tests/BTests.cs": "[Fact] b\n"})
+    proj = {"tests/A.Tests/A.Tests.csproj": '<Project Sdk="MSTest.Sdk/3.6.0"></Project>\n'}
+    b, h, ch = trees(tmp_path, {**proj, "tests/A.Tests/ATests.cs": "[Fact] a\n"},
+                     {**proj, "tests/A.Tests/ATests.cs": "[Fact] a\n[Fact] b\n", "tests/A.Tests/BTests.cs": "[Fact] b\n"})
+    ch = [c for c in ch if c not in proj]
     v = B.judge(facts(changed_files=ch, category="missing-test"), b, h, False)
     assert v.reason == "outside_category" and any("ATests.cs" in d for d in v.details)
     assert not any("BTests.cs" in d for d in v.details)
@@ -121,8 +123,8 @@ def test_check_weakened(tmp_path):
 
 
 def test_no_task(tmp_path):
-    b, h, ch = trees(tmp_path, {}, {"tests/A.Tests/NewTests.cs": "[Fact] a\n"})
-    v = B.judge(facts(changed_files=ch, task_issue=None, category="dependency-fix"), b, h, False)
+    b, h, ch = trees(tmp_path, {"tests/A.Tests/A.Tests.csproj": '<Project Sdk="MSTest.Sdk/3.6.0"></Project>\n'}, {"tests/A.Tests/NewTests.cs": "[Fact] a\n"})
+    v = B.judge(facts(changed_files=[c for c in ch if not c.endswith("proj")], task_issue=None, category="dependency-fix"), b, h, False)
     assert v.reason == "no_task"
 
 
@@ -390,8 +392,13 @@ def test_main_commits_not_all_read_is_error(tmp_path, goahead_from_timeline, mon
         e["pull_request"]["commits"] = 300
         return e
     monkeypatch.setattr(G, "event", more)
-    s, r, d = run(tmp_path, base_files=G.DEP_BASE, edits=G.DEP_FIX)
+    # A person's pull request: the commits decide whether an agent took part, so all must be read.
+    s, r, d = run(tmp_path, base_files=G.DEP_BASE, edits=G.DEP_FIX, author=G.PERSON, author_type="User",
+                  head_ref="fix/build")
     assert s == "ERROR" and "commits" in d
+    # An agent's pull request is judged anyway: its commits are not needed, so 300 is no error (GATE-9).
+    s, r, d = run(tmp_path / "agent", base_files=G.DEP_BASE, edits=G.DEP_FIX)
+    assert (s, r) == ("PASS", ""), d
 
 
 def test_command_line_registered(tmp_path):

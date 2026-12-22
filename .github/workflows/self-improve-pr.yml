@@ -1,0 +1,39 @@
+# self-improve-pr: the self-improvement routes that need pull_request_target (agent pull requests
+# only: harness-si/ and copilot/ branches). The guard that approves held workflow runs of a
+# cloud-agent pull request, the outcome of a closed agent pull request, a rollback and a person's
+# si-reject reason label. Kept apart from self-improve.yml on purpose: GitHub blocks
+# pull_request_target in public repositories by default (an Actions policy an owner sets allows it)
+# and a blocked run fails to start as a whole (startup_failure). Here that stops only these routes;
+# `self-improve doctor` says so when it sees it. The called workflow checks out the default branch
+# only, never the pull request. WF-01 accepts pull_request_target only in this file and only while
+# every job is the one local call below, with no steps of its own.
+name: Self-improvement (harness, agent pull requests)
+run-name: "Self-improvement (${{ github.event_name }})"
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, closed, labeled]
+
+permissions: {}
+
+jobs:
+  harness:
+    name: Self-improvement
+    if: vars.HARNESS_SELF_IMPROVE == 'on'
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+      pull-requests: write
+      copilot-requests: write
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/self-improve.yml
+    # By name, never `secrets: inherit`: the called jobs in the environment harness-self-improve get
+    # an environment secret only when its name is passed.
+    secrets:
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ secrets.HARNESS_SI_ANTHROPIC_API_KEY }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN }}
+      HARNESS_SI_COPILOT_TOKEN: ${{ secrets.HARNESS_SI_COPILOT_TOKEN }}
+      HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
+      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}

@@ -18,9 +18,11 @@
 # attempt is judged; a red Dependabot pull request becomes a dependency-fix task); a red scheduled
 # or main run (a check that reported ERROR); labels on issues (the go-ahead, the two raise labels, a
 # person's harness-improve request, snooze and dismiss); /snooze and /wontfix comments; and by hand.
-# pull_request_target is used for two things only: the guard that approves held workflow runs of a
-# cloud-agent pull request, and the outcome of a closed agent pull request. It checks out the
-# default branch only, never the pull request, and passes event values through env, never into run:.
+# pull_request_target (agent pull requests: the guard that approves held workflow runs of a
+# cloud-agent pull request, the outcome of a closed one, a rollback) comes only through the separate
+# self-improve-pr.yml, which calls this file: GitHub blocks that event in public repositories unless
+# an owner allows it (SELF-IMPROVEMENT.md), and a blocked trigger must not stop the others. Those
+# jobs check out the default branch only, never the pull request, and pass event values through env.
 #
 # Who can do what (plan 4.4). The AI runs in si-roles, si-code and si-review: read-only job token,
 # no GitHub write credential, checkouts with persist-credentials false, the AI command line given
@@ -66,8 +68,9 @@ on:
     types: [labeled]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed, labeled]
+  # No pull_request_target here: it lives alone in self-improve-pr.yml, which calls this file. GitHub
+  # blocks pull_request_target in public repositories by default and a blocked run fails to start as
+  # a whole (startup_failure), so sharing a file would stop every other trigger too. WF-01 keeps it so.
   # A product repo calls this from its own .github/workflows/self-improve.yml (harness/templates/caller/).
   workflow_call:
     inputs:
@@ -119,9 +122,21 @@ env:
   SI_COPILOT_CLI: "@github/copilot@1.0.129"
 
 concurrency:
-  # One run per issue, pull request or branch at a time; runs are never cancelled (a cancelled run
-  # could leave a half-written status).
-  group: self-improve-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_branch || github.run_id }}
+  # One run per issue, pull request or branch at a time; a running run is never cancelled (a
+  # cancelled run could leave a half-written status). GitHub keeps only ONE pending run per group: a
+  # newer event replaces the pending one (SI-17). So an event that si-route.sh routes to "none" (any
+  # other label or comment, the harness's own status comments, a green run on a branch that is not a
+  # task branch) gets its own group and never pushes out a waiting raise, go-ahead or check-error
+  # run. A replaced pending run still loses nothing for labels: decide reads every label on the issue.
+  # Keep the lists here in step with si-route.sh (test_400_fxr2_si checks it).
+  group: >-
+    self-improve-${{
+    ((github.event_name == 'issues' && !contains(fromJSON('["harness-go-ahead","harness-raise:attempts","harness-raise:budget","harness-improve","si:snooze","si:wontfix"]'), github.event.label.name))
+    || (github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/snooze') && !startsWith(github.event.comment.body, '/wontfix'))
+    || (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name != 'si-rollback' && !startsWith(github.event.label.name, 'si-reject:'))
+    || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'failure' && !startsWith(github.event.workflow_run.head_branch, 'harness-si/') && !startsWith(github.event.workflow_run.head_branch, 'copilot/')))
+    && format('none-{0}', github.run_id)
+    || github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_branch || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -306,12 +321,50 @@ jobs:
           github-token: ${{ github.token }}
           pattern: harness-*
           path: ${{ runner.temp }}/trigger
+      # The inputs of the check ERROR, flaky and drill detectors (SI-6). The gate and the nightly keep
+      # their history in the actions cache of the default branch (this job runs there); read only,
+      # never saved here. A detector that still has no input says "not run" in the signals file.
+      - name: Nightly history (check ERROR), read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/repo-nightly.json
+          key: harness-history-repo-nightly-si-${{ github.run_id }}
+          restore-keys: harness-history-repo-nightly-
+      - name: Gate history (check ERROR), read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/pr-gate.json
+          key: harness-history-pr-gate-si-${{ github.run_id }}
+          restore-keys: harness-history-pr-gate-
+      - name: Flaky-test history, read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/flaky
+          key: harness-flaky-si-${{ github.run_id }}
+          restore-keys: harness-flaky-
+      - # The harness repo only: the newest finished drills run's rows (a drill that was not blocked).
+        name: Drill rows of the newest drills run
+        if: env.HARNESS_CENTRAL == '1' && contains(fromJSON('["scan","check-error"]'), needs.si-switch.outputs.route)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow drills.yml --status completed -L 1 --json databaseId --jq '.[0].databaseId // empty')
+          [[ "$id" =~ ^[0-9]{1,20}$ ]] || { echo "no finished drills run"; exit 0; }
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'harness-drills-*' -D "$RUNNER_TEMP/drills" || echo "drills run $id has no rows artifact"
       - name: Detect (code only; no AI, no write)
         id: detect
         env:
           GH_API_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           ROUTE: ${{ needs.si-switch.outputs.route }}
+          HARNESS_HISTORY_DIR: ${{ github.workspace }}/harness-state
+          HARNESS_FLAKY_HISTORY: ${{ github.workspace }}/harness-state/flaky/flaky-history.json
+          HARNESS_DRILLS_DIR: ${{ runner.temp }}/drills
         run: |
           set +e
           case "$ROUTE" in
@@ -1021,7 +1074,14 @@ jobs:
         run: |
           p="$RUNNER_TEMP/patch"
           if [ -f "$p/change.patch" ] && [ -s "$p/parent" ]; then
-            echo "sha=$(head -c 40 "$p/parent")" >> "$GITHUB_OUTPUT"
+            # Written by the AI job, so checked here (SI-15): exactly one commit id, nothing else.
+            sha=$(head -c 100 "$p/parent")
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error title=self-improve::the parent commit in the patch artifact is not a commit id: the task is handed over"
+              { echo "handover=yes"; echo "handover_reason=patch_refused"; } >> "$GITHUB_OUTPUT"
+            fi
           elif [ -s "$p/change.patch.json" ]; then
             echo "handover=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -1126,10 +1186,11 @@ jobs:
         env:
           GH_API_TOKEN: ${{ steps.app.outputs.token || steps.app-central.outputs.token }}
           N: ${{ matrix.issue }}
+          WHY: ${{ steps.has.outputs.handover_reason }}
         run: |
           set +e
           python -m harnesslib self-improve push --issue "$N" --patch "$RUNNER_TEMP/patch/change.patch" \
-            --workdir "$RUNNER_TEMP" --rows "$HARNESS_SI_ROWS"
+            --workdir "$RUNNER_TEMP" --rows "$HARNESS_SI_ROWS" ${WHY:+--handover "$WHY"}
           rc=$?
           # 1 = handed over (the task stopped with the reason): the decision, not a failure.
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
