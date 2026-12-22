@@ -118,7 +118,13 @@ jobs:
             --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t "$staging" "$ctx"
           rm -rf "$ctx"
-          docker push -q "$staging"
+          # ghcr.io sometimes answers "unknown blob" on a push; the tag is only rc-<commit>, so a retry
+          # cannot use up a version. Up to 4 tries, then fail.
+          for wait in 15 30 60 0; do
+            docker push -q "$staging" && break
+            [[ $wait -gt 0 ]] || { echo "::error::push of $staging failed 4 times"; exit 1; }
+            echo "::warning::push failed; trying again in $wait s"; sleep "$wait"
+          done
           docker logout ghcr.io >/dev/null
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$staging")
           digest="${ref#*@}"
