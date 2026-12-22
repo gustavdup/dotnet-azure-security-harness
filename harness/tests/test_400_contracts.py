@@ -390,7 +390,8 @@ def test_engine_registry_and_stubs():
                                 branch=names.task_branch(1), base_ref="main")
     for name in model.ENGINES:
         e = engines.get(name)
-        with pytest.raises(NotImplementedError):
+        # Not built: NotImplementedError. Built (A3 cloud-agent): refuses a code role that is not provider copilot.
+        with pytest.raises((NotImplementedError, engines.EngineError)):
             e.start(None, req)
     with pytest.raises(engines.EngineError):
         engines.get("other")
