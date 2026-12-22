@@ -45,7 +45,10 @@ NOT_CONFIGURED = "not_configured"
 # shows it as not running (optional checks only; on a required check it blocks), with DETAIL saying
 # why, e.g. "not run: human pull request, no startup files changed". Write it with not_selected().
 NOT_SELECTED = "not_selected"
-NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable", NOT_SELECTED)
+# self_improve_off (4.0.0, FX1): HX-SELFIMPROVE in the nightly while self-improvement is switched off and
+# no activity was seen (activity while off is a FAIL); shown as not running, never as a healthy PASS.
+NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable", NOT_SELECTED,
+                          "self_improve_off")
 KEY_ORDER = (
     "CHECK_ID", "STATUS", "REASON", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS",
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",

@@ -106,10 +106,18 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           staging="$image:rc-$GITHUB_SHA"
           echo "$GITHUB_REPOSITORY" > harness/SOURCE     # the approved source WF-01 checks in product repos
+          # The image is the harness tree plus this commit's reusable workflows as /harness/workflows:
+          # HX-COVERAGE in a product repo reads what the gates it calls run from there, with no access
+          # to the harness repo (it may be private). Built from a copy; the checkout stays as it is.
+          ctx=$(mktemp -d)
+          cp -R harness/. "$ctx/"
+          mkdir "$ctx/workflows"
+          cp .github/workflows/*.yml "$ctx/workflows/"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$staging" harness
+            -t "$staging" "$ctx"
+          rm -rf "$ctx"
           docker push -q "$staging"
           docker logout ghcr.io >/dev/null
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$staging")
@@ -198,6 +206,7 @@ jobs:
           docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
           docker rm "$cid" >/dev/null
           test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
+          for f in .github/workflows/*.yml; do [ -e "$f" ] || continue; cmp -s "$f" "$RUNNER_TEMP/harness/workflows/${f##*/}" || { echo "::error::the image's workflows/ differs from .github/workflows (${f##*/})"; exit 1; }; done
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r "$RUNNER_TEMP/harness/requirements.txt"
           PYTHONPATH="$RUNNER_TEMP/harness/lib" "$RUNNER_TEMP/venv/bin/python" -P -m harnesslib --help >/dev/null

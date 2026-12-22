@@ -230,7 +230,7 @@ next: raise a limit with a raise label, take over the draft pull request, or clo
 
 | Switch | Where | Effect |
 |---|---|---|
-| Master | repo variable `HARNESS_SELF_IMPROVE`: exactly `on` is on; anything else, or unset, is off (the default) | off: every job of `self-improve.yml` is skipped at job level; no AI call, no issue, no pull request, no comment. HX-COVERAGE and HX-FLAKY still report (they are plain nightly checks) |
+| Master | repo variable `HARNESS_SELF_IMPROVE`: exactly `on` is on; anything else, or unset, is off (the default) | off: every job of `self-improve.yml` is skipped at job level; no AI call, no issue, no pull request, no comment. HX-COVERAGE and HX-FLAKY still report, and HX-SELFIMPROVE watches for activity while off (they are nightly checks) |
 | Per repo | the same variable per repo, and `enabled: true` in that repo's `.harness/self-improve.yml` | both must be on |
 | Per category | `categories.<name>.enabled` | signals of that category are reported, not acted on |
 | One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in |
@@ -345,9 +345,15 @@ quarantined test only.
 - **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
   could send repo source out. For a private repo with sensitive code use `cloud-agent` (firewall),
   or wait for an egress-limited runner (later).
-- **HX-SELFIMPROVE** (locked) fails on `merge_by_harness` (a harness or agent identity merged a pull
-  request), `activity_while_off`, `credentials_missing` while on, and `agent_instructions_stale`;
-  ERROR `github_unreadable`. It runs in the weekly self-improve run, so only while the switch is on.
+- **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
+  self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
+  merged a harness pull request). While off it fails on `activity_while_off`: since the switch went
+  off (at most the last 26 hours), a task issue opened or worked by the harness, an agent pull
+  request opened or pushed to, or a self-improvement label added by a harness or agent identity (a
+  person's labels, finding issues and a team's own Copilot pull requests are not activity); with
+  nothing found it shows as not running (`self_improve_off`), never as a pass. While on it also fails
+  on `agent_instructions_stale`. Missing credentials (`credentials_missing`) are reported by
+  `setup.sh self-improve doctor` and the self-improvement run, not the nightly.
 
 ## 8. Azure rows and alerts
 

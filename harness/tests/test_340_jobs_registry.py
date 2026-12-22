@@ -28,8 +28,9 @@ MANIFEST = HARNESS / "github" / "advisory-watch" / "stack-manifest.yml"
 EXPECTED = {
     "repo-nightly": {"EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF",
                        "AW-HEARTBEAT", "HX-VERSIONS",
-                       "HX-COVERAGE", "HX-FLAKY", "EST-10"},   # 4.0.0 (F0), planned until wired
-    "self-improve": {"HX-SELFIMPROVE"},                           # 4.0.0 (F0), planned until wired
+                       "HX-COVERAGE", "HX-FLAKY", "EST-10",    # 4.0.0 (F0)
+                       "HX-SELFIMPROVE"},                     # 4.0.0 (FX1: every night, also when switched off)
+    "self-improve": set(),                                        # 4.0.0: its health check runs in the nightly
     "repo-watch": {"advisory-watch"},
     "estate-github": {"EST-01-ESTATE", "EST-09", "GH-ORG", "HX-RELEASE", "AW-HEARTBEAT-ESTATE"},
     "estate-azure": {"EST-04", "EST-05", "EST-08"},

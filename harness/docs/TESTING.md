@@ -176,6 +176,8 @@ built):
 | `startup_smoke.py` | startup | 17 | PR-10 and EST-10: `run_on` from the event payload only, a skip is "not run", a host that does not start |
 | `licgate.py` | licences | 21 | PR-11 from synthetic SBOMs and a synthetic NuGet packages folder: copyleft, denied, unknown, suppressions |
 | `n4_policy.py` | n4-policy | 13 | PR-04 findings by fingerprint, the PR-02 per-finding exception, `gates.<id>.enabled: false` (refused for the locked classes, counted from the base commit) |
+| `fx1_si_off.py` | si-off-watch | 11 | HX-SELFIMPROVE in the nightly while self-improvement is off: an agent pull request opened or pushed to, a task issue opened or worked, a label added by the harness App (plants); a repo with no settings, a person's snooze, a finding issue, a team's own Copilot pull request (controls) |
+| `fx1_coverage_image.py` | coverage-image | 3 | HX-COVERAGE in a product repo reads the harness workflows the image ships; an image without them is ERROR `harness_workflows_unreadable` |
 | `rb_release_beta.py` | release-beta | 15 | beta releases: the tag form, the branch it is cut from, a beta pin on the stable channel |
 
 The simulated product repo is built from this tree every run: `fixture-app/`, the settings
@@ -215,7 +217,7 @@ job before any job that needs it (`NO_MODE` lists the only scenario that leaves 
 `harness/tests/test_400_*.py`, by build group: `a1` providers, roles and the sanitiser; `a2` engine
 runner; `a3` engine cloud-agent; `c1` the go-ahead, the limits, the loop and the health check; `c2`
 issues, routing, the backlog report, snooze and dismiss; `d1` coverage and the tool capabilities;
-`d2` Dependabot, errors and deprecations, flaky tests; `e1` the examples; `g1` agent-locked paths,
+`d2` Dependabot, errors and deprecations, flaky tests; `e1` the examples; `fx1` HX-COVERAGE from the image and HX-SELFIMPROVE in the nightly; `g1` agent-locked paths,
 HX-BOTPR, the agent hooks and the weakening detector; `i1` the agent instructions block; `inta` the
 integration fixes (the controller, the judge, rollback, the switch, the finding issues switch, the
 trust of HX-BOTPR from the base, release); `l1` outcomes and lessons; `n1` to `n4` the new checks and

@@ -48,8 +48,16 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
 - **HX-COVERAGE** (nightly, warn): what the repo holds against what its checks look at; a gap
   becomes a self-improvement issue when switched on. **HX-FLAKY** (optional, warn): tests that pass
   and fail on the same commit, with a quarantine file `.harness/flaky-tests.yml` (at most 30 days).
-  **HX-SELFIMPROVE** (locked): a merge by a harness identity, activity while switched off, missing
-  credentials, stale agent instructions.
+  **HX-SELFIMPROVE** (optional, locked, in the repo nightly every night, also while
+  self-improvement is off): a merge by a harness or agent identity always fails; while off, any
+  self-improvement activity since the switch went off (task issues opened or worked, agent pull
+  requests opened or pushed to, self-improvement labels added by a harness or agent identity) fails,
+  and a quiet night shows as not running (`self_improve_off`), never as a pass; while on, stale agent
+  instructions fail.
+- **HX-COVERAGE works in product repos with a private harness repo:** the harness image ships the
+  harness's reusable workflows (`/harness/workflows`) and the release checks they match the commit.
+  With no readable copy (an image built before this) it is ERROR `harness_workflows_unreadable`,
+  naming the fix.
 - **PR-01-JS** (optional): `npm audit` or `yarn npm audit` against the public registry; High and
   Critical in runtime packages block, build-only packages warn; suppressions by GHSA id.
 - **PR-10** (optional) and **EST-10**: the app starts (`app.yml` `startup_smoke`; `run_on`
@@ -106,9 +114,9 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   for a new repo; add them by hand in an existing one.
 - **WF-01 refuses `pull_request_target`** in every workflow except the self-improvement caller
   (rule `wf-pull-request-target`), **and a beta pin on the stable channel** (`wf-harness-channel`).
-- **HX-COVERAGE is ERROR in a product repo when the harness repo is private** (`inventory_incomplete`:
-  the job token cannot read the harness's workflows), until the product repo has a token with read
-  access to the harness repo (TO-CONFIGURE).
+- **The repo-nightly `estate` job asks for `issues: read`** (HX-SELFIMPROVE and the
+  self-improvement status read issues); the 4.0.0 repo-nightly caller already grants
+  `issues: write`, which covers it.
 - **The reader token (`BASELINE_TOKEN`) needs Secrets: read** (names only) for repo-baseline
   `secrets.self_improve`.
 - **Azure schema 4:** setup sets `HARNESS_AZURE_SCHEMA` only once the core deployment is at schema 4
