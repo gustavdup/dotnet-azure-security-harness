@@ -45,7 +45,7 @@ from .model import (REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usa
 EXIT_OK, EXIT_NO, EXIT_ERROR = 0, 1, 2
 ROWS_ENV = "HARNESS_SI_ROWS"
 NEXT = ("fix", "review", "rerun", "confirm", "done", "stop", "none")   # none: nothing to do for this run
-INFRA_CONCLUSIONS = ("cancelled", "timed_out", "startup_failure", "stale")
+RERUN_CONCLUSIONS = ("cancelled", "timed_out", "startup_failure", "stale")
 GUARD_CHECK = "HX-BOTPR"
 GUARD_STOP = {"protected_path": StopReason.PROTECTED_PATH.value, "outside_category": StopReason.OUTSIDE_CATEGORY.value,
               "check_weakened": StopReason.CHECK_WEAKENED.value, "no_go_ahead": StopReason.NO_GO_AHEAD.value,
@@ -526,7 +526,7 @@ def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | N
     failed_jobs = sorted(str(j.get("name", "")) for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled"))
     if conclusion == "success" and not any(s == "FAIL" for _c, s, _r in failing):
         return Verdict("green")
-    if conclusion in INFRA_CONCLUSIONS or (failing and all(s == "ERROR" for _c, s, _r in failing)):
+    if conclusion in RERUN_CONCLUSIONS or (failing and all(s == "ERROR" for _c, s, _r in failing)):
         return Verdict("infra", failing=failing, jobs=failed_jobs)
     hints = _hints()
     keys, lines, quoted = [], [], []
