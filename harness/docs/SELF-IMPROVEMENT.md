@@ -303,9 +303,12 @@ as open agent work from its start, before its pull request exists.
 | One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in |
 | Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
 
-The variable is read at the start of every run and again before each AI call and each write, so
-switching off takes effect within the run in progress at the next step; an unreadable variable
-counts as off. A cloud agent session already running is not stopped by the variable (GitHub has no
+The variable is checked at the start of every run and again before each AI call and each write.
+A job reads it from the `vars` context as the job starts (GitHub answers 403 to a job token on the
+variables API, and an App token cannot ask for Variables), so switching off stops the next run, and
+a run in progress at the first job that starts with the new value (TO-TEST row 62). A live read
+happens only through a reader token with Variables: read (`HARNESS_SI_VARS_TOKEN`, not wired in
+4.0.0); one that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
 Draft pull requests stay as they are for a person to close.
 

@@ -96,6 +96,7 @@ si_switch() {  # si_switch on|off
 }
 
 si_env_ok() {  # si_env_ok OWNER/REPO: the environment harness-self-improve exists, limited to the default branch (env_check)
+  # shellcheck disable=SC2034  # REPO and ENVN are read by env_check (bash scope is dynamic)
   local REPO="$1" ENVN="$SI_ENVIRONMENT"
   env_check
   case "$ENV_STATE" in

@@ -119,6 +119,20 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   Code refuse edits to locked paths early. The pull request template has a reviewer checklist.
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
+- **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`
+  secrets by name (GitHub gives a called job its environment secret only then; before, every
+  credential was empty in a product repo). Repo variables are read from the job's environment
+  (`vars`), never through the variables API with the job token, which GitHub answers with 403 (proven
+  live on a test repo); a live read that fails is a red step, never "off and green" (decision B24).
+  This fixes the go-ahead never counting at HX-BOTPR, HX-SELFIMPROVE failing every night and finding
+  issues silently doing nothing. The harness repo's own gate no longer blocks a pull request into a
+  base that predates HX-BOTPR (B25). HX-BOTPR measures a change from the merge commit's first parent,
+  so later commits on the base branch are no longer counted as the agent's. The task's scope comes
+  only from a "Category and risk" section that starts with the harness's marker (B26).
+  `setup.sh self-improve on` refuses a repo whose environment `harness-self-improve` is missing or
+  not limited to the default branch, and `doctor` reports it; `off` tries every repo and lists the
+  ones it could not switch (exit 1); `doctor` reads the Claude token date as a date. The documented
+  App permissions include Actions: Read.
 
 ### Breaking changes
 
@@ -174,7 +188,8 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 **The harness repo**
 
-1. **Move the harness repo to the release** and run
+1. **Move the harness repo to the release** (the pull request into `main` is judged by HX-BOTPR
+   from its own harness, because the 3.4.x base has no guard to judge it with: decision B25) and run
    `repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS`, read the plan, then
    add `--apply`: it creates the self-improvement
    labels and the environments `harness-self-improve` and `harness-drills`, and lets the

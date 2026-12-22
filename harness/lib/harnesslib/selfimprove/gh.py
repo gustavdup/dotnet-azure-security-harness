@@ -174,20 +174,20 @@ def live_variable(gh, repo: str, name: str, env: dict | None = None):
 
     - HARNESS_SI_VARS_TOKEN set (a token that holds the Variables: read permission): read from
       GitHub now with that token.
-    - Offline (HARNESS_SI_FAKEGH): through `gh`, which answers as GitHub does for such a token.
-    - Otherwise (a GitHub Actions job): the job's environment, which the workflow fills from the
-      `vars` context as the job starts. The job token is never used for it: GitHub answers 403 to
-      /actions/variables for a workflow token (FX-R1a live check), whatever its `actions:` scope, and
-      actions/create-github-app-token cannot ask for Variables.
+    - Inside GitHub Actions (GITHUB_ACTIONS=true): the job's environment, which the workflow fills
+      from the `vars` context as the job starts. The job token is never used for it: GitHub answers
+      403 to /actions/variables for a workflow token (FX-R1a live check), whatever its `actions:`
+      scope, and actions/create-github-app-token cannot ask for Variables.
+    - Elsewhere (a person's own token, the offline fake): through `gh`, read now.
     A live read that fails raises GitHubError; the callers fail closed and red."""
     env = os.environ if env is None else env
     token = str(env.get(VARS_TOKEN_ENV, "")).strip()
     if token:
         return read_variable(HttpGitHub(token, read_only=True), repo, name)
-    if str(env.get(FAKE_ENV, "")).strip():
-        return read_variable(gh, repo, name)
-    value = env.get(name)
-    return None if value is None else str(value)
+    if str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true":
+        value = env.get(name)
+        return None if value is None else str(value)
+    return read_variable(gh, repo, name)
 
 
 def job_variable(gh, repo: str, name: str, env: dict | None = None):

@@ -2041,8 +2041,10 @@ labels `harness-waiting`, `harness-working` and `harness-needs-human` show the s
 Either switch off means no AI call, no issue, no pull request and no comment.
 
 **Kill switch.** `harness/azure/setup.sh self-improve off` (or set `HARNESS_SELF_IMPROVE` to anything
-but `on` in the repo's variables). It is never refused and takes effect at the next job: every job
-re-reads the switch before it writes. A Copilot cloud agent session already running is not stopped by
+but `on` in the repo's variables). It is never refused: every repo is tried, and the ones that could not be
+switched are listed at the end (exit 1). It takes effect at the next run, and in a run in progress at
+the first job that starts with the new value: each job reads the switch as it starts (from `vars`;
+a job token cannot read the variables API) and checks it before it writes. A Copilot cloud agent session already running is not stopped by
 the variable: stop it in the repo's Agents tab; the harness ignores what it pushes from then on.
 Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 

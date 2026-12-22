@@ -4,7 +4,7 @@ actions/create-github-app-token cannot ask for Variables. So:
 - in a GitHub Actions job a variable comes from the job's environment (the `vars` context), and the
   job token is never used for it;
 - a live read happens only through a token that can read variables (HARNESS_SI_VARS_TOKEN) or,
-  offline, the fake; a live read that fails stops every write and is red (exit 2), never "off and
+  outside Actions (the fake); a live read that fails stops every write and is red (exit 2), never "off and
   green";
 - the agent logins (go-ahead, manual requests, HX-SELFIMPROVE) come from the job's environment."""
 from __future__ import annotations
