@@ -23,7 +23,7 @@ LEAD_OWNED = {"harness/CHANGELOG.md"}  # release history keeps the old word
 def pay(**kw):
     base = dict(check_id="EST-02", source="EST-02", severity="medium", status="ERROR", confidence="high", title="t",
                 summary="s", component_id=None, advisory_id=None, url=None, run_url=None,
-                dedup_key="nightly-estate:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
+                dedup_key="repo-nightly:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
 
@@ -63,7 +63,7 @@ def test_payload_contract_is_2_0_and_refuses_infra():
 
 def test_error_card_title_carries_the_shown_text():
     r = R.Result(check_id="EST-02", status="ERROR", reason="token_cannot_read")
-    p = N.payload_from_result(r, "ERROR", None, "nightly-estate", None)
+    p = N.payload_from_result(r, "ERROR", None, "repo-nightly", None)
     assert p["title"].startswith("EST-02 ERROR: could not run, not a pass")
 
 
@@ -86,18 +86,18 @@ def test_old_route_and_watch_keys_are_refused_by_name(tmp_path, config_dir):
 
 def test_error_routes_by_error_route(config_dir):
     r = N.load_routes(config_dir / "alert-routes.yml")
-    assert N.route_for(pay(), r, "nightly-estate", "schedule") == r.error_route == "teams"
+    assert N.route_for(pay(), r, "repo-nightly", "schedule") == r.error_route == "teams"
 
 
 def test_azure_below_schema_3_is_a_named_failure_never_quiet(config_dir, tmp_path):
     routes = N.load_routes(config_dir / "alert-routes.yml")
     sent = []
-    run = N.notify([pay()], routes, "nightly-estate", "schedule", tmp_path / "a", N.NotifyState(None),
+    run = N.notify([pay()], routes, "repo-nightly", "schedule", tmp_path / "a", N.NotifyState(None),
                    env={**AZ, "HARNESS_AZURE_SCHEMA": "2"}, azure_poster=lambda *a: sent.append(a) or 204)
     assert sent == [] and run.failed_final == 1 and run.exit_code == 2
     d = [x for x in run.deliveries if x.channel == "azure_monitor"][-1]
     assert d.outcome == "failed" and "HARNESS_AZURE_SCHEMA is 2, this harness needs 3" in d.error
-    run = N.notify([pay()], routes, "nightly-estate", "schedule", tmp_path / "b", N.NotifyState(None),
+    run = N.notify([pay()], routes, "repo-nightly", "schedule", tmp_path / "b", N.NotifyState(None),
                    env={**AZ, "HARNESS_AZURE_SCHEMA": "3"}, azure_poster=lambda *a: sent.append(a) or 204)
     assert len(sent) == 1 and run.failed_final == 0
     assert all(r.get("status") != "INFRA" for r in sent[0][1])
@@ -115,9 +115,9 @@ def test_pending_retry_from_an_older_harness_is_a_final_failure(config_dir, tmp_
     routes = N.load_routes(config_dir / "alert-routes.yml")
     st = N.NotifyState(None)
     old = {**pay(), "schema_version": "1.0", "status": "INFRA"}
-    st.data["pending"]["nightly-estate:EST-02"] = {"payload": old, "attempts": 1}
+    st.data["pending"]["repo-nightly:EST-02"] = {"payload": old, "attempts": 1}
     posted = []
-    run = N.notify([], routes, "nightly-estate", "schedule", tmp_path / "a", st,
+    run = N.notify([], routes, "repo-nightly", "schedule", tmp_path / "a", st,
                    env={"TEAMS_WEBHOOK_URL": "https://prod-00.westeurope.logic.azure.com/workflows/x"},
                    teams_poster=lambda *a: posted.append(a) or 200)
     assert posted == [] and run.failed_final == 1 and st.data["pending"] == {}
@@ -126,16 +126,19 @@ def test_pending_retry_from_an_older_harness_is_a_final_failure(config_dir, tmp_
 
 def test_dashboards_have_no_display_map():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("bd", HARNESS / "azure" / "grafana" / "build_dashboard.py")
+    spec = importlib.util.spec_from_file_location("bd", HARNESS / "azure" / "dashboards" / "build_dashboard.py")
     bd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     assert not hasattr(bd, "DISPLAY")
     assert [k for k, o in bd.STATUS_MAPPINGS[0]["options"].items() if "text" in o] == ["BASELINE"]   # PR 2: "baseline recorded"
-    for f in (HARNESS / "azure" / "grafana").glob("dashboard-*.json"):
+    dashes = list((HARNESS / "azure" / "dashboards").glob("*.json"))
+    assert len(dashes) >= 3
+    for f in dashes:
         assert "INFRA" not in f.read_text() and "stored as" not in f.read_text()
 
 
 def test_azure_schema_level_is_3_in_template_and_setup():
-    assert "output schemaVersion int = 3" in (HARNESS / "azure" / "results" / "main.bicep").read_text()
-    assert "\nSCHEMA_TARGET=3\n" in (HARNESS / "azure" / "setup.sh").read_text()
+    assert "output schemaVersion int = 3" in (HARNESS / "azure" / "core" / "results.bicep").read_text()
+    import test_fix330_F_setup as S
+    assert "\nSCHEMA_TARGET=3\n" in S.setup_text()
     assert N.MIN_SCHEMA == 3

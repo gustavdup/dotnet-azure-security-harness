@@ -294,7 +294,9 @@ class CliTests(unittest.TestCase):
                 code, _ = I.run("acme", "app", Path(d), ".harness", TEMPLATE, Fake(routes), answers(), True)
             self.assertEqual(code, 0)
             gate = (wf / "pr-gate.yml").read_text()
-            self.assertEqual(gate.count("branches: [master]  # your default branch"), 2)
+            # 3.4.0: pull_request has no branch filter (the light check runs on every pull request);
+            # only the push line names the default branch.
+            self.assertEqual(gate.count("branches: [master]  # your default branch"), 1)
             self.assertNotIn("branches: [main]", gate + (wf / "codeql.yml").read_text())
             self.assertIn("dependabot-auto-merge.yml", out.getvalue())     # not copied yet: told what to set
             # Idempotent, and a repo on main keeps main.
@@ -327,3 +329,84 @@ class LoadConfigTests(unittest.TestCase):
             names = [x["name"] for x in cfg["labels"]["required"]]
             self.assertIn("app-label", names)
             self.assertNotIn("harness-label", names)
+
+
+class LocalSecretHookTests(unittest.TestCase):
+    """3.4.0: init writes the local secret hook (.githooks/ and the Directory.Build.targets import)
+    into the onboarding pull request by default. It never blocks: a failure is a warning, init's
+    exit code is unchanged, and verify reports the hook as information only."""
+
+    def _init(self, root: Path, *extra):
+        ans = root / "answers.toml"
+        ans.write_text('dev_lead = "lead"\nsecurity_owner = "@acme/sec"\nplan = "enterprise"\n')
+        fake = Fake(org_routes())
+        orig_runner, orig_plan = cli.GhRunner, cli.cmd_plan
+        cli.GhRunner = lambda allow_writes=False: fake
+        cli.cmd_plan = lambda args, cfg: 0
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", str(root),
+                                 "--harness-source", "example-owner/dotnet-security-harness", *extra])
+        finally:
+            cli.GhRunner, cli.cmd_plan = orig_runner, orig_plan
+        return code, out.getvalue(), err.getvalue()
+
+    def _git(self, root: Path):
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+
+    def test_init_writes_the_hook_and_the_build_import(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._git(root)
+            code, out, err = self._init(root)
+            self.assertEqual(code, 0, err)
+            for f in ("pre-commit", "gitleaks.toml", "githooks.targets", ".gitattributes"):
+                self.assertTrue((root / ".githooks" / f).is_file(), f)
+            self.assertIn("githooks/githooks.targets", (root / "Directory.Build.targets").read_text())
+            hooks = subprocess.run(["git", "-C", d, "config", "--get", "core.hooksPath"], capture_output=True, text=True)
+            self.assertEqual(hooks.stdout.strip(), ".githooks")
+            self.assertIn("with .githooks/", out)
+
+    def test_another_hook_setup_is_left_alone(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._git(root)
+            subprocess.run(["git", "-C", d, "config", "core.hooksPath", ".husky"], check=True)
+            (root / "Directory.Build.targets").write_text("<Project />\n")
+            code, out, err = self._init(root)
+            self.assertEqual(code, 0, err)
+            self.assertIn("left alone", out)
+            self.assertEqual(subprocess.run(["git", "-C", d, "config", "--get", "core.hooksPath"],
+                                            capture_output=True, text=True).stdout.strip(), ".husky")
+            self.assertEqual((root / "Directory.Build.targets").read_text(), "<Project />\n")
+
+    def test_no_hooks_writes_neither(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._git(root)
+            code, _, err = self._init(root, "--no-hooks")
+            self.assertEqual(code, 0, err)
+            self.assertFalse((root / ".githooks").exists() or (root / "Directory.Build.targets").exists())
+
+    def test_a_failed_hook_install_is_a_warning_not_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)                       # not a git work tree: install-hooks.sh refuses
+            code, _, err = self._init(root)
+            self.assertEqual(code, 0)
+            self.assertIn("WARNING: local secret hook not written", err)
+            self.assertTrue((root / ".harness" / "baseline.toml").is_file())
+
+    def test_verify_reports_the_hook_as_information_only(self):
+        from repobaseline import verify as V
+        base = "repos/acme/app"
+        url = f"{base}/contents/.githooks/pre-commit?ref=main"
+        self.assertEqual(V.githooks_row(Fake({url: Response(200, {"name": "pre-commit"})}), base, "main").status, V.PASS)
+        for status in (404, 403, 401, 500, 0):
+            row = V.githooks_row(Fake({url: Response(status, {})}), base, "main")
+            self.assertEqual(row.status, V.NOT_CONFIGURED, status)
+            self.assertIn("install-hooks.sh", row.detail)
+        self.assertIn(V.NOT_CONFIGURED, V.UNCOUNTED)

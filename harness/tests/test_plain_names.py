@@ -16,8 +16,12 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 WORKFLOW_NAMES = {
     "gate": "Security gate: harness repo (pull requests and main)",
     "pr-gate": "Security gate (shared, called by product repos)",
-    "nightly-estate": "Nightly security check (main, settings, updates)",
-    "advisory-watch": "New advisories watch (every 4 hours)",
+    "repo-nightly": "Repo nightly check (main, settings, updates)",
+    "repo-watch": "Repo advisories watch (every 4 hours)",
+    # 3.4.0: the estate jobs, harness repo only (no caller template).
+    "estate-github": "Estate nightly check (GitHub, harness repo)",
+    "estate-azure": "Estate nightly check (Azure, harness repo)",
+    "estate-watch": "Estate advisories watch (every 4 hours, harness repo)",
     "codeql": "CodeQL code scan",
     "dependabot-auto-merge": "Dependabot auto-merge (optional)",
 }
@@ -49,6 +53,8 @@ PR_GATE_JOBS = {
 # Fields a run name may read: nothing a pull request author writes (title, branch, body).
 RUN_NAME_FIELDS = {"github.event_name", "github.event.pull_request.number", "github.event.pull_request.draft",
                    "github.ref_name"}
+# 3.4.0: compared only (is the base the default branch? then "full checks"), never shown in the title.
+RUN_NAME_COMPARED = {"github.event.pull_request.base.ref", "github.event.repository.default_branch"}
 
 
 def _doc(path):
@@ -95,7 +101,10 @@ def test_run_names_read_only_safe_fields():
             rn = doc.get("run-name")
             assert isinstance(rn, str) and rn.strip(), path
             used = set(re.findall(r"github\.[A-Za-z_.]+", rn))
-            assert used <= RUN_NAME_FIELDS, (path, used - RUN_NAME_FIELDS)
+            assert used <= RUN_NAME_FIELDS | RUN_NAME_COMPARED, (path, used - RUN_NAME_FIELDS - RUN_NAME_COMPARED)
+            for f in RUN_NAME_COMPARED & used:
+                assert re.search(r"github\.event\.pull_request\.base\.ref == github\.event\.repository\.default_branch &&",
+                                 rn) and rn.count(f) == 1, (path, f)
             assert not re.search(r"title|head_ref|head\.ref|body|label|inputs\.|vars\.|env\.|secrets\.", rn), path
 
 

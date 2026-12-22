@@ -53,7 +53,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     if ctx.visibility != cfg["expected_visibility"]:
         problems.append(f"repo visibility is {ctx.visibility}, config expects {cfg['expected_visibility']}")
     ex = PL.Existing()
-    for name in P.HARNESS_VARIABLES.values():
+    for name in P.VARIABLE_NAMES:
         v = runner.get(f"{base}/actions/variables/{name}")
         if v.ok:
             ex.variables[name] = str((v.data or {}).get("value", ""))
@@ -271,8 +271,11 @@ def cmd_init(args, _cfg) -> int:
         return _err(str(exc), 3)
     if code or written is None:
         return code
+    if not args.no_hooks:
+        # 3.4.0: the local secret hook is part of onboarding (never blocks a commit; SETUP-GUIDE 1.12).
+        I.install_hooks(Path(__file__).resolve().parents[3], Path(args.repo_root))
     cfg = C.load_config(written)
-    print(f"\nNext: review and commit the files above, then apply the settings.")
+    print(f"\nNext: review and commit the files above (with .githooks/), then apply the settings.")
     args.config, args.resolve = str(written), not args.apply
     return cmd_plan(args, cfg)
 
@@ -322,6 +325,8 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--repo-root", default=".", help="the product repo checkout (default: current folder)")
     i.add_argument("--settings-dir", default=".harness", help="settings folder in the repo (default .harness)")
     i.add_argument("--template", default=str(DEFAULT_CONFIG), help="baseline template (default: the shipped baseline.toml)")
+    i.add_argument("--no-hooks", action="store_true", help="do not write the local secret hook (.githooks/ and the "
+                   "Directory.Build.targets import); written by default, and it never blocks a commit")
     i.add_argument("--harness-source", default="", help="owner/repo of the harness (default: the origin remote of the "
                    "harness release checkout this runs from); added to actions.patterns_allowed as "
                    "OWNER/REPO/.github/workflows/*@*")

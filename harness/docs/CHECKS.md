@@ -21,7 +21,9 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
-| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `advisory-watch`</sub> |
+| Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
+| New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo (optional) | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
 | Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
@@ -33,8 +35,9 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
-| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
-| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) (optional) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
 | **Pipeline and exceptions** | | | |
 | .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
 | Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
@@ -43,10 +46,14 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
 | Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
 | Merges went through the real security gate | A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run | Nightly | <sub>GitHub Actions runs, `GH-GATEPROOF`</sub> |
+| Who can access the organisation | A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed | Nightly, harness repo (optional) | <sub>GitHub organisation inventory, `GH-ORG`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
 | Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+| Shared services all watched | A shared service a product repo depends on that no advisory watch covers | Nightly, harness repo | <sub>Stack manifests, `EST-09`</sub> |
+| Harness releases are genuine | A harness release tag that points at an unreviewed commit or an image the release workflow did not build | Nightly, harness repo | <sub>releasecheck verify, `HX-RELEASE`</sub> |
+| Estate advisory watch is running | New advisories for the shared services going unnoticed because the estate watch stopped | Nightly, harness repo | <sub>Heartbeat, `AW-HEARTBEAT-ESTATE`</sub> |
 <!-- end generated:check-table -->
 
 ## Each check
@@ -60,7 +67,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Gitleaks (commit range and tree)
-- **Owner:** [Security owner]; response card `secret-found`
+- **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
 
 ### Private key files
@@ -71,7 +78,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Key container files in the tree
-- **Owner:** [Security owner]; response card `secret-found`
+- **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
 
 ### Vulnerable packages (High, Critical)
@@ -82,7 +89,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** NuGet Audit (High, Critical)
-- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
 
 ### Vulnerable packages (Moderate)
@@ -93,7 +100,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** NuGet Audit (Moderate)
-- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
 
 ### New dependencies review
@@ -104,7 +111,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (needs GitHub Code Security)
 - **Detail:** Dependency review
-- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** New dependencies review (needs GitHub Code Security)
 
 ### Known exploited vulnerabilities
@@ -115,7 +122,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** KEV full sweep
-- **Owner:** [Security owner]; response card `advisory-match`
+- **Owner:** [Security owner]; response card [`advisory-match`](USING.md#5-response-cards)
 - **Pages** the on-call person when it fails
 
 ### .NET runtime and SDK version
@@ -126,7 +133,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** .NET runtime and SDK currency
-- **Owner:** [Dev lead]; response card `runtime-behind`
+- **Owner:** [Dev lead]; response card [`runtime-behind`](USING.md#5-response-cards)
 
 ### Vulnerable packages on main
 
@@ -136,7 +143,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Default-branch dependency rescan
-- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 
 ### Open GitHub security alerts
 
@@ -146,7 +153,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** GitHub security alerts summary
-- **Owner:** [Security owner]; response card `vulnerable-dependency`
+- **Owner:** [Security owner]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 
 ### New advisories for our stack
 
@@ -154,9 +161,32 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** A new advisory for software we run going unnoticed for days.
 
-- **When:** Every 4 hours
+- **When:** Every 4 hours (optional)
 - **Detail:** Advisory watch (outside-world feeds)
-- **Owner:** [Security owner]; response card `advisory-match`
+- **Owner:** [Security owner]; response card [`advisory-match`](USING.md#5-response-cards)
+- **Turn it on:** List the repo's own components (scope: repo, the default) in its stack-manifest.yml; a manifest of only shared services (scope: estate) is watched by the harness repo's estate watch
+
+### Known exploited vulnerabilities (shared services)
+
+<sub>CISA KEV, `EST-01-ESTATE`, Dependencies</sub>
+
+**Protects against:** A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now.
+
+- **When:** Nightly, harness repo
+- **Detail:** KEV full sweep of the estate components
+- **Owner:** [Security owner]; response card [`advisory-match`](USING.md#5-response-cards)
+- **Pages** the on-call person when it fails
+
+### New advisories for our shared services
+
+<sub>Advisory feeds, `estate-watch`, Dependencies</sub>
+
+**Protects against:** A new advisory for a shared cloud or network service going unnoticed for days.
+
+- **When:** Every 4 hours, harness repo (optional)
+- **Detail:** Estate advisory watch (outside-world feeds, shared services)
+- **Owner:** [Security owner]; response card [`advisory-match`](USING.md#5-response-cards)
+- **Turn it on:** List the shared services (scope: estate) in the harness repo's .harness/stack-manifest.yml; EST-01-ESTATE reports an empty list every night
 
 ### Build and .NET security analysers
 
@@ -166,7 +196,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Build and .NET security analysers
-- **Owner:** [Dev lead]; response card `code-finding`
+- **Owner:** [Dev lead]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
 
 ### Code security scan (community rules)
@@ -177,7 +207,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Semgrep CE (p/csharp, p/secrets, custom)
-- **Owner:** [Security owner]; response card `code-finding`
+- **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
 
 ### Code security scan (harness rules)
@@ -188,7 +218,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)
-- **Owner:** [Security owner]; response card `code-finding`
+- **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
 
 ### ABP framework rules
@@ -199,7 +229,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** ABP guard rules
-- **Owner:** [Security owner]; response card `code-finding`
+- **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
 
 ### Unit tests
@@ -210,7 +240,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (optional)
 - **Detail:** xUnit unit tests (all test projects except the security tests)
-- **Owner:** [Dev lead]; response card `test-failure`
+- **Owner:** [Dev lead]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
 - **Turn it on:** Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead
 
@@ -222,7 +252,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Security tests (the examples and yours)
-- **Owner:** [Security owner]; response card `test-failure`
+- **Owner:** [Security owner]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Security tests (access, tenants, secrets)
 
 ### Azure infrastructure settings
@@ -233,7 +263,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (optional)
 - **Detail:** Checkov and Bicep checks on infra/
-- **Owner:** [Dev lead]; response card `iac-finding`
+- **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
@@ -245,7 +275,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (optional)
 - **Detail:** Basic-auth publishing disabled on web apps (infra/)
-- **Owner:** [Dev lead]; response card `iac-finding`
+- **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
@@ -255,10 +285,10 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** Unreviewed changes to the FortiGate configuration.
 
-- **When:** Nightly (optional)
+- **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** FortiGate configuration diff
-- **Owner:** [Network owner]; response card `fortigate-change`
-- **Turn it on:** Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container
+- **Owner:** [Network owner]; response card [`fortigate-change`](USING.md#5-response-cards)
+- **Turn it on:** In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh core-reader) Storage Blob Data Reader on that container
 
 ### Deployed app runtime and package
 
@@ -266,10 +296,21 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** A deployed app that differs from what the pipeline built.
 
-- **When:** Nightly (optional)
+- **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** Deployed runtime and package hash
-- **Owner:** [Dev lead]; response card `unknown-deployment`
-- **Turn it on:** Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app
+- **Owner:** [Dev lead]; response card [`unknown-deployment`](USING.md#5-response-cards)
+- **Turn it on:** In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh core-reader) needs Reader on each app's resource group
+
+### Sign-in and Azure activity logs arriving
+
+<sub>Azure Monitor diagnostic settings, `EST-08`, Infrastructure</sub>
+
+**Protects against:** The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped.
+
+- **When:** Nightly, harness repo (Azure) (optional)
+- **Detail:** Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)
+- **Owner:** [Security owner]; response card [`log-export-missing`](USING.md#5-response-cards)
+- **Turn it on:** Not configured only while the estate reader cannot read the Entra diagnostic settings: a Global Administrator elevates access once and grants it Reader at /providers/Microsoft.aadiam. Every other gap is a FAIL or an ERROR
 
 ### .NET SDK version
 
@@ -279,7 +320,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** .NET SDK currency (global.json)
-- **Owner:** [Dev lead]; response card `runtime-behind`
+- **Owner:** [Dev lead]; response card [`runtime-behind`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
 
 ### Security gate wiring
@@ -290,7 +331,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)
-- **Owner:** [Dev lead]; response card `gate-drift`
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
 
 ### Workflow hygiene
@@ -301,7 +342,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)
-- **Owner:** [Dev lead]; response card `gate-drift`
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
 
 ### Switched-off or ignored scanners
@@ -312,7 +353,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests
 - **Detail:** Suppression audit (scanner ignore files, NuGet Audit switched off)
-- **Owner:** [Security owner]; response card `gate-drift`
+- **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
 
 ### Repository settings
@@ -323,7 +364,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Repo settings baseline (repo-baseline verify)
-- **Owner:** [Security owner]; response card `gate-drift`
+- **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 
 ### Who can access the repos
 
@@ -333,7 +374,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Access drift (collaborators, deploy keys, webhooks, apps, runners)
-- **Owner:** [Security owner]; response card `access-change`
+- **Owner:** [Security owner]; response card [`access-change`](USING.md#5-response-cards)
 
 ### Merges went through the real security gate
 
@@ -343,7 +384,18 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Every merge and main commit had a real gate run (Actions runs, not the check list)
-- **Owner:** [Security owner]; response card `gate-drift`
+- **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
+
+### Who can access the organisation
+
+<sub>GitHub organisation inventory, `GH-ORG`, Pipeline and exceptions</sub>
+
+**Protects against:** A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed.
+
+- **When:** Nightly, harness repo (optional)
+- **Detail:** Organisation access (members and owners, base permission, two-factor, organisation apps)
+- **Owner:** [Security owner]; response card [`access-change`](USING.md#5-response-cards)
+- **Turn it on:** Runs when the harness repo belongs to an organisation and ESTATE_GITHUB_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation
 
 ### Harness self-test
 
@@ -353,7 +405,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (harness repo only)
 - **Detail:** Harness self-test (the harness's own test suites)
-- **Owner:** [Dev lead]; response card `gate-drift`
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
 
 ### Workflow file errors
@@ -364,7 +416,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Pull requests (harness repo only)
 - **Detail:** actionlint on the workflows and the caller templates
-- **Owner:** [Dev lead]; response card `gate-drift`
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
 
 ### Advisory watch is running
@@ -375,7 +427,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Advisory watch ran in the last 10 hours
-- **Owner:** [Dev lead]; response card `watch-missed`
+- **Owner:** [Dev lead]; response card [`watch-missed`](USING.md#5-response-cards)
 
 ### Tool versions and updates
 
@@ -385,13 +437,43 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** Versions and updates (harness/versions.yml, Dependabot jobs)
-- **Owner:** [Dev lead]; response card `versions-behind`
+- **Owner:** [Dev lead]; response card [`versions-behind`](USING.md#5-response-cards)
+
+### Shared services all watched
+
+<sub>Stack manifests, `EST-09`, Pipeline and exceptions</sub>
+
+**Protects against:** A shared service a product repo depends on that no advisory watch covers.
+
+- **When:** Nightly, harness repo
+- **Detail:** Estate manifest coverage (every estate component a product repo lists is watched here)
+- **Owner:** [Security owner]; response card [`manifest-gap`](USING.md#5-response-cards)
+
+### Harness releases are genuine
+
+<sub>releasecheck verify, `HX-RELEASE`, Pipeline and exceptions</sub>
+
+**Protects against:** A harness release tag that points at an unreviewed commit or an image the release workflow did not build.
+
+- **When:** Nightly, harness repo
+- **Detail:** Every harness release tag is a reviewed main commit and an attested image
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
+
+### Estate advisory watch is running
+
+<sub>Heartbeat, `AW-HEARTBEAT-ESTATE`, Pipeline and exceptions</sub>
+
+**Protects against:** New advisories for the shared services going unnoticed because the estate watch stopped.
+
+- **When:** Nightly, harness repo
+- **Detail:** Estate advisory watch ran in the last 10 hours
+- **Owner:** [Security owner]; response card [`watch-missed`](USING.md#5-response-cards)
 <!-- end generated:check-reference -->
 
-## Reasons added in 3.3.1
+## Reasons added in 3.4.0 (planned as 3.3.1)
 
 The tables above are generated. These are the reasons (the `reason` of a result, shown in the
-detail and used in `fix-hints.yml`) that 3.3.1 added or changed. A fix hint for each is in
+detail and used in `fix-hints.yml`) that 3.4.0 added or changed (3.3.1 was never released; its fixes are in 3.4.0). A fix hint for each is in
 `harness/config/fix-hints.yml`.
 
 | Check | Reason | Status | Meaning |

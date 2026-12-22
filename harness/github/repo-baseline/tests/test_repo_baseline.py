@@ -254,10 +254,11 @@ class PayloadTests(unittest.TestCase):
         self.assertNotIn("advanced_security", body["security_and_analysis"])
 
     def test_fic_name_matches_setup_sh(self):
-        """repo-baseline oidc prints the credential name setup.sh creates (harness/azure/setup.sh fic_name)."""
+        """repo-baseline oidc prints the credential name setup.sh creates (harness/azure/lib, fic_name)."""
         import re as _re
         import subprocess
-        sh = (Path(__file__).resolve().parents[3] / "azure" / "setup.sh").read_text(encoding="utf-8")
+        azure = Path(__file__).resolve().parents[3] / "azure"   # 3.4.0: setup.sh helpers live in azure/lib/*.sh
+        sh = "\n".join(p.read_text(encoding="utf-8") for p in [azure / "setup.sh", *sorted((azure / "lib").glob("*.sh"))])
         fn = _re.search(r"^fic_name\(\) \{.*?^\}", sh, _re.S | _re.M).group(0)
         for owner, repo, env in (("acme", "app", "harness-main"), ("My.Org", "a.b_c", "prod"), ("o", "r" * 130, "e")):
             got = subprocess.run(["bash", "-c", fn + '\nfic_name "$1" "$2"', "x", f"{owner}/{repo}", env],
@@ -537,6 +538,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
     r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
     r[f"{b}/contents/?ref=main"] = Response(200, [{"name": "README.md", "type": "file"}])
+    r[f"{b}/contents/.githooks/pre-commit?ref=main"] = Response(200, {"name": "pre-commit", "type": "file"})
     # GitHub's own reading of it (3.3.0 final round, R2-I5) and who can write (R2-I7).
     r[f"{b}/codeowners/errors?ref=main"] = Response(200, {"errors": []})
     r[f"{b}/collaborators?permission=push&per_page=100"] = Response(200, [{"login": "lead", "type": "User"}])
@@ -643,9 +645,10 @@ class VerifyTests(unittest.TestCase):
 
     def test_harness_variables_follow_tier_and_visibility(self):
         both = ("HARNESS_SECRET_PROTECTION", "HARNESS_CODE_SECURITY")
-        self.assertEqual(P.harness_variables(base_cfg(), ctx()), dict.fromkeys(both, "false"))            # free, private
-        self.assertEqual(P.harness_variables(base_cfg(), ctx(tier="ghas")), dict.fromkeys(both, "true"))  # bought
-        self.assertEqual(P.harness_variables(base_cfg(), ctx(visibility="public")), dict.fromkeys(both, "true"))  # free on public
+        gate = {"HARNESS_GATE_BRANCHES": "main"}
+        self.assertEqual(P.harness_variables(base_cfg(), ctx()), dict.fromkeys(both, "false") | gate)            # free, private
+        self.assertEqual(P.harness_variables(base_cfg(), ctx(tier="ghas")), dict.fromkeys(both, "true") | gate)  # bought
+        self.assertEqual(P.harness_variables(base_cfg(), ctx(visibility="public")), dict.fromkeys(both, "true") | gate)  # free on public
         cfg = base_cfg(harness_variables={"code_security": False})
         self.assertEqual(P.harness_variables(cfg, ctx(tier="ghas"))["HARNESS_CODE_SECURITY"], "false")    # explicit wins
         bad = copy.deepcopy(base_cfg())
@@ -670,7 +673,7 @@ class VerifyTests(unittest.TestCase):
         steps = PL.build_plan(base_cfg(), ctx(tier="ghas"))
         var = [s for s in steps if "actions/variables" in s.path]
         self.assertEqual({s.body["name"]: s.body["value"] for s in var},
-                         {"HARNESS_SECRET_PROTECTION": "true", "HARNESS_CODE_SECURITY": "true"})
+                         {"HARNESS_SECRET_PROTECTION": "true", "HARNESS_CODE_SECURITY": "true", "HARNESS_GATE_BRANCHES": "main"})
         ex = PL.Existing(variables={"HARNESS_SECRET_PROTECTION": None, "HARNESS_CODE_SECURITY": "true"})
         steps = PL.build_plan(base_cfg(), ctx(tier="ghas"), ex)
         sp = next(s for s in steps if "HARNESS_SECRET_PROTECTION" in s.why)
@@ -1094,7 +1097,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Stopped", err)
         self.assertEqual(RecordingGh.writes[-1][1], "repos/o/r/automated-security-fixes")
-        self.assertEqual(len(RecordingGh.writes), 5)  # allow_auto_merge, two tier variables, alerts, security fixes
+        self.assertEqual(len(RecordingGh.writes), 6)  # allow_auto_merge, two tier variables, gate branches, alerts, security fixes
 
     def test_code_security_switch(self):
         cfg = base_cfg()

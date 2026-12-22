@@ -49,7 +49,7 @@ def _python_workflows():
 def test_the_workflows_with_python_are_the_expected_ones():
     names = {p.name for p in _python_workflows()}
     # Any new workflow with Python falls under the checks below; this list only guards the parser.
-    assert {"pr-gate.yml", "nightly-estate.yml", "full-scan.yml", "advisory-watch.yml",
+    assert {"pr-gate.yml", "repo-nightly.yml", "full-scan.yml", "repo-watch.yml",
             "dependabot-auto-merge.yml", "release.yml", "ghcr-cleanup.yml"} <= names
 
 

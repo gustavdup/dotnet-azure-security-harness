@@ -9,6 +9,8 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from . import config as C
+
 
 @dataclass
 class Context:
@@ -463,6 +465,11 @@ def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[Fe
 # ---------------------------------------------------------------- harness tier variables
 
 HARNESS_VARIABLES = {"secret_protection": "HARNESS_SECRET_PROTECTION", "code_security": "HARNESS_CODE_SECURITY"}
+# 3.4.0: the base branches whose pull requests get the full gate (pr-gate's mode job). Not set reads
+# as main; the default branch always gets the full gate.
+GATE_BRANCHES = "HARNESS_GATE_BRANCHES"
+GATE_BRANCHES_UNSET = "main"
+VARIABLE_NAMES = (*HARNESS_VARIABLES.values(), GATE_BRANCHES)
 
 
 def harness_variables(cfg: dict, ctx: Context) -> dict[str, str]:
@@ -476,4 +483,5 @@ def harness_variables(cfg: dict, ctx: Context) -> dict[str, str]:
         v = cfg["harness_variables"][key]
         on = caps[key].available if v == "auto" else bool(v)
         out[name] = "true" if on else "false"
+    out[GATE_BRANCHES] = ",".join(C.gate_branch_patterns(cfg["harness_variables"]["gate_branches"]))
     return out

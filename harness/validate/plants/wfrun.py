@@ -42,7 +42,10 @@ def lookup(name: str, ctx: dict):
     name = name.strip()
     if name.startswith("env."):
         return ctx["env"].get(name[4:], "")
-    if name.startswith("vars.") or name.startswith("secrets."):
+    if name.startswith("vars."):
+        # 3.4.0: repo variables the scenario sets (--var); every other one is unset, as on GitHub.
+        return ctx.get("vars", {}).get(name[5:], "")
+    if name.startswith("secrets."):
         return ""
     if name.startswith("inputs."):
         return ctx["inputs"].get(name[7:], "")
@@ -107,8 +110,19 @@ def ev_bool_or_val(e: str, ctx: dict):
             arg = re.search(r"'([^']*)'", t).group(1)
             hit = list(Path(ctx["env"]["GITHUB_WORKSPACE"]).glob(arg))
             py.append(repr("h" if hit else ""))
+        elif t.startswith(("startsWith(", "endsWith(")):
+            # GitHub's string functions, case-insensitive (3.4.0: the caller's verdict name uses startsWith).
+            # An unknown function must never read as "" here: that would silently give the wrong branch.
+            args = [x.strip() for x in t[t.index("(") + 1:-1].split(",")]
+            if len(args) != 2:
+                raise ValueError(f"cannot parse {t!r}")
+            s, pre = (a[1:-1] if a.startswith("'") else str(lookup(a, ctx)) for a in args)
+            fn = str.startswith if t.startswith("startsWith(") else str.endswith
+            py.append(repr(fn(s.lower(), pre.lower())))
         elif t.startswith("format(") or t.startswith("toJSON("):
             py.append(repr(""))
+        elif re.fullmatch(r"[A-Za-z_][\w.\-]*\(.*\)", t):
+            raise ValueError(f"wfrun.py does not know the function in {t!r}")
         else:
             v = lookup(t, ctx)
             py.append(repr(v) if isinstance(v, bool) else repr(str(v)))
@@ -187,6 +201,10 @@ def main():
                     help="3.2.1: simulate a pull_request event with this draft flag; job-level if: is evaluated")
     ap.add_argument("--base-sha", default="", help="3.3.1: the pull request's base commit (github.event.pull_request.base.sha)")
     ap.add_argument("--input", action="append", default=[], help="KEY=true|false|value: a workflow_call input")
+    ap.add_argument("--base-ref", default="main",
+                    help="3.4.0: the pull request's base branch (github.event.pull_request.base.ref; the mode job reads it)")
+    ap.add_argument("--default-branch", default="main", help="3.4.0: github.event.repository.default_branch")
+    ap.add_argument("--var", action="append", default=[], help="3.4.0: KEY=value, a repo variable (vars.KEY); unset otherwise")
     ap.add_argument("--pr-title", default="Planted change", help="3.3.1 K1: the pull request title in the event payload")
     ap.add_argument("--pr-body", default="", help="3.3.1 K1: the pull request body in the event payload")
     ap.add_argument("jobs", nargs="+")
@@ -235,7 +253,8 @@ def main():
             evf = rt / "event.json"
             evf.write_text(json.dumps({"action": "synchronize", "pull_request": {
                 "number": 1, "title": a.pr_title, "body": a.pr_body, "draft": a.pr_draft == "true",
-                "base": {"sha": a.base_sha}, "head": {"sha": env["GITHUB_SHA"]}}}), encoding="utf-8")
+                "base": {"sha": a.base_sha, "ref": a.base_ref}, "head": {"sha": env["GITHUB_SHA"]}},
+                "repository": {"default_branch": a.default_branch}}), encoding="utf-8")
             env["GITHUB_EVENT_PATH"] = str(evf)
         inputs = {"harness-image": "", "settings-dir": ".harness"}
         for kv in a.input:
@@ -244,8 +263,12 @@ def main():
         ctx = {"env": env, "inputs": inputs,
                "github": {"event_name": a.event, "sha": env["GITHUB_SHA"], "run_id": "1", "run_attempt": a.attempt,
                           "repository": a.repository, "token": "", "workflow": "pr-gate", "actor": "local",
-                          "event.before": "", "event.pull_request.number": "", "ref": "refs/heads/main"},
-               "steps": {}, "needs": needs_state, "wf_repo": a.wf_repo or a.source}
+                          "event.before": "", "event.pull_request.number": "", "ref": "refs/heads/main",
+                          "event.repository.default_branch": a.default_branch},
+               "steps": {}, "needs": needs_state, "wf_repo": a.wf_repo or a.source,
+               "vars": dict(kv.partition("=")[::2] for kv in a.var)}
+        if a.event == "pull_request":
+            ctx["github"]["event.pull_request.base.ref"] = a.base_ref
         if a.base_sha:
             ctx["github"]["event.pull_request.base.sha"] = a.base_sha
             ctx["github"]["event.pull_request.head.sha"] = env["GITHUB_SHA"]

@@ -29,6 +29,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `repo.delete_branch_on_merge` | PASS | delete_branch_on_merge=True |
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
+| `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
 | `labels.npm` | PASS | exists |
@@ -99,7 +101,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=PASS PASSED=64 TOTAL=64 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
+STATUS=PASS PASSED=66 TOTAL=66 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
 
 ## Run 2: drift
 
@@ -116,6 +118,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `repo.delete_branch_on_merge` | PASS | delete_branch_on_merge=True |
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
+| `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
 | `labels.npm` | PASS | exists |
@@ -186,7 +190,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=FAIL PASSED=56 TOTAL=64 FAIL=8 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
+STATUS=FAIL PASSED=58 TOTAL=66 FAIL=8 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
 
 ## Run 3: a token without admin rights
 
@@ -203,6 +207,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `repo.delete_branch_on_merge` | PASS | delete_branch_on_merge=True |
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
+| `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `local.githooks` | NOT_CONFIGURED | .githooks/pre-commit could not be read (HTTP 403): run repo-baseline init (or harness/bin/install-hooks.sh --target . --msbuild) and commit .githooks/ |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
 | `labels.npm` | PASS | exists |
@@ -246,4 +252,4 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=ERROR PASSED=28 TOTAL=38 FAIL=0 ERROR=10 SKIPPED=5 NOT_CONFIGURED=4 exit=2
+STATUS=ERROR PASSED=29 TOTAL=39 FAIL=0 ERROR=10 SKIPPED=5 NOT_CONFIGURED=5 exit=2

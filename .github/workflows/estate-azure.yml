@@ -1,0 +1,287 @@
+# estate-azure (3.4.0, job 3b): the nightly checks that read Azure, run ONCE, here in the harness
+# repo (harness/README.md#what-runs-when). 01:23 UTC, an hour after the repo nightlies, off the hour.
+# It never blocks a pull request.
+#
+#   EST-04        FortiGate configuration diff  optional, NOT_CONFIGURED until enabled in .harness/estate.yml
+#   EST-05        deployed runtime and hash     optional, NOT_CONFIGURED until enabled in .harness/estate.yml;
+#                 each finding names the product repo the app belongs to (deployed_runtime.apps[].repo)
+#   EST-08        the Entra and Activity Log exports to the workspace exist, point at the workspace and
+#                 sent rows in the last 7 and 3 days (log_exports in .harness/estate.yml)
+#
+# Two identities, two jobs (3.4.0, D20):
+#   estate   the ONLY job in any repo with the read-only Azure identity (AZURE_ESTATE_CLIENT_ID,
+#            id-<stem>-estate-reader, whose federated credential is bound to the environment
+#            harness-estate on the default branch). It reads and sends nothing: it uploads its result
+#            files and their digest.
+#   report   the row login (AZURE_CLIENT_ID, write-only on the DCR, environment harness-main). It takes
+#            the results only when they match the estate job's digest, else records each check ERROR.
+# A broken Azure read login therefore gives ERROR rows here and hides nothing in the repo nightlies,
+# the advisory watches or estate-github.
+#
+# Only in the harness repo: no workflow_call, so a product repo cannot call it, and it runs this
+# repo's own harness/ folder (no image pin). EST-05 reads each listed product repo's deployment
+# records with ESTATE_DEPLOYMENTS_TOKEN (a secret of harness-estate: Deployments read on the repos in
+# estate.yml repos:); without it, it uses the job token, which reads only this repo (ERROR, never PASS).
+name: Estate nightly check (Azure, harness repo)
+# The run title in the Actions list: the event that started the run.
+run-name: "Estate nightly check, Azure (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # This repo's own settings folder (estate.yml, fortigate-approved-changes/, ...).
+  HARNESS_SETTINGS: .harness
+  # Python never imports from the working folder nor from the user site:
+  # harness/README.md#trust-boundaries. The harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+concurrency:
+  group: estate-azure
+  cancel-in-progress: false
+
+jobs:
+  # ------------------------------------------------------------------ the Azure read (no rows)
+  estate:
+    name: Azure checks (read-only identity)
+    # The read identity only on the default branch: a manual run on another branch skips this job
+    # and the report job records each check ERROR. Schedules always run the default branch (their
+    # event carries no repository object). The environment's federated credential is bound to the
+    # default branch as well (setup.sh core-reader).
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: harness-estate
+    permissions:
+      contents: read           # this repo's settings (estate.yml, fortigate-approved-changes/)
+      id-token: write          # azure/login with OIDC as the read-only estate identity
+    env:
+      CI: "true"
+      READER_ON: ${{ vars.AZURE_ESTATE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - &harness
+        # Only the harness repo has a harness/ folder: anywhere else this stops here.
+        name: Harness (this repo's harness/ folder)
+        run: |
+          set -euo pipefail
+          home="$GITHUB_WORKSPACE/harness"
+          test -f "$home/VERSION" || { echo "::error title=harness::estate-azure runs only in the harness repo (no harness/VERSION here)"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=1"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL=1 bash "$home/bin/setup-job.sh" --no-app
+      - # A failed login does not stop the checks: without the identity's variables in the
+        # environment each enabled check records ERROR (credentials missing), never a pass.
+        name: Azure login (OIDC, read-only estate identity)
+        id: azlogin
+        if: env.READER_ON == 'true'
+        continue-on-error: true
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_ESTATE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Azure read identity for the checks (only after a successful login)
+        env:
+          LOGIN: ${{ steps.azlogin.outcome }}
+          CID: ${{ vars.AZURE_ESTATE_CLIENT_ID }}
+          TID: ${{ vars.AZURE_TENANT_ID }}
+          SID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          if [ "$READER_ON" != "true" ]; then
+            echo "::warning title=harness::AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID is not set for the harness-estate environment (setup.sh core-reader): enabled Azure checks record ERROR"
+          elif [ "$LOGIN" != "success" ]; then
+            echo "::error title=harness::the Azure login as the read-only estate identity failed: enabled Azure checks record ERROR. Check the federated credential for environment harness-estate (setup.sh core-reader)"
+          else
+            { echo "AZURE_CLIENT_ID=$CID"; echo "AZURE_TENANT_ID=$TID"; echo "AZURE_SUBSCRIPTION_ID=$SID"; } >> "$GITHUB_ENV"
+          fi
+      - name: EST-04 FortiGate configuration diff (optional)
+        if: always()
+        run: python -m harnesslib estate EST-04
+      - name: EST-05 deployed runtime and hash (optional)
+        if: always()
+        env:
+          # Deployments read on the repos in estate.yml repos:, under its own name (the name
+          # harnesslib.tokens reads for EST-05, whitespace removed); the job token reads only this repo.
+          ESTATE_DEPLOYMENTS_TOKEN: ${{ secrets.ESTATE_DEPLOYMENTS_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate EST-05
+      - name: EST-08 log exports in place and sending
+        if: always()
+        run: python -m harnesslib estate EST-08
+      - name: Results digest (the report job checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload the Azure check results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/results/
+          retention-days: 7
+          overwrite: true
+
+  # ------------------------------------------------------------------ rows and alerts (no Azure read)
+  report:
+    name: Report (rows and alerts)
+    needs: [estate]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: harness-main  # the row login's federated credential is bound to this environment
+    permissions:
+      contents: read           # this repo's harness/ folder and settings
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
+    env:
+      CI: "true"
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.ESTATE_AZURE_HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - *harness
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-estate-azure-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-azure.json
+          key: harness-history-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-estate-azure-
+      - name: Azure check results from the estate job
+        continue-on-error: true          # no artifact: the next step records each check ERROR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/estate-azure
+      - # Taken only when the files match the estate job's digest and are the three expected result
+        # files (no other name); a check with no result file is recorded ERROR, never left out.
+        name: Azure check results (taken only when they match the estate job's digest)
+        env:
+          DIGEST: ${{ needs.estate.outputs.results-digest }}
+          ESTATE: ${{ needs.estate.result }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/estate-azure"
+          ok=0
+          if [ -d "$src" ] && [ -n "$DIGEST" ] && [ "$(python -m harnesslib results-digest "$src")" = "$DIGEST" ]; then
+            ok=1
+            for f in "$src"/* "$src"/.[!.]*; do
+              [ -e "$f" ] || continue
+              case "$(basename "$f")" in EST-04.result|EST-05.result|EST-08.result) ;; *) ok=0 ;; esac
+            done
+          fi
+          for c in EST-04 EST-05 EST-08; do
+            if [ "$ok" = 1 ] && [ -f "$src/$c.result" ]; then
+              cp "$src/$c.result" "$HARNESS_RESULTS_DIR/$c.result"
+            else
+              python -m harnesslib finish "$c" ERROR estate_azure_result_missing --total 1 \
+                --detail "the Azure checks job ($ESTATE) left no result for $c matching its digest"
+            fi
+          done
+      - name: Aggregate
+        if: always()
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow estate-azure --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - # The row login only: the identity may write rows to the DCR and read nothing (D20).
+        name: Azure login (OIDC, rows only)
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Logs Ingestion token
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: bash "$HARNESS_HOME/bin/notify.sh" estate-azure "harness-out/archive/verdict.json" ""
+      - name: Alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          alive=false
+          case "${VERDICT_EXIT:-}" in
+            0|2|5) verdict=ran ;;
+            1) if [ -f harness-out/archive/verdict.json ]; then verdict=ran; else verdict=crashed; fi ;;
+            *) verdict=not-run ;;
+          esac
+          case "$verdict:${NOTIFY:-}" in ran:0|ran:2) alive=true ;; esac
+          echo "alive=$alive" >> "$GITHUB_OUTPUT"
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}: heartbeat $alive"
+      - name: Heartbeat (only when the checks and notify ran, whatever the verdict)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow estate-azure
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-azure.json
+          key: harness-history-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-estate-azure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 90
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-estate-azure-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
+          if [ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]; then exit "${VERDICT_EXIT:-3}"; fi
+          if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi

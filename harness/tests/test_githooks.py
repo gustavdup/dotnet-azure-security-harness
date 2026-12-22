@@ -1,7 +1,8 @@
 """The local secret hook (harness/templates/githooks): pre-commit, the MSBuild snippet that turns it on,
 and harness/bin/install-hooks.sh (harness/README.md#local-secret-hook).
 
-The hook runs against a stub `gitleaks` on PATH (finding, clean, tool error, too old, missing), so
+The hook runs against a stub `gitleaks` on PATH (finding, clean, tool error, too old, broken, a git
+command it cannot drive, missing), so
 these tests need neither Gitleaks nor a network. With a real Gitleaks on PATH one more test runs the
 harness's PR-04 config on a staged secret. The MSBuild tests need `dotnet` (GitHub's ubuntu runners
 have it) and are skipped without it."""
@@ -27,8 +28,15 @@ SH = shutil.which("sh") or "/bin/sh"
 # way `gitleaks --redact --verbose` prints one, and exits with the --exit-code it was given.
 STUB = r'''#!/bin/sh
 printf '%s\n' "$*" >> "$STUB_LOG"
-if [ "$1" = "version" ]; then echo 8.30.1; exit 0; fi
-if [ "$1" = "git" ] && [ "$2" = "--help" ]; then [ "$STUB_MODE" = old ] && exit 1; exit 0; fi
+if [ "$1" = "version" ]; then
+  [ "$STUB_MODE" = broken ] && { echo "exec format error" >&2; exit 126; }
+  echo "${STUB_VERSION:-v8.30.1}"; exit 0
+fi
+if [ "$1" = "git" ] && [ "$2" = "--help" ]; then
+  [ "$STUB_MODE" = old ] && exit 1
+  [ "$STUB_MODE" = nogit ] && { echo "Usage: gitleaks git [flags]"; exit 0; }
+  printf '      --pre-commit        scan using git diff\n      --staged            scan staged commits\n'; exit 0
+fi
 code=1
 while [ $# -gt 0 ]; do [ "$1" = "--exit-code" ] && code="$2"; shift; done
 case "$STUB_MODE" in
@@ -118,10 +126,30 @@ def test_no_gitleaks_prints_how_to_install_and_lets_the_commit_through(repo):
 def test_old_gitleaks_or_a_tool_error_never_blocks(repo, tmp_path):
     r, env = repo
     bindir, log = _stub(tmp_path, "x")
-    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log))
-    assert old.returncode == 0 and "too old" in old.stderr
+    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log), STUB_VERSION="v8.18.4")
+    assert old.returncode == 0 and "Gitleaks 8.18.4" in old.stderr and "too old" in old.stderr
+    assert "NOT CHECKED FOR SECRETS" in old.stderr and "8.19 or later" in old.stderr
     err = _run_hook(r, env, bindir, STUB_MODE="error", STUB_LOG=str(log))
-    assert err.returncode == 0 and "could not run" in err.stderr
+    assert err.returncode == 0 and "stopped with exit 1" in err.stderr and "NOT CHECKED FOR SECRETS" in err.stderr
+
+
+def test_a_gitleaks_the_hook_cannot_drive_says_so_loudly(repo, tmp_path):
+    """3.4.0: a binary that does not run, or a version whose git command lacks --pre-commit and
+    --staged, never passes silently: a loud warning with the version and path, and the commit goes
+    through (the gate still checks)."""
+    r, env = repo
+    bindir, log = _stub(tmp_path, "x")
+    broken = _run_hook(r, env, bindir, STUB_MODE="broken", STUB_LOG=str(log))
+    assert broken.returncode == 0 and "does not run" in broken.stderr and "exec format error" in broken.stderr
+    assert "NOT CHECKED FOR SECRETS" in broken.stderr and "brew install gitleaks" in broken.stderr
+    nogit = _run_hook(r, env, bindir, STUB_MODE="nogit", STUB_LOG=str(log), STUB_VERSION="v8.31.0")
+    assert nogit.returncode == 0 and "Gitleaks 8.31.0" in nogit.stderr and "cannot be driven" in nogit.stderr
+    old7 = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION="7.6.1")
+    assert old7.returncode == 0 and "too old" in old7.stderr
+    # Any supported version that finds a staged secret blocks, whatever its version string looks like.
+    for v in ("v8.19.0", "8.24.3", "v8.30.1"):
+        found = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION=v)
+        assert found.returncode == 1 and "COMMIT BLOCKED" in found.stderr, v
 
 
 def test_missing_config_or_skip_variable_never_blocks(repo, tmp_path):

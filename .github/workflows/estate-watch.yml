@@ -1,0 +1,238 @@
+# estate-watch (3.4.0, job 3c): new advisories for the components the whole estate shares, matched
+# ONCE, here in the harness repo, instead of once in every product repo (harness/README.md#what-runs-when).
+# Every 4 hours at minute 47, off the repo watch's minute 17. It never blocks anything.
+#
+# What it matches: the `scope: estate` components of this repo's .harness/stack-manifest.yml
+# (Entra ID, App Service, Azure SQL, Key Vault, Azure Functions, FortiGate, GitHub Actions). The repo
+# watch (repo-watch.yml, every product repo) matches only `scope: repo` components, so an Entra
+# or FortiGate advisory reaches the team once, from here. Vendor-managed components stay
+# informational unless the advisory is in CISA KEV or the vendor asks for customer action.
+#
+# Only in the harness repo: no workflow_call, so a product repo cannot call it, and it runs this
+# repo's own harness/ folder (no image pin). Identity: the row login only (AZURE_CLIENT_ID, which may
+# write rows to the DCR and read nothing); the feeds are public. estate-github.yml checks that this
+# watch succeeded in the last 10 hours (AW-HEARTBEAT-ESTATE); Azure reports it when it stops
+# (estate-jobs-missed).
+#
+# State (dedup, ERROR streaks, tracked items) lives in actions/cache under its own prefixes
+# (estate-watch-*), never shared with the repo watch's repo-watch-* entries. The delivery rules
+# are the repo watch's: the state is saved only when notify delivered everything, so an alert that
+# reached no channel is sent again on the next run.
+name: Estate advisories watch (every 4 hours, harness repo)
+# The run title in the Actions list: the event that started the run.
+run-name: "Estate advisories watch (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "47 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is ERROR"
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  # This repo's own settings folder (stack-manifest.yml, alert-routes.yml, advisory-decisions.yml).
+  HARNESS_SETTINGS: .harness
+  # Python never imports from the working folder nor from the user site:
+  # harness/README.md#trust-boundaries. The harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+concurrency:
+  group: estate-watch
+  cancel-in-progress: false   # a cancelled run would lose its state save
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: harness-main  # the row login's federated credential is bound to this environment
+    permissions:
+      contents: read
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
+    env:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.ESTATE_WATCH_HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # Only the harness repo has a harness/ folder: anywhere else this stops here.
+        name: Harness (this repo's harness/ folder)
+        run: |
+          set -euo pipefail
+          home="$GITHUB_WORKSPACE/harness"
+          test -f "$home/VERSION" || { echo "::error title=harness::estate-watch runs only in the harness repo (no harness/VERSION here)"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=1"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL=1 bash "$home/bin/setup-job.sh" --no-app
+      - name: Restore watch state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/estate-watch
+          key: estate-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: estate-watch-state-
+      - # Saved after every run (W2): never under the estate-watch-state- prefix, which is saved only
+        # when everything was delivered.
+        name: Restore tracked items
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/estate-tracked
+          key: estate-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: estate-watch-tracked-
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-estate-watch-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-watch.json
+          key: harness-history-estate-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-estate-watch-
+      - name: Run the estate advisory watch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only job token, raises the GitHub API rate limit
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          # stdout and file sinks only: Teams, Azure Monitor and paging go through the shared notify
+          # step, which reads out/alerts.jsonl (as in repo-watch.yml).
+          # --scope estate: only the components the whole estate shares.
+          args=(--scope estate --baseline-if-missing --sink stdout --sink file
+                --state-dir "$GITHUB_WORKSPACE/harness-state/estate-watch"
+                --result-file "$HARNESS_RESULTS_DIR/estate-watch.result"
+                --summary-json "$GITHUB_WORKSPACE/harness-out/archive/estate-watch-summary.json")
+          if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
+          args+=(--manifest "$(python -m harnesslib path stack-manifest.yml)")
+          args+=(--rules "$(python -m harnesslib path alert-routes.yml)")
+          args+=(--decisions "$(python -m harnesslib path advisory-decisions.yml)"
+                 --open-items "$GITHUB_WORKSPACE/harness-out/archive/advisory-open-items.json"
+                 --tracked-file "$GITHUB_WORKSPACE/harness-state/estate-tracked/tracked.json")
+          cd "$HARNESS_HOME/github/advisory-watch"
+          set +e
+          PYTHONPATH="$HARNESS_HOME/github/advisory-watch:$PYTHONPATH" python -m advisory_watch "${args[@]}"
+          echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"
+          mkdir -p out && touch out/alerts.jsonl
+          cp out/alerts.jsonl "$GITHUB_WORKSPACE/harness-out/archive/estate-watch-alerts.jsonl"
+      - name: Aggregate
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow estate-watch --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - # A failed login must not skip the Teams post or lose a match: it is recorded, notify still
+        # runs, the watch state is not saved and the run ends red (as in repo-watch.yml).
+        name: Azure login (OIDC, rows only)
+        id: azlogin
+        if: env.AZURE_ON == 'true'
+        continue-on-error: true
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Logs Ingestion token
+        id: aztoken
+        if: always() && env.AZURE_ON == 'true' && steps.azlogin.outcome == 'success'
+        continue-on-error: true
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: bash "$HARNESS_HOME/bin/notify.sh" estate-watch "" "harness-out/archive/estate-watch-alerts.jsonl"
+      - # save: the watch state only when notify delivered everything. alive: the heartbeat pings only
+        # when the watch ran (exit 0 or 2) and notify ran (0 or 2). Same script as repo-watch.yml.
+        name: Delivered and alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+          AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
+        run: |
+          save=false
+          alive=false
+          if [ "${NOTIFY:-}" = "0" ] && { [ "${AZ_TOKEN:-}" = "off" ] || [ "${AZ_TOKEN:-}" = "success" ]; }; then save=true; fi
+          case "${WATCH_EXIT:-}:${NOTIFY:-}" in 0:0|0:2|2:0|2:2) alive=true ;; esac
+          { echo "save=$save"; echo "alive=$alive"; } >> "$GITHUB_OUTPUT"
+          echo "watch=${WATCH_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN:-unset}: save watch state $save, heartbeat $alive"
+      - name: Heartbeat (only when the watch and notify ran)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow estate-watch
+      - name: Save watch state
+        if: always() && steps.gate.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/estate-watch
+          key: estate-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save tracked items
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/estate-tracked
+          key: estate-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-watch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-watch.json
+          key: harness-history-estate-watch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-estate-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 30
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-estate-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+          AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
+        run: |
+          # Red on ERROR (feed down, delivery failed, an alert that reached no channel, Azure login
+          # failed), a configuration error and any exit nobody expects; green on new matches that
+          # were delivered and on a first run's BASELINE. Same rules as repo-watch.yml.
+          red=0
+          [ "${WATCH_EXIT:-}" = "0" ] || red=1
+          case "${VERDICT_EXIT:-}" in
+            0|5) ;;
+            1) [ -f harness-out/archive/verdict.json ] || red=1 ;;
+            *) red=1 ;;
+          esac
+          [ "${NOTIFY:-}" = "0" ] || red=1
+          [ "${AZ_TOKEN:-}" = "off" ] || [ "${AZ_TOKEN:-}" = "success" ] || red=1
+          if [ "$red" = 1 ]; then
+            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN:-unset}"; exit 2
+          fi

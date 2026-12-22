@@ -53,6 +53,7 @@ class Answers:
     tier: str = "free"
     plan: str = "team"
     test_repo: bool = False
+    gate_branches: str = "main"
 
     @property
     def network(self) -> str:
@@ -91,6 +92,10 @@ def validate(a: Answers) -> Answers:
         raise InitError(f"tier must be one of {C.TIERS}")
     if a.plan not in C.PLANS:
         raise InitError(f"plan must be one of {C.PLANS}")
+    pats = C.gate_branch_patterns(str(a.gate_branches or ""))
+    if not pats:
+        raise InitError("gate_branches must be branch names or globs, comma separated (for example main, feature/**)")
+    a.gate_branches = ", ".join(pats)
     try:
         a.required_approvals = int(a.required_approvals)
     except (TypeError, ValueError):
@@ -226,6 +231,7 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     # Empty: codeowners.floor checks the folder holding config_path_in_repo (R2-I1). Never the
     # harness repo's own harness/config.
     t = set_key(t, "", "settings_path_in_repo", "")
+    t = set_key(t, "harness_variables", "gate_branches", a.gate_branches)
     t = set_key(t, "branch_ruleset", "required_approvals", a.required_approvals, mark)
     t = set_key(t, "branch_ruleset", "require_last_push_approval", a.require_last_push_approval, mark)
     t = set_key(t, "branch_ruleset", "require_code_owner_review", a.require_code_owner_review, mark)
@@ -499,7 +505,9 @@ def ask(inp=input) -> Answers:
     tier = _ask("Tier: free or ghas (Secret Protection and Code Security bought)", "free", inp)
     plan = _ask("GitHub plan: free, pro, team or enterprise", "team", inp)
     test = _yes("Is this a TEST repo (allows 0 approvals; marks values # TEST REPO)", False, inp)
-    return validate(Answers(dev, sec, net, appr, cor, lpa, prod, psr, tier, plan, test))
+    gate = _ask("The light check (secrets etc.) runs on every pull request. Which branches also get the full gate? "
+                "(default: main)", "main", inp)
+    return validate(Answers(dev, sec, net, appr, cor, lpa, prod, psr, tier, plan, test, gate))
 
 
 def load_answers(path: Path) -> Answers:
@@ -521,7 +529,30 @@ def summary(a: Answers) -> str:
         f"  prevent self-review {a.prevent_self_review}",
         f"  tier / plan         {a.tier} / {a.plan}",
         f"  test repo           {a.test_repo}",
+        f"  full gate branches  {a.gate_branches} (and the default branch; the light check on every pull request)",
     ])
+
+
+def install_hooks(harness_dir: Path, repo_root: Path) -> bool:
+    """3.4.0: write the local secret hook into the product repo (harness/bin/install-hooks.sh
+    --msbuild): .githooks/ and the Directory.Build.targets import, for the onboarding pull request.
+    Never blocks: a clone with its own hook or core.hooksPath is left alone (the script says so), a
+    developer without Gitleaks gets a hint and the commit goes through, and --no-verify works. A
+    failure here prints a warning and init carries on. Returns True when the script ran cleanly."""
+    import subprocess
+    script = Path(harness_dir) / "bin" / "install-hooks.sh"
+    if not script.is_file():
+        print(f"WARNING: local secret hook not written ({script} missing); run harness/bin/install-hooks.sh "
+              "--target . --msbuild from the harness release tree", file=sys.stderr)
+        return False
+    p = subprocess.run(["sh", str(script), "--target", str(repo_root), "--msbuild"], capture_output=True, text=True)
+    sys.stdout.write(p.stdout)
+    if p.returncode != 0:
+        print(f"WARNING: local secret hook not written: {p.stderr.strip() or 'install-hooks.sh failed'}. "
+              "Nothing else depends on it; run harness/bin/install-hooks.sh --target . --msbuild later.",
+              file=sys.stderr)
+        return False
+    return True
 
 
 def harness_source_from(tree: Path) -> str:

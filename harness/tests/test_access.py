@@ -501,12 +501,12 @@ def _access_rows():
 
 
 def test_alert_rules_do_not_fire_on_access_entry_rows():
-    """Every scheduled query in harness/azure/results/main.bicep either filters on another RecordType
+    """Every harness-row query in harness/azure/github/alerts.bicep (3.4.0) either filters on another RecordType
     (check, alert) or is the overdue base, which needs a due date and state Open. access_entry rows
     carry neither, so harness-verdict-failed-main, the overdue rules and the paging rule cannot fire
     on them (Baseline and Accepted rows included)."""
     import re
-    bicep = (Path(__file__).resolve().parents[1] / "azure" / "results" / "main.bicep").read_text(encoding="utf-8")
+    bicep = (Path(__file__).resolve().parents[1] / "azure" / "github" / "alerts.bicep").read_text(encoding="utf-8")
     overdue = re.search(r"var overdueBase = '(.*)'", bicep).group(1)
     assert "isnotnull(due)" in overdue and 'state == "Open"' in overdue
     queries = re.findall(r"^\s*query: '(.*)'$", bicep, flags=re.M)
@@ -542,7 +542,7 @@ def test_notify_sends_access_rows_from_the_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(N, "notify", fake_notify)
     import argparse
     a = argparse.Namespace(verdict=None, payloads=None, state=None, rows_verdict=None, archive=str(rep_dir),
-                           workflow="nightly-estate", event="schedule")
+                           workflow="repo-nightly", event="schedule")
     assert M.cmd_notify(a) == 0
     acc_rows = [r for r in seen["rows"] if r["RecordType"] == "access_entry"]
     assert len(acc_rows) == len(rep["entries"]) and acc_rows
@@ -572,7 +572,7 @@ def test_access_rows_capped_findings_first_and_batch_under_ingestion_limit():
              "update_error": "security_update_not_possible_" + "x" * 31, "pr_number": 123456}
     vrows, _ = cli._vuln_alert_rows({"repository": repo, "dependabot_alerts": [dict(worst, number=i) for i in range(cli.MAX_VULN_ROWS)]},
                                     datetime(2026, 2, 10, tzinfo=timezone.utc) + timedelta(days=1))
-    envelope = {"workflow": "nightly-estate", "run_id": "12345678901", "repo": repo, "commit": "f" * 40}
+    envelope = {"workflow": "repo-nightly", "run_id": "12345678901", "repo": repo, "commit": "f" * 40}
     body = [notify.azure_row({"TimeGenerated": "2027-01-01T00:00:00Z", **envelope, **r}) for r in vrows + rows]
     size = len(json.dumps(body).encode()) + 150_000
     assert size < 900_000, size

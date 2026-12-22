@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "harness" / "bin" / "pin-image.sh"
 REF = "ghcr.io/o/dotnet-security-harness:3.0.0@sha256:" + "a" * 64
-MARKED = ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge", "full-scan")
+MARKED = ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge", "full-scan")
 
 
 def _tree(tmp_path):
@@ -47,10 +47,10 @@ def test_a_drifted_line_fails_and_pins_nothing(tmp_path):
 
 def test_marker_spacing_drift_fails(tmp_path):
     wf = _tree(tmp_path)
-    p = wf / "advisory-watch.yml"
+    p = wf / "repo-watch.yml"
     p.write_text(p.read_text().replace(" # harness-image\n", "  #harness-image\n", 1))
     r = _run(tmp_path)
-    assert r.returncode != 0 and "advisory-watch.yml" in r.stderr
+    assert r.returncode != 0 and "repo-watch.yml" in r.stderr
 
 
 def test_two_marked_lines_in_one_file_fail(tmp_path):

@@ -5,13 +5,15 @@
 #        [--azure-config FILE] [--dry-run | --read-only | --execute]
 #     Follows "Upgrading from ..." in harness/CHANGELOG.md for the release: plan the ruleset,
 #     open the upgrade pull request (callers from the templates, pinned to RELEASE-SHA), apply the
-#     ruleset, rerun Azure setup, then the smoke checks (T3 D01, D02, D11; T4 --read-only).
+#     ruleset, the Azure upgrade (`setup.sh plan upgrade`, then `setup.sh upgrade`; an install from
+#     before 3.4.0 has no upgrade path and is reported, install fresh), then the smoke checks (T3 D01, D02, D11; T4 --read-only).
 #   harness/validate/live/upgrade.sh fresh --repo OWNER/NEW-TEST-REPO --to X.Y.Z --sha RELEASE-SHA
 #        --azure-config FILE [--dry-run | --read-only | --execute]
 #     A first install into an empty test repo and a new resource group, from SETUP-GUIDE only;
-#     then the same smoke checks; then teardown (Azure by setup.sh --teardown; the repo is
-#     deleted by the owner, by hand).
+#     then the same smoke checks; then teardown (Azure by setup.sh teardown all; the repo is
+#     deleted by the owner, by hand). Azure: setup.sh plan all, then setup.sh all.
 # --execute asks the owner before every push, pull request, ruleset apply, Azure change and delete.
+# Every Azure run writes resources W-4 watches: it pages the on-call owner once (said in each step).
 # Needs: gh, git, python3.12 with harness/requirements.txt (PYTHON), az for the Azure steps.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -39,6 +41,7 @@ PY=${PYTHON:-python3}
 HREPO=$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/harness-upgrade.XXXXXX"); CLONE=$WORK/app
 BR="harness/upgrade-$TO"
+SETUP="$ROOT/harness/azure/setup.sh"
 rb() { "$PY" "$ROOT/harness/github/repo-baseline/repo-baseline" --config "$CLONE/.harness/baseline.toml" "$@"; }
 
 section "T6 $KIND to $TO on $REPO ($MODE)"
@@ -50,8 +53,12 @@ if [ "$KIND" = fresh ]; then
   section "F1 the test repo is new and empty of harness files"
   [ "$MODE" = dry-run ] || { [ -d "$CLONE/.harness" ] && { result FAIL "F1 $REPO already has .harness/: not a fresh install"; finish T6; exit 1; } || result PASS "F1 no .harness/ yet"; }
   manual "F2: follow harness/docs/SETUP-GUIDE.md part 1 by hand on $REPO (callers, settings, repo-baseline init, apply); write down every step that was unclear (TO-TEST 4)"
-  [ -n "$AZ" ] && rw "Azure install into the resource group of $AZ" "$ROOT/harness/azure/setup.sh" --config "$AZ" --yes \
-               || log "F3 Azure: no --azure-config; part 2 of SETUP-GUIDE not tested"
+  if [ -n "$AZ" ]; then
+    ro "$SETUP" plan all --config "$AZ"
+    rw "Azure install (setup.sh all) into the resource group of $AZ; pages the on-call owner once through W-4" "$SETUP" all --config "$AZ" --yes
+  else
+    log "F3 Azure: no --azure-config; part 2 of SETUP-GUIDE not tested"
+  fi
 else
   section "U1 version before"
   [ "$MODE" = dry-run ] && log "WOULD READ the # vX.Y.Z pin comment of the callers" \
@@ -83,18 +90,40 @@ else
     ro rb verify --repo "$REPO" > "$LOG.verify-after" 2>&1
     grep -q '^STATUS=PASS' "$LOG.verify-after" && result PASS "U6 verify after apply PASS" || result FAIL "U6 verify after: $(grep -m1 '^STATUS=' "$LOG.verify-after")"
   fi
-  [ -n "$AZ" ] && rw "rerun Azure setup for the new schema (results, alerts, dashboards)" "$ROOT/harness/azure/setup.sh" --config "$AZ" --yes \
-               || log "U7 Azure: no --azure-config; schema upgrade not run"
+  if [ -z "$AZ" ]; then
+    log "U7 Azure: no --azure-config; the Azure upgrade not run"
+  else
+    # 3.4.0 has no migration: an install from before 3.4.0 (resources with harness-install and no
+    # harness-part tag) is not upgraded; install 3.4.0 fresh into a new group (upgrade.sh fresh).
+    AZRG=$(sed -n "s/^RESOURCE_GROUP=//p" "$AZ" | tr -d "\"'")
+    AZSUB=$(sed -n "s/^SUBSCRIPTION_ID=//p" "$AZ" | tr -d "\"'")
+    OLD_INSTALL=no
+    if [ "$MODE" = dry-run ]; then
+      log "WOULD RUN (read-only): az resource list -g $AZRG (any resource with harness-install and no harness-part: install from before 3.4.0)"
+    elif az resource list ${AZSUB:+--subscription "$AZSUB"} -g "$AZRG" -o json 2>/dev/null | python3 -c '
+import json, sys
+rs = json.load(sys.stdin)
+sys.exit(0 if any("harness-install" in (r.get("tags") or {}) and "harness-part" not in (r.get("tags") or {}) for r in rs) else 1)'; then
+      OLD_INSTALL=yes
+    fi
+    if [ "$OLD_INSTALL" = yes ]; then
+      result FAIL "U7 Azure: $AZRG holds an install from before 3.4.0, which has no upgrade path: install 3.4.0 fresh (upgrade.sh fresh)"
+    else
+      ro "$SETUP" plan upgrade --config "$AZ"
+      rw "upgrade the Azure install of $AZ (github-alerts, github-dashboards; core or notify when their revision rose; pages the on-call owner once through W-4)" \
+         "$SETUP" upgrade --config "$AZ" --yes
+    fi
+  fi
 fi
 
 section "S smoke checks after the $KIND"
 log "Run: harness/validate/live/drills.sh --repo $REPO --only D01,D02,D11 --execute"
 log "Run: harness/validate/live/azure.sh --subscription <sub> --resource-group <rg> --workspace <law> --read-only"
-manual "S: dispatch the nightly and the advisory watch on $REPO; both green (first advisory watch red once by design, first GH-ACCESS BASELINE), rows in Azure"
+manual "S: dispatch repo-nightly and repo-watch on $REPO; both green (first repo watch red once by design, first GH-ACCESS BASELINE), rows in Azure"
 
 if [ "$KIND" = fresh ]; then
   section "Teardown of the fresh install"
-  [ -n "$AZ" ] && rw "tear down the fresh install's Azure resources" "$ROOT/harness/azure/setup.sh" --config "$AZ" --teardown --yes \
+  [ -n "$AZ" ] && rw "tear down the fresh install's Azure resources (setup.sh teardown all)" "$SETUP" teardown all --config "$AZ" --yes \
        --confirm-group "$(sed -n "s/^RESOURCE_GROUP=//p" "$AZ" | tr -d "\"'")"
   manual "Teardown: the owner deletes the throwaway repo $REPO by hand (Settings, Delete), after checking its name twice"
 fi

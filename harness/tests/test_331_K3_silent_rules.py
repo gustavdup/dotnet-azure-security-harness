@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ALERTS = ROOT / "harness" / "azure" / "alerts"
+ALERTS = ROOT / "harness" / "azure" / "estate"
 KQL = ROOT / "harness" / "validate" / "live" / "rules_kql.py"
 
 
@@ -23,7 +23,7 @@ def _kql():
 
 
 def test_silent_hours_stay_within_the_alert_scan_limit():
-    text = (ALERTS / "main.bicep").read_text()
+    text = (ALERTS / "alerts.bicep").read_text()
     for param in ("auditLogsSilentHours", "activityLogSilentHours"):
         m = re.search(rf"@maxValue\((\d+)\)\nparam {param} int = (\d+)", text)
         assert m, param
@@ -59,3 +59,25 @@ def test_readme_names_the_quiet_tenant_false_alarm_and_the_limit():
     assert "quiet tenant (known false alarm)" in text
     assert "ago(7d)" in text and "48 hours is the most a log search alert can see" in text
     assert text.count("Setting intact") == 2
+
+
+def test_silent_rules_left_the_starter_kit_and_stay_on_request():
+    """3.4.0 (decision D7): EST-08 (nightly) and the W-4c Activity Log alert replace them in the kit;
+    a team that runs no estate job still gets them with estate-alerts --rule."""
+    import json
+    text = (ALERTS / "alerts.bicep").read_text()
+    assert "[for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules))" in text
+    rules = json.loads((ROOT / "harness" / "azure" / "setup-questions.json").read_text())["rules"]
+    assert set(rules["estate_on_request"]) == {"w4b-entra-audit-log-silent", "w4c-activity-log-silent"}
+    assert not set(rules["estate_on_request"]) & set(rules["estate"])
+    readme = (ALERTS / "README.md").read_text()
+    assert "left the starter kit" in readme and "--rule w4b-entra-audit-log-silent,w4c-activity-log-silent" in readme
+    assert "EST-08" in readme
+
+
+def test_w4c_activity_log_alert_fires_once_per_change():
+    """3.4.0 round 2 N20: an Activity Log write logs Started and Succeeded; the alert takes Succeeded only."""
+    text = (ALERTS / "alerts.bicep").read_text()
+    block = text[text.index("resource exportChangedAlert"):]
+    block = block[:block.index("actions:")]
+    assert "field: 'status'" in block and "equals: 'Succeeded'" in block

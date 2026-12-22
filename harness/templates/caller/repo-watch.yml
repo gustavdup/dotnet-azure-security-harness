@@ -1,0 +1,32 @@
+# Security harness: the advisory watch (every 4 hours), run by the central harness at a pinned
+# release. Copy to .github/workflows/repo-watch.yml; same pin as pr-gate.yml. The stack it
+# matches is .harness/stack-manifest.yml.
+name: Repo advisories watch (every 4 hours)
+# The run title in the Actions list: the event that started the run.
+run-name: "Repo advisories watch (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is ERROR"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  harness:
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: OWNER/dotnet-security-harness/.github/workflows/repo-watch.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness
+      baseline: ${{ inputs.baseline == true }}
+    secrets:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      ADVISORY_WATCH_HEARTBEAT_URL: ${{ secrets.ADVISORY_WATCH_HEARTBEAT_URL }}
