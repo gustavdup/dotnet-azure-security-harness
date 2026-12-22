@@ -179,7 +179,8 @@ def test_suppression_needs_created_and_severity_so_the_caps_always_apply(tmp_pat
 def test_suppressions_for_checks_the_harness_never_applies_are_refused(tmp_path):
     # PR-04-KEYS takes one per allowlisted path (3.3.0 final A-07); PR-06 and PR-06-SEC one per allowed
     # test removal, with an approver (3.3.1, test_331_N_gateproof.py).
-    for check in ("PR-02", "WF-01", "HX-SUPPRESS", "PR-06-HX"):
+    # PR-02 takes one per finding by fingerprint since 4.0.0 (test_400_n4_policy.py).
+    for check in ("WF-01", "HX-SUPPRESS", "PR-06-HX", "PR-02-XX"):
         out = P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13").replace("check: PR-01", f"check: {check}")),
                                   date(2027, 1, 1))
         assert out.errors and "does not apply suppressions" in out.errors[0] and not out.active, check

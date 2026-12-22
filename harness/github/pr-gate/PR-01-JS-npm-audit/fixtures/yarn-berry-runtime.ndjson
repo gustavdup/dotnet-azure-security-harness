@@ -1,0 +1,1 @@
+{"value":"synth-parser","children":{"ID":1100001,"Issue":"Prototype pollution in synth-parser","URL":"https://github.com/advisories/GHSA-2c7q-9m4v-hx3p","Severity":"high","Vulnerable Versions":"<2.0.1","Tree Versions":["2.0.0"],"Dependents":["app@workspace:."]}}

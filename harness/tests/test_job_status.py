@@ -141,7 +141,9 @@ def test_parsers_fill_findings(tmp_path):
     f = S.parse_semgrep(tmp_path / "s.json", True, set(), set())["PR-02"].findings
     # Never the matched lines; the fingerprint (a hash) is there for the backlog baseline.
     assert f == [{"file": "src/R.cs", "line": 29, "message": "csharp-sqli", "rule": "csharp-sqli",
-                  "fingerprint": S.fingerprint("csharp-sqli", "src/R.cs", "SELECT secret")}]
+                  "fingerprint": S.fingerprint("csharp-sqli", "src/R.cs", "SELECT secret"),
+                  # 4.0.0 (N4): the fingerprint a PR-02 suppression names (a hash too).
+                  "suppress_fingerprint": S.fingerprint("csharp-sqli", "src/R.cs", "SELECT secret")}]
     (tmp_path / "g.json").write_text(json.dumps([{"RuleID": "r", "File": "/repo/a.json", "StartLine": 3, "Secret": "REDACTED"}]))
     g = S.parse_gitleaks({"git": tmp_path / "g.json"}).findings
     assert g[0]["file"] == "a.json" and g[0]["line"] == 3 and "REDACTED" not in g[0]["message"]

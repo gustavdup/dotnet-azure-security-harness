@@ -50,6 +50,12 @@ PENDING_GUIDE: dict[str, str] = {
     "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
     "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
     "licences.yml": "4.0.0 PR-11 licence policy (group N3); the guide section is written by group Q1 in wave 2",
+    "flaky-tests.yml": "4.0.0 flaky test quarantine (HX-FLAKY, group D2); the guide section is written by group Q1 in wave 2",
+}
+# Files in harness/config that no team copies or edits: general facts the harness code reads from its
+# own tree only (never from a repo's settings folder). The guide does not list them; each has the reason.
+HARNESS_INTERNAL: dict[str, str] = {
+    "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
 }
 
 EXCLUDE: dict[tuple[str, str], str] = {
@@ -61,6 +67,9 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
     ("config-key", "version"): "schema version line of every settings file, never changed by hand",
+    # 4.0.0 RB (beta releases): pending, like PENDING_GUIDE; Q1 writes the "Install and updates" channel
+    # entry in wave 2 and removes this line.
+    ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
     # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
     # and removes these two lines.
     ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
@@ -230,7 +239,7 @@ def config_files() -> list[dict]:
              + [REPO / "harness" / "github" / "repo-baseline" / "baseline.toml"])
     for f in files:
         name = f.name
-        if name in PENDING_GUIDE:
+        if name in PENDING_GUIDE or name in HARNESS_INTERNAL:
             continue
         if ("team-file", name) not in seen:
             seen.add(("team-file", name))
