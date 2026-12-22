@@ -105,6 +105,10 @@ jobs:
   #   - a pull request whose base branch is not the default branch and matches no pattern in
   #     HARNESS_GATE_BRANCHES (comma or space separated GitHub branch globs; unset means main).
   # The default branch always gets the full gate. A push and every other event get the full gate.
+  # 4.0.0: an agent pull request always gets the full gate, draft or not, whatever its base: its
+  # author (pull_request.user in the event payload, never a label, branch name or title) is a Bot
+  # account, or a login in the repo variable HARNESS_FULL_DRAFT_AUTHORS or HARNESS_AGENT_LOGINS.
+  # Full is stricter than light, so nobody gains by being listed.
   # The quick-check jobs do not wait for this job. If it fails, the gated jobs are skipped, the
   # verdict runs in full mode and their missing results block: never a pass.
   mode:
@@ -126,6 +130,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GATE_BRANCHES: ${{ vars.HARNESS_GATE_BRANCHES }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          FULL_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
+          AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
         shell: python3 -I {0}
         run: |
           import os, re
@@ -148,8 +156,13 @@ jobs:
           ignored = [x for x in pats if x.startswith("!")]
           pats = [x for x in pats if not x.startswith("!")]
           shown = re.sub(r"[^A-Za-z0-9._/-]", "?", base)[:100]
+          author = e("AUTHOR", "").strip().lower()
+          listed = {x.lower() for x in re.split(r"[\s,]+", e("FULL_AUTHORS", "") + " " + e("AGENT_LOGINS", "")) if x}
+          agent = bool(author) and (e("AUTHOR_TYPE") == "Bot" or author in listed)
           if e("EVENT") != "pull_request":
               kind, reason = "full", "full: not a pull request"
+          elif agent:
+              kind, reason = "full", "full: agent pull request (author " + re.sub(r"[^A-Za-z0-9._\[\]-]", "?", author)[:60] + ")"
           elif e("DRAFT_QUICK") == "true" and e("IS_DRAFT") == "true":
               kind, reason = "draft", "light: draft pull request"
           elif base == default or any(glob(p).match(base) for p in pats):
@@ -406,7 +419,8 @@ jobs:
     outputs:
       # The seals of the Record steps, joined by the runner (no step of this job writes it). An empty
       # seal (its step did not run) leaves its checks unsealed, which the verdict refuses.
-      results-digest: ${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }}
+      # 4.0.0: PR-11 adds a fourth seal once it is switched on (its step is skipped while planned: empty token).
+      results-digest: ${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }};${{ steps.seal-licences.outputs.seal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -416,6 +430,19 @@ jobs:
       - *harness
       - name: Start results
         run: for c in PR-01 PR-01-CA PR-01-MED PR-06; do python -m harnesslib start "$c"; done
+      - &wired
+        # 4.0.0: a check registered with `planned: true` in checks.yml runs and shows its result, but
+        # nothing judges it (no job status, the verdict ignores it) until it is switched on there.
+        # Read before any app code runs. An unreadable registry counts as switched on (fail closed).
+        name: Switched on or planned (checks.yml)
+        id: wired
+        env:
+          CHECK: ${{ github.job == 'build-test' && 'PR-11' || github.job == 'js-audit' && 'PR-01-JS' || github.job == 'startup-smoke' && 'PR-10' || github.job == 'policy' && 'HX-BOTPR' || '' }}
+        run: |
+          w=$(python -c 'import sys; from harnesslib import paths, policy as p; c = p.load_registry(paths.central_config() / "checks.yml").find(sys.argv[1]); print("false" if c is not None and c.planned else "true")' "$CHECK") || w=true
+          [ "$w" = false ] || w=true
+          echo "wired=$w" >> "$GITHUB_OUTPUT"
+          [ "$w" = true ] || echo "::notice title=$CHECK::planned (4.0.0): it runs and shows its result here, but nothing judges it until checks.yml switches it on"
       - &dotnet-fallback
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -479,6 +506,37 @@ jobs:
           code=1; [ "${{ steps.restore.outputs.exit == '0' && 'ok' || 'failed' }}" = ok ] && code=0
           "$py" -m harnesslib parse-dotnet --phase restore --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
           echo "seal=$("$py" -m harnesslib results-digest --seal PR-01,PR-01-MED harness-out/results)" >> "$GITHUB_OUTPUT"
+      # ---- PR-11 licences from the restore's package graph (4.0.0). Read after the restore, before
+      # the build runs more app code. While PR-11 is planned it writes outside the results folder
+      # (display only): a result there would need a seal the verdict does not accept yet.
+      - name: PR-11 licences (planned; display only)
+        if: always() && steps.wired.outputs.wired != 'true'
+        continue-on-error: true
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$RUNNER_TEMP/planned/results" \
+            HARNESS_FINDINGS_DIR="$RUNNER_TEMP/planned/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          mkdir -p "$HARNESS_RESULTS_DIR" "$HARNESS_FINDINGS_DIR"
+          "${{ steps.python.outputs.python-path }}" -m harnesslib licences --check PR-11 --sbom-out "$RUNNER_TEMP/planned/sbom.json"
+      - name: Record and seal PR-11 licences (before the build runs any app code)
+        id: seal-licences
+        if: always() && steps.wired.outputs.wired == 'true'
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          "$py" -m harnesslib start PR-11
+          "$py" -m harnesslib licences --check PR-11 --sbom-out harness-out/sbom.json || true   # the result file decides
+          echo "seal=$("$py" -m harnesslib results-digest --seal PR-11 harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Build with the security analysers
         id: build
         run: |
@@ -547,6 +605,45 @@ jobs:
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
           echo "seal=$("$py" -m harnesslib results-digest --seal PR-06 harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload test results (TRX, display and flaky-test history only; never read by the verdict)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-trx-build-test
+          path: harness-out/trx/
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+      # HX-FLAKY history (4.0.0, repo-nightly judges it): each push run on the default branch adds
+      # its unit test outcomes to a history in the actions cache (default-branch scope, which pull
+      # request runs cannot write). Warn only: this step never changes this job's checks or result.
+      - name: Restore the flaky-test history
+        if: always() && github.event_name == 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/flaky
+          key: harness-flaky-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-flaky-
+      - name: Add this run to the flaky-test history
+        id: flaky
+        if: always() && github.event_name == 'push'
+        continue-on-error: true
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$RUNNER_TEMP/flaky/results" \
+            HARNESS_FINDINGS_DIR="$RUNNER_TEMP/flaky/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          mkdir -p "$HARNESS_RESULTS_DIR" "$HARNESS_FINDINGS_DIR" harness-state/flaky
+          "${{ steps.python.outputs.python-path }}" -m harnesslib flaky --trx-glob 'harness-out/trx/**/*.trx' --history harness-state/flaky/flaky-history.json
+      - name: Save the flaky-test history
+        if: always() && github.event_name == 'push' && steps.flaky.outcome == 'success' && hashFiles('harness-state/flaky/flaky-history.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/flaky
+          key: harness-flaky-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -777,7 +874,7 @@ jobs:
         if: always()
         run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
 
-  # ------------------------------------------------------------------ PR-09, WF-01, WF-02, HX-SUPPRESS
+  # ------------------------------------------------------------------ PR-09, WF-01, WF-02, HX-SUPPRESS, HX-BOTPR
   policy:
     name: Pipeline safety and .NET version
     runs-on: ubuntu-24.04
@@ -785,6 +882,8 @@ jobs:
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
+      pull-requests: read              # HX-BOTPR: the pull request's commits and author (read only)
+      issues: read                     # HX-BOTPR: the task issue, its labels and timeline (the go-ahead)
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
     steps:
@@ -794,6 +893,45 @@ jobs:
           persist-credentials: false
       - *setup-python
       - *harness
+      - *wired
+      # HX-BOTPR (4.0.0): an agent or bot pull request cannot touch agent-locked paths, leave its
+      # task's category, start without a person's go-ahead or weaken a check. It runs first, before
+      # any other harness step of this job. The pull request is only data (its diff and files, read
+      # with git); the code that judges it never comes from the pull request: a product repo runs the
+      # pinned harness image, and the harness repo (whose gate otherwise runs the pull request's own
+      # harness) runs the harness from a separate worktree of the base commit, so an agent pull request
+      # that edits botpr.py, weaken.py, agentpaths.py or the lock list is judged by the base version.
+      # Identity from the event payload and the API only (HARNESS_AGENT_LOGINS); labels never count.
+      - name: Agent pull request guard (HX-BOTPR, harness from the base commit or the pinned image)
+        if: github.event_name == 'pull_request'
+        continue-on-error: ${{ steps.wired.outputs.wired != 'true' }}
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CENTRAL: ${{ steps.harness.outputs.central }}
+          IMAGE_HOME: ${{ steps.harness.outputs.home }}
+          SETTINGS: ${{ steps.harness.outputs.settings }}
+          PY: ${{ steps.python.outputs.python-path }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=HX-BOTPR::no base commit in the event"; exit 3; }
+          home="$IMAGE_HOME"
+          if [ "$CENTRAL" = "1" ]; then
+            # The harness repo: the judging code from the base commit, in its own worktree outside
+            # the checkout. The pull request's files are read only as data (git diff, git show).
+            base="$RUNNER_TEMP/botpr-base"
+            rm -rf "$base"
+            git worktree add --detach "$base" "$BASE_SHA" >/dev/null
+            home="$base/harness"
+          fi
+          export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL="$CENTRAL" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="$BASE_SHA"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          echo "HX-BOTPR judged by the harness at $home"
+          "$PY" -m harnesslib botpr --base-ref "$BASE_SHA"
       - name: Did this change touch the app's global.json?
         env:
           EVENT: ${{ github.event_name }}
@@ -849,6 +987,9 @@ jobs:
       - name: Job status (the verdict's rules for PR-09, WF-01, WF-02, HX-SUPPRESS)
         if: always()
         run: python -m harnesslib job-status --job "PR-09, WF-01, WF-02, HX-SUPPRESS" --check PR-09 --check WF-01 --check WF-02 --check HX-SUPPRESS
+      - name: Job status (the verdict's rules for HX-BOTPR, once switched on)
+        if: always() && github.event_name == 'pull_request' && steps.wired.outputs.wired == 'true'
+        run: python -m harnesslib job-status --job "HX-BOTPR" --check HX-BOTPR
 
   # ------------------------------------------------------------------ HX-SELFTEST
   # The harness's own tests: harness/tests, the advisory watch and repo-baseline (pytest, the
@@ -911,7 +1052,7 @@ jobs:
           # vulnerability-alerts (a documented job-token scope, EST-07) and job.workflow_repository (a
           # documented job context property, the harness step) are newer than this actionlint.
           docker run --rm -v "$PWD":/repo -w /repo "$ACTIONLINT_IMAGE" -no-color \
-            -ignore 'unknown permission scope "vulnerability-alerts"' -ignore 'property "workflow_repository" is not defined' \
+            -ignore 'unknown permission scope "vulnerability-alerts"' -ignore 'property "workflow_(repository|sha)" is not defined' \
             .github/workflows/*.yml harness/templates/caller/*.yml > harness-out/actionlint.txt 2>&1
           code=$?
           cat harness-out/actionlint.txt
@@ -952,6 +1093,160 @@ jobs:
       - name: Job status (the verdict's rules for HX-SELFTEST, HX-ACTIONLINT)
         if: always() && env.HARNESS_CENTRAL == '1'
         run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT" --check HX-SELFTEST --check HX-ACTIONLINT
+
+  # ------------------------------------------------------------------ PR-01-JS (4.0.0)
+  # npm and yarn audit from the lock files only: nothing installed, no install scripts, no app code
+  # runs. Optional: a repo with no package.json shows it as not configured.
+  js-audit:
+    name: npm and yarn audit (PR-01-JS)
+    # Light mode (the mode job: a draft, or a base branch outside HARNESS_GATE_BRANCHES): skipped;
+    # the mode comes from the event payload and a repo variable, never from repo content, and a
+    # light verdict is never a pass.
+    needs: [mode]
+    if: ${{ needs.mode.outputs.light == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: read                   # pull the harness image when its package is private
+      contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - *wired
+      - name: Yarn 2 and later (corepack; npm and yarn 1 come with the runner)
+        run: corepack enable || true     # without it a yarn 2+ lock is ERROR audit_could_not_run, never a pass
+      - name: PR-01-JS (npm and yarn audit from the lock files; nothing installed, no scripts)
+        continue-on-error: ${{ steps.wired.outputs.wired != 'true' }}
+        run: python -m harnesslib js-audit --check PR-01-JS
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-results-js-audit
+          path: harness-out/results/
+          retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-js-audit
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+      - name: Job status (the verdict's rules for PR-01-JS)
+        if: always() && steps.wired.outputs.wired == 'true'
+        run: python -m harnesslib job-status --job "PR-01-JS" --check PR-01-JS
+
+  # ------------------------------------------------------------------ PR-10 (4.0.0)
+  # The app starts. Who gets it: app.yml startup_smoke.run_on (off | all | dependency-and-agent,
+  # read from the base commit), decided by harnesslib from the event payload's author only (a Bot
+  # account or a login in HARNESS_AGENT_LOGINS); labels, branch names and titles never select it.
+  # A pull request it skips reports "not run", never PASS. The app's own code runs here (build,
+  # dotnet test or dotnet run), so the harness steps after it run in the clean shell with the
+  # harness paths from step outputs, as in security-tests.
+  startup-smoke:
+    name: App starts (PR-10)
+    # Light mode: skipped, as the other heavy jobs.
+    needs: [mode]
+    if: ${{ needs.mode.outputs.light == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      packages: read                   # pull the harness image when its package is private
+      contents: read
+    env:
+      CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0                 # the base commit: app.yml startup_smoke and the changed files
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - *wired
+      - name: PR-10 selection (event payload author and the base commit's app.yml; a no is "not run")
+        id: select
+        continue-on-error: ${{ steps.wired.outputs.wired != 'true' }}
+        env:
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+        run: python -m harnesslib startup-smoke --check PR-10 --select --event "$GITHUB_EVENT_PATH"
+      - *dotnet-fallback
+      - *global-json
+      - *dotnet-pinned
+      - name: PR-10 (start the app)
+        # Selects again from the same inputs before it runs anything: it never runs an unselected one.
+        if: always() && steps.select.outputs.run == 'true'
+        continue-on-error: ${{ steps.wired.outputs.wired != 'true' }}
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        env:
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          "${{ steps.python.outputs.python-path }}" -m harnesslib startup-smoke --check PR-10 --run --event "$GITHUB_EVENT_PATH"
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job: take nothing it could have set through $GITHUB_ENV
+          # or $GITHUB_PATH (harness/README.md#trust-boundaries).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          echo "sha=$("$py" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-results-startup-smoke
+          path: harness-out/results/
+          retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-startup-smoke
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+      - name: Job status (the verdict's rules for PR-10)
+        if: always() && steps.wired.outputs.wired == 'true'
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          "${{ steps.python.outputs.python-path }}" -m harnesslib job-status --job "PR-10" --check PR-10
 
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
@@ -1026,7 +1321,7 @@ jobs:
     if: always()
     # always(): runs when a scan job failed, was skipped or was cancelled. It reads result files
     # only, never the needs' conclusions, so a red scan job cannot skip or pass the verdict.
-    needs: [mode, secrets, semgrep, build-test, security-tests, iac, policy, selftest, dependency-review]
+    needs: [mode, secrets, semgrep, build-test, security-tests, iac, policy, selftest, dependency-review, js-audit, startup-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1114,6 +1409,20 @@ jobs:
         with:
           name: harness-results-dependency-review
           path: harness-out/results/harness-results-dependency-review
+      - name: Collect result files from js-audit
+        if: always() && needs.js-audit.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-js-audit
+          path: harness-out/results/harness-results-js-audit
+      - name: Collect result files from startup-smoke
+        if: always() && needs.startup-smoke.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-startup-smoke
+          path: harness-out/results/harness-results-startup-smoke
       - name: Collect findings (display only) from secrets
         if: always() && needs.secrets.result != 'skipped'
         continue-on-error: true
@@ -1170,6 +1479,20 @@ jobs:
         with:
           name: harness-findings-dependency-review
           path: harness-out/findings/harness-findings-dependency-review
+      - name: Collect findings (display only) from js-audit
+        if: always() && needs.js-audit.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-js-audit
+          path: harness-out/findings/harness-findings-js-audit
+      - name: Collect findings (display only) from startup-smoke
+        if: always() && needs.startup-smoke.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-startup-smoke
+          path: harness-out/findings/harness-findings-startup-smoke
       - name: Aggregate
         working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
@@ -1188,6 +1511,8 @@ jobs:
           D_POLICY: ${{ needs.policy.outputs.results-digest }}
           D_SELFTEST: ${{ needs.selftest.outputs.results-digest }}
           D_DEPENDENCY_REVIEW: ${{ needs.dependency-review.outputs.results-digest }}
+          D_JS_AUDIT: ${{ needs.js-audit.outputs.results-digest }}
+          D_STARTUP_SMOKE: ${{ needs.startup-smoke.outputs.results-digest }}
         run: |
           set +e
           draft=(); [ "$DRAFT" = "true" ] && draft=(--draft); [ "$DRAFT" = "true" ] && [ "$LIGHT_BASE" = "true" ] && draft+=(--light)
@@ -1195,7 +1520,8 @@ jobs:
           python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir "$o/archive" --findings "$o/findings" \
             --digest "secrets=$D_SECRETS" --digest "semgrep=$D_SEMGREP" --digest "build-test=$D_BUILD_TEST" \
             --digest "security-tests=$D_SECURITY_TESTS" --digest "iac=$D_IAC" --digest "policy=$D_POLICY" \
-            --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary "${draft[@]}"
+            --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" \
+            --digest "js-audit=$D_JS_AUDIT" --digest "startup-smoke=$D_STARTUP_SMOKE" --no-step-summary "${draft[@]}"
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Fix-it summary on this check (what blocks, where, how to fix)
         # The same text as the sticky pull request comment, shown where the red X is: the job

@@ -67,6 +67,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
+      issues: read
       id-token: write
       packages: read
     uses: ./.github/workflows/pr-gate.yml

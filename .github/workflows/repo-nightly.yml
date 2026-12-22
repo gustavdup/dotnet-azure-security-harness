@@ -87,8 +87,8 @@ concurrency:
 
 jobs:
   estate:
-    needs: [rescan]
-    if: always()                 # the estate checks run whatever the rescan did; a missing EST-06 is ERROR
+    needs: [rescan, smoke]
+    if: always()                 # the estate checks run whatever the rescan and smoke jobs did; a missing EST-06 (or EST-10) is ERROR
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: harness-main
@@ -318,6 +318,86 @@ jobs:
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib.gateproof
+      # ---- 4.0.0 checks -------------------------------------------------------------------------
+      # A check registered with `planned: true` in checks.yml runs and shows its result, but the
+      # verdict ignores it until checks.yml switches it on (its step may fail without failing the job).
+      - name: Switched on or planned (checks.yml)
+        id: wired
+        if: always()
+        run: |
+          for c in HX-COVERAGE HX-FLAKY EST-10; do
+            w=$(python -c 'import sys; from harnesslib import paths, policy as p; c = p.load_registry(paths.central_config() / "checks.yml").find(sys.argv[1]); print("false" if c is not None and c.planned else "true")' "$c") || w=true
+            [ "$w" = false ] || w=true
+            echo "${c//-/_}=$w" >> "$GITHUB_OUTPUT"
+            [ "$w" = true ] || echo "::notice title=$c::planned (4.0.0): it runs and shows its result here, but nothing judges it until checks.yml switches it on"
+          done
+      # HX-COVERAGE reads the harness's reusable workflows to see what they scan. A product repo's
+      # harness tree comes from the image (harness/ only), so the workflows of the same harness commit
+      # are checked out beside it (read only; HARNESS_WORKFLOWS_DIR). Without them HX-COVERAGE is
+      # ERROR inventory_incomplete, never a pass. The harness repo reads its own checkout.
+      - name: The harness's workflows at the pinned commit (product repos)
+        id: hxwf
+        if: always() && env.HARNESS_CENTRAL != '1'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness-out/harness-workflows
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: HX-COVERAGE coverage drift (what the repo holds against what the gates cover)
+        if: always()
+        continue-on-error: ${{ steps.wired.outputs.HX_COVERAGE != 'true' }}
+        env:
+          HXWF: ${{ steps.hxwf.outcome == 'success' && 'harness-out/harness-workflows/.github/workflows' || '' }}
+        run: |
+          if [ -n "$HXWF" ]; then export HARNESS_WORKFLOWS_DIR="$GITHUB_WORKSPACE/$HXWF"; fi
+          python -m harnesslib coverage --out harness-out/archive/coverage.json
+      - name: Restore the flaky-test history (read only; pr-gate push runs add to it)
+        if: always()
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/flaky
+          key: harness-flaky-nightly-${{ github.run_id }}
+          restore-keys: harness-flaky-
+      - name: HX-FLAKY flaky tests and expired quarantine
+        if: always()
+        continue-on-error: ${{ steps.wired.outputs.HX_FLAKY != 'true' }}
+        env:
+          HARNESS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python -m harnesslib flaky --history harness-state/flaky/flaky-history.json
+      - name: EST-10 result from the smoke job
+        if: always()
+        continue-on-error: true          # no artifact: the next step records EST-10 ERROR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-est10-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/est10
+      - name: EST-10 (taken only when it matches the smoke job's digest)
+        if: always()
+        env:
+          DIGEST: ${{ needs.smoke.outputs.results-digest }}
+          SMOKE: ${{ needs.smoke.result }}
+          WIRED: ${{ steps.wired.outputs.EST_10 }}
+        run: |
+          got=""
+          if [ -f "$RUNNER_TEMP/est10/EST-10.result" ]; then got=$(python -m harnesslib results-digest "$RUNNER_TEMP/est10"); fi
+          if [ -n "$DIGEST" ] && [ "$got" = "$DIGEST" ] && [ "$(ls "$RUNNER_TEMP/est10")" = "EST-10.result" ]; then
+            cp "$RUNNER_TEMP/est10/EST-10.result" "$HARNESS_RESULTS_DIR/EST-10.result"
+          elif [ "$WIRED" = "true" ]; then
+            python -m harnesslib finish EST-10 ERROR smoke_result_missing --total 1 \
+              --detail "the smoke job ($SMOKE) left no result matching its digest"
+          fi
+      # The self-improvement status row (4.0.0): sent every night, also when self-improvement is off,
+      # for the "Harness health" dashboard. Information only, never a check result.
+      - name: Self-improvement status (switch, tasks, counters; also when off)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json
 
       - name: Aggregate
         if: always()
@@ -454,6 +534,74 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/results/
+          retention-days: 7
+          overwrite: true
+
+  # ------------------------------------------------------------------ EST-10 (4.0.0)
+  # The app starts on the default branch, every night, whatever app.yml startup_smoke.run_on says.
+  # It runs the app's own code, so it runs here, like the rescan: a read-only token, no secret, no
+  # cloud identity, no environment. The estate job takes its one result file only when it matches
+  # this job's digest output. Optional: no startup_smoke hosts in app.yml shows as not configured.
+  smoke:
+    name: EST-10 the app starts (default branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read           # pull the harness image when its package is private (read only, like the token)
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - *estate-checkout
+      - *estate-python
+      - id: python               # the interpreter path for the steps after the app's code ran
+        run: echo "python-path=$(command -v python)" >> "$GITHUB_OUTPUT"
+      - *estate-harness
+      - name: Harness paths (fixed before the app's code runs)
+        id: harness
+        run: |
+          { echo "home=$HARNESS_HOME"; echo "settings=$HARNESS_SETTINGS_DIR"; echo "central=$HARNESS_CENTRAL"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: The app's global.json SDK (when it has one)
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - # The pinned SDK; an out-of-date pin is EST-02's finding and must not stop the smoke test.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
+      - name: EST-10 start the app (default branch)
+        if: always()
+        continue-on-error: true          # the estate job judges the result file; a planned check is not judged
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          "${{ steps.python.outputs.python-path }}" -m harnesslib startup-smoke --check EST-10
+      - name: Results digest (the estate job checks the artifact against it)
+        id: digest
+        if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          echo "sha=$("${{ steps.python.outputs.python-path }}" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload the EST-10 result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-est10-${{ github.run_id }}-${{ github.run_attempt }}
           path: harness-out/results/
           retention-days: 7
           overwrite: true
