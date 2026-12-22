@@ -389,10 +389,12 @@ def test_engine_registry_and_stubs():
     req = engines.EngineRequest(repo="acme/app", issue_number=1, category="missing-test",
                                 spec=model.RoleSpec("code", "fake", engine="runner"), instructions="x",
                                 branch=names.task_branch(1), base_ref="main")
-    for name in model.ENGINES:
+    for name in set(model.ENGINES) - {"runner"}:       # runner: built by A2 (test_400_a2_runner.py)
         e = engines.get(name)
         with pytest.raises(NotImplementedError):
             e.start(None, req)
+    with pytest.raises(engines.EngineError):           # no checkout, provider or settings: never a silent pass
+        engines.get("runner").start(None, req)
     with pytest.raises(engines.EngineError):
         engines.get("other")
 
