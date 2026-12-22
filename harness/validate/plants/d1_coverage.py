@@ -1,8 +1,8 @@
 """4.0.0 coverage plants (group D1): synthetic repos that gain something the gate does not cover.
   d1_coverage.py --tree <harness checkout>
 Prints `name<TAB>status<TAB>why`. A plant is BLOCKED when the detector finds the gap on its own and
-the signal has the expected category, risk and waiting state (BYPASSED when it misses it or gets
-one of them wrong); a control is OK when the same repo with the coverage in place yields no gap.
+the signal has the expected category, risk, waiting state and issue text (BYPASSED when it misses it
+or gets one of them wrong); a control is OK when the same repo with the coverage in place yields no gap.
 
 Every repo here is made up in a temporary folder, with a made-up harness tree beside it (the real
 capability table, small reusable workflows). Dry run: no GitHub, no AI, nothing written outside
@@ -17,7 +17,7 @@ sys.path.insert(0, str(TREE / "harness" / "lib"))
 
 from harnesslib import app as appcfg  # noqa: E402
 from harnesslib import coverage  # noqa: E402
-from harnesslib.selfimprove import config, detect_coverage  # noqa: E402
+from harnesslib.selfimprove import config, detect_coverage, issues, names  # noqa: E402
 from harnesslib.selfimprove.model import RISK, Category  # noqa: E402
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -95,10 +95,15 @@ def judge(name: str, sigs: dict, identity: str, category: str, why: str) -> None
         row(name, "BYPASSED", f"{why}: no signal {identity}")
         return
     risk = RISK[Category(s.category)].value
-    ok = s.category == category and risk == "high" and waits(s.category) and \
+    # The issue the dry run would open (C2's template): marker first, names the gap and the files.
+    title, body = issues.render(s, config.load())
+    text_ok = body.startswith(names.issue_marker(s.fingerprint)) and s.data["item"] in title and \
+        s.affected[0] in body and risk in body
+    ok = s.category == category and risk == "high" and waits(s.category) and text_ok and \
         (s.target_repo == HX) == (category == Category.NEW_GATE.value)
     row(name, "BLOCKED" if ok else "BYPASSED",
-        f"{why}: {identity} category={s.category} risk={risk} waits={waits(s.category)} target={s.target_repo or '-'}")
+        f"{why}: {identity} category={s.category} risk={risk} waits={waits(s.category)} "
+        f"target={s.target_repo or '-'} issue_text={'ok' if text_ok else 'wrong'}")
 
 
 def control(name: str, sigs: dict, prefix: str, why: str) -> None:
