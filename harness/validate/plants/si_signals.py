@@ -54,7 +54,8 @@ def world(main="success", attempt=2, rows=None, author=H.DEPENDABOT, extra=(), r
                             [H.dependabot_commit(SHA, MSG), *extra], author=author)
     run = H.add_workflow_run(f, REPO, SHA, ref, conclusion="failure", event="pull_request", run_attempt=attempt, pr_number=n)
     (root / "res").mkdir()
-    (root / "res" / "verdict.json").write_text(json.dumps({"commit": SHA, "rows": BUILD if rows is None else rows}))
+    (root / "res" / "verdict.json").write_text(json.dumps({"commit": "f" * 40, "run_id": f"{run['id']}-{attempt}",
+                                                           "rows": BUILD if rows is None else rows}))
     ctx = detect.DetectContext(repo=REPO, repo_root=root / "repo", harness_home=TREE / "harness", settings=SETTINGS,
                                gh=f, now=NOW, results_dir=root / "res", harness_repo="acme/harness",
                                event={"workflow_run": run, "repository": {"default_branch": "main"}})

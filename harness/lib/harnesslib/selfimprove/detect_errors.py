@@ -57,11 +57,22 @@ def load_records(path) -> list:
     return [r for r in data if isinstance(r, dict) and isinstance(r.get("checks"), list)] if isinstance(data, list) else []
 
 
+# ERRORs that follow a build break in the same run (the tests and the analysers had nothing to run).
+AFTER_A_BREAK = frozenset({"no_trx_files", "analysers_did_not_run", "build_failed_before_analysis", "check_started"})
+
+
 def _errors(rec: dict) -> dict:
-    """check id -> reason of every check that reported ERROR in a record (well-formed ids only)."""
+    """check id -> reason of every check that reported ERROR in a record (well-formed ids only).
+
+    A build break is the app's code, not a broken check: the build step reports a compile error as
+    ERROR build_failed (detect_dependabot.is_break), and the test and analyser checks then ERROR too.
+    Those are left out, so a red default branch never becomes a harness-fix issue."""
+    from .detect_dependabot import is_break
+    rows = [c for c in rec.get("checks") or [] if isinstance(c, dict)]
+    broken = any(is_break(c) for c in rows)
     out = {}
-    for c in rec.get("checks") or []:
-        if not isinstance(c, dict):
+    for c in rows:
+        if is_break(c) or (broken and str(c.get("reason") or "") in AFTER_A_BREAK):
             continue
         cid, reason = str(c.get("check_id") or ""), str(c.get("reason") or "error").lower()
         if c.get("outcome") == "ERROR" and _CHECK.match(cid):

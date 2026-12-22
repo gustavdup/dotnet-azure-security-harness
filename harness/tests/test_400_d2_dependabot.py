@@ -144,7 +144,7 @@ updated-dependencies:
 
 
 def world(tmp_path, *, msg=MSG, title="Bump Newtonsoft.Json from 12.0.3 to 13.0.3", ref="dependabot/nuget/src/newtonsoft.json-13.0.3",
-          main="success", attempt=2, rows=None, author=H.DEPENDABOT, extra_commits=(), verdict_sha=SHA):
+          main="success", attempt=2, rows=None, author=H.DEPENDABOT, extra_commits=(), verdict_run=None):
     f = fakeapi.FakeGitHub.empty(REPO)
     H.add_workflow_run(f, REPO, "c" * 40, "main", conclusion=main)
     n = H.add_dependabot_pr(f, REPO, SHA, ref, title, [H.dependabot_commit(SHA, msg), *extra_commits], author=author)
@@ -155,7 +155,8 @@ def world(tmp_path, *, msg=MSG, title="Bump Newtonsoft.Json from 12.0.3 to 13.0.
         {"check_id": "PR-01-CA", "outcome": "ERROR", "status": "ERROR", "reason": "build_failed",
          "findings": [{"file": "src/App/Startup.cs", "line": 12, "message": "CS0246: type not found", "rule": "CS0246"}]},
         {"check_id": "PR-02", "outcome": "PASS", "status": "PASS", "reason": "ok", "findings": []}]
-    (res / "verdict.json").write_text(json.dumps({"commit": verdict_sha, "rows": rows}))
+    # The verdict records GITHUB_SHA (the merge commit on a pull request) and "<run id>-<attempt>".
+    (res / "verdict.json").write_text(json.dumps({"commit": "f" * 40, "run_id": verdict_run or f"{run['id']}-{attempt}", "rows": rows}))
     event = {"workflow_run": {**run, "pull_requests": [{"number": n}]}, "repository": {"default_branch": "main"}}
     ctx = detect.DetectContext(repo=REPO, repo_root=tmp_path / "repo", harness_home=HARNESS, settings=config.load(today=date(2026, 12, 22)),
                                gh=f.as_actor("harness-reader"), now=NOW, results_dir=tmp_path / "results", event=event,
@@ -184,11 +185,11 @@ def test_a_twice_red_update_on_a_green_main_makes_one_dependency_fix_signal(tmp_
 @pytest.mark.parametrize("kw", [dict(attempt=1), dict(main="failure"),
                                 dict(author="mallory"), dict(ref="feature/x"),
                                 dict(extra_commits=(H.dependabot_commit("d" * 40, "fix", author="mallory"),)),
-                                dict(verdict_sha=SHA2, rows=None)])
+                                dict(verdict_run="999-1", rows=None)])
 def test_no_task(tmp_path, kw):
     f, ctx, _n = world(tmp_path, **kw)
-    if kw.get("verdict_sha"):
-        # a verdict of another commit is not read: nothing explains the failure, so infrastructure (no task)
+    if kw.get("verdict_run"):
+        # a verdict of another run is not read: nothing explains the failure, so infrastructure (no task)
         assert D.gather(ctx)["rows"] == []
     assert D.detect(ctx) == []
 

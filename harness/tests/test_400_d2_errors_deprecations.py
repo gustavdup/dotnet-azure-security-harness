@@ -75,6 +75,15 @@ def test_error_on_a_main_push_and_locked_classes(tmp_path):
     assert all(s.data["why"] == "main_push" for s in got.values())
 
 
+def test_a_build_break_on_main_is_the_apps_code_not_a_broken_check(tmp_path):
+    res = history(tmp_path, [record(1, "push", {"PR-01-CA": "build_failed", "PR-06": "no_trx_files",
+                                                "PR-06-SEC": "no_trx_files"}, "2026-12-21T01:00:00Z", workflow="pr-gate")],
+                  name="pr-gate.json")
+    assert DE.detect(ctx(tmp_path, res)) == []
+    res = history(tmp_path, [record(i, "schedule", {"PR-06": "no_trx_files"}, f"2026-12-2{i}T01:00:00Z") for i in (1, 2)])
+    assert [s.identity for s in DE.detect(ctx(tmp_path, res))] == ["check-error:pr-06:no_trx_files"]
+
+
 def test_a_repo_setup_reason_is_repo_config_in_the_repo(tmp_path):
     res = history(tmp_path, [record(i, "schedule", {"EST-08": "credentials_missing"}, f"2026-12-2{i}T01:00:00Z") for i in (1, 2)])
     [s] = DE.detect(ctx(tmp_path, res))
@@ -100,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@{c} # v4.2.2
       - uses: acme/old-action@{o} # v1.0.0
-      - uses: github/codeql-action/init@{q} # v3.28.0
+      - uses: acme/setup-tool/sub@{q} # v3.28.0
       - uses: ./local-action
       - uses: acme/floating@v2
 """
@@ -115,14 +124,14 @@ def repo_with_workflow(tmp_path):
 def test_pinned_actions(tmp_path):
     repo_with_workflow(tmp_path)
     pins = DP.pinned_actions(tmp_path / "repo")
-    assert set(pins) == {"actions/checkout", "acme/old-action", "github/codeql-action"}
-    assert pins["github/codeql-action"]["version"] == "v3.28.0" and pins["actions/checkout"]["file"] == ".github/workflows/ci.yml"
+    assert set(pins) == {"actions/checkout", "acme/old-action", "acme/setup-tool"}
+    assert pins["acme/setup-tool"]["version"] == "v3.28.0" and pins["actions/checkout"]["file"] == ".github/workflows/ci.yml"
 
 
 def test_two_majors_behind_and_archived(tmp_path):
     repo_with_workflow(tmp_path)
     f = fakeapi.FakeGitHub.empty("acme/app")
-    for name, tag in (("actions/checkout", "v6.0.0"), ("github/codeql-action", "v4.1.0"), ("acme/old-action", "v1.0.0")):
+    for name, tag in (("actions/checkout", "v6.0.0"), ("acme/setup-tool", "v4.1.0"), ("acme/old-action", "v1.0.0")):
         f.repo(name)["releases_latest"] = {"tag_name": tag}
 
     class Archived:
@@ -138,7 +147,7 @@ def test_two_majors_behind_and_archived(tmp_path):
             return self.inner.paginate(*a, **kw)
 
     sigs = {s.data["action"]: s for s in DP.detect(ctx(tmp_path, gh=Archived(f))) if s.data["source"] == "action-pin"}
-    assert set(sigs) == {"actions/checkout", "acme/old-action"}          # codeql is one major behind: fine
+    assert set(sigs) == {"actions/checkout", "acme/old-action"}          # setup-tool is one major behind: fine
     c = sigs["actions/checkout"]
     assert c.identity == "deprecation:actions/checkout@v4" and c.issue_only and c.category == "repo-config"
     assert sigs["acme/old-action"].data["why"] == "archived"

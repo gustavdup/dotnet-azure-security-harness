@@ -168,9 +168,11 @@ class _NotDependabot(Exception):
     pass
 
 
-def read_verdict(results_dir, head_sha: str = "") -> list:
+def read_verdict(results_dir, run_id=None) -> list:
     """verdict.json rows (failing or not) with the failing tests of each row; [] when there is no
-    verdict, it cannot be read, or it is for another commit."""
+    verdict, it cannot be read, or it belongs to another run. The run is matched by its id (the
+    verdict says "<run id>-<attempt>"), never by commit: on a pull request GITHUB_SHA, which the
+    verdict records, is the merge commit, not the head."""
     if not results_dir or not Path(results_dir).is_dir():
         return []
     for p in sorted(Path(results_dir).rglob("verdict.json")):
@@ -180,7 +182,7 @@ def read_verdict(results_dir, head_sha: str = "") -> list:
             return []
         if not isinstance(v, dict) or not isinstance(v.get("rows"), list):
             return []
-        if head_sha and v.get("commit") and str(v["commit"]) != head_sha:
+        if run_id is not None and str(v.get("run_id") or "").split("-", 1)[0] != str(run_id):
             return []
         rows = []
         for r in v["rows"]:
@@ -309,7 +311,7 @@ def gather(ctx) -> dict | None:
         "main_green": main_green(ctx.gh, ctx.repo, wr.get("workflow_id"), default),
         "conclusion": str(wr.get("conclusion") or ""),
         "jobs": [],
-        "rows": read_verdict(ctx.results_dir, head_sha),
+        "rows": read_verdict(ctx.results_dir, wr.get("id")),
         "quarantine": quarantine_for(ctx.repo_root, today),
         "attempt": int(wr.get("run_attempt") or 1),
         "pr": number, "head_sha": head_sha, "head_ref": ref,
