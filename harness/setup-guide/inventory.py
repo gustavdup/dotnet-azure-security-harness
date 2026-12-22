@@ -59,6 +59,9 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
     ("config-key", "version"): "schema version line of every settings file, never changed by hand",
+    # 4.0.0 RB (beta releases): pending, like PENDING_GUIDE; Q1 writes the "Install and updates" channel
+    # entry in wave 2 and removes this line.
+    ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }
