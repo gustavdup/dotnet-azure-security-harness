@@ -387,7 +387,9 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     """The "Final verdict" job's conclusion on the newest pr-gate run for this commit (the required
     check), from the Actions API (actions: read; checks: read is not granted to the nightly).
     NONE: no pr-gate run for the commit; RUNNING: not finished; DRAFT: a draft run; MISSING: no
-    outer gate job we recognise (never the run's conclusion)."""
+    outer gate job we recognise (never the run's conclusion).
+    Display only (3.4.0 round 3 N5, by decision): the newest run decides, so a head whose newest run is
+    a light one shows DRAFT even when GH-GATEPROOF (the newest "Final verdict" run) passes."""
     status, body, _ = api.get_page(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     if status != 200 or not isinstance(body, dict):
         return "UNKNOWN"
