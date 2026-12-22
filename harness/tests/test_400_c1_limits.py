@@ -76,7 +76,9 @@ def test_counters_come_from_harness_records_and_agent_branches_only():
     w.agent_pr(a)
     w.as_("dev").request("POST", f"/repos/{W.REPO}/pulls", {"title": "mine", "head": "feature/x", "base": "main"})
     c = limits.counters(w.fake, W.REPO, ghfacts.parse_time(w.fake.now()))
-    assert (c.auto_starts_today, c.auto_starts_week, c.open_agent_prs) == (2, 2, 1)
+    # open agent work: a's pull request, and b, started with no pull request yet (both count; the
+    # person's pull request does not)
+    assert (c.auto_starts_today, c.auto_starts_week, c.open_agent_prs) == (2, 2, 2)
     assert c.spend_today_usd == pytest.approx(1.5) and c.spend_month_usd == pytest.approx(1.5)
 
 

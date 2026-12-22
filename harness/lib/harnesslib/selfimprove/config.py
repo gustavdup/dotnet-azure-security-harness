@@ -44,6 +44,15 @@ TOP_KEYS = ("version", "enabled", "provider", "code_engine", "start", "roles", "
 CENTRAL_ONLY_KEYS = ("agent_editable_workflows",)
 ROLE_KEYS = ("model", "effort", "provider", "engine", "copilot_code_review")
 PER_ISSUE_KEYS = ("max_attempts", "budget_usd", "actions_minutes", "wall_hours", "review_rounds")
+# Files that hold credentials by their name alone: always withheld from the AI (deleted from its
+# checkout, denied to its read tools where the provider can deny, and refused in a patch), on top of
+# the repo's own data.never_send. The secrets scan covers only the prompt, the answer and the patch:
+# a key-shaped value inside any other tracked file still reaches the provider when an agent reads it
+# (SELF-IMPROVEMENT.md, "What is sent to the AI"). Certificates the build needs (*.snk, *.pem, *.cer)
+# are not listed: list them in data.never_send when they hold a private key.
+SECRET_FILES = ("**/.env", "**/.env.*", "**/*.pfx", "**/*.p12", "**/*.key", "**/*.jks", "**/*.keystore",
+                "**/*.publishsettings", "**/secrets.json", "**/id_rsa*", "**/id_ecdsa*", "**/id_ed25519*",
+                "**/.npmrc", "**/.pypirc", "**/.netrc", "**/.git-credentials", "**/*.kdbx")
 LIMIT_KEYS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day",
               "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days")
 EDITABLE_WORKFLOW_KINDS = ("code-scanning",)
@@ -123,10 +132,18 @@ class Settings:
     def data_approved(self) -> bool:
         return bool(str(self.data.get("approved_by") or "").strip() and str(self.data.get("approved_on") or "").strip())
 
+    def never_send_globs(self) -> tuple:
+        """The repo's data.never_send globs plus the built-in secret file patterns (SECRET_FILES), which a
+        repo cannot remove. Providers turn them into read deny rules where they can."""
+        own = tuple(self.data.get("never_send") or ())
+        return own + tuple(g for g in SECRET_FILES if g not in own)
+
     def never_send(self, path: str) -> bool:
-        p = str(path).replace("\\", "/").lstrip("./")
+        p = str(path).replace("\\", "/")
+        while p.startswith(("./", "/")):
+            p = p[2:] if p.startswith("./") else p[1:]
         return any(fnmatch.fnmatch(p, g) or fnmatch.fnmatch("/" + p, g) or fnmatch.fnmatch(p, g.removeprefix("**/"))
-                   for g in self.data.get("never_send") or ())
+                   for g in self.never_send_globs())
 
 
 def _merge(base: dict, over: dict) -> dict:

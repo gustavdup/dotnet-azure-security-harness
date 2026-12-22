@@ -246,9 +246,13 @@ def prepare(role: str, settings, task_data: dict, provider, disposable_workdir: 
     _check_workdir(settings, workdir, provider, disposable_workdir, notes)
     limits = settings.issue_limits(f["category"])
     budget = task_data.get("budget_left_usd", limits.budget_usd)
+    budget = float(budget if budget is not None else limits.budget_usd)
+    if budget <= 0:
+        # A cap of 0 would mean "no cap" to a provider: nothing is left, so nothing is sent.
+        raise ValueError("the per-issue AI budget is used up: no call is made")
     call = RoleCall(role=role, instructions=instructions(role, f), data=data,
                     output_schema=ROLE_OUTPUT_SCHEMA[Role(role)], tools="read" if workdir else "none",
-                    workdir=workdir, max_budget_usd=float(budget or 0))
+                    workdir=workdir, max_budget_usd=budget)
     prompt = _cli.render(call, "DATA-canonical")
     hits = sanitize.secrets_in(prompt)
     if hits:
@@ -260,7 +264,7 @@ def run_detailed(role: str, settings, task_data: dict, provider=None, disposable
     """(RoleOutput, meta) where meta has provider, model, effort, prompt_sha256 and prompt_bytes."""
     spec = settings.role(role) if role in [r.value for r in Role] else None
     if provider is None and spec is not None:
-        provider = providers.get(spec.provider, never_send=tuple(settings.data.get("never_send") or ()))
+        provider = providers.get(spec.provider, never_send=settings.never_send_globs())
     spec, call, notes, prompt = prepare(role, settings, task_data, provider, disposable_workdir)
     meta = {"provider": provider.name, "model": spec.model, "effort": spec.effort,
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(), "prompt_bytes": len(prompt.encode())}
@@ -283,6 +287,9 @@ def add_args(command: str, parser) -> None:
         parser.add_argument("--fingerprint", default="", help="pick this task from a tasks file")
         parser.add_argument("--throwaway-workdir", action="store_true",
                             help="the workdir is a checkout made for this call: never_send files are deleted from it")
+        parser.add_argument("--budget-file", default="",
+                            help="JSON {\"left_usd\": N}: what is left of the issue's AI budget; caps this call, "
+                                 "and this call's cost is taken off it for the next role")
 
 
 def select_task(doc: dict, fingerprint: str = "") -> dict:
@@ -314,6 +321,21 @@ def _record(role: str, task: dict, meta: dict, out: RoleOutput | None = None, re
             "prompt_sha256": meta.get("prompt_sha256", ""), "prompt_bytes": meta.get("prompt_bytes", 0)}
 
 
+def read_budget(path: Path | None) -> float | None:
+    """left_usd from the budget file the job keeps across its role calls (None: no file given). A file
+    that cannot be read counts as nothing left (never as the whole budget)."""
+    if path is None:
+        return None
+    try:
+        return max(float(json.loads(path.read_text(encoding="utf-8"))["left_usd"]), 0.0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0
+
+
+def write_budget(path: Path, left: float) -> None:
+    path.write_text(json.dumps({"left_usd": round(max(left, 0.0), 4)}))
+
+
 def cmd_role(a) -> int:
     from .cli import EXIT_ERROR, EXIT_NO, EXIT_OK, _settings
     settings = _settings()
@@ -325,7 +347,14 @@ def cmd_role(a) -> int:
         task = select_task(json.loads(Path(a.task).read_text(encoding="utf-8")), getattr(a, "fingerprint", ""))
         if a.workdir:
             task = {**task, "workdir": a.workdir}
+        budget_file = Path(a.budget_file) if getattr(a, "budget_file", "") else None
+        left = read_budget(budget_file)
+        if left is not None:
+            given = task.get("budget_left_usd")
+            task = {**task, "budget_left_usd": left if not isinstance(given, (int, float)) else min(left, float(given))}
         out, meta = run_detailed(a.role, settings, task, disposable_workdir=bool(getattr(a, "throwaway_workdir", False)))
+        if left is not None:
+            write_budget(budget_file, left - float(out.usage.usd or 0))
     except Refused as exc:
         out_path.write_text(json.dumps(_record(a.role, task, meta, refused=exc.reason, detail=exc.detail), indent=1))
         print(f"role {a.role}: refused ({exc.reason}): {exc.detail}", file=sys.stderr)

@@ -518,6 +518,11 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     limits = settings.issue_limits(task.get("category") or Category.HARNESS_FIX.value)
     budget = task.get("budget_left_usd")
     budget = float(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) else limits.budget_usd
+    if budget <= 0:
+        # Nothing left of the per-issue budget: no call (a cap of 0 would mean "no cap" to a provider).
+        _git(workdir, "checkout", "--", ".", check=False)
+        return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
+            "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
                     workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS)
     try:
@@ -594,6 +599,14 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     if meta.get("patch_sha256") and meta["patch_sha256"] != _sha256(raw):
         raise EngineError("the patch file does not match its facts file")
     out = PushOutcome(False, branch=branch, pr_number=int(pr["number"]) if pr else None, notes=notes)
+    attempt = int(meta.get("attempt") or 1)
+    usage = meta.get("usage") or {}
+    if usage:
+        # Counted whatever the guard says: a refused change cost the same as a pushed one.
+        try:
+            record_usage(gh, repo, issue_number, Usage(**{k: usage[k] for k in vars(Usage()) if k in usage}), attempt, notes)
+        except TypeError:
+            notes.append("usage in the facts file was not readable")
     try:
         files = parse_patch(raw, settings.never_send)
         out.files = [f.path for f in files]
@@ -605,7 +618,6 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         out.refused, out.details = r.stop_reason, r.details
         stop_task(gh, repo, issue_number, r.stop_reason, r.details, notes, settings)
         return out
-    attempt = int(meta.get("attempt") or 1)
     modes = file_modes(workdir, [f.path for f in files if f.action != "add"])
     message = f"{COMMIT_AUTHOR_NOTE}: attempt {attempt} for #{int(issue_number)}\n\nEngine runner; checked by the guard before push."
     out.head_sha = commit_and_push(gh, repo, branch, parent, contents, modes, message, create)
@@ -619,12 +631,6 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
             "body": pr_body(issue_number, attempt, spec, meta.get("honoured") or {}, out.files)}) or {}
         out.pr_number, out.created_pr = int(new["number"]), True
         gh.request("POST", f"/repos/{repo}/issues/{out.pr_number}/labels", {"labels": [names.LABEL_TASK]})
-    usage = meta.get("usage") or {}
-    if usage:
-        try:
-            record_usage(gh, repo, issue_number, Usage(**{k: usage[k] for k in vars(Usage()) if k in usage}), attempt, notes)
-        except TypeError:
-            notes.append("usage in the facts file was not readable")
     return out
 
 
@@ -715,13 +721,61 @@ def _outputs(pairs: dict) -> None:
 def _provider(settings, spec: RoleSpec):
     from .. import providers
     try:
-        return providers.get(spec.provider, never_send=tuple(settings.data.get("never_send") or ()))
+        return providers.get(spec.provider, never_send=settings.never_send_globs())
     except TypeError:
         return providers.get(spec.provider)
 
 
+HANDOVER_KEYS = ("failed", "refused")     # in the facts file: the code job made no change, the push job hands over
+
+
+def code_facts_from_github(task: dict, issue_number: int, settings, env: dict | None = None) -> dict:
+    """What the AI job reads from GitHub with its read-only token, whatever kind of attempt this is
+    (a first start, a fix after a red gate, a fix after the AI review, a resume): the issue text, the
+    task's category (trusted, else the strictest one) and the per-issue AI budget left, which is the
+    budget (with a person's raise) minus every usage record since the start. The task file may only
+    lower the budget, never raise it."""
+    from .. import controller, gh as ghmod
+    env = dict(os.environ if env is None else env)
+    step = controller.Step.from_env(env, settings=settings, client=ghmod.client(env, read_only=True))
+    f = step.facts(int(issue_number))
+    if not f.is_task:
+        raise EngineError(f"#{int(issue_number)} is not a self-improvement task issue written by the harness")
+    lim = step.limits_for(f)
+    out = dict(task)
+    if not out.get("issue"):
+        out["issue"] = {"title": f.issue.get("title", ""), "body": f.issue.get("body", "")}
+    if not out.get("category"):
+        out["category"] = f.task.category
+    left = max(round(lim.budget_usd - f.task.usage.usd, 4), 0.0)
+    given = out.get("budget_left_usd")
+    if isinstance(given, (int, float)) and not isinstance(given, bool):
+        left = min(left, max(float(given), 0.0))
+    out["budget_left_usd"] = left
+    return out
+
+
+def write_handover(out_patch, issue_number: int, attempt: int, key: str, reason: str, error: str = "") -> None:
+    """The facts file of a code job that made no change: the push job (no AI, the App's token) reads it
+    and hands the task to a person with the reason. The AI job itself holds no write credential."""
+    from .. import sanitize
+    p = Path(str(out_patch) + ".json")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        old = json.loads(p.read_text()) if p.exists() else {}
+    except ValueError:
+        old = {}
+    old = old if isinstance(old, dict) else {}
+    old.update({"version": PATCH_VERSION, "issue": int(issue_number), "attempt": int(attempt or 1),
+                key: reason, "error": sanitize.text(error, 300) if error else ""})
+    p.write_text(json.dumps(old, indent=1, sort_keys=True))
+    Path(out_patch).unlink(missing_ok=True)      # no change: never a patch beside a hand-over
+
+
 def cmd_code(a) -> int:
-    """self-improve code (the AI job): edit the checkout and write the patch file."""
+    """self-improve code (the AI job): edit the checkout and write the patch file. When no change is
+    made (the provider failed, the call was refused, the budget is used up) the facts file says why,
+    so the push job hands the task over; the exit code stays 2 for a failure, 1 for a refusal."""
     from ..cli import EXIT_ERROR, EXIT_NO, EXIT_OK
     settings = _settings()
     task = _task_file(getattr(a, "task", ""))
@@ -732,24 +786,25 @@ def cmd_code(a) -> int:
         return EXIT_ERROR
     if getattr(a, "attempt", 0):
         task["attempt"] = int(a.attempt)
-    failure = Path(a.failure).read_text(encoding="utf-8", errors="replace")[:20000] if a.failure else ""
+    attempt = int(task.get("attempt") or 1)
     try:
-        if not task.get("issue"):
-            from .. import gh as ghmod
-            issue = ghmod.client(read_only=True).request(
-                "GET", f"/repos/{os.environ.get('GITHUB_REPOSITORY', '')}/issues/{int(a.issue)}") or {}
-            task["issue"] = {"title": issue.get("title", ""), "body": issue.get("body", "")}
+        failure = Path(a.failure).read_text(encoding="utf-8", errors="replace")[:20000] if a.failure else ""
+        task = code_facts_from_github(task, int(a.issue), settings)
         spec = settings.role("code")
         outcome = run_code(settings, _provider(settings, spec), a.workdir, task, a.out_patch, failure)
     except EngineError as exc:
         print(f"code: could not run: {exc}", file=sys.stderr)
+        write_handover(a.out_patch, int(a.issue), attempt, "failed", StopReason.PROVIDER_ERROR.value, str(exc))
         return EXIT_ERROR
     except Exception as exc:  # noqa: BLE001 - GitHub or provider failure: never a pass
         print(f"code: could not run ({type(exc).__name__}: {str(exc)[:200]})", file=sys.stderr)
+        write_handover(a.out_patch, int(a.issue), attempt, "failed", StopReason.PROVIDER_ERROR.value,
+                       f"{type(exc).__name__}: {exc}")
         return EXIT_ERROR
     for n in outcome.notes:
         print(f"note: {n}", file=sys.stderr)
     if outcome.refused:
+        write_handover(a.out_patch, int(a.issue), attempt, "refused", outcome.refused, "; ".join(outcome.notes))
         _outputs({"patch": "", "refused": outcome.refused})
         return EXIT_NO
     _outputs({"patch": outcome.patch_path, "files": len(outcome.meta.get("files", [])), "refused": ""})
@@ -763,6 +818,35 @@ def _row(rows: str, **values) -> None:
     row = collect.si_row(collect.SI_EVENT, **values)
     with open(rows, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: str) -> int:
+    """The code job made no change (write_handover): stop the task with the reason, as for a refused
+    patch (harness-needs-human, the stop record, assignment, status, audit rows). Nothing is pushed."""
+    from .. import sanitize
+    from ..cli import EXIT_NO
+    reason = str(meta.get("refused") or meta.get("failed") or "")
+    if reason not in {r.value for r in StopReason}:
+        reason = StopReason.PROVIDER_ERROR.value
+    what = "the AI call failed" if meta.get("failed") else "the call was refused"
+    usage = meta.get("usage") or {}
+    if usage:
+        try:
+            record_usage(client, repo, issue_number, Usage(**{k: usage[k] for k in vars(Usage()) if k in usage}),
+                         int(meta.get("attempt") or 1), [])
+        except TypeError:
+            pass
+    details = [f"The code role made no change: {what} ({reason})."]
+    if meta.get("error"):
+        details.append(f"Detail: {sanitize.text(meta['error'], 300)}")
+    notes: list = []
+    stop_task(client, repo, issue_number, reason, details, notes, settings)
+    for n in notes:
+        print(f"note: {n}", file=sys.stderr)
+    _row(rows, repo=repo, issue_number=issue_number, stage="attempt", actor="engine-runner", outcome="refused",
+         reason=reason, attempt=int(meta.get("attempt") or 1))
+    _outputs({"pushed": "false", "refused": reason, "handover": "true"})
+    return EXIT_NO
 
 
 def cmd_push(a) -> int:
@@ -789,6 +873,8 @@ def cmd_push(a) -> int:
                 config.require_on(os.environ, settings, live_error=True)
             config.require_on(os.environ, settings, live_value=live if live is not None else "")
         client = ghmod.GuardedGitHub(inner, check)
+        if any(meta.get(k) for k in HANDOVER_KEYS):
+            return _handover(client, settings, repo, int(a.issue), meta, rows)
         out = run_push(client, settings, repo, int(a.issue), a.patch, a.workdir, harness_repo=paths.is_central(),
                        branch=getattr(a, "branch", "") or str(task.get("branch") or ""), meta=meta,
                        dependabot_pr=getattr(a, "dependabot_pr", 0) or task.get("dependabot_pr") or None)

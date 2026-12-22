@@ -416,7 +416,8 @@ jobs:
           set -euo pipefail
           python -m harnesslib self-improve triage --signals "$RUNNER_TEMP/si/signals.json" --out "$RUNNER_TEMP/si/tasks.json"
           # New issues that may become work (an issue-only signal never starts work).
-          issues=$(jq -c '[.tasks[] | select(.new and (.issue_only | not)) | .issue_number]' "$RUNNER_TEMP/si/tasks.json")
+          # New issues, and open ones whose plan role failed before (asked again while budget is left).
+          issues=$(jq -c '[.tasks[] | select((.new or .retry_roles) and (.issue_only | not)) | .issue_number]' "$RUNNER_TEMP/si/tasks.json")
           [[ "$issues" =~ ^\[[0-9,]*\]$ ]] || { echo "::error title=self-improve::unexpected task list"; exit 2; }
           if [ "$issues" != "[]" ]; then echo "issues=$issues" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -549,6 +550,9 @@ jobs:
           set +e
           mv "$GITHUB_WORKSPACE/si-read" "$RUNNER_TEMP/read"
           mkdir -p "$RUNNER_TEMP/out"
+          # The issue's AI budget left (from triage), lowered by each role's cost before the next call.
+          jq '{left_usd: (.budget_left_usd // 0)}' "$RUNNER_TEMP/si/task.json" > "$RUNNER_TEMP/budget.json"
+          export SI_BUDGET_FILE="$RUNNER_TEMP/budget.json"
           worst=0
           for role in create_issue review_issue plan; do
             wd=()
@@ -582,6 +586,9 @@ jobs:
       && needs.si-roles.result != 'cancelled' && needs.si-review.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The environment for the ready identity only (apply-review marks a pull request ready with the
+    # App's token or the agent token: see si-judge). No AI runs here.
+    environment: harness-self-improve
     strategy:
       fail-fast: false
       matrix:
@@ -666,17 +673,31 @@ jobs:
             [ ! -f "$f" ] || args+=(--role-output "$role=$f")
           done
           python -m harnesslib self-improve publish "${args[@]}"
-      - name: AI review answer
+      - # No answer (the review job failed before writing one) is not a skip: apply-review reads the
+        # missing file as no usable answer and hands the task to a person (provider_error).
+        name: AI review answer
         if: needs.si-judge.outputs.review_issues != ''
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: si-review-out
           path: ${{ runner.temp }}/review
+      - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
+        # event the workflow token raises, so the App (engine runner) marks it, scoped to that alone.
+        name: Ready identity (the App, pull requests only)
+        id: ready-app
+        if: needs.si-judge.outputs.review_issues != '' && needs.si-switch.outputs.code_engine == 'runner'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
       - name: Apply the review (one more attempt, or mark ready)
         id: review
         if: needs.si-judge.outputs.review_issues != ''
         env:
           GH_API_TOKEN: ${{ github.token }}
+          HARNESS_SI_READY_TOKEN: ${{ steps.ready-app.outputs.token || (needs.si-switch.outputs.code_engine == 'cloud-agent' && secrets.HARNESS_SI_AGENT_TOKEN) || '' }}
           N: ${{ matrix.issue }}
         run: |
           set +e
@@ -714,6 +735,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      # One issue at a time: each decision reads the global limits (automatic starts, open agent
+      # work) after the one before it wrote its start, so one scan can never pass them.
+      max-parallel: 1
       matrix:
         issue: ${{ fromJSON(needs.si-triage.outputs.issues || needs.si-switch.outputs.issues || '[]') }}
     permissions:
@@ -927,8 +951,26 @@ jobs:
           rc=$?
           cp "$s/parent" "$RUNNER_TEMP/patch/parent"
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
+      - # A started task whose code step failed or never ran (the command line, the parent commit, a
+        # crash) still hands over: this facts file tells the push job (no AI, the App's token) to stop
+        # the task with the reason. The code command writes its own when it could say more.
+        name: Hand-over facts (no change was made)
+        if: always() && steps.record.outcome == 'success' && steps.code.outcome != 'success'
+        env:
+          N: ${{ matrix.issue }}
+          CODE: ${{ steps.code.outcome }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/patch"
+          mkdir -p "$p"
+          if [ ! -s "$p/change.patch.json" ]; then
+            jq -n --argjson n "$N" --arg code "$CODE" \
+              '{version: 1, issue: $n, attempt: 1, failed: "provider_error", error: ("the code job ended before the AI wrote a change (code step: " + $code + ")")}' \
+              > "$p/change.patch.json"
+          fi
+          rm -f "$p/change.patch"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.code.outcome == 'success'
+        if: always() && steps.record.outcome == 'success'
         with:
           name: si-patch-${{ matrix.issue }}
           path: ${{ runner.temp }}/patch/
@@ -938,7 +980,11 @@ jobs:
 
   si-push:
     needs: [si-switch, si-triage, si-judge, si-publish, si-code]
-    if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-code.result == 'success'
+    # Also after a red code job: each issue's push leg pushes its patch or hands the task over (one
+    # issue's failed AI call never holds back another's push, and never leaves a task without a stop).
+    if: >-
+      always() && needs.si-switch.outputs.enabled == 'on'
+      && needs.si-code.result != 'skipped' && needs.si-code.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: harness-self-improve
@@ -958,12 +1004,17 @@ jobs:
         with:
           name: si-patch-${{ matrix.issue }}
           path: ${{ runner.temp }}/patch
-      - name: Has a patch
+      - # A patch (an empty one too: the guard refuses it and the task stops) is pushed from its parent
+        # commit; no patch but a facts file means the code job made no change: hand the task over.
+        name: Has a patch
         id: has
         if: steps.patch.outcome == 'success'
         run: |
-          if [ -s "$RUNNER_TEMP/patch/change.patch" ] && [ -s "$RUNNER_TEMP/patch/parent" ]; then
-            echo "sha=$(head -c 40 "$RUNNER_TEMP/patch/parent")" >> "$GITHUB_OUTPUT"
+          p="$RUNNER_TEMP/patch"
+          if [ -f "$p/change.patch" ] && [ -s "$p/parent" ]; then
+            echo "sha=$(head -c 40 "$p/parent")" >> "$GITHUB_OUTPUT"
+          elif [ -s "$p/change.patch.json" ]; then
+            echo "handover=yes" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.has.outputs.sha != ''
         name: Start record
@@ -1023,7 +1074,7 @@ jobs:
         # repo, for the code scanning exception (plan 4.2, D5); never in a product repo.
         name: App token
         id: app
-        if: steps.has.outputs.sha != '' && env.HARNESS_CENTRAL != '1'
+        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL != '1'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.HARNESS_SI_APP_ID }}
@@ -1034,7 +1085,7 @@ jobs:
           permission-actions: read
       - name: App token (harness repo)
         id: app-central
-        if: steps.has.outputs.sha != '' && env.HARNESS_CENTRAL == '1'
+        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL == '1'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.HARNESS_SI_APP_ID }}
@@ -1060,6 +1111,18 @@ jobs:
           python -m harnesslib self-improve push "${args[@]}"
           rc=$?
           # 1 = the guard refused the patch: never pushed, the task stopped with the reason.
+          case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
+      - name: Hand the task to a person (the code job made no change; nothing is pushed)
+        if: steps.has.outputs.handover == 'yes'
+        env:
+          GH_API_TOKEN: ${{ steps.app.outputs.token || steps.app-central.outputs.token }}
+          N: ${{ matrix.issue }}
+        run: |
+          set +e
+          python -m harnesslib self-improve push --issue "$N" --patch "$RUNNER_TEMP/patch/change.patch" \
+            --workdir "$RUNNER_TEMP" --rows "$HARNESS_SI_ROWS"
+          rc=$?
+          # 1 = handed over (the task stopped with the reason): the decision, not a failure.
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
       - # The audit rows of this job (self_improve_event, JSON lines); the sender is Z1's.
         name: Upload the audit rows
@@ -1228,6 +1291,9 @@ jobs:
     if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'judge'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The environment for the ready identity only (the App's token or the agent token marks a pull
+    # request ready, so the final gate run starts). No AI runs here.
+    environment: harness-self-improve
     permissions:
       contents: read
       packages: read         # pull the harness image when its package is private
@@ -1301,10 +1367,22 @@ jobs:
           pattern: harness-findings-*
           path: ${{ runner.temp }}/findings
           merge-multiple: true
+      - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
+        # event the workflow token raises. Engine runner: the App, scoped to pull requests only;
+        # engine cloud-agent: the agent token. Everything else the judge writes uses the workflow token.
+        name: Ready identity (the App, pull requests only)
+        id: ready-app
+        if: needs.si-switch.outputs.code_engine == 'runner'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
       - name: Judge (next=fix|review|rerun|confirm|done|stop|none)
         id: judge
         env:
           GH_API_TOKEN: ${{ github.token }}
+          HARNESS_SI_READY_TOKEN: ${{ steps.ready-app.outputs.token || (needs.si-switch.outputs.code_engine == 'cloud-agent' && secrets.HARNESS_SI_AGENT_TOKEN) || '' }}
           RUN_ID: ${{ needs.si-switch.outputs.run_id }}
         run: |
           set +e
@@ -1337,8 +1415,14 @@ jobs:
           mkdir -p "$d"
           gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '{title: .title, body: (.body // "")}' > "$d/issue.json"
           gh api -H "Accept: application/vnd.github.diff" "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$d/change.diff"
-          jq -n --argjson n "$N" --slurpfile issue "$d/issue.json" \
-            '{repo: env.GITHUB_REPOSITORY, issue_number: $n, issue: $issue[0], diff_file: "change.diff", gate: "green: the full gate passed on the head commit"}' > "$d/task.json"
+          # From the judge's out.json: the task's category (the review prompt's allowed paths and risk)
+          # and the review call's cap, what is left of the issue's AI budget.
+          left=$(jq -r '.budget_left_usd // 0' "$RUNNER_TEMP/start/out.json")
+          [[ "$left" =~ ^[0-9]+(\.[0-9]+)?$ ]] || left=0
+          cat=$(jq -r '.category // ""' "$RUNNER_TEMP/start/out.json")
+          [[ "$cat" =~ ^[a-z-]{1,40}$ ]] || { echo "::error title=self-improve::the judge wrote no task category"; exit 2; }
+          jq -n --argjson n "$N" --argjson left "$left" --arg cat "$cat" --slurpfile issue "$d/issue.json" \
+            '{repo: env.GITHUB_REPOSITORY, issue_number: $n, category: $cat, issue: $issue[0], diff_file: "change.diff", gate: "green: the full gate passed on the head commit", budget_left_usd: $left}' > "$d/task.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.judge.outputs.review_issues != ''
         with:

@@ -8,6 +8,7 @@
 # OUT_FILE  the role's answer and audit facts (JSON); written on refusal and on error too
 # WORKDIR   plan and review only: a checkout made for this one job, under $RUNNER_TEMP. Files on the
 #           settings' never_send list are deleted from it before the call (it is thrown away after).
+# Env SI_BUDGET_FILE (optional): the issue's AI budget left, kept across the roles of one job.
 #
 # The AI credential reaches this step as an environment variable (never an argument); the provider
 # hands its child process an allowlisted environment only. Exit codes are those of the self-improve
@@ -29,6 +30,9 @@ if [ -z "$out" ]; then
 fi
 
 args=(-P -m harnesslib self-improve role --role "$role" --task "$task" --out "$out")
+# SI_BUDGET_FILE: the job's running count of the issue's AI budget left ({"left_usd": N}); caps this
+# call and is lowered by its cost, so three roles in one job never each get the whole budget.
+if [ -n "${SI_BUDGET_FILE:-}" ]; then args+=(--budget-file "$SI_BUDGET_FILE"); fi
 if [ -n "$workdir" ]; then
   case "$role" in
     plan|review) ;;
