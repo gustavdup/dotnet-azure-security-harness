@@ -256,6 +256,7 @@ si_collect() {  # si_collect OWNER/REPO DIR: what selfimprove_setup.py report re
   for f in .github/workflows/copilot-setup-steps.yml .github/agents/harness-self-improve.agent.md; do
     si_file_get "$r" "$f" "$d/copilot/$f" || true
   done
+  gh api "repos/$r" -q .owner.type > "$d/owner-type" 2>/dev/null || rm -f "$d/owner-type"
   rc=0; v="$(si_switch_get "$r")" || rc=$?
   case "$rc" in 0) printf '%s\n' "$v" > "$d/switch" ;; 3) ;; *) : > "$d/switch.unreadable" ;; esac
   rc=0; si_names "repos/$r/environments/$SI_ENVIRONMENT/secrets" secrets > "$d/env-secrets" || rc=$?

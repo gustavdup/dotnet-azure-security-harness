@@ -25,6 +25,7 @@ passes the answers as SI_* environment variables) and never writes to GitHub.
         repo-secrets    names of the repo-level secrets, one per line
         repo-variables  names of the repo variables, one per line
         copilot/<path>  the two Copilot files of the default branch, when present
+        owner-type      Organization or User (an organization's repo needs no Copilot token)
       Exit 0, or 1 when doctor would count a problem (only while the switch or enabled is on).
 """
 from __future__ import annotations
@@ -211,10 +212,16 @@ def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], lis
         else:
             os.environ["HARNESS_SETTINGS_DIR"] = old
     s["repo"] = repo
+    org = (d / "owner-type").exists() and (d / "owner-type").read_text(encoding="utf-8").strip() == "Organization"
+    if org:   # plan 3.2: an organization's repo needs no Copilot token (the job's copilot-requests: write)
+        s["credentials"].pop(names.SECRET_COPILOT_TOKEN, None)
     if switch_unreadable:
         s["switch"], s["switch_reason"] = "off", "switch_unreadable"
     with contextlib.redirect_stdout(io.StringIO()):
         found = health.problems(s, settings, env, live=False)
+    if org:
+        found = [p for p in found if names.SECRET_COPILOT_TOKEN not in p]
+        found = [p.replace("credentials not set for this run: ,", "credentials not set for this run:") for p in found]
     # Locally the environment's secrets are not in the shell: C1's credential lines are built from the names
     # GitHub listed, so "MISSING" means "not in environment harness-self-improve".
     text += health._text(s).splitlines()

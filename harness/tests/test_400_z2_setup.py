@@ -58,6 +58,9 @@ if a[:1] == ["api"]:
     if "--method" in a:
         print("gh: unexpected write", file=sys.stderr); sys.exit(1)
     path = next(x for x in a[1:] if x.startswith("repos/")).split("?")[0]
+    m = re.match(r"repos/([^/]+/[^/]+)$", path)
+    if m:
+        print(repo(m.group(1)).get("owner_type", "User")); sys.exit(0)
     m = re.match(r"repos/([^/]+/[^/]+)/(.*)$", path)
     r, rest = repo(m.group(1)), m.group(2)
     def notfound():
@@ -392,3 +395,23 @@ def test_foundry_plan_is_read_only_and_apply_is_refused(tmp_path):
     p, calls = sb.run(["self-improve-foundry"])
     assert p.returncode != 0 and "never deploys Foundry" in p.stdout + p.stderr
     assert T.writes(calls) == [] and T.deployments(calls) == []
+
+
+def test_doctor_an_organization_repo_needs_no_copilot_token(tmp_path):
+    spec = {**GOOD, "vars": {names.VAR_SWITCH: "on", names.VAR_APP_ID: "1"}, "owner_type": "Organization",
+            "env_secrets": [names.SECRET_APP_PRIVATE_KEY]}
+    box = Box(tmp_path, {}, {REPO: spec})
+    p = box.run(["self-improve", "doctor"])
+    assert names.SECRET_COPILOT_TOKEN not in p.stdout, p.stdout
+    assert p.returncode == 0, p.stdout + p.stderr
+    box = Box(tmp_path / "user", {}, {REPO: {**spec, "owner_type": "User"}})
+    p = box.run(["self-improve", "doctor"])
+    assert p.returncode == 1 and f"{names.SECRET_COPILOT_TOKEN} MISSING" in p.stdout
+
+
+def test_no_repo_known_stops_before_anything(tmp_path):
+    box = Box(tmp_path, {"GITHUB_REPO": ""})
+    for target in ("on", "off", "doctor"):
+        p = box.run(["self-improve", target])
+        assert p.returncode != 0 and "no repo" in p.stderr, target
+    assert [c for c in box.calls() if c["argv"][:2] == ["variable", "set"]] == []

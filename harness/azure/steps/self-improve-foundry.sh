@@ -32,10 +32,7 @@ step_self_improve_foundry_plan() {
   out="$(az deployment group what-if $(S) -g "$RG" -n "$SDEPLOY_self_improve_foundry" -f "$ROOT/$SIF_TEMPLATE" -p @"$pf" \
     --result-format ResourceIdOnly --no-pretty-print -o json 2>&1)" || rc=$?
   if [ "$rc" != 0 ]; then say "   what-if could not run: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"; return 0; fi
-  printf '%s' "$out" | python3 -I -c 'import json,sys
-d = json.load(sys.stdin)
-for c in d.get("changes") or []:
-    print("     %-8s %s" % (c.get("changeType", "?"), c.get("resourceId", "")))' || say "   (what-if output not readable)"
+  printf '%s' "$out" | python3 -I -c 'import json,sys; [print("     %-8s %s" % (c.get("changeType", "?"), c.get("resourceId", ""))) for c in json.load(sys.stdin).get("changes") or []]' || say "   (what-if output not readable)"
 }
 
 step_self_improve_foundry_apply() {

@@ -58,10 +58,11 @@ si_settings() {
   validate_keys
   [ "$DRY" = 1 ] || save_config
   si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml), then run this again"
-  local r out rc bad=0 stage
+  local r out rc bad=0 stage repos
+  repos="$(si_repos)" || exit 1
   if [ "$DRY" = 1 ]; then stage="$RUNTMP/self-improve-staged"; else stage="$(si_stage_dir)"; fi
   step "Self-improvement settings ($( [ "$DRY" = 1 ] && echo 'dry run: written to a temp folder, removed at exit' || echo "$stage"))"
-  for r in $(si_repos); do
+  for r in $repos; do
     out="$stage/$r"
     rc=0; si_py render --repo "$r" --out "$out" || rc=$?
     [ "$rc" = 0 ] || bad=1
@@ -75,13 +76,14 @@ si_settings() {
 }
 
 si_switch() {  # si_switch on|off
-  local want="$1" r rc cur why plan="" d n=0
+  local want="$1" r rc cur why plan="" d n=0 repos
   si_load
   [ -f "$CONFIG" ] || [ -n "$(get SI_REPOS)$(get GITHUB_REPO)" ] || die "no answers: $CONFIG not found (run harness/azure/setup.sh self-improve settings first)"
   if [ "$want" = on ]; then si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"; fi
+  repos="$(si_repos)" || exit 1
   REFUSED=""
   step "Self-improvement $want: repo variable $SI_SWITCH_VAR"
-  for r in $(si_repos); do
+  for r in $repos; do
     n=$((n + 1))
     rc=0; cur="$(si_switch_get "$r")" || rc=$?
     case "$rc" in 0) ;; 3) cur="(not set)" ;; *) refuse "$r: $SI_SWITCH_VAR could not be read (gh signed in as a repo admin?)"; continue ;; esac
@@ -125,10 +127,11 @@ si_off_note() {
 }
 
 si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 when a counted problem exists
-  local mode="$1" r d n=0 rc fail=0
+  local mode="$1" r d n=0 rc fail=0 repos
   si_load
   if ! si_lib_ok; then say "Self-improvement: not shown (python3 cannot load the harness library: pip install -r harness/requirements.txt)"; return 0; fi
-  for r in $(si_repos); do
+  repos="$(si_repos)" || exit 1
+  for r in $repos; do
     n=$((n + 1)); d="$RUNTMP/si-report-$n"
     si_collect "$r" "$d"
     say ""
