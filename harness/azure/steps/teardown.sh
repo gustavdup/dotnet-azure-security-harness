@@ -10,7 +10,7 @@
 #                      those action groups); with nothing else left they go too.
 #   teardown all       everything this install created; exports only when it created them. A resource
 #                      without this install's tag keeps the group (and the workspace and action groups).
-#   teardown           (bare) prints the three plans and deletes nothing.
+#   teardown           (bare) names the three targets and the plan command, reads nothing and deletes nothing.
 #
 # Selection: the tags harness-install=<stem> and harness-part, or the exact name this install gives
 # the resource (setup.env names, rules.* in setup-questions.json, the dashboard names); never a prefix,
@@ -62,27 +62,66 @@ teardown_read() {  # teardown_read TARGET: TD_ROWS (the selection), TD_GROUP (de
   rows="$(az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\", tags.\"harness-part\"]" -o tsv 2>/dev/null)" \
     || die "could not list the resources in $RG (az resource list failed; needs Reader): nothing deleted"
   gtags="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.\"harness-install\"]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
-  TD_EXPORTS=no   # this install's Activity Log or Entra export sends to $WS and this target keeps it
-  if ! teardown_has "$t" estate && { [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] || [ "$(get ENTRA_EXPORT)" = yes ]; }; then TD_EXPORTS=yes; fi
+  teardown_read_exports "$t"
+  # 3.4.0 round 2 S6: the DCR stays whenever the escalation Logic App exists (it stays with the other
+  # held resources and writes its delivery rows through the DCR), whatever ESCALATION says in setup.env.
+  local esc_dcr=""
+  if printf '%s\n' "$rows" | awk -F'\t' -v n="$(lc "$(get LOGIC_ESCALATION_NAME)")" -v t=microsoft.logic/workflows \
+      'tolower($1) == n && tolower($2) == t {f = 1} END {exit !f}'; then esc_dcr="$DCR_NAME"; fi
   TD_ROWS="$(printf '%s\n' "$rows" | TD_STEM="$STEM" TD_PARTS="$(teardown_parts "$t")" TD_WSMODE="$(get WORKSPACE_MODE)" TD_EXPORTS="$TD_EXPORTS" \
     TD_GITHUB="$(teardown_names github)" TD_CORE="$(teardown_names core)" TD_ESTATE="$(teardown_names estate)" \
-    TD_HOLD="$(lc "$WS $( [ "$(get ESCALATION)" = yes ] && printf '%s' "$DCR_NAME") $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
+    TD_HOLD="$(lc "$WS $esc_dcr $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
     python3 -I "$HERE/lib/snapshot.py" teardown-select)"
   TD_GROUP=keep
   TD_GROUP_WHY=""
   if [ "$t" = github ]; then TD_GROUP_WHY="teardown github never deletes the group"
   elif [ "$(get WORKSPACE_MODE)" = existing ]; then TD_GROUP_WHY="the workspace is an existing one (WORKSPACE_MODE=existing)"
   elif ! case " $gtags " in *" harness-setup $STEM "*) true ;; *) false ;; esac; then TD_GROUP_WHY="setup did not create it (tags managed-by=harness-setup and harness-install=$STEM missing)"
-  elif [ "$TD_EXPORTS" = yes ]; then TD_GROUP_WHY="this install's $(teardown_export_names) still send to $WS; teardown all removes them and the workspace"
+  elif [ "$TD_EXPORTS" = yes ]; then TD_GROUP_WHY="$(teardown_export_why "$t")"
   elif [ -n "$(teardown_rows keep)$(teardown_rows hold)" ]; then TD_GROUP_WHY="it also holds resources that stay"
   else TD_GROUP=delete; fi
 }
 
-teardown_export_names() {  # the exports this install created, in words
-  local a="" e=""
-  [ "$(get ACTIVITY_LOG_EXPORT)" != yes ] || a="Activity Log export ${ACT_NAME:-$(export_name activity)}"
-  [ "$(get ENTRA_EXPORT)" != yes ] || e="Entra export ${ENTRA_NAME:-$(export_name entra)}"
-  printf '%s%s%s' "$a" "${a:+${e:+ and }}" "$e"
+# 3.4.0 round 2 S6/S7: what exists in Azure decides, not the answers in setup.env. teardown harness and
+# all read the subscription and Entra diagnostic settings: an export that sends to the workspace and that
+# this teardown does not delete (another team's, or this install's when the target keeps the estate part)
+# keeps the workspace, the group and what pages from it. A listing that fails keeps them too (it might
+# send there), and the plan prints how to check and delete by hand. Nothing is deleted to find out.
+teardown_read_exports() {  # teardown_read_exports TARGET: TD_SUB_LIST/TD_ENTRA_LIST, *_READ, TD_EXPORT_LEFT, TD_EXPORT_UNREAD, TD_EXPORTS
+  local t="$1"
+  TD_SUB_LIST=""; TD_ENTRA_LIST=""; TD_SUB_READ=no; TD_ENTRA_READ=no; TD_EXPORT_LEFT=""; TD_EXPORT_UNREAD=""; TD_EXPORTS=no
+  [ "$t" != github ] || return 0
+  if TD_SUB_LIST="$(sub_exports)"; then TD_SUB_READ=yes
+  else TD_EXPORT_UNREAD="the subscription diagnostic settings (needs Reader on the subscription)"; fi
+  if TD_ENTRA_LIST="$(entra_exports)"; then TD_ENTRA_READ=yes
+  else TD_EXPORT_UNREAD="${TD_EXPORT_UNREAD:+$TD_EXPORT_UNREAD and }the Entra diagnostic settings (needs Security Administrator)"; fi
+  TD_EXPORT_LEFT="$(teardown_exports_left "$t" activity "$TD_SUB_LIST"; teardown_exports_left "$t" entra "$TD_ENTRA_LIST")"
+  TD_EXPORT_LEFT="$(printf '%s\n' "$TD_EXPORT_LEFT" | awk 'NF' | paste -sd, - | sed 's/,/, /g')"
+  if [ -n "$TD_EXPORT_LEFT$TD_EXPORT_UNREAD" ]; then TD_EXPORTS=yes; fi
+}
+
+teardown_to_ws() {  # teardown_to_ws LISTING: the names of the settings in it that send to $WS
+  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" 'NF && tolower($2) == w {print $1}'
+}
+
+teardown_exports_left() {  # teardown_exports_left TARGET KIND LISTING: "<kind> export NAME" for each one to $WS that stays
+  local n what
+  if [ "$2" = activity ]; then what="Activity Log export"; else what="Entra export"; fi
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    if teardown_has "$1" estate && teardown_created_export "$2" "$n"; then continue; fi
+    printf '%s %s\n' "$what" "$n"
+  done < <(teardown_to_ws "$3")
+}
+
+teardown_export_why() {  # teardown_export_why TARGET: why the workspace and the group stay, in words
+  local why=""
+  if [ -n "$TD_EXPORT_LEFT" ]; then
+    why="$TD_EXPORT_LEFT still send$( [ "${TD_EXPORT_LEFT#*, }" = "$TD_EXPORT_LEFT" ] && printf 's') to $WS"
+    if teardown_has "$1" estate; then why="$why (this install did not create them)"; else why="$why; teardown all removes the ones this install created"; fi
+  fi
+  if [ -n "$TD_EXPORT_UNREAD" ]; then why="${why:+$why; }could not read $TD_EXPORT_UNREAD, so an export may still send to $WS"; fi
+  printf '%s' "$why"
 }
 
 teardown_dcr_held() { [ -n "$(teardown_rows hold core | awk -F'\t' -v n="$(lc "$DCR_NAME")" 'tolower($2) == n')" ]; }
@@ -117,8 +156,7 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
   [ -n "$(teardown_rows delete)" ] || say "    (no resource of these parts found)"
   if [ -n "$(teardown_rows hold)" ]; then
     if [ "$TD_EXPORTS" = yes ]; then
-      say " Kept: $(teardown_export_names) of this install still send to $WS (teardown all removes them), so the workspace"
-      say " and what pages from it stay:"
+      say " Kept: $(teardown_export_why "$t"). So the workspace and what pages from it stay:"
     else
       say " Kept while other resources stay in the group (the team's rules page through the action groups):"
     fi
@@ -156,6 +194,11 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
   fi
   if [ "$TD_GROUP" = delete ]; then say " Group $RG: deleted with the workspace $WS (permanently, no 14-day soft delete): setup created it and nothing else is in it"
   else say " Group $RG: kept ($TD_GROUP_WHY)"; fi
+  if [ -n "$TD_EXPORT_UNREAD" ]; then
+    say "   To check by hand: az monitor diagnostic-settings subscription list -o table"
+    say "   and az rest --method get --url \"$ENTRA_LIST_URL\"; when nothing sends to $WS, delete the group by hand:"
+    say "   az group delete -n $RG (deletes the workspace and everything left in it)"
+  fi
   say " Side effect: deleting alert rules and action groups is an operation W-4 watches. Unless W-4 goes in the same run, it pages once: tell the on-call person."
 }
 
@@ -167,15 +210,19 @@ teardown_repos() {  # GITHUB_REPO and every repo with a federated credential on 
 teardown_estate_repo() { local r; r="$(estate_repo)"; printf '%s' "${r:-$REPO}"; }
 teardown_estate_env() { local e; e="$(get ESTATE_ENVIRONMENT)"; printf '%s' "${e:-harness-estate}"; }
 
-teardown_created_export() {  # teardown_created_export activity|entra: this install created that export (recorded, or its own per-install name)
-  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] || [ "$ACT_NAME" = "$(export_name activity)" ]
-  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] || [ "$ENTRA_NAME" = "$(export_name entra)" ]; fi
+teardown_created_export() {  # teardown_created_export activity|entra [NAME]: this install created that export (recorded, or its own per-install name)
+  local n
+  if [ "$1" = activity ]; then n="${2:-$ACT_NAME}"
+    [ "$n" = "$(export_name activity)" ] || { [ "$n" = "$ACT_NAME" ] && [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ]; }
+  else n="${2:-$ENTRA_NAME}"
+    [ "$n" = "$(export_name entra)" ] || { [ "$n" = "$ENTRA_NAME" ] && [ "$(get ENTRA_SETTING_CREATED)" = yes ]; }
+  fi
 }
 teardown_export() {  # teardown_export activity|entra NAME LISTING: delete NAME when this install created it and it sends to $WS
   local t; t="$(export_target "$3" "$2")"
   if [ -z "$t" ]; then say "$2: not found"; return 0; fi
   if [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$2: kept, it sends to another workspace ($t)"; return 0; fi
-  if ! teardown_created_export "$1"; then say "$2: kept, this install did not create it"; return 0; fi
+  if ! teardown_created_export "$1" "$2"; then say "$2: kept, this install did not create it"; return 0; fi
   if [ "$1" = activity ]; then
     if az monitor diagnostic-settings subscription delete $(S) -n "$2" --yes -o none; then say "deleted $2"; else say "$2: not deleted"; fi
   else
@@ -235,7 +282,7 @@ teardown_roles() {  # the role assignments ARM keeps when an identity goes (read
 }
 
 teardown_apply() {  # teardown_apply TARGET: after teardown_read, teardown_plan and the typed group name
-  local t="$1" ids ws_del=no list
+  local t="$1" ids ws_del=no n
   # Read first (3.3.0 final, R3-6 and R3-18): the variable values, the repos, the principals and scopes.
   TD_REPOS=""; TD_ESC_PID=""; TD_READER_PID=""; TD_READER_CLIENT=""; TD_READER_SCOPES=""
   if teardown_has "$t" core; then
@@ -254,12 +301,17 @@ teardown_apply() {  # teardown_apply TARGET: after teardown_read, teardown_plan 
   if [ -n "$(teardown_rows delete | awk -F'\t' 'tolower($3) == "microsoft.operationalinsights/workspaces"')" ]; then ws_del=yes; fi
 
   if teardown_has "$t" estate; then
-    if list="$(entra_exports)"; then
-      if [ "$(get ENTRA_EXPORT)" = yes ]; then teardown_export entra "$ENTRA_NAME" "$list"; fi
-    elif [ "$(get ENTRA_EXPORT)" = yes ]; then say "$ENTRA_NAME: kept, the Entra settings could not be read (needs Security Administrator)"; fi
-    if list="$(sub_exports)"; then
-      if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then teardown_export activity "$ACT_NAME" "$list"; fi
-    elif [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then say "$ACT_NAME: kept, the subscription settings could not be read (needs Reader)"; fi
+    # Read in teardown_read (round 2 S6/S7): every export that sends to $WS, plus the recorded name.
+    if [ "$TD_ENTRA_READ" = yes ]; then
+      for n in $( { [ "$(get ENTRA_EXPORT)" != yes ] || printf '%s\n' "$ENTRA_NAME"; teardown_to_ws "$TD_ENTRA_LIST"; } | awk 'NF && !s[$0]++'); do
+        teardown_export entra "$n" "$TD_ENTRA_LIST"
+      done
+    else say "Entra exports: kept, the Entra settings could not be read (needs Security Administrator)"; fi
+    if [ "$TD_SUB_READ" = yes ]; then
+      for n in $( { [ "$(get ACTIVITY_LOG_EXPORT)" != yes ] || printf '%s\n' "$ACT_NAME"; teardown_to_ws "$TD_SUB_LIST"; } | awk 'NF && !s[$0]++'); do
+        teardown_export activity "$n" "$TD_SUB_LIST"
+      done
+    else say "Activity Log exports: kept, the subscription settings could not be read (needs Reader)"; fi
     if [ -n "$(get VPN_FORWARDER_ASSOCIATED)" ]; then
       if az monitor data-collection rule association delete $(S) --name harness-vpn-forwarder --resource "$(get VPN_FORWARDER_ASSOCIATED)" --yes -o none 2>/dev/null; then
         say "deleted the VPN forwarder association"; put VPN_FORWARDER_ASSOCIATED ""; save_config; fi
@@ -276,8 +328,11 @@ teardown_apply() {  # teardown_apply TARGET: after teardown_read, teardown_plan 
     az group delete $(S) -n "$RG" --yes
     say "deleted resource group $RG"
   else
-    # shellcheck disable=SC2086
-    if [ -n "$ids" ]; then az resource delete $(S) --ids $ids -o none; say "deleted $(printf '%s\n' "$ids" | grep -c .) resources"; fi
+    if [ -n "$ids" ]; then
+      local idlist=()   # round 2 N22: one argument per id, so a name with a space is not split
+      while IFS= read -r n; do [ -z "$n" ] || idlist+=("$n"); done <<< "$ids"
+      az resource delete $(S) --ids "${idlist[@]}" -o none; say "deleted ${#idlist[@]} resources"
+    fi
     if [ "$ws_del" = yes ]; then az monitor log-analytics workspace delete $(S) -g "$RG" -n "$WS" --force true --yes -o none; say "deleted workspace $WS"
     elif teardown_has "$t" core && ! teardown_dcr_held; then
       az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true

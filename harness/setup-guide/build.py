@@ -65,7 +65,8 @@ PAGING_STEPS = {"core", "notify", "estate-logs", "github-alerts", "estate-alerts
 PAGES_TEXT = (
     "Running this step pages the on-call person: alert rule W-4 sees the harness's own writes "
     "(action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings) "
-    "and sends the SMS or voice call. Tell them before you run it; the page is expected and needs no action."
+    "and pages at W-4's level in alert-routes.yml (text by default: SMS and e-mail). Tell them before you run it; "
+    "the page is expected and needs no action."
 )
 # "Read more" links of each step card: its full section in the setup guide, then the usage topics.
 # test_guide_coverage.py checks that every step has both kinds and that every anchor exists.
@@ -449,7 +450,7 @@ def prep_html(prep: dict) -> str:
   <p class="note">{rich(prep.get("choice_note", ""))}</p>
   <h3>People, rights and tools</h3>
   <ul class="plain">{items}</ul>
-  {outcome_html(prep.get("success", ""), "")}
+  {outcome_html(prep.get("success", ""), prep.get("if_fails", ""))}
   {_see_list(prep.get("see") or [])}
   <div class="row"><label class="check"><input type="checkbox" data-done="{esc(prep["id"])}"> This step is done</label></div>
 </section>"""
@@ -485,22 +486,36 @@ def journey_order(journey: dict, steps: list[dict]) -> list[dict]:
         out.append({"id": st["id"], "stage": "2", "number": stage_number(st),
                     "title": st.get("title") or st["id"], "anchor": "step-" + st["id"], "optional": bool(st.get("optional")),
                     "estate": st.get("part") == "estate"})
-    out.append({"id": "finish", "stage": "2", "number": "2.10", "title": "Azure: status, finish and tidy up", "anchor": "finish"})
+    for st in journey.get("azure_more") or []:   # round 2 B1: the product repos, the estate jobs
+        out.append({"id": st["id"], "stage": "2", "number": st["number"], "title": st["title"], "anchor": st["id"],
+                    "optional": bool(st.get("optional")), "estate": bool(st.get("estate"))})
+    out.append({"id": "finish", "stage": "2", "number": FINISH_NUMBER, "title": "Azure: status, finish and tidy up", "anchor": "finish"})
     for st in journey["prove"]:
         out.append({"id": st["id"], "stage": "3", "number": st["number"], "title": st["title"], "anchor": st["id"],
                     "optional": bool(st.get("optional")), "azure": st["id"] == "prove-dash"})
     return out
 
 
+FINISH_NUMBER = "2.12"   # after the Azure steps (2.1 to 2.9) and the journey's 2.10 and 2.11
+
+
+_PART1 = re.compile(r"^1\.\d+ ")
+
+
 def _anchor_title(anchor: str) -> str:
-    """The heading text of a page anchor (filled by docs_html), else the anchor itself."""
-    return _TITLES.get(anchor, anchor.split("-", 1)[1].replace("-", " "))
+    """The heading text of a page anchor (filled by docs_html), else the anchor itself. Round 2 G3:
+    SETUP-GUIDE part 1 numbers its sections in another order than the journey's GitHub steps, so a
+    "Read more" label to part 1 leaves its number out."""
+    title = _TITLES.get(anchor, anchor.split("-", 1)[1].replace("-", " "))
+    return _PART1.sub("", title) if anchor.startswith("setup-1") else title
 
 
-def command_html(cmd: dict) -> str:
-    """A day-two command (upgrade, add-repo, teardown) as a card: what, rights, the page, the commands,
-    and the line for Claude Code. It has no settings: it reads setup.env."""
+def command_html(cmd: dict, extra: dict | None = None) -> str:
+    """A day-two command (upgrade, add-repo, teardown) as a card: what, why, rights, what first, the
+    page, the commands, success and failure (journey.json day_two), and the line for Claude Code. It
+    has no settings: it reads setup.env."""
     sid = cmd["id"]
+    extra = extra or {}
     cmds = cmd.get("commands") or {}
     roles = cmd.get("roles") or []
     side = [x for x in cmd.get("side_effects") or [] if "W-4" not in x]
@@ -509,28 +524,36 @@ def command_html(cmd: dict) -> str:
             "<dt>Rights needed</dt><dd>" + (esc("; ".join(role_text(r) for r in roles)) if roles else "none beyond your sign-in") + "</dd>",
             "<dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install "
             '(<a href="#use-keep-setup-env">keep this file</a>)</dd>']
+    if extra.get("needs"):
+        meta.append("<dt>Do first</dt><dd>" + rich("; ".join(extra["needs"])) + "</dd>")
     if side:
         meta.append("<dt>Good to know</dt><dd>" + "<br>".join(esc(x) for x in side) + "</dd>")
+    why = f'<p class="why"><strong>Why:</strong> {rich(extra["why"])}</p>' if extra.get("why") else ""
     warn = ""
     if cmd.get("pages_w4"):
         warn = (f'<div class="warnbox" data-pages="{esc(sid)}"><strong>Pages the on-call person.</strong> '
                 f'{esc(" ".join(paging) or PAGES_TEXT)}</div>')
     boxes = "".join(cmdbox(cmds[k], label) for k, label in (
         ("plan", "1. See what it would do (read only)"), ("apply", "2. Apply"), ("check", "3. Check")) if cmds.get(k))
-    arg = {"add-repo": " OWNER/REPO", "teardown": " github|harness|all"}.get(sid, "")
+    arg = {"add-repo": " OWNER/REPO", "teardown": " TARGET"}.get(sid, "")
+    target = ('<p class="note">TARGET is <code>github</code>, <code>harness</code> or <code>all</code>.</p>'
+              if sid == "teardown" else "")
+    typed = " For a teardown you type the resource group name in the chat yourself." if sid == "teardown" else ""
     return f"""<section class="card" id="step-{esc(sid)}">
   <h2><span class="num">&#8635;</span> {esc(cmd.get("title") or sid)} <span class="badge">after the install</span></h2>
   <p class="lead">{esc(cmd.get("what"))}</p>
+  {why}
   <dl class="meta">{"".join(meta)}</dl>
   {warn}
   <h3>I do it myself</h3>
   <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
+  {target}
   {boxes}
+  {outcome_html(extra.get("success", ""), extra.get("if_fails", ""))}
   <h3>Let Claude do it</h3>
   <p>In Claude Code, at the root of this repo, type:</p>
   {cmdbox(SKILL_COMMAND + " " + sid + arg)}
-  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.
-  For a teardown you type the resource group name in the chat yourself.</p>
+  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.{typed}</p>
   {see_html(sid)}
 </section>"""
 
@@ -749,7 +772,11 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
         a = ANCHOR_LINE_RX.match(line)
         if a:
             flush()
-            sections[-1].append(f'<a id="{esc(doc.prefix)}-{esc(a.group(1))}"></a>')
+            # round 2 N9: an anchor the next heading gives anyway is left out, so no id is used twice
+            nxt = next((x for x in lines[i + 1:] if x.strip()), "")
+            hm = HEADING_RX.match(nxt)
+            if not (hm and slug(hm.group(2)) == a.group(1) and not counts.get(a.group(1))):
+                sections[-1].append(f'<a id="{esc(doc.prefix)}-{esc(a.group(1))}"></a>')
             i += 1
             continue
         c = CHECK_SUB_RX.match(line) if doc.prefix == "checks" else None
@@ -779,7 +806,7 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
                 nav.append((hid, re.sub(r"`", "", text)))
             else:
                 sections[-1].append(f'<h{level} id="{esc(hid)}">{inline(text, doc, docs)}</h{level}>')
-                if level == 3 and doc.prefix == "use":
+                if level == 3 and doc.prefix in ("use", "setup"):   # round 2 G1: the filter finds both halves
                     nav.append((hid, "\x00" + re.sub(r"`", "", text)))
             i += 1
             continue
@@ -892,18 +919,22 @@ def render(questions_path: Path = QUESTIONS) -> str:
         ("QUESTIONS_HTML", general_q),
         ("STEPS_HTML", "\n\n".join(step_html(s, keys, questions, titles) for s in steps)),
         ("DAY_TWO_NAV", day_two_nav(day_two)),
-        ("DAY_TWO_HTML", "\n\n".join(command_html(c) for c in day_two)),
+        ("DAY_TWO_HTML", "\n\n".join(command_html(c, (journey.get("day_two") or {}).get(c["id"])) for c in day_two)),
         ("DATA_JSON", data_json),
         ("JOURNEY_JSON", journey_json),
         ("STAGE_0", stage_html(stages["0"])),
         ("STAGE_1", stage_html(stages["1"])),
         ("STAGE_2", stage_html(stages["2"])),
         ("STAGE_3", stage_html(stages["3"])),
+        ("STAGE_4", stage_html(stages["4"])),
         ("STAGE_5", stage_html(stages["5"])),
         ("PREP_HTML", prep_html(journey["prep"])),
         ("GITHUB_NAV", journey_nav(journey["github"])),
         ("GITHUB_HTML", "\n\n".join(journey_step_html(st, "GitHub", st["id"]) for st in journey["github"])),
         ("PROVE_NAV", journey_nav(journey["prove"])),
+        ("AZURE_MORE_NAV", journey_nav(journey.get("azure_more") or [])),
+        ("AZURE_MORE_HTML", "\n\n".join(journey_step_html(st, "Azure", st["id"]) for st in journey.get("azure_more") or [])),
+        ("FINISH_NUMBER", FINISH_NUMBER),
         ("PROVE_HTML", "\n\n".join(journey_step_html(st, "prove it", st["id"]) for st in journey["prove"])),
         ("DAYTODAY_HTML", daytoday_html(journey["daytoday"])),
     ):

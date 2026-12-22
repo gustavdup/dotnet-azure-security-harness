@@ -30,7 +30,8 @@
 #                           tests and their alerts); github-alerts refuses it (its rules go together)
 #   --replace               estate-dashboard: overwrite the team's dashboard with the shipped one (github-dashboards
 #                           and upgrade accept it and say it has no effect there)
-#   --overwrite-drift       allow overwriting a harness-owned rule, dashboard or action group edited outside setup
+#   --overwrite-drift       allow overwriting a harness-owned rule, dashboard or action group edited outside setup,
+#                           or one whose drift record is missing; on all or upgrade it covers every step of the run
 #   --lower-retention       allow a retention below the current one (deletes older rows)
 #   --remove-stale-rules    allow deleting alert rules whose log source no longer reaches the workspace
 #   --keep-github           teardown: keep the GitHub variables and environment

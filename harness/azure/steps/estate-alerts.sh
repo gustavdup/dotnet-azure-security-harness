@@ -135,7 +135,12 @@ step_estate_alerts_plan() {
     if [ "$r" = web-tests ]; then
       # TODO 58: the W-5 (and N-3) web tests and their alerts again, from the team's parameters file,
       # for example after a W-5 level change in alert-routes.yml. Nothing else is redeployed.
-      [ -n "$(estate_alerts_user_params)" ] || refuse "--rule web-tests needs the team's harness/azure/estate/alerts.parameters.json (appInsightsId, productionUrls, exposureUrls)"
+      if [ -z "$(estate_alerts_user_params)" ]; then
+        refuse "--rule web-tests needs the team's harness/azure/estate/alerts.parameters.json (appInsightsId, productionUrls, exposureUrls)"
+      elif ! python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])).get("parameters") or {}; v=lambda k: (p.get(k) or {}).get("value"); sys.exit(0 if v("appInsightsId") and (v("productionUrls") or v("exposureUrls")) else 1)' "$(estate_alerts_user_params)" 2>/dev/null; then
+        # round 2 N21: without these the template deploys no web test and would still report Succeeded
+        refuse "--rule web-tests: harness/azure/estate/alerts.parameters.json has no appInsightsId, or no productionUrls or exposureUrls, so nothing would be deployed. Fill them in first"
+      fi
       ESTATE_RULES="$ESTATE_RULES $r"; continue
     fi
     src="$(estate_rule_source "$r")"

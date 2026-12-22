@@ -108,6 +108,29 @@ def test_comment_and_check_output_say_draft(tmp_path):
     assert any(n.startswith("::notice ") and "Draft" in n for n in notes)
 
 
+def test_a_light_run_on_a_ready_pull_request_never_says_mark_it_ready(tmp_path):
+    """3.4.0 round 2 S2: a pull request into a base outside HARNESS_GATE_BRANCHES runs the light check.
+    Its comment, check notice and report say "light" and name the variable, never "mark ready"."""
+    rows = [{"check_id": "PR-04", "outcome": "PASS", "name": "Secrets"},
+            {"check_id": "PR-01", "outcome": "NOT_RUN", "reason": A.LIGHT_REASON, "name": "NuGet Audit"}]
+    body = PC.render(_verdict("DRAFT", rows), PC.Hints(), PC.Context())
+    assert "### Security harness: Light check (base branch not in HARNESS_GATE_BRANCHES): quick checks passed" in body
+    assert "HARNESS_GATE_BRANCHES" in body and "Not run: light: PR-01 NuGet Audit" in body
+    assert "ready for review" not in body and "gh pr ready" not in body and "Not run in a draft" not in body
+    assert "Not run: light" in PC._result_text(rows[1])
+    vp = tmp_path / "v.json"
+    vp.write_text(__import__("json").dumps(_verdict("DRAFT", rows)))
+    md, notes = PC.check_output(vp, tmp_path / "none.yml", env={}, api=lambda *a: (0, None))
+    notice = [n for n in notes if n.startswith("::notice ")]
+    assert notice and all("ready for review" not in n and "HARNESS_GATE_BRANCHES" in n for n in notice)
+    from harnesslib import report as REP
+    def row(cid, outcome, reason):
+        return A.Row(cid, cid, "secrets", "", outcome, outcome, reason, "gate")
+    rep = REP.markdown(A.Verdict("pr-gate", "pull_request", "2026-12-22", A.EXIT_DRAFT, "DRAFT",
+                                 rows=[row("PR-04", "PASS", "ok"), row("PR-01", "NOT_RUN", A.LIGHT_REASON)]))
+    assert "Light check: quick checks passed" in rep and "not run: light" in rep and "ready for review" not in rep
+
+
 def test_nudge_after_three_runs_in_an_hour_and_never_on_a_draft():
     v = _verdict("FAIL", [{"check_id": "PR-04", "outcome": "BLOCK", "name": "Secrets", "reason": "new_findings"}])
     ctx = PC.Context(recent_runs=3)

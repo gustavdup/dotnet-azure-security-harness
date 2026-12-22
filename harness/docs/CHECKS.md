@@ -470,10 +470,10 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Owner:** [Security owner]; response card [`watch-missed`](USING.md#5-response-cards)
 <!-- end generated:check-reference -->
 
-## Reasons added in 3.3.1
+## Reasons added in 3.4.0 (planned as 3.3.1)
 
 The tables above are generated. These are the reasons (the `reason` of a result, shown in the
-detail and used in `fix-hints.yml`) that 3.3.1 added or changed. A fix hint for each is in
+detail and used in `fix-hints.yml`) that 3.4.0 added or changed (3.3.1 was never released; its fixes are in 3.4.0). A fix hint for each is in
 `harness/config/fix-hints.yml`.
 
 | Check | Reason | Status | Meaning |

@@ -38,7 +38,7 @@ github_alerts:                        # EST-07
     critical: 7
     high: 30
     medium: 90
-  # Closed alerts (3.3.1): an alert dismissed (Dependabot: by a person or an auto-triage rule; code
+  # Closed alerts (3.4.0): an alert dismissed (Dependabot: by a person or an auto-triage rule; code
   # scanning) or a secret scanning alert resolved other than as revoked, in the last
   # closed_lookback_days, fails EST-07 unless a live suppression in suppressions.yml covers it
   # (finding: the GHSA id, code-scanning:<alert number> or secret-scanning:<alert number>). Dependabot

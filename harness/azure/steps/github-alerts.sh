@@ -76,8 +76,8 @@ step_github_alerts_plan() {
   say "     $(printf '%s\n' "$names" | sed "s/^alert-$STEM-//" | tr '\n' ' ')"
   say "   W-4 (monitoring changed, page): $GA_W4_TEXT"
   say "   Missed-run rules: $( [ "$missed" = yes ] && echo on || echo 'created disabled (MISSED_RUN_RULES=no)'); repos expected to report: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(repo watch once a day: $(get DAILY_WATCH_REPOS))")"
-  if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of $estate$( [ -n "$(get ESTATE_REPO)" ] || echo " (ESTATE_REPO is empty: GITHUB_REPO; recorded as ESTATE_REPO)"): estate-jobs-missed"
-  else say "   Estate jobs: no rule (ESTATE_REPO and GITHUB_REPO are empty)"; fi
+  if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of ESTATE_REPO $estate: estate-jobs-missed (expects their rows from $estate)"
+  else say "   Estate jobs: no estate-jobs-missed rule (ESTATE_REPO is empty; set it to the harness repo to watch the estate jobs)"; fi
   say "   Security rules (finding opened, item overdue, exploited vulnerability overdue): $sec"
   if [ -n "$GA_STALE_ID" ]; then
     if [ "$REMOVE_STALE" = 1 ]; then
@@ -108,7 +108,6 @@ step_github_alerts_apply() {
   # estate-logs may have recorded ACTIVITY_LOG_IN_WORKSPACE earlier in this run: decide W-4 again.
   github_alerts_w4
   [ "$GA_W4" != later ] || GA_W4=no
-  put_default ESTATE_REPO "$(estate_repo)"   # recorded, so the dashboards and teardown follow the same repo
   paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   local pf; pf="$(github_alerts_params)"
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_alerts" -f "$HERE/github/alerts.bicep" -p @"$pf" \

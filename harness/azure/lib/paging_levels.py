@@ -154,6 +154,7 @@ def parse(text: str) -> dict[str, list[dict]]:
     lists: dict[str, list[dict]] = {}
     cur: list[dict] | None = None
     entry: dict | None = None
+    col = -1   # the column of the entry's own keys; a deeper key is nested, never the entry's (round 2 N24)
     for raw in text.splitlines():
         line = raw.rstrip()
         if not line.strip() or line.lstrip().startswith("#"):
@@ -168,6 +169,7 @@ def parse(text: str) -> dict[str, list[dict]]:
         item = re.match(r"^\s*-\s+(.*)$", line)
         if item:
             rest = item.group(1).strip()
+            col = len(line) - len(line.lstrip()) + 2 + (len(item.group(1)) - len(item.group(1).lstrip()))
             if rest.startswith("{"):
                 entry = _flow(re.sub(r"\}\s*(#.*)?$", "}", rest))
             else:
@@ -178,7 +180,7 @@ def parse(text: str) -> dict[str, list[dict]]:
             cur.append(entry)
             continue
         kv = re.match(r"^\s+([A-Za-z_][\w-]*)\s*:\s*(.*)$", line)
-        if kv and entry is not None:
+        if kv and entry is not None and len(line) - len(line.lstrip()) == col:
             entry[kv.group(1)] = _scalar(kv.group(2))
     return {k: [{"id": e.get("id"), "level": e.get("level")} for e in v] for k, v in lists.items()}
 

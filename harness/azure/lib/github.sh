@@ -218,3 +218,6 @@ results_outputs() {  # DCR_ENDPOINT, DCR_IMMUTABLE_ID, DCR_RESOURCE_ID of the co
 default_github_repo() {  # default_from of GITHUB_REPO: the repo gh sees in this folder
   gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true
 }
+default_estate_repo() {  # default_from of ESTATE_REPO: offered from this clone's repo only when a person is asked
+  [ "${NOASK:-0}" = 1 ] || default_github_repo   # --yes: never a silent guess (round 2 B1); setup.env names it or it stays empty
+}

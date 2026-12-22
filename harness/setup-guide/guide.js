@@ -13,6 +13,8 @@
      SLOW_POLL_MS, and at once when the window gets focus again. */
   var MISSES_BEFORE_SLOW = 3;
   var SLOW_POLL_MS = 30000;
+  /* After this many misses (about 10 minutes) the page stops polling until the window gets focus. */
+  var MISSES_BEFORE_STOP = 23;
   var STATES = ["pending", "explaining", "waiting-for-yes", "running", "done", "failed", "skipped"];
   var STATE_TEXT = {
     "pending": "not started",
@@ -358,11 +360,15 @@
       var v = values();
       var env = buildEnv(data, v, "");
       document.getElementById("env-preview").textContent = env.text;
-      var reach = (v.EMAILS || "") + (v.PAGE_SMS || "");
+      /* round 2 N11: a page needs an SMS number; the notify alerts need EMAILS or Teams */
+      var warn = [];
+      if (!v.PAGE_SMS) { warn.push("Warning: PAGE_SMS is empty, so no page reaches a phone. Fill in the on-call number."); }
+      if (!v.EMAILS && v.USE_TEAMS !== "yes") {
+        warn.push("Warning: EMAILS is empty and Teams is off, so the notify alerts reach nobody. Fill in EMAILS or turn on Teams.");
+      }
       document.getElementById("env-errors").innerHTML = (env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "") +
-        (reach ? "" : (env.errors.length ? "<br>" : "") +
-          "Warning: EMAILS and PAGE_SMS are both empty, so alerts reach nobody. Fill in at least one.");
+        (warn.length ? (env.errors.length ? "<br>" : "") + warn.join("<br>") : "");
       Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
         el.hidden = !whenMet(el.getAttribute("data-when"), v);
       });
@@ -631,10 +637,14 @@
       poll();
       setInterval(function () {
         if (document.hidden) { return; }
+        if (misses >= MISSES_BEFORE_STOP) { return; }   /* round 2 N12: Claude is not running; focus polls again */
         if (misses >= MISSES_BEFORE_SLOW && Date.now() - lastPoll < SLOW_POLL_MS) { return; }
         poll();
       }, POLL_MS);
-      window.addEventListener("focus", function () { if (misses >= MISSES_BEFORE_SLOW) { poll(); } });
+      window.addEventListener("focus", function () {
+        if (misses >= MISSES_BEFORE_STOP) { misses = MISSES_BEFORE_SLOW; }
+        if (misses >= MISSES_BEFORE_SLOW) { poll(); }
+      });
     }
 
     /* print: every <details> open, so nothing is left out on paper */
@@ -664,7 +674,9 @@
     /* current step in the nav */
     var cards = document.querySelectorAll("section.card");
     function markCurrent() {
-      var id = "start";
+      /* round 2 G4: at the top of the page the current entry is the welcome card, and the contents
+         do not move (on a phone they sit above the page and would open scrolled to the middle) */
+      var id = "welcome";
       Array.prototype.forEach.call(cards, function (c) { if (c.getBoundingClientRect().top < 140) { id = c.id; } });
       var shown = null;
       Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (a) {
@@ -673,7 +685,7 @@
         if (on && !shown) { shown = a; }
       });
       /* keep the current entry visible in the contents, which scrolls on its own */
-      if (shown && nav && nav.scrollHeight > nav.clientHeight) {
+      if (shown && nav && window.scrollY > 0 && nav.scrollHeight > nav.clientHeight) {
         var top = shown.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
         if (top < nav.scrollTop + 120 || top > nav.scrollTop + nav.clientHeight - 60) {
           nav.scrollTop = Math.max(0, top - nav.clientHeight / 3);

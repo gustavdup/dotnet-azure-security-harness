@@ -32,6 +32,7 @@ from pathlib import Path
 import yaml
 
 from . import doclinks, draftstatus, mdsafe, report
+from .aggregate import LIGHT_REASON
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
@@ -315,6 +316,9 @@ def _count(r: dict) -> int:
     return max(len(r.get("findings") or []), int(r.get("new_findings") or 0) + int(r.get("backlog_findings") or 0))
 
 
+LIGHT_HEAD = "Light check (base branch not in HARNESS_GATE_BRANCHES)"
+
+
 def _result_text(r: dict) -> str:
     o, n = r.get("outcome"), _count(r)
     if o == "PASS":
@@ -326,6 +330,8 @@ def _result_text(r: dict) -> str:
     if o == "ERROR":
         return "**Could not run**"
     if o == "NOT_RUN":
+        if r.get("reason") == LIGHT_REASON:
+            return "Not run: light"
         return "Not run: draft" if r.get("reason") == "draft" else "**Not run**"
     if o == "NOT_CONFIGURED":
         return "Not running in this repo"
@@ -533,17 +539,22 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
     }.get(overall, esc(overall or "unknown"))
     not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
+    # 3.4.0: a light run (a pull request into a base outside HARNESS_GATE_BRANCHES) says so; marking it
+    # ready would not run the full checks (round 2 S2).
+    light = any(r.get("reason") == LIGHT_REASON for r in not_run)
     if overall == "DRAFT" or not_run:
         # 3.3 draft wording (draftstatus, the "Draft verdict" check): headline, then the next step.
-        draft_msg = draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2]
+        draft_msg = draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3),
+                                       LIGHT_HEAD if light else "")[2]
         head = esc(draft_msg.split(". ", 1)[0], 120)
     lines += [f"### Security harness: {head}", ""]
     if overall != "DRAFT" and ctx.recent_runs is not None and ctx.recent_runs >= NUDGE_RUNS:
         lines += [NUDGE_TEXT.format(n=int(ctx.recent_runs)), ""]
     if overall == "DRAFT" or not_run:
-        lines += [draftstatus.NEXT_STEP + (" The problems below still need fixing." if overall != "DRAFT" else ""), ""]
+        lines += [(draftstatus.LIGHT_NEXT_STEP if light else draftstatus.NEXT_STEP)
+                  + (" The problems below still need fixing." if overall != "DRAFT" else ""), ""]
         if not_run:
-            lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
+            lines += [("Not run: light: " if light else "Not run in a draft: ") + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
     commit = str(ctx.head_sha or verdict.get("commit") or "")[:7]
     meta = [f"Commit {code(commit, 12)}" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
     run_url, readme_url, rollout_url = mdsafe.safe_url(ctx.run_url), mdsafe.safe_link(ctx.readme_url), mdsafe.safe_link(ctx.rollout_url)
@@ -1211,7 +1222,10 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         notes.append(report.annotation("error", "The verdict report is missing (cancelled or crashed). This is not a pass.",
                                        title="verdict"))
     elif verdict.get("overall") == "DRAFT":
-        notes.append(report.annotation("notice", draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2],
+        light = any(isinstance(r, dict) and r.get("outcome") == "NOT_RUN" and r.get("reason") == LIGHT_REASON
+                    for r in verdict.get("rows") or [])
+        notes.append(report.annotation("notice", draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT),
+                                                                    LIGHT_HEAD if light else "")[2],
                                        title=draftstatus.DRAFT_CHECK_NAME))
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:

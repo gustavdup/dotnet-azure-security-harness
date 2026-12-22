@@ -129,7 +129,7 @@ def test_first_apply_writes_the_record_as_an_empty_deployment_not_tags(tmp_path)
     rec = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"] and "harness-github-alerts-drift" in c["argv"])
     tpl = json.loads(Path(rec["argv"][rec["argv"].index("-f") + 1]).read_text()) if Path(rec["argv"][rec["argv"].index("-f") + 1]).exists() else None
     base = json.loads(rec["param_files"][0]["text"])["parameters"]["baseline"]["value"]
-    assert base["step"] == "github-alerts" and len(base["resources"]) == 11   # estate-jobs-missed: GITHUB_REPO (S1)
+    assert base["step"] == "github-alerts" and len(base["resources"]) == 10   # round 2 B1: no ESTATE_REPO, no estate-jobs-missed
     assert not [c for c in calls if c["argv"][:1] == ["tag"] or "tags/write" in " ".join(c["argv"]) or c["argv"][:2] == ["resource", "tag"]]
     assert tpl is None or tpl["resources"] == []   # the template file is temporary; when still there, it has no resource
     assert "Drift: nothing to compare yet" in p.stdout
@@ -166,7 +166,7 @@ def test_overwrite_drift_proceeds_and_records_the_new_state(tmp_path):
     assert "--overwrite-drift: this run sets the 1 changed resource(s) back" in p.stdout
     assert deploys(calls) == ["harness-github-alerts", "harness-github-alerts-drift"]
     p, _ = sb.run(["plan", "github-alerts"])
-    assert p.returncode == 0 and "Drift: none (11 harness-owned resources" in p.stdout, p.stdout
+    assert p.returncode == 0 and "Drift: none (10 harness-owned resources" in p.stdout, p.stdout
 
 
 def test_a_deleted_rule_is_listed_and_not_refused(tmp_path):
@@ -202,3 +202,21 @@ def test_unreadable_rules_refuse(tmp_path):
     assert sb.run(["github-alerts"])[0].returncode == 0
     p, _ = sb.run(["plan", "github-alerts"], env={"STUB_FAIL": "scheduled-query list"})
     assert p.returncode == 3 and "could not read the deployed resources" in p.stdout
+
+
+def test_drift_messages_follow_the_strict_rule_and_the_flag_scope():
+    """3.4.0 round 2 S3: a failed record write says the next plan is refused; an action group's drift
+    names the setup.env receivers, never "your own rule"; --overwrite-drift on all or upgrade says it
+    covers every step of the run."""
+    text = (Path(__file__).resolve().parents[2] / "harness" / "azure" / "lib" / "drift.sh").read_text()
+    assert "cannot check" not in text and text.count("is refused until --overwrite-drift") == 2
+    assert 'elif [ "$kind" = actiongroup ]' in text and "put the receivers you want in" in text
+
+
+def test_overwrite_drift_on_upgrade_names_its_scope(tmp_path):
+    sb = T.Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
+    assert sb.run(["upgrade"])[0].returncode == 0
+    _edit(sb, "repo-nightly-missed", enabled=False)
+    p, _ = sb.run(["upgrade", "--overwrite-drift"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "(--overwrite-drift applies to every step of this upgrade run)" in p.stdout

@@ -5,7 +5,7 @@
 #   kind: harness   the harness's own pins (GitHub Actions, harness Python packages, scanner
 #                   images). Version and security updates always on, on `schedule`, grouped.
 #   kind: app       the team's own packages (NuGet, npm). The team chooses per ecosystem:
-#     app_version_updates:  off | weekly | monthly   default weekly (3.3.1; off before). Without
+#     app_version_updates:  off | weekly | monthly   default weekly (3.4.0; off before). Without
 #                           version updates nothing proposes the major upgrade a security fix
 #                           can need. A version update can break the app, so whether and how
 #                           often they arrive is the team's call; this repo keeps them off. Off sets

@@ -112,6 +112,15 @@ def test_switching_source_turns_rules_on_or_off_and_deletes_nothing():
         assert "az resource delete" not in body and "az group delete" not in body and "Complete" not in body
 
 
+def test_v6b_keeps_a_public_address_with_no_country():
+    """3.4.0 round 2 S4: an admin login from a public address the geo lookup does not know is kept and
+    shown as "unknown"; a private address (an admin on the LAN) is not paged."""
+    q = _rule_blocks()["v6b-firewall-admin-login-outside-countries"]
+    assert "isnotempty(Country) and" not in q
+    assert "not(coalesce(ipv4_is_private(SrcIp), false))" in q
+    assert "isempty(Country) or Country !in~" in q and 'iff(isempty(Country), "unknown", Country)' in q
+
+
 def test_v0_hours_follow_the_source_and_stay_within_two_days():
     text = (ESTATE / "vpn.bicep").read_text()
     assert "var silentHours = source == 'fortigate-syslog' ? 2 : 48" in text

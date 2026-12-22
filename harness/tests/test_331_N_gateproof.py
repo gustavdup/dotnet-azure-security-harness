@@ -143,6 +143,22 @@ def test_a_newer_branch_verdict_run_for_another_base_does_not_hide_the_final_ver
     assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
 
 
+def test_a_newer_draft_verdict_run_for_another_base_does_not_hide_the_final_verdict():
+    """3.4.0 round 2 S1: the newer run is the light check of a pull request into a base outside
+    HARNESS_GATE_BRANCHES ("Draft verdict"). The main run's "Final verdict" decides; a draft run
+    alone is never a pass."""
+    gh = good_repo()
+    draft = [{"name": "Draft verdict", "conclusion": "success"}]
+    gh.runs["h7"] = [run(1, "h7", "pull_request"), run(3, "h7", "pull_request")]
+    gh.jobs = {1: final(), 3: draft}
+    assert G.check(gh, REPO, NOW).status == "PASS"
+    gh.jobs = {1: final("failure"), 3: draft}
+    assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
+    gh.runs["h7"] = [run(3, "h7", "pull_request")]
+    assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
+    assert G.head_verdict(gh, REPO, "h7") == "DRAFT"
+
+
 def test_main_commit_without_a_push_run_fails():
     # F-NEW-2: a squash commit whose message said [skip ci]: GitHub started no push run.
     gh = good_repo()

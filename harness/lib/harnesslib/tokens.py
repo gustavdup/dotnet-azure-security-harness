@@ -65,9 +65,28 @@ READER_PERMISSIONS = ("Administration, Metadata, Variables, Environments, Action
                       "Code scanning alerts, Secret scanning alerts and Dependabot alerts")
 
 
+# The estate jobs' tokens are environment secrets (3.4.0 S14): a repo secret of the same name is not
+# what the job reads, and would hand the token to every workflow of the repo.
+ENV_SECRETS = {
+    "ESTATE_GITHUB_TOKEN": ("harness-main", "organisation Members and Administration read, repository Contents read on the harness repo "
+                            "and the repos in .harness/estate.yml `repos`"),
+    "ESTATE_DEPLOYMENTS_TOKEN": ("harness-estate", "repository Deployments read on the repos in .harness/estate.yml `repos`"),
+}
+
+
+def _set_command(name: str) -> str:
+    env = ENV_SECRETS.get(name)
+    return f"gh secret set {name} --env {env[0]}" if env else f"gh secret set {name}"
+
+
 def rejected_message(name: str) -> str:
     if name == JOB_TOKEN:
         return "GitHub rejects the job token (unexpected; re-run the workflow)"
+    if name in ENV_SECRETS:
+        env, perms = ENV_SECRETS[name]
+        return (f"{name} is set but GitHub rejects it: copy it again and re-run `{_set_command(name)}` (an "
+                f"environment secret of {env}, never a repo secret; a fine-grained token with read-only {perms}; "
+                "SETUP-GUIDE 2.12 and Appendix B)")
     return (f"{name} is set but GitHub rejects it: copy it again and re-run `gh secret set {name}` "
             f"(one fine-grained token with read-only {READER_PERMISSIONS} serves every reader; "
             "harness/README.md, \"Reader tokens\")")
@@ -77,4 +96,4 @@ def unusable_message(name: str) -> str:
     if name == JOB_TOKEN:
         return "the job token cannot be sent as a header (unexpected; re-run the workflow)"
     return (f"{name} is set but holds characters a header cannot carry (a line break inside it?): copy it "
-            f"again and re-run `gh secret set {name}`")
+            f"again and re-run `{_set_command(name)}`")

@@ -372,6 +372,22 @@ def test_rule_web_tests_redeploys_only_the_web_tests(tmp_path):
     assert _params(d)["onlyRules"] == ["web-tests"] and "web-tests: the availability tests" in p.stdout
     src = (Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text()
     assert src.count("(starterKit || contains(onlyRules, 'web-tests'))") == 2
+    # round 2 N21: a parameters file without appInsightsId deploys nothing: refused, not "Succeeded"
+    t = tmp_path / "empty"
+    est = t / "tree" / "harness" / "azure" / "estate"
+    def sandbox2(*a, **k):
+        r = real(*a, **k)
+        est.mkdir(parents=True, exist_ok=True)
+        (est / "alerts.bicep").write_text((Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text())
+        (est / "alerts.parameters.json").write_text(json.dumps({"parameters": {"appInsightsId": {"value": ""}}}))
+        return r
+    run.__globals__["_sandbox"] = sandbox2
+    try:
+        p, calls, _ = run(t, ["estate-alerts", "--rule", "web-tests"], cfg_over=LOGS_DONE,
+                          stub_env={"STUB_DEPLOYED": "harness-core harness-notify harness-estate-alerts"})
+    finally:
+        run.__globals__["_sandbox"] = real
+    assert p.returncode != 0 and "has no appInsightsId" in p.stdout and _writes(calls) == []
 
 
 def test_rule_refuses_an_unknown_name_and_a_rule_without_its_source(tmp_path):
@@ -593,6 +609,9 @@ def test_team_folder_says_upgrades_never_touch_it_and_how_to_add_a_rule():
     assert "pageActionGroupName" in readme and "never `harness-*`" in readme
     ex = (ESTATE / "team-rule.example.bicep").read_text()
     assert "existing = {\n  name: pageActionGroupName" in ex and "existing = {\n  name: notifyActionGroupName" in ex
+    # round 2 N25: the three paging levels of alert-routes.yml (call, text, notify)
+    assert "existing = {\n  name: pageTextActionGroupName" in ex and "@allowed([ 'call', 'text', 'notify' ])" in ex
+    assert "level == 'text' ? agPageText.id" in ex and "param page bool" not in ex
     assert "team-azure-alerts/" in ex and "'alert-${installStem}-team-${what}'" in ex
     est = (ESTATE / "README.md").read_text()
     assert "Harness upgrades never touch this part" in est and "team-azure-alerts/" in est and "--rule NAME" in est

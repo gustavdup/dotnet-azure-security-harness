@@ -518,7 +518,7 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 **Check:** the verdict summary shows "Gates in warn mode" with the dates and days left.
 
-### 1.7 The advisory watch's first run (finish it after 1.10)
+### 1.7 The advisory watch's first run (finish it after the Teams webhook)
 
 **Where:** GitHub > Actions. **Who:** repo admin. **When:** after the callers are on the default
 branch (1.9) **and** Teams is connected (1.10), or Azure (part 2). Do the step at the end of 1.10.
@@ -756,8 +756,8 @@ into **steps**, each named by what it sets up, and each step belongs to one of t
 | optional | `core-reader` (2.12) | core | The read-only identity of the estate jobs in the harness repo | `harness-core-reader` | yes | never |
 
 - **core** and **github** are the harness: setup owns them and every release can change them.
-  `harness/azure/setup.sh upgrade` redeploys the github part every time, and core only when the
-  release changed it (2.15).
+  `harness/azure/setup.sh upgrade` redeploys the github part every time, and core and notify only
+  when the release changed them (2.15).
 - **Azure and Entra** (`estate` in tags and commands) is a starter kit: installed once, then the
   team's. Upgrades never touch it; the team tunes the rules and adds its own next to them
   (`harness/azure/estate/README.md`, `team-azure-alerts/`). See
@@ -897,7 +897,7 @@ first.
 | `all` (or nothing) | First install: every step in run order |
 | `plan [COMMAND [TARGET]]` | The plan only, nothing changed (the same as `COMMAND --dry-run`); exit 3 when something is REFUSED |
 | `core`, `notify`, `estate-logs`, `github-alerts`, `github-dashboards`, `estate-alerts`, `estate-dashboard`, `estate-vpn`, `core-reader` | One step (2.3 to 2.12) |
-| `upgrade` | The github part, and core when its revision rose (2.15) |
+| `upgrade` | The github part, and core or notify when its revision rose (2.15) |
 | `add-repo OWNER/REPO` | Connect one more product repo (2.17) |
 | `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` names the three targets and deletes nothing |
 | `status`, `doctor` | Read only: what is installed, versions, drift; tools, sign-in, rights (2.18) |
@@ -911,7 +911,7 @@ first.
 | `--advanced` | Ask every setting, not only the required ones |
 | `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (add a new one, or reset one); `web-tests`: the W-5 web tests and their alerts |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group that was changed outside setup, or one whose drift record is missing (2.16) |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group that was changed outside setup, or one whose drift record is missing (2.16); on `all` or `upgrade` it covers every step of the run |
 | `--lower-retention` | Allow a retention below the current one (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting alert rules whose log source no longer reaches the workspace |
 | `--keep-github`, `--confirm-group NAME` | `teardown`: keep the GitHub variables and environment; the group name typed, with `--yes` |
@@ -1437,8 +1437,7 @@ the two scheduled callers in `.github/workflows/`: copy `repo-nightly.yml` and `
 `harness/templates/caller/` and delete the old nightly and watch callers they replace (the names are in
 `harness/CHANGELOG.md`, 3.4.0); the Azure rows carry the workflow keys `repo-nightly` and `repo-watch`.
 
-**An install from before 3.4.0** is not upgraded in place (owner decision, 21 Dec 2026: nothing was
-deployed for real, so 3.4.0 has no `migrate` command). Install 3.4.0 fresh into a new resource group
+**An install from before 3.4.0** is not upgraded in place: 3.4.0 has no `migrate` command. Install 3.4.0 fresh into a new resource group
 (`harness/azure/setup.sh plan all`, then `all`), and remove the old group when you no longer need it.
 
 ### 2.16 Drift: a harness rule or dashboard changed in the portal
@@ -1452,7 +1451,9 @@ never shown). To keep a change, copy the rule into your own template (`harness/a
 back. A harness resource deleted outside setup is listed and created again. The baseline is a
 deployment record per step (`harness-github-alerts-drift`, `harness-github-dashboards-drift`,
 `harness-notify-drift`), written after each apply; writing it never pages. A deployed step without
-its record is refused until `--overwrite-drift`. Azure's e-mail confirmation status is not drift. Harness health shows who last changed each
+its record is refused until `--overwrite-drift`: check Harness health, "Harness resources: last change";
+if nobody changed them, run once with `--overwrite-drift`. An action group changed in the portal: put the
+receivers you want in `setup.env` (EMAILS, PAGE_SMS, ...) before that run, or the change is reverted. Azure's e-mail confirmation status is not drift. Harness health shows who last changed each
 harness resource ("Harness resources: last change"). The Azure and Entra part is the team's: a
 change there is never drift, and `status` lists the edited starter rules.
 
@@ -1963,7 +1964,8 @@ Pull request jobs are refused on purpose.
 - The notify delivery record for `azure_monitor` says `403`: the role on the DCR from `core` (2.3) is missing or not
   yet active (role assignments can take up to 10 minutes).
 - It says `404`: `AZURE_MONITOR_DCR_ID` must be the immutable id (`dcr-...`), not the resource id.
-- It says `not_configured`: one of the six variables from `core` (2.3) is empty.
+- It says `not_configured`: one of the six variables from `core` (2.3) is empty. In a product repo that was
+  never connected all six are: run `setup.sh add-repo OWNER/APP` for it (2.17).
 - It says `400` with "invalid or reserved" columns: a custom table refuses the names `title` and
   `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/core/results.bicep`
   from this version so the table and the DCR use the same names.

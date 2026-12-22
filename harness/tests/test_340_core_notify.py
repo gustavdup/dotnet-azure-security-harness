@@ -677,6 +677,9 @@ def test_a_deployed_notify_without_its_drift_record_is_refused_until_overwrite_d
     (deleted, or its write failed) is refused, since a portal change would be overwritten unseen."""
     p, calls, _, _ = run(tmp_path / "a", ["notify"], notify_record=False)
     assert p.returncode != 0 and "drift record harness-notify-drift is missing" in p.stdout
+    # 3.4.0 round 2 S3: the advice fits a missing record (not "fix the access")
+    assert "Harness resources: last change" in p.stdout and "run once with --overwrite-drift" in p.stdout
+    assert "Fix the access" not in p.stdout
     assert not [c for c in calls if c["tool"] == "az" and "create" in c["argv"] and "harness-notify" in c["argv"]]
     p, calls, _, _ = run(tmp_path / "b", ["--overwrite-drift", "notify"], notify_record=False)
     assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]

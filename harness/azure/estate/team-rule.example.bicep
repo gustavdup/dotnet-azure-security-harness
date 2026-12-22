@@ -6,10 +6,11 @@
 // The action groups are referenced by name; they must exist (step notify).
 //
 // Deploy (Contributor on the resource group; the action group names are in harness/azure/setup.env,
-// AG_PAGE_NAME and AG_NOTIFY_NAME):
+// AG_PAGE_NAME, AG_PAGE_TEXT_NAME and AG_NOTIFY_NAME):
 //   az deployment group create --subscription <sub> -g <resource group> -n team-alerts \
 //     -f team-azure-alerts/<your-rule>.bicep \
-//     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> notifyActionGroupName=<AG_NOTIFY_NAME>
+//     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> \
+//        pageTextActionGroupName=<AG_PAGE_TEXT_NAME> notifyActionGroupName=<AG_NOTIFY_NAME> level=notify
 // Use your own deployment name (team-alerts, not harness-*): setup.sh and its upgrade never touch it.
 // Writing an alert rule pages the on-call person once through the harness's monitoring-changed rule:
 // tell them before you deploy.
@@ -36,14 +37,18 @@ param installStem string
 @description('Short name of what the rule watches: the rule is alert-<installStem>-team-<what>.')
 param what string = 'example-nsg-rule-changed'
 
-@description('The page action group (setup.env AG_PAGE_NAME): SMS and voice. Use for "wake someone up".')
+@description('The call action group (setup.env AG_PAGE_NAME): voice, SMS and e-mail. Level call.')
 param pageActionGroupName string
+
+@description('The text action group (setup.env AG_PAGE_TEXT_NAME): SMS and e-mail. Level text.')
+param pageTextActionGroupName string
 
 @description('The notify action group (setup.env AG_NOTIFY_NAME): e-mail and Teams. Use for "look today".')
 param notifyActionGroupName string
 
-@description('true: page (page group, severity 0). false: notify (notify group, severity 2).')
-param page bool = false
+@description('The paging level, as in harness/config/alert-routes.yml: call (voice, SMS and e-mail, severity 0), text (SMS and e-mail, severity 1) or notify (e-mail and Teams, severity 2).')
+@allowed([ 'call', 'text', 'notify' ])
+param level string = 'notify'
 
 @description('How often the rule runs, in minutes (5, 10 or 15; about USD 1.50, 1.00 or 0.50 a month).')
 @allowed([ 5, 10, 15 ])
@@ -59,6 +64,10 @@ param tags object = {
 
 resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: pageActionGroupName
+}
+
+resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: pageTextActionGroupName
 }
 
 resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
@@ -83,9 +92,9 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
   location: location
   tags: tags
   properties: {
-    displayName: 'Team: ${what}${page ? ' (page)' : ''}'
+    displayName: 'Team: ${what}${level == 'notify' ? '' : ' (page, ${level})'}'
     description: 'Team-owned rule (team-azure-alerts/). Owner and response: write them here.'
-    severity: page ? 0 : 2
+    severity: level == 'call' ? 0 : (level == 'text' ? 1 : 2)
     enabled: true
     scopes: [ resourceId('Microsoft.OperationalInsights/workspaces', workspaceName) ]
     evaluationFrequency: 'PT${evaluationFrequencyMinutes}M'
@@ -106,7 +115,7 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
     }
     autoMitigate: false
     actions: {
-      actionGroups: [ page ? agPage.id : agNotify.id ]
+      actionGroups: [ level == 'call' ? agPage.id : (level == 'text' ? agPageText.id : agNotify.id) ]
     }
   }
 }

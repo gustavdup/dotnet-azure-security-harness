@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import html
 import importlib.util
+import json
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -336,3 +337,47 @@ def test_progress_and_the_skill_cover_the_github_part():
     skill = SKILL.read_text(encoding="utf-8")
     for needle in ("journey.json", "GitHub part (stage 1)", "Prove it works (stage 3)", "progress.py step gh-"):
         assert needle in skill, f"the skill's setup mode does not cover: {needle}"
+
+
+# ---- 3.4.0 round 2 review (G16): estate repo steps, drift on every card, day-two outcomes, unique ids ----
+
+def test_no_id_is_used_twice_on_the_page():
+    page = re.sub(r"<script.*?</script>", "", _visible_html(), flags=re.S)
+    ids = re.findall(r'\sid="([^"]+)"', page)
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    assert not twice, f"ids used twice: {twice}"
+
+
+def test_the_journey_connects_the_product_repos_and_sets_up_the_estate_jobs():
+    more = {st["id"]: st for st in JOURNEY["azure_more"]}
+    assert set(more) == {"repos", "estate-jobs"}
+    repos = json.dumps(more["repos"])
+    assert "add-repo OWNER/APP" in repos and "DAILY_WATCH_REPOS" in repos
+    estate = json.dumps(more["estate-jobs"])
+    for needle in ("ESTATE_GITHUB_TOKEN on environment harness-main", "ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate",
+                   "repos:", "estate-github.yml", "ESTATE_GITHUB_HEARTBEAT_URL", "never as a repo secret"):
+        assert needle in estate, needle
+    page = _visible_html()
+    order = ["step-" + s for s in ("core", "core-reader")] + ["repos", "estate-jobs", "finish"]
+    where = [page.find(f'id="{a}"') for a in order]
+    assert all(w >= 0 for w in where) and where == sorted(where), list(zip(order, where))
+    for st in more.values():
+        assert f'data-done="{st["id"]}"' in page and f'data-nav="{st["id"]}"' in page
+    progress = _load("guide_progress_more", GUIDE / "progress.py")
+    known = progress.known_steps()
+    assert {"repos", "estate-jobs"} <= known
+
+
+def test_every_azure_card_says_what_to_do_about_drift():
+    for sid, out in JOURNEY["azure"].items():
+        assert "#setup-216-drift" in out["if_fails"] and "--overwrite-drift" in out["if_fails"], sid
+    for sid, out in JOURNEY["day_two"].items():
+        for key in ("why", "needs", "success", "if_fails"):
+            assert out.get(key), f"day-two card {sid} has no {key}"
+    page = _visible_html()
+    for sid in ("upgrade", "add-repo", "teardown"):
+        card = page.split(f'id="step-{sid}"', 1)[1].split("</section>", 1)[0]
+        assert "Success looks like" in card and "If it fails" in card, sid
+        assert ("type the resource group name" in card) == (sid == "teardown"), sid
+    teardown = page.split('id="step-teardown"', 1)[1].split("</section>", 1)[0]
+    assert "github|harness|all" not in teardown and "TARGET is <code>github</code>" in teardown

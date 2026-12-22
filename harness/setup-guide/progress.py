@@ -74,7 +74,7 @@ def known_steps() -> set[str] | None:
         return None
     try:
         j = json.loads(JOURNEY.read_text(encoding="utf-8"))
-        ids |= {j["prep"]["id"], "start", "finish"} | {s["id"] for s in j["github"] + j["prove"]}
+        ids |= {j["prep"]["id"], "start", "finish"} | {s["id"] for s in j["github"] + j.get("azure_more", []) + j["prove"]}
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return ids

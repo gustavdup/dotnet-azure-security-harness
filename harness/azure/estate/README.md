@@ -135,9 +135,10 @@ Your own rules live in `team-azure-alerts/` at the repository root (decision D8)
 reads, deploys or upgrades that folder.
 
 1. Copy `harness/azure/estate/team-rule.example.bicep` to `team-azure-alerts/<what>.bicep` and change
-   the query, `what`, `page` and the description (owner and response card).
+   the query, `what`, `level` (`call`, `text` or `notify`, as in `alert-routes.yml`) and the description
+   (owner and response card).
 2. Deploy it into the same resource group, with your own deployment name (not `harness-*`):
-   `az deployment group create --subscription <sub> -g <rg> -n team-alerts -f team-azure-alerts/<what>.bicep -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> notifyActionGroupName=<AG_NOTIFY_NAME>`
+   `az deployment group create --subscription <sub> -g <rg> -n team-alerts -f team-azure-alerts/<what>.bicep -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> pageTextActionGroupName=<AG_PAGE_TEXT_NAME> notifyActionGroupName=<AG_NOTIFY_NAME> level=notify`
    (the names are in `harness/azure/setup.env`). It uses the harness's action groups by name, so
    there is one paging path. Writing an alert rule pages the on-call person once: tell them first.
 3. Name it `alert-<stem>-team-<what>` and keep the tags `workload=security-harness` and

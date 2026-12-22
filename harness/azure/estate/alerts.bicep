@@ -465,6 +465,11 @@ resource exportChangedAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = 
           field: 'resourceId'
           equals: subscriptionResourceId('Microsoft.Insights/diagnosticSettings', activityExportName)
         }
+        {
+          // round 2 N20: one alert per change (the Started event is left out)
+          field: 'status'
+          equals: 'Succeeded'
+        }
       ]
     }
     actions: {

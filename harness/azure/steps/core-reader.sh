@@ -21,8 +21,7 @@
 # env_guard, oidc_subject and fic_for_subject act on the estate repo, environment and identity.
 
 core_reader_vars() {  # ER_* values of this step; no Azure or GitHub call
-  ER_REPO="$(estate_repo)"
-  put_default ESTATE_REPO "$ER_REPO"   # recorded, so github-alerts (estate-jobs-missed) and the dashboards follow
+  ER_REPO="$(estate_repo)"   # asked (ESTATE_REPO, the harness repo); never another repo by default (round 2 B1)
   ER_ENV="$(get ESTATE_ENVIRONMENT)"; ER_ENV="${ER_ENV:-harness-estate}"
   put_default ESTATE_READER_IDENTITY_NAME "id-$STEM-estate-reader"
   ER_ID="$(get ESTATE_READER_IDENTITY_NAME)"
@@ -150,6 +149,8 @@ core_reader_subject_ok() {  # core_reader_subject_ok SUBJECT: the subject is EST
 
 step_core_reader_ask() {
   ask_step_keys core-reader
+  # ESTATE_REPO belongs to github-alerts; core-reader alone asks it too (round 2 B1).
+  case " ${STEP_LIST:-} " in *" github-alerts "*) ;; *) ask_key ESTATE_REPO ;; esac
   # Recorded name: derived from the stem (the stem needs the subscription and group, asked before this).
   put_default ESTATE_READER_IDENTITY_NAME "id-$(install_stem "$(get SUBSCRIPTION_ID)" "$(get RESOURCE_GROUP)")-estate-reader"
 }
@@ -157,6 +158,10 @@ step_core_reader_ask() {
 step_core_reader_plan() {
   local REPO ENVN ID_NAME subject s other=""
   core_reader_vars; REPO="$ER_REPO"; ENVN="$ER_ENV"; ID_NAME="$ER_ID"
+  if [ -z "$ER_REPO" ]; then
+    refuse "core-reader: ESTATE_REPO is empty. Set it to the harness repo (OWNER/REPO, the repo that runs estate-github, estate-azure and estate-watch) in $CONFIG, or answer it when asked; the estate reader never goes to another repo"
+    return 0
+  fi
   core_reader_identity
   say "    identity      $ER_ID in $RG ($( [ -n "$ER_CLIENT" ] && echo exists || echo new)), deployment $ER_DEPLOY, tags harness-part=core (inside the template)"
   say "    environment   $(env_text) (repo $ER_REPO)"

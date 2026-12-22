@@ -446,7 +446,9 @@ housekeeping](../README.md#ghcr-housekeeping)).
 The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml` in the harness
 repo). Each wake-up item's level (call or text) is set there and changed by a reviewed pull request,
 then a rerun of the rule's step ([README, paging levels](../README.md#paging-levels);
-[SETUP-GUIDE 6.4b](SETUP-GUIDE.md#64b-change-the-paging-level-of-an-alert)); escalation covers both. A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
+[SETUP-GUIDE 6.4b](SETUP-GUIDE.md#64b-change-the-paging-level-of-an-alert)); escalation covers both.
+The Azure paging levels come from the harness clone's file (`harness/config/alert-routes.yml`, which
+`setup.sh` reads); a product repo's copy in `.harness/` steers only its GitHub-side routes. A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
 internet-facing component that is not in KEV (`critical-internet-facing`) goes to Teams and is escalated
 after 24 hours if nobody records a decision.
 
@@ -475,7 +477,8 @@ own setup writes what it watches.
 4. **Not expected** (anyone else, or nobody owns up): treat it as an incident. Run
    `harness/azure/setup.sh status` (read only): it lists what is missing or has drifted.
 5. **Restore** with the step that owns the resource, plan first (`setup.sh plan STEP`): an alert rule of
-   the harness, `github-alerts` (a starter rule: `estate-alerts`); an action group or a Logic App,
+   the harness, `github-alerts` (a starter rule: `estate-alerts --rule NAME`, a bare rerun is refused once
+   the kit is installed); an action group or a Logic App,
    `notify`; the data collection rule, the results table or a federated credential, `core`; an export,
    `estate-logs`. Each restore pages W-4 once more. Then look for the Caller's other actions in the
    Activity Log.
@@ -860,7 +863,7 @@ read-only commands change nothing.
 | `--advanced` | Ask every setting |
 | `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (`web-tests`: the W-5 web tests) |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group changed in the portal |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group changed in the portal, or one whose drift record is missing; on `all` or `upgrade` it covers every step of the run |
 | `--lower-retention` | Allow a lower retention (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting rules whose log source no longer reaches the workspace |
 | `--keep-github` | `teardown`: keep the GitHub variables and environment |
@@ -1062,7 +1065,11 @@ has run green for a few weeks.
    600; [keep this file](#keep-setup-env)), run `harness/azure/setup.sh plan upgrade`,
    then `upgrade`. It redeploys the github part (rules and dashboards), and core or notify only when
    their revision rose; it pages W-4 once. A harness rule or dashboard edited in the portal is
-   **drift**: the plan shows a table and refuses until you pass `--overwrite-drift`. The Azure and Entra
+   **drift**: the plan shows a table and refuses until you pass `--overwrite-drift` (on `upgrade` or `all`
+   the flag covers every step of the run). A deployed step without its drift record (its write failed,
+   or the step was deployed before records existed) is refused the same way: check Harness health,
+   "Harness resources: last change"; if nobody changed them, run once with `--overwrite-drift`. An
+   action group changed in the portal: put the receivers you want in `setup.env` first. The Azure and Entra
    part is never touched by an upgrade: new starter rules are listed as available, to add with
    `estate-alerts --rule NAME`. An install from before 3.4.0 is not upgraded: install 3.4.0 fresh into a
    new resource group. With Claude Code: `/harness-setup upgrade` walks through the plan and asks for
