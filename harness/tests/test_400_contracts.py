@@ -545,7 +545,9 @@ def test_not_selected_is_never_a_pass(tmp_path):
 def test_app_keys_default_and_are_read_from_the_base_commit(tmp_path):
     a = appcfg.load(ROOT)
     assert a.startup_smoke.run_on == "dependency-and-agent" and a.startup_smoke.also_when_changed
-    assert a.startup_smoke.hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    assert appcfg.StartupSmoke().hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    # N2 wired the fixture's web host (PR-10 and EST-10) in the harness repo's own app.yml.
+    assert [h.project for h in a.startup_smoke.hosts] == ["fixture-app/src/Fixture.Web/Fixture.Web.csproj"]
     assert {"startup_smoke", "critical_paths", "coverage"} <= set(appcfg.SCOPE_KEYS)
     head = {"startup_smoke": {"run_on": "off"}}
     assert appcfg.with_base_scope(head, {"startup_smoke": {"run_on": "all"}})["startup_smoke"] == {"run_on": "all"}
