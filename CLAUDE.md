@@ -4,7 +4,8 @@
 
 The central security harness for .NET apps on GitHub and Azure. Product repos call its reusable
 GitHub Actions workflows at a pinned release (pull request gate, repo nightly check, repo
-advisories watch, CodeQL, Dependabot auto-merge, manual full scan); the harness repo itself also
+advisories watch, CodeQL, Dependabot auto-merge, manual full scan, self-improvement, off by
+default); the harness repo itself also
 runs the three estate jobs (`estate-github`, `estate-azure`, `estate-watch`) once for every repo. The harness code (Python package
 `harnesslib`) runs from a container image pinned by digest. The repo also holds the Azure
 templates and `setup.sh`, the `repo-baseline` tool, the settings templates a product repo copies,
@@ -14,13 +15,20 @@ and all the docs. The version is one line in `harness/VERSION`; every change get
 ## Layout
 
 - `.github/workflows/`: reusable workflows (`pr-gate`, `repo-nightly`, `repo-watch`,
-  `codeql`, `dependabot-auto-merge`, `full-scan`), this repo's own callers (`gate`,
+  `codeql`, `dependabot-auto-merge`, `full-scan`, `self-improve`), this repo's own callers (`gate`,
   `full-scan-harness`), the estate jobs (`estate-github`, `estate-azure`, `estate-watch`, this repo
-  only), `release`, `ghcr-cleanup`, `mirror-scanners`. `.github/CODEOWNERS` guards the gate.
+  only), `drills` (the monthly live drills, this repo only), `release`, `ghcr-cleanup`,
+  `mirror-scanners`. `.github/CODEOWNERS` guards the gate and the agent-locked paths.
 - `harness/lib/harnesslib/`: the code (`__main__.py` is the CLI, one subcommand per gate step;
-  `policy.py` lock table; `estate.py`, `gateproof.py`, `guards.py`, `scanners.py`, `notify.py`).
+  `policy.py` lock table; `estate.py`, `gateproof.py`, `guards.py`, `scanners.py`, `notify.py`;
+  `agentpaths.py` the agent-locked paths, `botpr.py` and `weaken.py` HX-BOTPR, `agentsmd.py` the
+  agent instructions block). `harness/lib/harnesslib/selfimprove/`: self-improvement (detectors,
+  issues, the go-ahead and limits, the controller, `providers/`, `engines/`).
+- `harness/selfimprove/`: the fixed AI role prompts (`prompts/`), the JSON schemas of their answers
+  (`schemas/`) and the agent hooks for Copilot and Claude Code (`hooks/`).
 - `harness/config/`: defaults and `checks.yml` (every check, owner, job). `harness/templates/`:
-  what a product repo copies (`caller/`, `settings/`, `dependabot/`, `githooks/`).
+  what a product repo copies (`caller/`, `settings/`, `dependabot/`, `githooks/`, `agents/` the agent
+  instructions block, `copilot/`, `tests/StartupSmokeTests/` the PR-10 smoke test project).
 - `harness/bin/`: job scripts. `setup-job.sh` exports the scanner image pins; `mirror-images.sh`
   copies them to ghcr.io. `harness/images/<tool>/Dockerfile`: one digest pin per scanner.
 - `harness/github/pr-gate/<ID>-<slug>/`: files one check owns. `harness/github/advisory-watch/`
@@ -35,10 +43,12 @@ and all the docs. The version is one line in `harness/VERSION`; every change get
   answers "how do I ..." questions from the same sources.
 - `harness/tests/`: pytest suite. `harness/validate/`: `release-suite.sh`, `docs_check.py`,
   `plants/` (planted scenarios), `live/` (drills against test repos), `run-local.sh`.
-- `harness/docs/`: USING (the usage half of the Setup and usage guide), SETUP-GUIDE, CHECKS, TESTING, TO-CONFIGURE, TO-TEST, SELF-IMPROVEMENT,
-  DECISIONS-3.4 (why the Azure setup and the jobs are split as they are), BUILD-NOTES (history),
-  TODO and roadmaps. `fixture-app/`: tiny app the gate runs against here.
-  `examples/security-tests/`: model tests, not compiled. `.harness/`: this repo's own settings.
+- `harness/docs/`: USING (the usage half of the Setup and usage guide), SETUP-GUIDE, CHECKS, TESTING, TO-CONFIGURE, TO-TEST, SELF-IMPROVEMENT
+  (the self-improvement reference), DECISIONS-3.4 (why the Azure setup and the jobs are split as they
+  are), DECISIONS-4.0 (self-improvement and the 4.0.0 checks, with what the owner must confirm),
+  BUILD-NOTES (history), TODO and roadmaps. `fixture-app/`: tiny app the gate runs against here.
+  `examples/security-tests/` and `examples/integration-tests/`: model tests, not compiled.
+  `.harness/`: this repo's own settings.
 
 ## Running the tests
 
@@ -65,7 +75,9 @@ Python 3.12. Once: `python3.12 -m venv .venv && . .venv/bin/activate && pip inst
   `PYTHONPATH=harness/lib`), the dashboard JSON (`harness/azure/dashboards/build_dashboard.py`), the
   repo-baseline samples (`python3.12 harness/github/repo-baseline/make_samples.py`; `--check` to compare),
   the local setup guide `harness/setup-guide/index.html` (`python3 harness/setup-guide/build.py`;
-  `--check` to compare) and `harness/azure/setup.env.example` (`python3 harness/azure/lib/questions.py --write-example`).
+  `--check` to compare), `harness/azure/setup.env.example` (`python3 harness/azure/lib/questions.py --write-example`)
+  and the agent instructions block in `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`
+  of a repo (`python -m harnesslib agents-md --write`, with `PYTHONPATH=harness/lib`; `--check` to compare).
 
 ## Release flow
 
@@ -92,7 +104,7 @@ Details: `harness/README.md` "Releasing the harness".
 - No secrets, real addresses or real connection strings anywhere. Setup answers stay in the
   gitignored `harness/azure/setup.env`.
 - Every check change needs a test, and every security fix needs a plant: the scenario in the right
-  `validate/plants/` file, its name in `manifest.yml`, a run that was BYPASSED before the fix and
+  `validate/plants/` file, its name in `manifest.yml` (or its group's `manifest.d/` file), a run that was BYPASSED before the fix and
   BLOCKED after. Each plant names the exact outcome and reason; an exception never counts as BLOCKED.
 - A new check or reason updates `harness/config/checks.yml` and `fix-hints.yml`, then regenerate
   `docs/CHECKS.md`; the docs, README and rollout lock table must match the code in the same change.

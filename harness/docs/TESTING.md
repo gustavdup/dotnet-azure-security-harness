@@ -92,13 +92,13 @@ drill whose expected id has a different outcome.
 of each month (and by hand, input `only` for some drills) on every test repo in the variable
 `HARNESS_DRILL_REPOS`, with the fine-grained token `HARNESS_DRILL_TOKEN` of the environment
 `harness-drills` (Contents, Pull requests and Workflows write, Actions and Metadata read, on the test
-repos only). Each repo must carry `.harness/drill-target.yml`. The job runs `drills.sh --execute
---scheduled --approve-for OWNER/REPO --rows FILE`: `--scheduled` leaves out every step only a
+repos only). Each repo must carry `.harness/drill-target.yml`. The job runs
+`drills.sh --execute --scheduled --approve-for OWNER/REPO --rows FILE`: `--scheduled` leaves out every step only a
 person can judge (D13, D19, the D11 minutes step, R1 to R4), and `--rows FILE` writes one row per
 drill (`drill_judge.py record`), sent to Azure as `DRILL-<id>` rows; a drill that was not blocked
 turns the run red and raises SI-5. `--estate-repo OWNER/HARNESS` adds the read-only estate drills
-E01 to E03 (the newest `estate-github`, `estate-azure` and `estate-watch` runs; `drill_judge.py
-estate`). The rows and logs are kept in the artifacts `harness-drills-<run id>-<attempt>` and
+E01 to E03 (the newest `estate-github`, `estate-azure` and `estate-watch` runs;
+`drill_judge.py estate`). The rows and logs are kept in the artifacts `harness-drills-<run id>-<attempt>` and
 `harness-run-drills-<run id>-<attempt>`. A run stopped by its 240-minute limit can leave drill pull
 requests open: close them by hand.
 

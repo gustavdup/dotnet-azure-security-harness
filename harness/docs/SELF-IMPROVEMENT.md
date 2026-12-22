@@ -355,8 +355,8 @@ Every step writes one `self_improve_event` row (stage `detect`, `issue`, `issue-
 `go-ahead`, `start`, `attempt`, `review`, `ready`, `handoff`, `stop`, `outcome`, `misuse`, `snooze`,
 `dismiss`; actor, provider, model, effort and whether honoured, attempt, result, reason, prompt hash
 and size, estimated spend, the fingerprint as `dedup_key`), and the nightly sends one
-`self_improve_status` row per repo, also while switched off. `python -m harnesslib.collect si-send
---rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
+`self_improve_status` row per repo, also while switched off.
+`python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
 step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 
 | Rule | Fires when | Goes to |

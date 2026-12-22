@@ -37,8 +37,8 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   go-ahead label (`harness-go-ahead`, from `go_ahead_by`); per-issue limits (attempts, AI budget,
   Actions minutes, wall time, review rounds) a person can raise once by label; global limits
   (automatic starts per day and week, open agent pull requests, spend per day and month). A master
-  switch, the repo variable `HARNESS_SELF_IMPROVE`, read before every write; `setup.sh self-improve
-  settings|on|off|status|doctor`. A suggestion can be snoozed (`si:snooze`, `/snooze 30d`) or
+  switch, the repo variable `HARNESS_SELF_IMPROVE`, read before every write;
+  `setup.sh self-improve settings|on|off|status|doctor`. A suggestion can be snoozed (`si:snooze`, `/snooze 30d`) or
   dismissed with a reason recorded by reviewed pull request (`si:wontfix`, `/wontfix`,
   `.harness/self-improve-ignores.yml`). A merged agent change can be rolled back by label
   (`si-rollback`). Outcomes are recorded and a monthly lessons issue sums them up.
@@ -121,8 +121,9 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 **The harness repo**
 
-1. **Move the harness repo to the release** and run `repo-baseline --config .harness/baseline.toml
-   plan --repo OWNER/HARNESS`, read the plan, then `--apply`: it creates the self-improvement
+1. **Move the harness repo to the release** and run
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS`, read the plan, then
+   add `--apply`: it creates the self-improvement
    labels and the environments `harness-self-improve` and `harness-drills`, and lets the
    `harness-release` environment deploy from `feature/**` (beta releases).
 2. **Give the reader token Secrets: read** (names only) wherever `BASELINE_TOKEN` is set.
@@ -134,7 +135,7 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
    `setup.sh github-alerts` and `setup.sh github-dashboards` (or `setup.sh upgrade`, which includes
    `core` when its revision rose).
 
-**Each product repo** (one reviewed pull request)
+**In each product repo** (one reviewed pull request)
 
 4. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
    (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
