@@ -1636,7 +1636,8 @@ VERSIONS = [
 ]
 
 # 4.0.0 (group Z1): self-improvement on Harness health, from the rows of harnesslib/collect.py SI_COLUMNS
-# (self_improve_status per repo per night, self_improve_event per step, self_improve_drill per drill).
+# (self_improve_status per repo per night, self_improve_event per step) and the scheduled drills workflow's
+# notify rows (source drill, check_id DRILL-<id>, component_id the drilled test repo).
 # The status row's switch is stored as switch_state. SI_LABEL is selfimprove.names.LABEL_TASK (a test
 # keeps them equal); SI_CAPS the reasons that are a limit (the same lists as SI-3 in github/alerts.bicep).
 SI_LABEL = "harness-si"
@@ -1713,14 +1714,16 @@ SELF_IMPROVE = [
           links={"Issue": ("link_issue", "Issue")}),
     table("Scheduled drills (each must be blocked)", f"""{T}
 {STATE_TIME}
-| where RecordType == "self_improve_drill"
-{F_REPO}
-| summarize arg_max(TimeGenerated, check_id, outcome, reason, run_id, run_url, workflow) by repo, drill
-| project Drill = drill, Repository = repo, Check = check_id, Result = outcome, Reason = reason, When = TimeGenerated,
+| where RecordType in ("alert", "result") and source == "drill"
+| summarize arg_max(TimeGenerated, status, severity, summary, run_id, run_url, workflow, repo) by check_id, component_id
+| extend Result = case(status == "PASS", "blocked", status == "FAIL" and severity == "high", "not blocked",
+    status == "FAIL", "failed", "could not judge")
+| project Drill = check_id, ["Test repository"] = component_id, Result, Summary = summary, When = TimeGenerated,
     link_run = {RUN_URL}
 | order by Result desc, Drill asc""", pos(0, 22, 24, 6),
-          "The newest result of each drill (90 days). not_blocked: the gate let a planted problem through (alert SI-5); "
-          "error: the drill could not run. Click When for the drill run.", dashboard_time=False,
+          "The newest result of each scheduled drill (90 days). not blocked: the gate let a planted problem through "
+          "(alert SI-5); failed: blocked by another check than expected, or a control went wrong; could not judge: "
+          "the drill did not run. Click When for the drill run.", dashboard_time=False,
           links={"When": RUN_LINK}),
     table("Self-improvement steps (audit, newest 200)", f"""{SI_EVENTS}
 | top 200 by TimeGenerated desc

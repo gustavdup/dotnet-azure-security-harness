@@ -106,11 +106,6 @@ SEND_COLUMNS: dict[str, dict] = {
 # HARNESS_AZURE_SCHEMA by one) and writes the SI-1 to SI-5 rules on them. They never carry due or
 # route, so the overdue and paging rules cannot match them; dedup_key is the task's fingerprint.
 SI_EVENT, SI_STATUS = "self_improve_event", "self_improve_status"     # = selfimprove.names.RECORD_*
-# 4.0.0 (group Z1): one row per scheduled drill (plan 3.11, rows 29 and 55; group R1 sends it). drill: the
-# drill's id; check_id: the check that must block it; outcome: blocked (good), not_blocked (alert SI-5) or
-# error (the drill could not run); reason: a fixed reason code. The row's repo is the drilled test repo.
-SI_DRILL = "self_improve_drill"
-SI_DRILL_OUTCOMES = frozenset({"blocked", "not_blocked", "error"})
 SI_STAGES = ("detect", "issue", "issue-review", "plan", "go-ahead", "start", "attempt", "review", "ready", "handoff",
              "stop", "outcome", "misuse", "snooze", "dismiss")    # = selfimprove.model.Stage
 # Columns that core/results.bicep did not have before 4.0.0 (type "real" is a float). Z1 added them
@@ -120,7 +115,7 @@ SI_NEW_COLUMNS: dict[str, object] = {
     "prompt_sha256": str, "prompt_bytes": int, "spend_usd": "real", "spend_estimated": bool, "minutes": int,
     "switch": str, "switch_reason": str, "code_engine": str, "start_policy": str, "open_tasks": int, "waiting": int,
     "working": int, "needs_human": int, "snoozed": int, "dismissed": int, "stops_7d": int, "auto_starts_today": int,
-    "open_agent_prs": int, "spend_day_usd": "real", "spend_month_usd": "real", "drill": str,
+    "open_agent_prs": int, "spend_day_usd": "real", "spend_month_usd": "real",
 }
 # The schema level (core/results.bicep output schemaVersion, Actions variable HARNESS_AZURE_SCHEMA) that
 # has the columns above. Self-improvement rows are never sent below it: the ingestion API would drop
@@ -139,8 +134,6 @@ SI_COLUMNS: dict[str, dict] = {
                 "open_tasks": int, "waiting": int, "working": int, "needs_human": int, "snoozed": int, "dismissed": int,
                 "stops_7d": int, "auto_starts_today": int, "open_agent_prs": int, "spend_day_usd": "real",
                 "spend_month_usd": "real", "last_run": str, "outcome": str},
-    # One row per scheduled drill (group R1): did the gate block it.
-    SI_DRILL: {**_COMMON, "drill": str, "check_id": str, "outcome": str, "reason": str},
 }
 SI_OUTCOMES = frozenset({"ok", "refused", "waiting", "stopped", "merged", "rejected", "error"})
 
@@ -175,8 +168,6 @@ def si_row(record_type: str, **values) -> dict:
         raise ValueError(f"{SI_EVENT}: stage must be one of {', '.join(SI_STAGES)}")
     if record_type == SI_EVENT and "outcome" in row and row["outcome"] not in SI_OUTCOMES:
         raise ValueError(f"{SI_EVENT}: outcome must be one of {', '.join(sorted(SI_OUTCOMES))}")
-    if record_type == SI_DRILL and (row.get("outcome") not in SI_DRILL_OUTCOMES or not row.get("drill")):
-        raise ValueError(f"{SI_DRILL}: drill is required and outcome must be one of {', '.join(sorted(SI_DRILL_OUTCOMES))}")
     return row
 
 
@@ -962,8 +953,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("send")
     s.add_argument("--rows", required=True, help="folder with the collectors' .jsonl files (downloaded artifacts)")
     s.add_argument("--result", action="append", default=[], help="<collector>=<job result>, e.g. prs=success")
-    s = sub.add_parser("si-send", help="send self-improvement rows (self_improve_event, self_improve_status, "
-                                       "self_improve_drill) to HarnessResults_CL")
+    s = sub.add_parser("si-send", help="send self-improvement rows (self_improve_event, self_improve_status) "
+                                       "to HarnessResults_CL")
     s.add_argument("--rows", nargs="+", required=True,
                    help="files or folders (*.jsonl, *.json): JSON lines of rows, or a JSON object with row or rows")
     a = ap.parse_args(argv)

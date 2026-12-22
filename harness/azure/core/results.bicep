@@ -80,10 +80,8 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 //                        switch_reason, provider, code_engine, start_policy, open_tasks, waiting, working,
 //                        needs_human, snoozed, dismissed, stops_7d, auto_starts_today, open_agent_prs,
 //                        spend_day_usd, spend_month_usd, last_run, outcome
-//   self_improve_drill   one row per scheduled drill: drill, check_id, outcome (blocked, not_blocked,
-//                        error), reason
-// None of them carries due, route, page or state, so the overdue and paging rules cannot match them;
-// the rules SI-1 to SI-5 in ../github/alerts.bicep read them.
+// Neither carries due, route, page or state, so the overdue and paging rules cannot match them; the
+// rules SI-1 to SI-4 in ../github/alerts.bicep read them (SI-5 reads the drills workflow's alert rows).
 // The rules in ../github/alerts.bicep that read check rows (verdict failed on main, missed runs) filter on
 // RecordType == "check", so none of these new types can fire them or keep them quiet. One rule
 // (main-verdict-missing, 3.3.0) fires on a workflow_run row of a pr-gate push with no check row:
@@ -204,7 +202,6 @@ var columns = [
   { name: 'open_agent_prs', type: 'int' }
   { name: 'spend_day_usd', type: 'real' }
   { name: 'spend_month_usd', type: 'real' }
-  { name: 'drill', type: 'string' }
 ]
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {

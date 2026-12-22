@@ -9883,7 +9883,7 @@
    "id": 34,
    "type": "table",
    "title": "Scheduled drills (each must be blocked)",
-   "description": "The newest result of each drill (90 days). not_blocked: the gate let a planted problem through (alert SI-5); error: the drill could not run. Click When for the drill run.",
+   "description": "The newest result of each scheduled drill (90 days). not blocked: the gate let a planted problem through (alert SI-5); failed: blocked by another check than expected, or a control went wrong; could not judge: the drill did not run. Click When for the drill run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -9903,7 +9903,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_drill\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, check_id, outcome, reason, run_id, run_url, workflow) by repo, drill\n| project Drill = drill, Repository = repo, Check = check_id, Result = outcome, Reason = reason, When = TimeGenerated,\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Result desc, Drill asc",
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType in (\"alert\", \"result\") and source == \"drill\"\n| summarize arg_max(TimeGenerated, status, severity, summary, run_id, run_url, workflow, repo) by check_id, component_id\n| extend Result = case(status == \"PASS\", \"blocked\", status == \"FAIL\" and severity == \"high\", \"not blocked\",\n    status == \"FAIL\", \"failed\", \"could not judge\")\n| project Drill = check_id, [\"Test repository\"] = component_id, Result, Summary = summary, When = TimeGenerated,\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Result desc, Drill asc",
       "resources": [
        "$workspace"
       ],
