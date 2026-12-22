@@ -896,6 +896,8 @@ From the 3.3.0 review fixes (planned as 3.3.1):
     100.64.0.0/10, IPv6 loopback, link-local and unique local) as internal, like a private address.
   - Guide: "Read more" labels to Setup guide part 2 leave the number out too, and the journey's links
     name the section instead of a number.
+  - The harness repo's self-test job may run 20 minutes (was 10): the suite had grown past 9 minutes
+    and a slower runner cancelled it.
 
 ## 3.3.0 (16 Dec 2026)
 
