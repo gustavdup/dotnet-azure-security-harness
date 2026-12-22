@@ -126,6 +126,27 @@ file types, the same way for every language the tool supports. Anything in the f
 nothing in the second is a gap: for example a repo that gains Go source or Terraform files with no
 check that reads them. A test fails if the detector code names a particular language, tool or repo.
 
+Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the push guard apply:
+
+- **A missing Dependabot entry** names two files: `.github/dependabot.yml` and the update settings
+  file the gate compares it with (`.harness/updates.yml`, or the settings folder the caller names;
+  `harness/config/updates.yml` in the harness repo when it has no `.harness/updates.yml`). WF-02 and
+  HX-VERSIONS fail when the two describe different jobs, so the fix adds a new entry to the first and
+  a new job with the same ecosystem and folders to the second (`repo-config`, additions only).
+- **A fix no agent may make**: when every place the gap's fix lives (`Configured in:` in the issue)
+  is closed to agent tasks of its category, the issue is for a person. That covers a workflow
+  outside the code scanning exception (every workflow in a product repo; in the harness repo a
+  never-editable workflow, or one with a `run:` step), any other agent-locked file, and a repository
+  setting such as the code scanning default setup. The issue says "A person changes:" with the files
+  and why, gets `harness-needs-human`, asks no AI role for a plan and asks for no go-ahead; a
+  `harness-go-ahead` added anyway is removed with the reason. Category and fingerprint stay the same,
+  so an open issue that has not started is handed over on the next scan (its "Category and risk"
+  section is written again and `harness-waiting` comes off).
+- With the shipped workflows, no language or file-type code scanning gap is agent-fixable: the
+  harness's own scanning workflows are never-editable or carry a `run:` step, and a product repo's
+  workflows are always agent-locked. Those gaps are a person's change until an agent route for them
+  exists.
+
 ### Categories, risk and where the fix lands
 
 Risk is fixed in code; settings cannot change it.
@@ -134,7 +155,7 @@ Risk is fixed in code; settings cannot change it.
 |---|---|---|---|---|
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects | anything outside test projects; existing tests; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
-| `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only) | workflows, rollout, suppressions, baselines, accepted access |
+| `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
 | `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts | the agent-locked paths |
 

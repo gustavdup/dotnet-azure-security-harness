@@ -8,9 +8,16 @@ Category, by where the fix lands, decided here in code and never by an AI:
 - in the harness repo: harness-fix when a known tool can cover it, new-gate when none can.
 Pipeline gaps are workflow hardening: a locked class, an issue only. Snooze, dismiss and
 accepted_gaps are applied later (the controller), never here.
+
+Where the fix lands, also decided here: a Dependabot gap names dependabot.yml AND the update settings
+file the drift check compares it with (updates.config_drift), or the task could never pass the gate.
+A repo-config or harness-fix gap whose fix lives only where no agent task may write (a workflow outside
+the code scanning exception, a repository setting) is an issue a person acts on (issue_only): no AI
+role and no go-ahead request, since no plan or agent pull request could ever close it.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from .. import coverage
@@ -70,9 +77,29 @@ def _summary(gap: coverage.Gap, cat: str) -> str:
     return " ".join(parts)
 
 
-def _allowed_paths(gap: coverage.Gap, cat: str) -> list[str]:
+def updates_file(repo_root, is_harness_repo: bool) -> str:
+    """The update settings file (repo path) the gate compares dependabot.yml with: the repo's own
+    <settings dir>/updates.yml, else in the harness repo harness/config/updates.yml (the file the gate
+    falls back to there); a product repo without one creates its own."""
+    sd = str(os.environ.get("HARNESS_SETTINGS_DIR") or "").strip().strip("/")
+    if not sd or Path(sd).is_absolute() or ".." in Path(sd).parts or "\\" in sd:
+        sd = ".harness"
+    own = f"{sd}/updates.yml"
+    root = Path(repo_root) if repo_root is not None else None
+    if root is not None and (root / own).is_file():
+        return own
+    if is_harness_repo and (root is None or (root / HARNESS_UPDATES).is_file()):
+        return HARNESS_UPDATES
+    return own
+
+
+HARNESS_UPDATES = "harness/config/updates.yml"
+
+
+def _allowed_paths(gap: coverage.Gap, cat: str, updates: str = "") -> list[str]:
     if gap.needs == "dependabot":
-        return [".github/dependabot.yml"]
+        dep = next((w for w in gap.where if w.lower().startswith(".github/dependabot.")), ".github/dependabot.yml")
+        return [dep] + ([updates] if updates else [])
     if cat == Category.MISSING_TEST.value:
         return list(_TEST_PATHS)
     if gap.area == "build-scope":
@@ -84,18 +111,93 @@ def _allowed_paths(gap: coverage.Gap, cat: str) -> list[str]:
     return []
 
 
-def to_signal(gap: coverage.Gap, repo: str, is_harness_repo: bool, harness_repo: str = "") -> Signal:
+def agent_blocked(path: str, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> str:
+    """Why no agent task of this category may ever change this file as it is now ('' when one may,
+    possibly after a person's go-ahead). Uses the same rules HX-BOTPR and the push guard apply."""
+    from .. import agentpaths, botpr
+    rel = str(path or "")
+    p = Path(repo_root) / rel if repo_root is not None and agentpaths.norm(rel) is not None else None
+    if p is None or not p.is_file():
+        return "a repository setting, not a file in the repo"
+    if agentpaths.is_workflow(rel):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return "the workflow cannot be read"
+        why = botpr.workflow_edit_problems(text, text, rel, True, is_harness_repo, tuple(editable_kinds or ()), cat)
+        return "; ".join(why[:2])
+    lock = agentpaths.locked_by(rel)
+    if lock:
+        return f"agent-locked ({lock})"
+    if cat == Category.HARNESS_FIX.value:
+        return "" if is_harness_repo else "harness-fix changes the harness repo only"
+    return "" if agentpaths.allowed(cat, rel, harness_repo=is_harness_repo) else f"a {cat} task may not change it"
+
+
+# Other ways an agent can close a gap without touching the places in gap.where (the hook point for a
+# generated workflow or a rule folder). Each is fn(gap, cat, repo_root, is_harness_repo) -> the paths
+# the task may change, or [] when it does not apply. The first that answers wins: the signal is then a
+# normal task (May change: those paths) and is never marked as a person's.
+AGENT_FIX_ROUTES: list = []
+
+
+def agent_fix_paths(gap: coverage.Gap, cat: str, repo_root, is_harness_repo: bool) -> list[str]:
+    for route in AGENT_FIX_ROUTES:
+        paths = list(route(gap, cat, repo_root, is_harness_repo) or [])
+        if paths:
+            return paths
+    return []
+
+
+def person_only(gap: coverage.Gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> list[str]:
+    """["<file>: <why>"] when every place the fix lives (gap.where) is closed to agent tasks of this
+    category, so only a person can make the change; [] when an agent could (or the place is not known)."""
+    if cat not in (Category.REPO_CONFIG.value, Category.HARNESS_FIX.value) or gap.needs == "dependabot" \
+            or gap.area == "build-scope" or not gap.where or repo_root is None:
+        return []
+    out = []
+    for w in gap.where:
+        why = agent_blocked(w, cat, repo_root, is_harness_repo, editable_kinds)
+        if not why:
+            return []
+        out.append(f"{w}: {why}")
+    return out
+
+
+def to_signal(gap: coverage.Gap, repo: str, is_harness_repo: bool, harness_repo: str = "", repo_root=None,
+              editable_kinds=(), updates: str = "") -> Signal:
+    """repo_root (the checkout) lets the detector see whether an agent may change the files the fix
+    needs; editable_kinds: settings.agent_editable_workflows; updates: updates_file()."""
     cat = category(gap, is_harness_repo)
     target = harness_repo if cat in (Category.NEW_GATE.value, Category.HARNESS_FIX.value) and harness_repo \
         and harness_repo.lower() != repo.lower() else ""
     locked = LockedClass.WORKFLOW_HARDENING.value if gap.area == "pipeline" else ""
+    if gap.needs == "dependabot" and not updates:
+        updates = updates_file(repo_root, is_harness_repo)
+    allowed = _allowed_paths(gap, cat, updates)
+    routed = agent_fix_paths(gap, cat, repo_root, is_harness_repo)
+    if routed:
+        allowed = routed
+    person = [] if routed else person_only(gap, cat, repo_root, is_harness_repo, editable_kinds)
+    summary = _summary(gap, cat)
+    if gap.needs == "dependabot":
+        summary += (f" The gate compares {allowed[0]} with {allowed[-1]} (WF-02, HX-VERSIONS): add a new entry to "
+                    f"the first and a new job with the same ecosystem and folders to the second; existing entries "
+                    f"and jobs stay as they are.")
+    if person:
+        allowed = sorted(gap.where)
+        summary += (" No agent task may make this change, so a person makes it (no AI plan, no go-ahead): "
+                    + "; ".join(person[:5]) + ".")
     evidence = [Evidence(code=f"{coverage.CHECK_ID}:{gap.area}", file=p, message=f"{gap.identity}") for p in gap.paths[:10]]
+    data = {"area": gap.area, "item": gap.item, "needs": gap.needs, "count": gap.count, "tools": list(gap.tools),
+            "in_repo": gap.in_repo, "where": list(gap.where)}
+    if person:
+        data["person_only"] = person[:10]
     return Signal(
         kind=SignalKind.COVERAGE.value, category=cat, repo=repo, identity=gap.identity, title=_title(gap)[:200],
-        summary=_summary(gap, cat), evidence=evidence, affected=list(gap.paths[:coverage.MAX_PATHS]),
-        target_repo=target, locked_class=locked, issue_only=bool(locked), allowed_paths=_allowed_paths(gap, cat),
-        data={"area": gap.area, "item": gap.item, "needs": gap.needs, "count": gap.count, "tools": list(gap.tools),
-              "in_repo": gap.in_repo, "where": list(gap.where)},
+        summary=summary, evidence=evidence, affected=list(gap.paths[:coverage.MAX_PATHS]),
+        target_repo=target, locked_class=locked, issue_only=bool(locked) or bool(person), allowed_paths=allowed,
+        data=data,
     ).validate()
 
 
@@ -135,4 +237,6 @@ def detect(ctx) -> list:
         # What the called workflows run is not known: no signal rather than a partial list (the
         # detect step lists this detector as failed; HX-COVERAGE reports ERROR inventory_incomplete).
         raise IncompleteInventory("; ".join(rep.coverage.incomplete)[:300])
-    return [to_signal(g, ctx.repo, ctx.is_harness_repo, ctx.harness_repo) for g in rep.gaps]
+    kinds = tuple(getattr(ctx.settings, "agent_editable_workflows", ()) or ())
+    updates = updates_file(repo_root, ctx.is_harness_repo)
+    return [to_signal(g, ctx.repo, ctx.is_harness_repo, ctx.harness_repo, repo_root, kinds, updates) for g in rep.gaps]

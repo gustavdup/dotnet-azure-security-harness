@@ -557,6 +557,19 @@ def _decide(step: Step, n: int, out: dict) -> None:
     if _ignored(f):
         out["why"] = "the suggestion is snoozed or dismissed by a person: no work starts"
         return
+    from . import issues
+    if issues.is_issue_only(f.issue.get("body") or ""):
+        # No agent task may make this change (its scope says issue only): a go-ahead cannot start a
+        # paid run that the push guard and HX-BOTPR would refuse. The label is taken off with the reason.
+        if names.LABEL_GO_AHEAD in f.labels:
+            goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, goahead.GoAhead(
+                False, reason="this issue is issue only: no agent task may make the change, so a person makes it"))
+            f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+            step.row(Stage.MISUSE.value, "refused", "go_ahead_not_valid", task)
+        out["why"] = (f"a {task.category} task changes the harness repo: a person fixes it there; nothing starts here"
+                      if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central()
+                      else "issue only: a person makes this change; nothing starts")
+        return
     if task.state == TaskState.NEEDS_HUMAN.value:
         _maybe_resume(step, f, out)
         return
