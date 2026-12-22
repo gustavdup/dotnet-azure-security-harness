@@ -373,7 +373,13 @@ def preflight(git: Git, gh_get, head, repo: str, sha: str, version: str, main_re
     return rows
 
 
-def tag_image(registry, repo: str, digest: str, version: str) -> Row:
+# 3.4.3: ghcr.io can answer 404 for a tag for some seconds after the push that created it (3.4.2
+# read back 404 once, failed its last step and could not be released). The read-back waits and asks
+# again; the delays add up to about a minute.
+READBACK_DELAYS = (2, 4, 8, 15, 30)
+
+
+def tag_image(registry, repo: str, digest: str, version: str, sleep=None) -> Row:
     """The build job's last step: add :X.Y.Z to the digest that was pushed as rc-<X>, attested and
     checked. Copies the manifest bytes as they are (the digest cannot change) and reads the tag back.
     registry: head(tag) -> (status, digest or ""), get(digest) -> (status, bytes, media type),
@@ -397,10 +403,23 @@ def tag_image(registry, repo: str, digest: str, version: str) -> Row:
     code, put = registry.put(version, body, media)
     if code not in (200, 201) or (put and put != digest):
         return Row("version tag", FAIL, f"pushing {name} answered HTTP {code}, digest {put or 'none'}")
+    if sleep is None:
+        import time
+        sleep = time.sleep
     code, back = registry.head(version)
+    waited = 0
+    for delay in READBACK_DELAYS:
+        if code == 200 and back == digest:
+            break
+        if code == 200:            # another digest under the tag: never waited out
+            break
+        sleep(delay)
+        waited += delay
+        code, back = registry.head(version)
     if code != 200 or back != digest:
-        return Row("version tag", FAIL, f"{name} reads back as {back or f'HTTP {code}'}, not {digest}")
-    return Row("version tag", PASS, f"{name} -> {digest}")
+        return Row("version tag", FAIL, f"{name} reads back as {back or f'HTTP {code}'}, not {digest}"
+                                        + (f" (asked again for {waited} s)" if waited else ""))
+    return Row("version tag", PASS, f"{name} -> {digest}" + (f" (visible after {waited} s)" if waited else ""))
 
 
 def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, release_asset=None) -> tuple[list[Row], str]:
