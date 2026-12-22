@@ -13,7 +13,7 @@
 #            id-<stem>-estate-reader, whose federated credential is bound to the environment
 #            harness-estate on the default branch). It reads and sends nothing: it uploads its result
 #            files and their digest.
-#   report   the row login (AZURE_CLIENT_ID, write-only on the DCR, environment harness-main). It takes
+#   report   the row login (HARNESS_AZURE_CLIENT_ID, write-only on the DCR, environment harness-main). It takes
 #            the results only when they match the estate job's digest, else records each check ERROR.
 # A broken Azure read login therefore gives ERROR rows here and hides nothing in the repo nightlies,
 # the advisory watches or estate-github.
@@ -62,7 +62,7 @@ jobs:
       id-token: write          # azure/login with OIDC as the read-only estate identity
     env:
       CI: "true"
-      READER_ON: ${{ vars.AZURE_ESTATE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      READER_ON: ${{ vars.AZURE_ESTATE_CLIENT_ID != '' && vars.HARNESS_AZURE_TENANT_ID != '' && vars.HARNESS_AZURE_SUBSCRIPTION_ID != '' }}
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
     steps:
@@ -90,20 +90,22 @@ jobs:
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_ESTATE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
       - name: Azure read identity for the checks (only after a successful login)
         env:
           LOGIN: ${{ steps.azlogin.outcome }}
           CID: ${{ vars.AZURE_ESTATE_CLIENT_ID }}
-          TID: ${{ vars.AZURE_TENANT_ID }}
-          SID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          TID: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          SID: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
         run: |
           if [ "$READER_ON" != "true" ]; then
-            echo "::warning title=harness::AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID is not set for the harness-estate environment (setup.sh core-reader): enabled Azure checks record ERROR"
+            echo "::warning title=harness::AZURE_ESTATE_CLIENT_ID, HARNESS_AZURE_TENANT_ID or HARNESS_AZURE_SUBSCRIPTION_ID is not set for the harness-estate environment (setup.sh core-reader): enabled Azure checks record ERROR"
           elif [ "$LOGIN" != "success" ]; then
             echo "::error title=harness::the Azure login as the read-only estate identity failed: enabled Azure checks record ERROR. Check the federated credential for environment harness-estate (setup.sh core-reader)"
           else
+            # The process environment keeps the Azure SDK names (AZURE_CLIENT_ID and the others) that the
+            # checks read; only the GitHub variables carry the HARNESS_ prefix (4.0.0).
             { echo "AZURE_CLIENT_ID=$CID"; echo "AZURE_TENANT_ID=$TID"; echo "AZURE_SUBSCRIPTION_ID=$SID"; } >> "$GITHUB_ENV"
           fi
       - name: EST-04 FortiGate configuration diff (optional)
@@ -148,8 +150,8 @@ jobs:
       CI: "true"
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
       HEARTBEAT_URL: ${{ secrets.ESTATE_AZURE_HEARTBEAT_URL }}
-      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
-      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+      AZURE_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.HARNESS_AZURE_TENANT_ID != '' && vars.HARNESS_AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,9 +215,9 @@ jobs:
         if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
       - name: Logs Ingestion token
         if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'

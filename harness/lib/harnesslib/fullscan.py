@@ -285,7 +285,9 @@ def _gate_modes(settings: Path, central: Path) -> dict[str, str]:
     modes = {}
     for cid in EXPECTED:
         g = (doc.get("gates") or {}).get(cid)
-        if isinstance(g, dict):
+        if isinstance(g, dict) and g.get("enabled") is False:
+            modes[cid] = "off"          # switched off for this repo (rollout.yml enabled: false, N4)
+        elif isinstance(g, dict):
             m = str(g.get("mode") or default)
             if g.get("backlog_blocks_from"):
                 m += f" (backlog blocks from {g['backlog_blocks_from']})"

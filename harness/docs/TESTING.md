@@ -14,8 +14,8 @@ throwaway secrets and keys, and the Azure drills create and delete resources.
 | Tier | What it proves | How to run | Pass | Time | Cost | When |
 |---|---|---|---|---|---|---|
 | T1 unit suites | Every harness module, the workflows' wiring, the docs tables and the public-content rules behave as tested | `harness/validate/release-suite.sh --tier T1` (the three pytest suites HX-SELFTEST runs) | 0 failed in all three suites | about 7 min | none | every pull request (HX-SELFTEST), every release |
-| T2 planted scenarios | Each attack the harness was fixed for is still stopped, and each control still passes | `harness/validate/release-suite.sh --tier T2 --jobs 3`; quick form `--quick` | every scenario in `harness/validate/plants/manifest.yml` ran; plants BLOCKED (WARNED where the scenario declares a warn window), controls OK, 0 BYPASSED; only the listed known issues may differ; the tree is unchanged afterwards | quick: 1 min; full: about 1 hour with 3 workers | none (local Docker) | quick: every pull request that touches `harness/` or `.github/`; full: before every release and after a scanner image or workflow change |
-| T3 GitHub drills | The released gate on a real pull request: secrets, keys, injection, packages, NuGet Audit switched off, a missing authorization attribute, unsafe infra, a broken build, tampering, workflow changes, draft and ready, a fake "Final verdict" (D12 from a job with `checks: write`; D19 from a workflow on another branch), the code scanning rule, a public key control; the ruleset, Dependabot, the comment and GH-ACCESS | `harness/validate/live/drills.sh --repo OWNER/TEST-APP --execute --confirm-once` (`--preview` plants locally first) | every drill row PASS (the run's own `verdict.json` shows each expected check, matched by its whole id, with the expected outcome; a control passes); exit 0, never 4 | about 1 hour (19 drills), mostly waiting | Actions minutes on the test repo (free on a public repo) | every release, after T5, on the test app moved to it |
+| T2 planted scenarios | Each attack the harness was fixed for is still stopped, and each control still passes | `harness/validate/release-suite.sh --tier T2 --jobs 3`; quick form `--quick` | every scenario in `harness/validate/plants/manifest.yml` and `manifest.d/*.yml` ran; plants BLOCKED (WARNED where the scenario declares a warn window), controls OK, 0 BYPASSED; only the listed known issues may differ; the tree is unchanged afterwards | quick: 1 min; full: about 1 hour with 3 workers | none (local Docker) | quick: every pull request that touches `harness/` or `.github/`; full: before every release and after a scanner image or workflow change |
+| T3 GitHub drills | The released gate on a real pull request: secrets, keys, injection, packages, NuGet Audit switched off, a missing authorization attribute, unsafe infra, a broken build, tampering, workflow changes, draft and ready, a fake "Final verdict" (D12 from a job with `checks: write`; D19 from a workflow on another branch), the code scanning rule, a public key control; the ruleset, Dependabot, the comment and GH-ACCESS | `harness/validate/live/drills.sh --repo OWNER/TEST-APP --execute --confirm-once` (`--preview` plants locally first) | every drill row PASS (the run's own `verdict.json` shows each expected check, matched by its whole id, with the expected outcome; a control passes); exit 0, never 4 | about 1 hour (19 drills), mostly waiting | Actions minutes on the test repo (free on a public repo) | every release, after T5, on the test app moved to it; since 4.0.0 also monthly by `drills.yml` (below) |
 | T4 Azure checks | Rows arrive, the dashboards run and show data, the alert rules are deployed and on, notify records each delivery; fire drills on a throwaway install | `harness/validate/live/azure.sh --subscription SUB --resource-group RG --workspace NAME --read-only [--expect-estate] [--estate-repo OWNER/REPO]`; fire drills and the split drill `--execute --drill-config FILE` | A1 to A5, A7 and A8 PASS, and the EST-08 check; each fire drill alert seen; A9 (the split drill) PASS | read-only: 2 min; drills: 1 to 2 days of waiting | read-only: none; drills: about USD 0.25 a day while the throwaway group exists | read-only: every release and after an Azure change; drills: each release that changes alert rules or the results schema |
 | T5 release | The release is the reviewed main commit plus the image pins, built by the release workflow, attested, verifiable by anyone | `harness/validate/live/release.sh --repo OWNER/HARNESS --version X.Y.Z --suite-summary SUMMARY --execute` | R0 to R6 PASS (`releasecheck verify` exits 0, `gh attestation verify` passes); R7 (the pin reaches the product repos) is a manual step | about 30 min with the approvals | none | every release |
 | T6 upgrade and fresh install | A product repo moves from the last release by the CHANGELOG steps alone; a new install from SETUP-GUIDE alone works; both tear down cleanly | `harness/validate/live/upgrade.sh upgrade ...` and `... fresh ...` | U2 and U6 PASS, smoke checks green; fresh install: F1 PASS, smoke green, teardown done | upgrade: 1 hour; fresh: half a day | fresh: a throwaway resource group for a day | upgrade: every release; fresh: every minor release, and after a SETUP-GUIDE or `setup.sh` change |
@@ -88,6 +88,20 @@ required is a pass; shown as passed with only other rules blocking is confirmed)
 need ERROR for PR-01-CA and PR-06; watch D07, D10 and D14 in a first run: the stricter judge fails a
 drill whose expected id has a different outcome.
 
+**Scheduled drills (4.0.0).** `.github/workflows/drills.yml` in the harness repo runs T3 on the 3rd
+of each month (and by hand, input `only` for some drills) on every test repo in the variable
+`HARNESS_DRILL_REPOS`, with the fine-grained token `HARNESS_DRILL_TOKEN` of the environment
+`harness-drills` (Contents, Pull requests and Workflows write, Actions and Metadata read, on the test
+repos only). Each repo must carry `.harness/drill-target.yml`. The job runs
+`drills.sh --execute --scheduled --approve-for OWNER/REPO --rows FILE`: `--scheduled` leaves out every step only a
+person can judge (D13, D19, the D11 minutes step, R1 to R4), and `--rows FILE` writes one row per
+drill (`drill_judge.py record`), sent to Azure as `DRILL-<id>` rows; a drill that was not blocked
+turns the run red and raises SI-5. `--estate-repo OWNER/HARNESS` adds the read-only estate drills
+E01 to E03 (the newest `estate-github`, `estate-azure` and `estate-watch` runs;
+`drill_judge.py estate`). The rows and logs are kept in the artifacts `harness-drills-<run id>-<attempt>` and
+`harness-run-drills-<run id>-<attempt>`. A run stopped by its 240-minute limit can leave drill pull
+requests open: close them by hand.
+
 **T4 in detail (3.4.0).** `azure.sh` is read only with `--read-only` (az show, list and query). It
 needs Reader on the group and the subscription and the az extension `resource-graph`.
 `--workspace` takes the workspace name, not its id (a GUID or resource id is refused with that
@@ -111,6 +125,10 @@ not a failure (a team may not install it).
 - A8 (3.4.0): every harness resource carries the `harness-part` tag (else FAIL: an install from
   before 3.4.0, install fresh), the deployments are `harness-<step>`, and the four dashboards exist.
 - The EST-08 check reads the exports the same way the `estate-azure` job does.
+- Self-improvement (4.0.0): `rules_kql.py` plants rows through SI-1 to SI-5 (P-SI1 to P-SI5 and the
+  week rule P-SI3w, each with its control C-SI1 to C-SI5 and C-SI3w that must not fire), and
+  `panel_queries.py --si-plants` runs the "Self-improvement" health panel queries against planted
+  rows (`--print-si` prints them and runs nothing). Both need results table schema 4.
 - `--execute` with `--drill-config` adds the fire drills (A6) and the split drill (A9: plan all,
   upgrade never writes the Azure and Entra part, teardown github keeps it) on a throwaway group.
   Every setup run there pages the drill contact once through W-4.
@@ -134,9 +152,34 @@ terminal before each step that changes GitHub or Azure or posts anything).
 | `guards.py` | guards | WF-01 top-level permissions, the harness pin of a caller, `run-local.sh` app values and stale reports, analyser silencing the audit cannot read, slot basic auth | nothing (command stubs) |
 | `release.py` | release | the release flow: verify and preflight, pins in the release commit, image tag order, verify before the tag push | nothing (a fake GitHub API) |
 | `notify.py` | notify | notify delivery per channel and its retries, routes, the advisory watch to Azure chain, estate checks EST-01 and EST-04, the heartbeat, package read rights | nothing (fake posters) |
-| `azsetup.py` | azsetup | `azure/setup.sh` and its teardown keep a repo's own `AZURE_*` variables; the 3.4.0 split: an upgrade with the Azure and Entra part installed writes nothing of it (P-U1), `teardown github` keeps its rules (P-T1) | nothing (the stub `az` and `gh` of the unit tests) |
+| `azsetup.py` | azsetup | `azure/setup.sh` and its teardown never touch a repo's own `AZURE_*` variables (4.0.0: the harness writes `HARNESS_AZURE_*`); the 3.4.0 split: an upgrade with the Azure and Entra part installed writes nothing of it (P-U1), `teardown github` keeps its rules (P-T1) | nothing (the stub `az` and `gh` of the unit tests) |
 | `collect.py` | collect | a forged pr-gate run archive read by the collector: unsafe members, rows that could raise alerts, a forged PASS | nothing |
-| `run.py`, `manifest.yml` | all | runs the suites, compares with the manifest, prints the summary | |
+| `run.py`, `manifest.yml`, `manifest.d/*.yml` | all | runs the suites, compares with the manifest, prints the summary. `run.py` merges every `manifest.d/*.yml` (one file per build group, 4.0.0) into `manifest.yml`; a suite or scenario named twice is refused | |
+
+4.0.0 suites (all offline and in process, so a `--quick` run includes them; scenario counts as
+built):
+
+| Script | Suite | Scenarios | What it plants |
+|---|---|---|---|
+| `si_foundation.py` | si-foundation | 6 | the self-improvement switch read before every write, the fake GitHub it is tested against |
+| `si_injection.py` | injection | 9 | untrusted text (Dependabot bodies, commit messages, issue text, tool output) trying to steer an AI role, unlock a task or publish hidden text |
+| `si_runner.py` | runner | 9 | engine `runner`: patches the push job must refuse (locked paths, binaries, symlinks, secrets, size) and a code job that sees a write credential |
+| `si_cloud_agent.py` | cloud-agent | 8 | engine `cloud-agent` against a fake Copilot API: held runs approved only after the guard, a token owner who approves |
+| `si_limits.py` | si-limits | 16 | the start policy, the go-ahead (who may give it, an edited issue), the per-issue and global limits, the raise labels |
+| `si_loop.py` | si-loop | 12 | iterate until green: the same failure twice, infrastructure after one re-run, the AI review rounds, the final run on the ready pull request |
+| `c2_issues.py` | c2-issues | 12 | one issue per root cause, snooze and dismiss (who may, the locked classes), finding issues |
+| `d1_coverage.py` | coverage | 9 | synthetic repos that gain something their gate does not look at (for example Go source or Terraform files), each with a control where the coverage is on |
+| `si_signals.py` | si-signals | 15 | a failing Dependabot pull request (fixable, vulnerable, flaky, infrastructure, red main), flaky tests, deprecations |
+| `g1_botpr.py` | botpr | 30 | HX-BOTPR: agent pull requests that touch a locked path, step outside their category, weaken a check, have no go-ahead or no task; the exact revert |
+| `w1_workflow.py` | si-workflow | 14 | the self-improvement workflow and its caller as WF-01 judges them (permissions, secrets only in the environment, `pull_request_target` only there) |
+| `jsgate.py` | jsgate | 18 | PR-01-JS on recorded audit output: runtime and build-only packages, suppressions by GHSA id, a registry that answers nothing |
+| `startup_smoke.py` | startup | 17 | PR-10 and EST-10: `run_on` from the event payload only, a skip is "not run", a host that does not start |
+| `licgate.py` | licences | 21 | PR-11 from synthetic SBOMs and a synthetic NuGet packages folder: copyleft, denied, unknown, suppressions |
+| `n4_policy.py` | n4-policy | 13 | PR-04 findings by fingerprint, the PR-02 per-finding exception, `gates.<id>.enabled: false` (refused for the locked classes, counted from the base commit) |
+| `fx1_si_off.py` | si-off-watch | 11 | HX-SELFIMPROVE in the nightly while self-improvement is off: an agent pull request opened or pushed to, a task issue opened or worked, a label added by the harness App (plants); a repo with no settings, a person's snooze, a finding issue, a team's own Copilot pull request (controls) |
+| `fx1_coverage_image.py` | coverage-image | 3 | HX-COVERAGE in a product repo reads the harness workflows the image ships; an image without them is ERROR `harness_workflows_unreadable` |
+| `rb_release_beta.py` | release-beta | 15 | beta releases: the tag form, the branch it is cut from, a beta pin on the stable channel |
+| `sf1_flow.py` | sf1-flow | 8 | the self-improvement flow: the pull request marked ready by the App (not the workflow token), a failed code call that must hand the task to a person, no plan no start, a second start before any pull request, an AI plan line that widens a `harness-fix` scope, secret files sent or readable by the Claude tools. One scenario runs the real commands (`sf1_world.py`: a local git origin, the fake GitHub, the fake provider scripted from a file) |
 
 The simulated product repo is built from this tree every run: `fixture-app/`, the settings
 templates as `.harness/`, the caller templates pinned to a placeholder, the Dependabot template.
@@ -169,6 +212,39 @@ gate plants when the pinned image reference is not available. `wfrun.py` also ta
 (the pull request's base branch, default `main`), `--default-branch` (default `main`) and
 `--var KEY=value` (a repo variable, for example `HARNESS_GATE_BRANCHES`); `gate.py` runs the Gate mode
 job before any job that needs it (`NO_MODE` lists the only scenario that leaves it out).
+
+## T1 test files added in 4.0.0
+
+`harness/tests/test_400_*.py`, by build group: `a1` providers, roles and the sanitiser; `a2` engine
+runner; `a3` engine cloud-agent; `c1` the go-ahead, the limits, the loop and the health check; `c2`
+issues, routing, the backlog report, snooze and dismiss; `d1` coverage and the tool capabilities;
+`d2` Dependabot, errors and deprecations, flaky tests; `e1` the examples; `fx1` HX-COVERAGE from the image and HX-SELFIMPROVE in the nightly; `g1` agent-locked paths,
+HX-BOTPR, the agent hooks and the weakening detector; `i1` the agent instructions block; `inta` the
+integration fixes (the controller, the judge, rollback, the switch, the finding issues switch, the
+trust of HX-BOTPR from the base, release); `l1` outcomes and lessons; `n1` to `n4` the new checks and
+policy; `r1` the scheduled drills; `rb` beta releases; `w1` and `w2` the workflows and the gate;
+`z1` Azure; `z2` setup. `test_400_contracts.py` checks the names every group shares (labels,
+variables, secrets, check ids, row fields) in one place.
+
+## Workflow lint (local)
+
+CI (HX-ACTIONLINT) lints every workflow and caller template with the pinned actionlint image. The same run locally, from the repo root:
+
+```bash
+docker run --rm -v "$PWD:/repo" -w /repo "$(grep -m1 '^FROM' harness/images/actionlint/Dockerfile | cut -d' ' -f2)" \
+  -ignore 'unknown permission scope "vulnerability-alerts"' \
+  -ignore 'property "workflow_(repository|sha)" is not defined' \
+  -ignore 'unknown permission scope "copilot-requests"' \
+  .github/workflows/*.yml harness/templates/caller/*.yml
+```
+
+The three ignores are the same as the gate's: GitHub accepts these permission scopes and context
+properties, but actionlint does not know them yet.
+
+## Self-test duration
+
+The harness self-test and T1 grew with 4.0.0. The owner decided not to optimise them in 4.0.0:
+measure the real gate and self-test durations once 4.0.0 runs on the test app, then decide.
 
 Add a scenario with every security fix: the plant in the right suite, its name in `manifest.yml`,
 and a run that shows it BYPASSED before the fix and BLOCKED after.

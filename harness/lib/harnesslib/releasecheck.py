@@ -18,6 +18,14 @@ tag ruleset):
 
   python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/HARNESS --git .
 
+Beta releases (4.0.0): version X.Y.Z-beta.N, tag vX.Y.Z-beta.N, image :X.Y.Z-beta.N (pushed once,
+like every version tag), a GitHub pre-release. Same build, SBOM, attestation and verify steps. A
+beta may be cut from main, or from a branch in the repo variable HARNESS_GATE_BRANCHES when X was
+merged into that branch through a pull request whose head passed the full gate ("Branch verdict",
+or "Final verdict"); "main" below then reads "that branch", and the attestation's source ref is
+refs/heads/<branch>. A stable X.Y.Z stays main only with "Final verdict". Product repos take a beta
+only when they opted in (.harness/updates.yml harness_channel: beta).
+
 Every row is PASS, FAIL, ERROR (could not check; never a pass) or NOT_CONFIGURED (only the
 attestation row, only when harness/config/release.yml says attestation: unavailable). The exit code
 is 0 only when no row is FAIL or ERROR.
@@ -55,8 +63,11 @@ from pathlib import Path
 import yaml
 
 PASS, FAIL, ERROR, NOT_CONFIGURED = "PASS", "FAIL", "ERROR", "NOT_CONFIGURED"
-VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-TAG = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$")
+# X.Y.Z (stable) or X.Y.Z-beta.N (4.0.0: a beta, published as a GitHub pre-release).
+VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$")
+TAG = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?)$")
+MAIN = "main"
+BRANCH_CHECK = "Branch verdict"   # the gate's name for a full run on a pull request into another base
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
 MIN_PINNED = 5          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan
@@ -68,6 +79,57 @@ SBOM_PREDICATE = "https://cyclonedx.org/bom"
 PIN_LOOSE = re.compile(r"^\s*HARNESS_IMAGE:.*#\s*harness-image\s*$")
 PIN_OLD = re.compile(r"^  HARNESS_IMAGE: .* # harness-image$")
 PIN_NEW = re.compile(r"^  HARNESS_IMAGE: '([^']+)' # harness-image$")
+
+
+def is_beta(version: str) -> bool:
+    return "-beta." in version
+
+
+def gate_branch_match(branch: str, patterns: str) -> bool:
+    """HARNESS_GATE_BRANCHES as pr-gate.yml's mode job reads it: comma or space separated GitHub
+    branch globs (* within one path segment, ** across /, ? one character); unset means main;
+    a pattern starting with ! is ignored."""
+    pats = [x for x in re.split(r"[\s,]+", patterns or "") if x and not x.startswith("!")] or [MAIN]
+    for p in pats:
+        out, i = "", 0
+        while i < len(p):
+            if p.startswith("**", i):
+                out, i = out + ".*", i + 2
+            elif p[i] == "*":
+                out, i = out + "[^/]*", i + 1
+            elif p[i] == "?":
+                out, i = out + "[^/]", i + 1
+            else:
+                out, i = out + re.escape(p[i]), i + 1
+        if re.fullmatch(out, branch):
+            return True
+    return False
+
+
+def branch_ref(branch: str) -> str:
+    return f"refs/remotes/origin/{branch}"
+
+
+def check_branch(version: str, branch: str, gate_branches: str) -> Row:
+    """Where a version may be cut (4.0.0): a stable release only from main; a beta from main or a
+    branch in HARNESS_GATE_BRANCHES (whose pull requests run the full gate, "Branch verdict")."""
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", branch or "") or ".." in branch:
+        return Row("branch", FAIL, f"{branch!r} is not a branch name")
+    if branch == MAIN:
+        return Row("branch", PASS, f"{'beta' if is_beta(version) else 'stable release'} {version} from {MAIN}")
+    if not is_beta(version):
+        return Row("branch", FAIL, f"a stable release is cut from {MAIN} only, not {branch}; from a gate branch "
+                                   f"cut a beta ({version}-beta.1)")
+    if not gate_branch_match(branch, gate_branches):
+        return Row("branch", FAIL, f"a beta is cut from {MAIN} or a branch in HARNESS_GATE_BRANCHES "
+                                   f"({gate_branches or 'unset: main only'}); {branch} is not one")
+    return Row("branch", PASS, f"beta {version} from {branch} (in HARNESS_GATE_BRANCHES)")
+
+
+def verdicts_for(version: str, branch: str) -> tuple[str, ...]:
+    """The gate verdict that proves the full gate passed on the merged pull request's head: "Final
+    verdict" into main; into a gate branch (beta only) "Branch verdict" (or "Final verdict")."""
+    return (REQUIRED_CHECK,) if branch == MAIN else (REQUIRED_CHECK, BRANCH_CHECK)
 
 
 @dataclass
@@ -192,7 +254,7 @@ class Git:
 
 def check_version(git: Git, sha: str, version: str) -> Row:
     if not VERSION.match(version):
-        return Row("version", FAIL, f"version must be X.Y.Z, not {version!r}")
+        return Row("version", FAIL, f"version must be X.Y.Z or X.Y.Z-beta.N, not {version!r}")
     have = (git.show(sha, "harness/VERSION") or "").strip()
     if have != version:
         return Row("version", FAIL, f"harness/VERSION at {sha[:12]} is {have or 'missing'}, not {version}")
@@ -202,16 +264,18 @@ def check_version(git: Git, sha: str, version: str) -> Row:
     return Row("version", PASS, f"harness/VERSION and CHANGELOG at {sha[:12]} are {version}")
 
 
-def check_on_main(git: Git, sha: str, main_ref: str) -> Row:
+def check_on_main(git: Git, sha: str, main_ref: str, branch: str = MAIN) -> Row:
+    name = "on main" if branch == MAIN else "on branch"
     if git.commit(main_ref) is None:
-        return Row("on main", ERROR, f"no {main_ref} in the clone (fetch it with full history)")
+        return Row(name, ERROR, f"no {main_ref} in the clone (fetch it with full history)")
     if not git.is_ancestor(sha, main_ref):
-        return Row("on main", FAIL, f"{sha[:12]} is not on main ({main_ref})")
-    return Row("on main", PASS, f"{sha[:12]} is on main")
+        return Row(name, FAIL, f"{sha[:12]} is not on {branch} ({main_ref})")
+    return Row(name, PASS, f"{sha[:12]} is on {branch}")
 
 
-def check_reviewed(gh_get, repo: str, sha: str, main_branch: str = "main") -> Row:
-    """X reached main through a merged pull request whose head passed "Final verdict" (GitHub Actions)."""
+def check_reviewed(gh_get, repo: str, sha: str, main_branch: str = "main", checks: tuple[str, ...] = (REQUIRED_CHECK,)) -> Row:
+    """X reached main (or, for a beta, the gate branch) through a merged pull request whose head
+    passed the full gate: "Final verdict" (GitHub Actions), or "Branch verdict" when `checks` allows it."""
     code, pulls = gh_get(f"/repos/{repo}/commits/{sha}/pulls?per_page=100")
     if code != 200 or not isinstance(pulls, list):
         return Row("reviewed", ERROR, f"could not list the pull requests of {sha[:12]} (HTTP {code})")
@@ -224,18 +288,22 @@ def check_reviewed(gh_get, repo: str, sha: str, main_branch: str = "main") -> Ro
     head = str((pr.get("head") or {}).get("sha") or "")
     if not SHA.match(head):
         return Row("reviewed", ERROR, f"pull request #{pr.get('number')} has no head commit")
-    q = urllib.parse.quote(REQUIRED_CHECK)
-    code, body = gh_get(f"/repos/{repo}/commits/{head}/check-runs?check_name={q}&per_page=100")
-    if code != 200 or not isinstance(body, dict):
-        return Row("reviewed", ERROR, f"could not read '{REQUIRED_CHECK}' on pull request #{pr.get('number')} (HTTP {code})")
-    runs = [r for r in body.get("check_runs") or [] if isinstance(r, dict) and r.get("name") == REQUIRED_CHECK
-            and (r.get("app") or {}).get("id") == ACTIONS_APP_ID and r.get("status") == "completed"]
+    runs = []
+    for name in checks:
+        q = urllib.parse.quote(name)
+        code, body = gh_get(f"/repos/{repo}/commits/{head}/check-runs?check_name={q}&per_page=100")
+        if code != 200 or not isinstance(body, dict):
+            return Row("reviewed", ERROR, f"could not read '{name}' on pull request #{pr.get('number')} (HTTP {code})")
+        runs += [r for r in body.get("check_runs") or [] if isinstance(r, dict) and r.get("name") == name
+                 and (r.get("app") or {}).get("id") == ACTIONS_APP_ID and r.get("status") == "completed"]
+    shown = "' or '".join(checks)
     if not runs:
-        return Row("reviewed", FAIL, f"no completed '{REQUIRED_CHECK}' from GitHub Actions on pull request #{pr.get('number')}")
+        return Row("reviewed", FAIL, f"no completed '{shown}' from GitHub Actions on pull request #{pr.get('number')}")
     latest = max(runs, key=lambda r: str(r.get("completed_at") or ""))
     if latest.get("conclusion") != "success":
-        return Row("reviewed", FAIL, f"'{REQUIRED_CHECK}' on pull request #{pr.get('number')} is {latest.get('conclusion')}")
-    return Row("reviewed", PASS, f"merged through pull request #{pr.get('number')}; '{REQUIRED_CHECK}' passed on its head")
+        return Row("reviewed", FAIL, f"'{latest.get('name')}' on pull request #{pr.get('number')} is {latest.get('conclusion')}")
+    return Row("reviewed", PASS, f"merged through pull request #{pr.get('number')} into {main_branch}; "
+                                 f"'{latest.get('name')}' passed on its head")
 
 
 def check_pins(git: Git, parent: str, tagged: str, repo: str, version: str) -> tuple[Row, str]:
@@ -300,12 +368,12 @@ def check_built(gh_get, download, repo: str, sha: str, version: str, ref: str, m
     return Row("built", PASS, f"release run {run_id} built {ref} from {sha[:12]}")
 
 
-def check_attested(cfg: ReleaseConfig, run, repo: str, sha: str, ref: str) -> Row:
+def check_attested(cfg: ReleaseConfig, run, repo: str, sha: str, ref: str, branch: str = MAIN) -> Row:
     if cfg.attestation == "unavailable":
         return Row("attested", NOT_CONFIGURED, f"not attested: {cfg.reason}")
     base = ["gh", "attestation", "verify", f"oci://{ref}", "--repo", repo,
             "--signer-workflow", f"{repo}/{RELEASE_WORKFLOW}", "--source-digest", sha,
-            "--source-ref", "refs/heads/main", "--deny-self-hosted-runners", "--format", "json"]
+            "--source-ref", f"refs/heads/{branch}", "--deny-self-hosted-runners", "--format", "json"]
     for what, extra in (("build provenance", []), ("SBOM", ["--predicate-type", SBOM_PREDICATE])):
         rc, out = run(base + extra)
         if rc != 0:
@@ -316,7 +384,7 @@ def check_attested(cfg: ReleaseConfig, run, repo: str, sha: str, ref: str) -> Ro
             ok = False
         if not ok:
             return Row("attested", FAIL, f"{what} attestation: gh printed no verified attestation")
-    return Row("attested", PASS, f"build provenance and SBOM verified: release.yml on main, source {sha[:12]}")
+    return Row("attested", PASS, f"build provenance and SBOM verified: release.yml on {branch}, source {sha[:12]}")
 
 
 def image_tag_state(head, repo: str, version: str) -> Row:
@@ -359,11 +427,20 @@ def attestation_possible(gh_get, repo: str, cfg: ReleaseConfig) -> Row:
 # --------------------------------------------------------------------------- the two runs
 
 
-def preflight(git: Git, gh_get, head, repo: str, sha: str, version: str, main_ref: str) -> list[Row]:
+def preflight(git: Git, gh_get, head, repo: str, sha: str, version: str, main_ref: str, branch: str = MAIN,
+              gate_branches: str = "") -> list[Row]:
     """Step 1, before the build: X is a reviewed commit on main, nothing for this version exists, and
     the attestation setting can work on this repo. Only :X.Y.Z counts as taken: the staging tag
-    rc-<X> of a failed earlier build is overwritten by the next one."""
-    rows = [check_version(git, sha, version), check_on_main(git, sha, main_ref), check_reviewed(gh_get, repo, sha),
+    rc-<X> of a failed earlier build is overwritten by the next one.
+    4.0.0: a beta (X.Y.Z-beta.N) may also come from a HARNESS_GATE_BRANCHES branch; then X must be
+    on that branch (main_ref is its remote ref) and merged into it through a pull request whose
+    head passed the full gate ("Branch verdict" or "Final verdict"). A stable release stays main
+    only with "Final verdict"."""
+    where = check_branch(version, branch, gate_branches)
+    if where.outcome != PASS:
+        return [check_version(git, sha, version), where]
+    rows = [check_version(git, sha, version), where, check_on_main(git, sha, main_ref, branch),
+            check_reviewed(gh_get, repo, sha, branch, verdicts_for(version, branch)),
             tag_absent(gh_get, repo, version), image_tag_state(head, repo, version)]
     try:
         cfg = parse_config(git.show(sha, CONFIG_PATH))
@@ -422,11 +499,31 @@ def tag_image(registry, repo: str, digest: str, version: str, sleep=None) -> Row
     return Row("version tag", PASS, f"{name} -> {digest}" + (f" (visible after {waited} s)" if waited else ""))
 
 
-def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, release_asset=None) -> tuple[list[Row], str]:
-    """(rows, pinned image reference or '')."""
+def build_branch(gh_get, repo: str, sha: str) -> tuple[str, str]:
+    """(branch, problem): the branch a successful release run for commit X ran on (a beta cut from a
+    gate branch). One branch, else the problem."""
+    code, body = gh_get(f"/repos/{repo}/actions/workflows/release.yml/runs?head_sha={sha}&status=success&per_page=100")
+    if code != 200 or not isinstance(body, dict):
+        return "", f"could not list release runs for {sha[:12]} (HTTP {code})"
+    branches = sorted({str(r.get("head_branch") or "") for r in body.get("workflow_runs") or [] if isinstance(r, dict)
+                       and r.get("head_sha") == sha and r.get("path") == RELEASE_WORKFLOW
+                       and r.get("event") == "workflow_dispatch" and r.get("conclusion") == "success"} - {""})
+    if len(branches) != 1:
+        return "", f"{len(branches)} branches have a successful release run for {sha[:12]}: {', '.join(branches) or 'none'}"
+    return branches[0], ""
+
+
+def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, release_asset=None,
+           branch: str | None = None) -> tuple[list[Row], str]:
+    """(rows, pinned image reference or '').
+    4.0.0: a beta tag (vX.Y.Z-beta.N) may sit on a commit of a gate branch. Its branch is `branch`
+    when given, else the branch its release build ran on (main when no run can be found and X is
+    on main). A gate branch that was deleted or rebased since is accepted on GitHub's record that X
+    is the merge commit of a pull request into it with the full gate passed (the reviewed row);
+    built and attested still need that branch. A stable tag must be on main."""
     m = TAG.match(tag)
     if not m:
-        return [Row("tag", FAIL, f"{tag!r} is not vX.Y.Z")], ""
+        return [Row("tag", FAIL, f"{tag!r} is not vX.Y.Z or vX.Y.Z-beta.N")], ""
     version = m.group(1)
     tagged = git.commit(f"refs/tags/{tag}")
     if tagged is None:
@@ -435,8 +532,38 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, 
     if len(parents) != 1:
         return [Row("lineage", FAIL, f"the tagged commit {tagged[:12]} has {len(parents)} parents; a release commit has one")], ""
     parent = parents[0]
-    rows = [Row("lineage", PASS, f"{tag} = {tagged[:12]}, release commit on {parent[:12]}"),
-            check_version(git, tagged, version), check_on_main(git, parent, main_ref), check_reviewed(gh_get, repo, parent)]
+    rows = [Row("lineage", PASS, f"{tag} = {tagged[:12]}, release commit on {parent[:12]}"), check_version(git, tagged, version)]
+    if branch is None:
+        branch = MAIN
+        if is_beta(version):
+            # The branch its release build ran on, first: a gate branch merged into main later (merge
+            # commit) puts X on main too, but its review and attestation are the gate branch's.
+            found, problem = build_branch(gh_get, repo, parent)
+            if found:
+                branch = found
+            elif "HTTP" in problem:
+                rows.append(Row("branch", ERROR, problem))
+                return rows, ""
+            elif not (git.commit(main_ref) and git.is_ancestor(parent, main_ref)):
+                rows.append(Row("branch", FAIL, problem))
+                return rows, ""
+    if branch != MAIN and not is_beta(version):
+        rows.append(Row("branch", FAIL, f"a stable release is cut from {MAIN} only, not {branch}"))
+        return rows, ""
+    reviewed = check_reviewed(gh_get, repo, parent, branch, verdicts_for(version, branch))
+    if branch == MAIN:
+        rows.append(check_on_main(git, parent, main_ref))
+    else:
+        ref = branch_ref(branch)
+        on = check_on_main(git, parent, ref, branch)
+        if on.outcome != PASS and reviewed.outcome == PASS:
+            # The gate branch was deleted, or rebased after the beta: GitHub's record that X is the
+            # merge commit of a pull request into it (full gate passed) is the lineage, together with
+            # the release run on that branch (built) and the attestation from refs/heads/<branch>.
+            on = Row("on branch", PASS, f"{branch} no longer holds {parent[:12]} ({on.detail}); GitHub records it "
+                                        f"as the merge commit of a pull request into {branch}")
+        rows += [Row("branch", PASS, f"beta {version} from {branch}"), on]
+    rows.append(reviewed)
     pins, ref = check_pins(git, parent, tagged, repo, version)
     rows.append(pins)
     try:
@@ -448,8 +575,8 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, 
         rows.append(Row("built", ERROR, "no single pinned image to check"))
         rows.append(Row("attested", ERROR, "no single pinned image to check"))
         return rows, ""
-    rows.append(check_built(gh_get, download, repo, parent, version, ref, release_asset=release_asset))
-    rows.append(check_attested(cfg, run, repo, parent, ref))
+    rows.append(check_built(gh_get, download, repo, parent, version, ref, branch, release_asset=release_asset))
+    rows.append(check_attested(cfg, run, repo, parent, ref, branch))
     return rows, ref
 
 
@@ -672,10 +799,14 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("preflight", help="step 1: the main commit may be released as this version")
     p.add_argument("--version", required=True); p.add_argument("--sha", required=True)
+    p.add_argument("--branch", default=MAIN, help="the branch the release run is on (a beta may come from a gate branch)")
+    p.add_argument("--gate-branches", default="", help="HARNESS_GATE_BRANCHES (the repo variable); unset means main")
     v = sub.add_parser("verify", help="step 3 (and anyone): the vX.Y.Z tag is main plus the pins of an attested image")
     v.add_argument("tag")
     v.add_argument("--artifact-dir", help="keep the build run's artifact (image reference, SBOM) in this folder")
     v.add_argument("--output", help="append ref=<pinned image> to this file ($GITHUB_OUTPUT) when every check passes")
+    v.add_argument("--branch", help="the branch of the released commit (default: main, or for a beta the branch its "
+                                    "release build ran on)")
     c = sub.add_parser("config", help="print attestation=... and reason=... for $GITHUB_OUTPUT")
     t = sub.add_parser("tag-image", help="the build's last step: add :<version> to the checked digest")
     t.add_argument("--version", required=True); t.add_argument("--digest", required=True)
@@ -728,11 +859,12 @@ def main(argv=None) -> int:
         if not SHA.match(a.sha):
             print("--sha must be a full commit SHA", file=sys.stderr)
             return 2
-        rows = preflight(git, live_gh_get, live_head, a.repo, a.sha, a.version, a.main_ref)
+        main_ref = a.main_ref if a.branch == MAIN else branch_ref(a.branch)
+        rows = preflight(git, live_gh_get, live_head, a.repo, a.sha, a.version, main_ref, a.branch, a.gate_branches)
         title = f"Release preflight {a.version} ({a.sha[:12]})"
     else:
         rows, ref = verify(git, live_gh_get, live_download(a.repo, Path(a.artifact_dir) if a.artifact_dir else None),
-                           live_run, a.repo, a.tag, a.main_ref, release_asset=live_release_asset(a.repo))
+                           live_run, a.repo, a.tag, a.main_ref, release_asset=live_release_asset(a.repo), branch=a.branch)
         title = f"Release check {a.tag}"
         if a.output and exit_code(rows) == 0:
             cfg = parse_config(git.show(git.commit(f"refs/tags/{a.tag}") or "", CONFIG_PATH))   # as verify read it

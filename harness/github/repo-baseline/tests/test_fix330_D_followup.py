@@ -90,12 +90,12 @@ class HarnessEnvFloorTests(unittest.TestCase):
 
     def test_azure_identity_without_the_environment_fails(self):
         def azure(r):
-            r[f"{B}/actions/variables/AZURE_CLIENT_ID"] = Response(200, {"name": "AZURE_CLIENT_ID", "value": "x"})
+            r[f"{B}/actions/variables/HARNESS_AZURE_CLIENT_ID"] = Response(200, {"name": "HARNESS_AZURE_CLIENT_ID", "value": "x"})
         self.assertEqual(row(rows_for(vcfg(), azure), "env.harness-main.floor").status, V.FAIL)
         self.assertEqual(row(rows_for(vcfg()), "env.harness-main.floor").status, V.PASS)
 
         def denied(r):
-            r[f"{B}/actions/variables/AZURE_CLIENT_ID"] = Response(403, {"message": "Resource not accessible"})
+            r[f"{B}/actions/variables/HARNESS_AZURE_CLIENT_ID"] = Response(403, {"message": "Resource not accessible"})
         self.assertEqual(row(rows_for(vcfg(), denied), "env.harness-main.floor").status, V.ERROR)
 
 

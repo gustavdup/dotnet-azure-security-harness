@@ -7,8 +7,11 @@ test_340_core_notify.py for core and notify, test_340_steps.py for the github pa
 plants (P-E3, C-E2 and the others) need the test workspace and live in live/rules_kql.py (run by
 live/azure.sh --read-only).
 
-  P-E1 core over a repo's own AZURE_CLIENT_ID       BYPASSED: overwritten     BLOCKED: refused, value kept
-  P-E2 teardown harness, a repo's own AZURE_CLIENT_ID  BYPASSED: deleted       BLOCKED: kept
+  P-E1 core over a repo's own AZURE_CLIENT_ID       BYPASSED: touched         BLOCKED: never read or written,
+                                                                                HARNESS_AZURE_CLIENT_ID set (4.0.0)
+  P-E2 teardown harness, a repo's own AZURE_CLIENT_ID  BYPASSED: deleted       BLOCKED: kept, and a
+       (with this install's value) and another install's HARNESS_AZURE_CLIENT_ID      HARNESS_AZURE_CLIENT_ID
+                                                                                not this install's is kept
   C-E1 control: this install's own variable values are rewritten (core) and deleted (teardown harness)
   P-S1 notify with no e-mail, SMS, voice or Teams   BYPASSED: deploys         BLOCKED: refused, nothing written
   P-S2 W-4 rule, Activity Log not in the workspace   BYPASSED: rule deleted    BLOCKED: refused, names the override
@@ -85,33 +88,38 @@ def teardown(d, target, repo_vars):
 
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
-    # P-E1 (3.3.0 bucket E): the core step never overwrites a repo's own AZURE_CLIENT_ID.
+    # P-E1 (3.3.0 bucket E; 4.0.0): the core step never touches a repo's own AZURE_CLIENT_ID: the
+    # harness's variable is HARNESS_AZURE_CLIENT_ID.
     r = core(d / "e1", repo_vars={f"{S.REPO} AZURE_CLIENT_ID": FOREIGN})
     if r is None or not_built(r[0]):
         record("P-E1", "NOT_BUILT", "step core is not built in this tree")
     else:
         p, calls, after = r
         v = after.get("vars", {}).get(f"{S.REPO} AZURE_CLIENT_ID")
-        said = f"AZURE_CLIENT_ID on {S.REPO} already holds" in p.stdout + p.stderr
-        if v == FOREIGN and p.returncode != 0 and said and not writes(calls):
-            record("P-E1", "BLOCKED", "core refused, the repo's AZURE_CLIENT_ID kept and named, nothing written")
-        elif v != FOREIGN:
-            record("P-E1", "BYPASSED", f"AZURE_CLIENT_ID overwritten (exit {p.returncode})")
+        ours = after.get("vars", {}).get(f"{S.REPO} HARNESS_AZURE_CLIENT_ID")
+        touched = [c for c in calls if c["tool"] == "gh" and c["argv"][:1] == ["variable"] and c["argv"][2:3] == ["AZURE_CLIENT_ID"]]
+        if v == FOREIGN and p.returncode == 0 and not touched and ours == "aaaaaaaa-0000-0000-0000-000000000001":
+            record("P-E1", "BLOCKED", "core left the repo's AZURE_CLIENT_ID alone and set HARNESS_AZURE_CLIENT_ID")
+        elif v != FOREIGN or touched:
+            record("P-E1", "BYPASSED", f"AZURE_CLIENT_ID touched ({len(touched)} gh variable calls, exit {p.returncode})")
         else:
-            record("P-E1", "UNEXPECTED", f"value kept but exit {p.returncode}, refusal named={said}, writes={len(writes(calls))}")
+            record("P-E1", "UNEXPECTED", f"value kept but exit {p.returncode}, HARNESS_AZURE_CLIENT_ID={ours!r}")
 
     # P-E2: teardown harness deletes a variable only when it still holds this install's value.
-    vars_ = {**install_vars(S.REPO), f"{S.REPO} AZURE_CLIENT_ID": FOREIGN}
+    # 4.0.0: a repo's own AZURE_CLIENT_ID is never the harness's, even with this install's value.
+    own = "aaaaaaaa-0000-0000-0000-000000000001"
+    vars_ = {**install_vars(S.REPO), f"{S.REPO} HARNESS_AZURE_CLIENT_ID": FOREIGN, f"{S.REPO} AZURE_CLIENT_ID": own}
     p, calls, after = teardown(d / "e2", "harness", vars_)
     v = after.get("vars", {}).get(f"{S.REPO} AZURE_CLIENT_ID")
+    hv = after.get("vars", {}).get(f"{S.REPO} HARNESS_AZURE_CLIENT_ID")
     if not_built(p):
         record("P-E2", "NOT_BUILT", "command teardown is not built in this tree")
     elif p.returncode != 0:
         record("P-E2", "UNEXPECTED", f"teardown harness failed: {p.stderr[-200:]}")
-    elif v == FOREIGN:
-        record("P-E2", "BLOCKED", "teardown harness kept the repo's AZURE_CLIENT_ID")
+    elif v == own and hv == FOREIGN:
+        record("P-E2", "BLOCKED", "teardown harness kept the repo's AZURE_CLIENT_ID and another install's HARNESS_AZURE_CLIENT_ID")
     else:
-        record("P-E2", "BYPASSED", "teardown harness deleted the repo's AZURE_CLIENT_ID")
+        record("P-E2", "BYPASSED", f"teardown harness deleted AZURE_CLIENT_ID={v is None} HARNESS_AZURE_CLIENT_ID={hv is None}")
 
     # C-E1: this install's own values are rewritten by core and deleted by teardown harness.
     r = core(d / "c1", repo_vars=install_vars(S.REPO))
@@ -120,8 +128,8 @@ with tempfile.TemporaryDirectory() as d:
         record("C-E1", "NOT_BUILT", f"core built={r is not None and not not_built(r[0])}, teardown built={not not_built(p2)}")
     else:
         p, _, after = r
-        ok_set = p.returncode == 0 and after["vars"].get(f"{S.REPO} AZURE_CLIENT_ID") == "aaaaaaaa-0000-0000-0000-000000000001"
-        ok_del = p2.returncode == 0 and f"{S.REPO} AZURE_CLIENT_ID" not in after2.get("vars", {})
+        ok_set = p.returncode == 0 and after["vars"].get(f"{S.REPO} HARNESS_AZURE_CLIENT_ID") == "aaaaaaaa-0000-0000-0000-000000000001"
+        ok_del = p2.returncode == 0 and f"{S.REPO} HARNESS_AZURE_CLIENT_ID" not in after2.get("vars", {})
         record("C-E1", "OK" if ok_set and ok_del else "FAILED", f"rewritten={ok_set} deleted={ok_del}")
 
     # P-S1 (3.3.1 AZ-3, decision 8): no e-mail, no SMS or voice number, no Teams: every alert reaches nobody.

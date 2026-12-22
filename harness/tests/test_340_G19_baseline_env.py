@@ -54,3 +54,16 @@ def test_repo_config_environments_are_all_in_the_applied_state():
     db = BL.applied(json.loads(BL.RECORDING.read_text()), split=BL.split_tags(ROOT))
     BL.config_envs(db, cfg)
     assert set(tomllib.loads(cfg)["environments"]) <= set(_envs(db))
+
+
+def test_applied_state_has_every_required_label_and_branch_policy_of_the_repo_config():
+    # 4.0.0: the self-improvement labels and harness-release's feature/** policy came after the recording.
+    db = BL.applied(json.loads(BL.RECORDING.read_text()))
+    cfg = (ROOT / ".harness" / "baseline.toml").read_text()
+    BL.config_envs(db, cfg)
+    BL.config_state(db, ROOT)
+    st, fails, out = BL.verify(ROOT, db, cfg)
+    assert not [f for f in fails if f.startswith(("labels.", "env."))], fails
+    for name in ("harness-self-improve", "harness-drills", "harness-release"):
+        assert f"env.{name}.exists" in out and f"env.{name}.exists" not in fails, name
+    assert "`labels.harness-si`" in out

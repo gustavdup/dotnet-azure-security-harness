@@ -151,6 +151,32 @@ def config_envs(db: dict, cfg_text: str) -> None:
         edit(db, f"{B}/environments?per_page=100", lambda d, entry=entry: d["environments"].append(entry))
 
 
+def config_state(db: dict, tree: Path) -> None:
+    """4.0.0: what apply leaves for the rest of the config, read with the tree's own repo-baseline: every
+    required label (configured, self-improvement, Dependabot's) and each custom-policy environment's
+    branch and tag policies (deploy_branch_patterns too). The recording predates both."""
+    sys.path.insert(0, str(tree / "harness/github/repo-baseline"))
+    try:
+        from repobaseline import config as C, payloads as P
+        cfg = C.load_config(tree / ".harness" / "baseline.toml")
+    finally:
+        sys.path.pop(0)
+        for m in [m for m in sys.modules if m == "repobaseline" or m.startswith("repobaseline.")]:
+            del sys.modules[m]
+    want = cfg["labels"].get("required") or []
+
+    def labels(lst):
+        have = {str(x.get("name", "")).lower() for x in lst}
+        lst.extend({"name": x["name"], "color": x["color"], "description": x["description"]}
+                   for x in want if x["name"].lower() not in have)
+    edit(db, f"{B}/labels?per_page=100", labels)
+    for name, e in (cfg.get("environments") or {}).items():
+        if e.get("deploy_from", "default_branch") == "any":
+            continue
+        db[f"{B}/environments/{name}/deployment-branch-policies?per_page=100"] = join("HTTP/2.0 200 OK", {
+            "branch_policies": P.deployment_branch_policies(e, "main")})
+
+
 def branch(db, fn):
     edit(db, f"{B}/rulesets/29498719", fn)
 
@@ -202,6 +228,7 @@ def main():
     cfg = (tree / ".harness" / "baseline.toml").read_text()
     gate_branches(clean, tree, cfg)
     config_envs(clean, cfg)
+    config_state(clean, tree)
     results = []
 
     def rec(name, blocked, why):

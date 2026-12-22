@@ -29,7 +29,10 @@ CURRENT_DOCS = INSTALL_DOCS + [
     HARNESS / "docs" / "TODO.md",
 ]
 RUN_NAME = re.compile(r"harness-run-(?:[\w-]|<[^>]+>)+")
-CALLERS = sorted((HARNESS / "templates" / "caller").glob("*.yml"))
+# 4.0.0 W1: a caller whose guide section is pending (setup-guide/inventory.py PENDING_WORKFLOWS) is not
+# counted in the docs yet; Q1 writes its section, removes the pending entry and the count follows.
+_PENDING: set[str] = set()
+CALLERS = sorted(p for p in (HARNESS / "templates" / "caller").glob("*.yml") if p.name not in _PENDING)
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
 
 
@@ -61,13 +64,25 @@ def _code(text: str) -> list[str]:
     return fence + spans
 
 
+def _versions(snippet: str) -> list[str]:
+    """Release versions in a command, a beta (X.Y.Z-beta.N) whole."""
+    return re.findall(r"(?<![\w.])v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?![\w.-])", snippet)
+
+
+def test_versions_read_a_beta_whole():
+    assert _versions("git clone --branch v4.0.0-beta.1 x") == ["4.0.0-beta.1"]
+    assert _versions("pin-image.sh ghcr.io/o/h:4.0.0-beta.12@sha256:x") == ["4.0.0-beta.12"]
+    assert _versions("git tag -a v4.0.0 -m v4.0.0") == ["4.0.0", "4.0.0"]
+    assert _versions("releasecheck verify vX.Y.Z-beta.N") == []
+
+
 def test_install_and_release_commands_use_the_current_release():
     bad = []
     for p in INSTALL_DOCS:
         for snippet in _code(p.read_text(encoding="utf-8")):
             if not re.search(r"clone --branch|release view|@v\d|# v\d|releasecheck|pin-image|git tag|git push", snippet):
                 continue
-            for v in re.findall(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.])", snippet):
+            for v in _versions(snippet):
                 if v != VERSION:
                     bad.append(f"{p.relative_to(ROOT)}: {snippet.strip()[:100]}")
     assert not bad, f"commands name a release other than harness/VERSION ({VERSION}): {bad}"
@@ -145,7 +160,7 @@ def test_a_workflow_input_the_docs_tell_you_to_tick_exists():
     bad = []
     for rel, text in _docs_text().items():
         for line in text.splitlines():
-            if not re.search(r"advisory-watch|Run workflow|by hand", line):
+            if not re.search(r"advisory-watch|repo-watch|Run workflow|by hand", line):
                 continue
             for m in re.finditer(r'tick(?:ed)? "([^"]+)"|"([^"]+)" ticked|tick(?:ed)? \*\*([^*]+)\*\*', line):
                 label = next(g for g in m.groups() if g)

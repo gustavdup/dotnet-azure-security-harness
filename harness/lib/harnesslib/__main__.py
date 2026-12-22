@@ -171,6 +171,26 @@ def _base_offset(explicit_base: str = "") -> float | None:
     return off if -12 <= off <= 14 else None
 
 
+def _base_switched_off(explicit_base: str = "") -> tuple[set[str] | None, str]:
+    """(ids, note): the checks the base commit's rollout.yml switches off (`enabled: false`), so a pull
+    request cannot switch a check off for itself (N4: it counts from the next pull request). None on a
+    push or when the settings are not in the repo (the run's own rollout.yml decides); an empty set
+    when the base had no settings folder, or the base cannot be read (nothing counts as off)."""
+    try:
+        ref = _base(explicit_base)
+        if not ref:
+            return None, ""
+        state, raw = _base_settings_raw("rollout.yml", ref)
+    except policy.PolicyError as exc:
+        return set(), f"{exc}; no check counts as switched off on the base commit"
+    if state == "outside":
+        return None, ""
+    gates = (raw or {}).get("gates") if isinstance(raw, dict) else None
+    if not isinstance(gates, dict):
+        return set(), ""
+    return {str(cid) for cid, g in gates.items() if isinstance(g, dict) and g.get("enabled") is False}, ""
+
+
 def _policy_now(explicit_base: str = "") -> tuple[datetime, str]:
     """The clock for a verdict: now, moved so that "today" under the pull request's rollout.yml offset
     is "today" under the base commit's (G11). With the same offset, or on a push, plain now."""
@@ -1582,8 +1602,12 @@ def cmd_aggregate(a):
     now, moved = _policy_now(getattr(a, "base_ref", "") or "")
     if moved:
         print(f"::warning title=rollout.yml::{moved}")
+    base_off, note = _base_switched_off(getattr(a, "base_ref", "") or "")
+    if note:
+        print(f"::warning title=rollout.yml::{note}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
-                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light)
+                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light,
+                    base_switched_off=base_off)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -1977,6 +2001,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_heartbeat)
     s = sub.add_parser("history"); s.add_argument("--verdict", required=True); s.add_argument("--archive", required=True)
     s.add_argument("--history", required=True); s.add_argument("--keep-days", type=int, default=30); s.set_defaults(fn=cmd_history)
+    # 4.0.0 (F0): `self-improve <step>` and the new check commands (coverage, flaky, botpr, js-audit,
+    # startup-smoke, licences, agents-md). Names, arguments and exit codes: harnesslib/selfimprove/cli.py.
+    from .selfimprove import cli as si_cli
+    si_cli.register_self_improve(sub)
+    si_cli.register_checks(sub)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

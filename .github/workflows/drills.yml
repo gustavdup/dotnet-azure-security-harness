@@ -1,0 +1,243 @@
+# drills (4.0.0, TODO rows 29 and 55): the live drills, monthly, so the gate is proven to still block
+# between releases and not only on release day. Harness repo only: no workflow_call, so a product
+# repo cannot call it, and it runs this repo's own harness/ folder.
+#
+# Job "drills" (environment harness-drills, which holds HARNESS_DRILL_TOKEN): for each repo in the
+# variable HARNESS_DRILL_REPOS (space separated owner/name), drills.sh --execute --scheduled
+# --approve-for that repo. That is refused unless the repo's default branch holds
+# .harness/drill-target.yml naming it with disposable_test_repo: true, and never for this repo. A
+# scheduled run leaves out the steps only a person can judge (D13, D19, R1 to R4). Then the estate
+# drills judge this repo's newest estate-github, estate-azure and estate-watch runs with the job
+# token (read-only). Every scenario writes one row (drill-rows.jsonl).
+#
+# Job "report" (environment harness-main, the row login): one alert payload per row, sent by the
+# shared notify step: one Azure row per scenario (RecordType alert or result, source drill, check id
+# DRILL-<id>). A drill the gate let through (not_blocked) is status FAIL, severity high; the e-mail
+# rule SI-5 reads it (owner decision D8: e-mail first, paging later). Other misses are medium. Nothing pages from here. A run that judged
+# nothing (no token, no marker, no variable) is an ERROR row, never quiet. The run ends red on any
+# FAIL or ERROR row. The rows artifact feeds the self-improvement drill detector.
+name: Scheduled drills (monthly, harness repo)
+# The run title in the Actions list: the event that started the run.
+run-name: "Scheduled drills (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "41 4 3 * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only these drill ids, comma separated (for example D02,E01); empty runs every scheduled drill"
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  # This repo's own settings folder (alert-routes.yml falls back to the harness default).
+  HARNESS_SETTINGS: .harness
+  # Python never imports from the working folder nor from the user site:
+  # harness/README.md#trust-boundaries. The harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+concurrency:
+  group: drills
+  cancel-in-progress: false   # a cancelled run would leave drill pull requests open
+
+jobs:
+  drills:
+    name: Drills (marked test repos and the estate jobs)
+    # The drill token only on the default branch: a manual run on another branch skips this job and
+    # the report job records the run ERROR (no rows).
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    environment: harness-drills  # holds HARNESS_DRILL_TOKEN (the marked test repos only)
+    permissions:
+      contents: read           # this repo's harness/ folder
+      actions: read            # the estate drills read this repo's estate runs and their archives
+    env:
+      CI: "true"
+      DRILL_REPOS: ${{ vars.HARNESS_DRILL_REPOS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # D06 restores a planted package; the test app builds with the .NET 10 SDK.
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - # Only the harness repo has a harness/ folder: anywhere else this stops here.
+        name: Harness (this repo's harness/ folder)
+        run: |
+          set -euo pipefail
+          test -f "$GITHUB_WORKSPACE/harness/VERSION" || { echo "::error title=harness::drills runs only in the harness repo (no harness/VERSION here)"; exit 3; }
+          mkdir -p harness-out/drills
+          : > harness-out/drills/drill-rows.jsonl
+      - name: Pull request drills on the marked test repos
+        env:
+          GH_TOKEN: ${{ secrets.HARNESS_DRILL_TOKEN }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -uo pipefail
+          rows="$GITHUB_WORKSPACE/harness-out/drills/drill-rows.jsonl"
+          judge="$GITHUB_WORKSPACE/harness/validate/live/drill_judge.py"
+          git config --global user.email "drill@example.invalid"
+          git config --global user.name "harness drill"
+          gh auth setup-git   # git push to the test repo uses GH_TOKEN (this runner only)
+          if [ -n "${ONLY:-}" ] && ! [[ ",$ONLY," =~ ,D[0-9] ]]; then
+            echo "only $ONLY: no pull request drill selected"
+            exit 0
+          fi
+          if [ -z "${DRILL_REPOS// /}" ]; then
+            python3 "$judge" record --id SETUP --outcome held --why "HARNESS_DRILL_REPOS is not set: no pull request drill ran" --row-out "$rows"
+            exit 0
+          fi
+          if [ -z "${GH_TOKEN:-}" ]; then
+            python3 "$judge" record --id SETUP --outcome held --why "HARNESS_DRILL_TOKEN is not set in the harness-drills environment: no pull request drill ran" --row-out "$rows"
+            exit 0
+          fi
+          for repo in $DRILL_REPOS; do
+            if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              python3 "$judge" record --id SETUP --outcome held --why "HARNESS_DRILL_REPOS holds a value that is not owner/name" --row-out "$rows"
+              continue
+            fi
+            before=$(wc -l < "$rows")
+            args=(--repo "$repo" --execute --scheduled --approve-for "$repo" --rows "$rows")
+            if [ -n "${ONLY:-}" ]; then args+=(--only "$ONLY"); fi
+            bash harness/validate/live/drills.sh "${args[@]}"
+            code=$?
+            echo "drills.sh on $repo: exit $code"
+            # refused before any drill (exit 2: no marker, not the repo) or no row at all: an ERROR row
+            if [ "$(wc -l < "$rows")" = "$before" ]; then
+              python3 "$judge" record --id SETUP --outcome held --repo "$repo" --why "drills.sh wrote no row for this repo (exit $code: refused or could not start; read the job log)" --row-out "$rows"
+            fi
+          done
+      - name: Estate drills (this repo's estate jobs, read-only)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}   # actions: read on this repo only
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -uo pipefail
+          if [ -n "${ONLY:-}" ] && ! [[ ",$ONLY," =~ ,E[0-9] ]]; then echo "only $ONLY: no estate drill selected"; exit 0; fi
+          args=(--estate-repo "$GITHUB_REPOSITORY" --read-only --rows "$GITHUB_WORKSPACE/harness-out/drills/drill-rows.jsonl")
+          if [ -n "${ONLY:-}" ]; then args+=(--only "$ONLY"); fi
+          bash harness/validate/live/drills.sh "${args[@]}"
+          echo "estate drills: exit $?"
+      - name: Drill rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-drills-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/drills/drill-rows.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # ------------------------------------------------------------------ rows and alerts
+  report:
+    name: Report (rows and alerts)
+    needs: [drills]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: harness-main  # the row login's federated credential is bound to this environment
+    permissions:
+      contents: read           # this repo's harness/ folder and settings
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
+    env:
+      CI: "true"
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      AZURE_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.HARNESS_AZURE_TENANT_ID != '' && vars.HARNESS_AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # Only the harness repo has a harness/ folder: anywhere else this stops here.
+        name: Harness (this repo's harness/ folder)
+        run: |
+          set -euo pipefail
+          home="$GITHUB_WORKSPACE/harness"
+          test -f "$home/VERSION" || { echo "::error title=harness::drills runs only in the harness repo (no harness/VERSION here)"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=1"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL=1 bash "$home/bin/setup-job.sh" --no-app
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-drills-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-drills-
+      - name: Drill rows from the drills job
+        continue-on-error: true          # no artifact: the next step records the run ERROR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-drills-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/drills
+      - # One payload per row; no rows or a bad line is one ERROR payload (never quiet).
+        name: Rows to alert payloads
+        run: |
+          set -uo pipefail
+          mkdir -p harness-out/archive harness-out/drills
+          rows="$RUNNER_TEMP/drills/drill-rows.jsonl"
+          [ -f "$rows" ] && cp "$rows" harness-out/drills/drill-rows.jsonl
+          python3 "$HARNESS_HOME/validate/live/drill_judge.py" payloads --rows harness-out/drills/drill-rows.jsonl \
+            --out harness-out/drills/alerts.jsonl --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "DRILLS_EXIT=$?" >> "$GITHUB_ENV"
+      - # The row login only: the identity may write rows to the DCR and read nothing (D20).
+        name: Azure login (OIDC, rows only)
+        id: azlogin
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
+        continue-on-error: true
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Logs Ingestion token
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true' && steps.azlogin.outcome == 'success'
+        continue-on-error: true
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: |
+          python -P -m harnesslib notify --workflow drills --event "${GITHUB_EVENT_NAME}" --archive harness-out/archive \
+            --state harness-state/notify/state.json --payloads harness-out/drills/alerts.jsonl
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-drills-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-drills-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/drills/
+            harness-out/archive/
+          retention-days: 90
+      - # Red on any missed drill (FAIL row), any drill not judged (ERROR row) or a delivery that failed.
+        name: Verdict
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          echo "drills: payloads exit ${DRILLS_EXIT:-unset}, notify ${NOTIFY:-unset}"
+          [ "${DRILLS_EXIT:-}" = "0" ] && [ "${NOTIFY:-}" = "0" ]

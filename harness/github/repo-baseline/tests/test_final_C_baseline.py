@@ -19,6 +19,7 @@ from repobaseline import config as C  # noqa: E402
 from repobaseline import init as I  # noqa: E402
 from repobaseline import payloads as P  # noqa: E402
 from repobaseline import planner as PL  # noqa: E402
+from repobaseline import selfimprove as SI  # noqa: E402
 from repobaseline import verify as V  # noqa: E402
 from repobaseline.gh import Response  # noqa: E402
 from test_repo_baseline import FakeRunner, base_cfg, codeowners_response, compliant_routes  # noqa: E402
@@ -109,7 +110,7 @@ class CodeownersBindingTests(unittest.TestCase):
         return row(run(base_cfg(), m), "codeowners.floor")
 
     def test_star_or_plain_word_fails(self):
-        full = "/.github/ @o/sec\n/tools/repo-baseline/ @o/sec\n"
+        full = "/.github/ @o/sec\n/tools/repo-baseline/ @o/sec\n" + SI.codeowners_lines("@o/sec")
         self.assertEqual(self.floor(full).status, V.PASS)
         self.assertEqual(self.floor(full.replace("/.github/ @o/sec", "/.github/* @o/sec")).status, V.FAIL)
         self.assertEqual(self.floor(full.replace("/.github/ @o/sec", "/.github/ nobody")).status, V.FAIL)

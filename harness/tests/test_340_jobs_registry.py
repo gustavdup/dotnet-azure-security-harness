@@ -27,8 +27,11 @@ MANIFEST = HARNESS / "github" / "advisory-watch" / "stack-manifest.yml"
 # b340-notes-S1.md, section 2.
 EXPECTED = {
     "repo-nightly": {"EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF",
-                       "AW-HEARTBEAT", "HX-VERSIONS"},
-    "repo-watch": {"advisory-watch"},
+                       "AW-HEARTBEAT", "HX-VERSIONS",
+                       "HX-COVERAGE", "HX-FLAKY", "EST-10",    # 4.0.0 (F0)
+                       "HX-SELFIMPROVE"},                     # 4.0.0 (FX1: every night, also when switched off)
+    "self-improve": set(),                                        # 4.0.0: its health check runs in the nightly
+    "repo-watch": {"repo-watch"},                                  # 4.0.0: was advisory-watch
     "estate-github": {"EST-01-ESTATE", "EST-09", "GH-ORG", "HX-RELEASE", "AW-HEARTBEAT-ESTATE"},
     "estate-azure": {"EST-04", "EST-05", "EST-08"},
     "estate-watch": {"estate-watch"},
@@ -75,9 +78,11 @@ def test_every_workflow_section_says_its_file_scope_and_azure_read(reg):
     assert set(reg.meta) == set(reg.workflows)
     for wf, m in reg.meta.items():
         assert m["file"] == f"{wf}.yml"
-        assert (HARNESS.parent / ".github" / "workflows" / m["file"]).exists() or m["scope"] == "estate", wf
+        # 4.0.0: a section whose checks are all planned may wait for its workflow file (self-improve, group W1).
+        planned_only = all(c.planned for c in reg.workflows[wf])
+        assert (HARNESS.parent / ".github" / "workflows" / m["file"]).exists() or m["scope"] == "estate" or planned_only, wf
     scopes = {wf: m["scope"] for wf, m in reg.meta.items()}
-    assert scopes == {"pr-gate": "repo", "repo-nightly": "repo", "repo-watch": "repo",
+    assert scopes == {"pr-gate": "repo", "repo-nightly": "repo", "repo-watch": "repo", "self-improve": "repo",
                       "estate-github": "estate", "estate-azure": "estate", "estate-watch": "estate"}
     # The estate jobs are not reusable: a product repo cannot call them.
     assert all(not m["reusable"] for m in reg.meta.values() if m["scope"] == "estate")
@@ -172,7 +177,7 @@ def _kev():
 
 
 def _state(seen=()):
-    return {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {k: "x" for k in seen}}}}
+    return {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {k: "x" for k in seen}}}}
 
 
 def _comp_ids(detail: str) -> set[str]:
@@ -578,7 +583,7 @@ def test_the_estate_watch_is_a_watch_for_notify_and_may_record_a_first_run_basel
     assert result.BASELINE_ALLOWED["GH-ORG"] == ("baseline_recorded",)
 
 
-@pytest.mark.parametrize("cid", ["estate-watch", "advisory-watch"])
+@pytest.mark.parametrize("cid", ["estate-watch", "repo-watch"])
 def test_a_watch_with_no_component_in_its_scope_may_report_not_configured(reg, cid):
     # S3: no component in scope -> NOT_RUN not_configured (a repo whose manifest lists only estate
     # components; a harness repo with no estate component, where EST-01-ESTATE also reports it).

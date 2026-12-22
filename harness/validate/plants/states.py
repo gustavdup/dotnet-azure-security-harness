@@ -41,6 +41,8 @@ def _nightly(d, **extra):
     _all_pass(res, NIGHTLY_REQUIRED)
     R.not_configured(res, "EST-04")
     R.not_configured(res, "EST-05")
+    for cid in ("HX-FLAKY", "EST-10", "HX-SELFIMPROVE"):   # 4.0.0: optional nightly checks with nothing to read here
+        R.not_configured(res, cid)
     R.finish(res, "GH-ACCESS", "BASELINE", "baseline_recorded", detail="baseline recorded")
     for cid, (st, why) in extra.items():
         R.finish(res, cid, st, why, 0, 1, new_findings=1 if st == "FAIL" else 0)

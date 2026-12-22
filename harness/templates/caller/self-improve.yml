@@ -1,0 +1,74 @@
+# Security harness: self-improvement (4.0.0), run by the central harness at a pinned release.
+# Copy to .github/workflows/self-improve.yml; same pin as pr-gate.yml.
+# OFF BY DEFAULT: nothing runs unless the repo variable HARNESS_SELF_IMPROVE is exactly `on` (the job
+# below is skipped otherwise) and .harness/self-improve.yml says enabled: true. The secrets live in
+# the environment harness-self-improve (deployment branch: the default branch only). This caller
+# passes each one by name: GitHub gives a called job in an environment that environment's secret only
+# when the caller passes the name too; a name not passed is an empty string, with no error. WF-01 accepts pull_request_target here only while every job is this one pinned call
+# (the harness checks out the default branch only, never the pull request).
+name: Self-improvement (harness)
+# The run title in the Actions list: the event only, never an issue or pull request title.
+run-name: "Self-improvement (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "41 3 * * 1"   # weekly: the scan and the health check
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "scan (all detectors), manual (a request: category and text, or an issue number), report (the monthly lessons issue) or health"
+        type: choice
+        options: [scan, manual, report, health]
+        default: scan
+      category:
+        description: "manual: the category (dependency-fix, missing-test, repo-config)"
+        type: string
+        default: ""
+      text:
+        description: "manual: a short request"
+        type: string
+        default: ""
+      issue:
+        description: "manual: an existing issue number"
+        type: string
+        default: ""
+  # A finished gate run (an agent pull request's attempt; a red Dependabot pull request) and a red
+  # nightly (a check that reported ERROR). The names are those of the two caller templates.
+  workflow_run:
+    workflows: ["Security gate (pull requests and main)", "Repo nightly check (main, settings, updates)"]
+    types: [completed]
+  issues:
+    types: [labeled]          # harness-go-ahead, harness-raise:*, harness-improve, si:snooze, si:wontfix
+  issue_comment:
+    types: [created]          # /snooze and /wontfix
+  pull_request_target:
+    types: [opened, synchronize, reopened, closed, labeled]   # agent pull requests only (harness-si/, copilot/)
+
+permissions: {}
+
+jobs:
+  harness:
+    name: Self-improvement
+    if: vars.HARNESS_SELF_IMPROVE == 'on'
+    # The most the harness jobs may ask for; each job asks for less. No contents: write: the
+    # harness GitHub App pushes, from a job in the environment harness-self-improve.
+    permissions:
+      contents: read
+      actions: write           # read runs and result files; re-run a gate run that could not run (once)
+      issues: write            # one issue per root cause, labels, the status comment
+      pull-requests: write     # mark ready, back to draft, request reviewers
+      copilot-requests: write  # provider copilot in an organization's repo
+      id-token: write          # provider foundry: Azure sign-in, no stored key
+      packages: read           # pull the harness image when its package is private
+    uses: OWNER/HARNESS/.github/workflows/self-improve.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness
+      task: ${{ inputs.task || 'scan' }}
+    # By name, never `secrets: inherit`. Each resolves to the environment harness-self-improve's
+    # value in the harness job that names that environment; none is a repo or organisation secret.
+    secrets:
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ secrets.HARNESS_SI_ANTHROPIC_API_KEY }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN }}
+      HARNESS_SI_COPILOT_TOKEN: ${{ secrets.HARNESS_SI_COPILOT_TOKEN }}
+      HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
+      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}

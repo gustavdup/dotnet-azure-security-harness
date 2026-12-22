@@ -17,6 +17,11 @@
 #                       nuget-props), so an expired entry stops suppressing the advisory.
 #     PR-01-CA          finding is one analyser rule, CAxxxx, or CAxxxx:path/in/repo for one file. It
 #                       covers the warning and the pragma, SuppressMessage, NoWarn or severity line.
+#     PR-01-JS          finding is a GHSA id (an npm or yarn advisory, harnesslib js-audit). Needs
+#                       approved_by.
+#     PR-02             finding is the 24-character fingerprint of one community rule finding (its
+#                       suppress_fingerprint in the PR-02 findings): a false positive. Never covers a
+#                       locked rule's finding (that takes a PR-02-HX entry). Needs approved_by.
 #     PR-02-HX          finding is the 24-character fingerprint `harnesslib locked-findings` prints
 #                       (one finding of a locked rule). Needs approved_by and compensating_control;
 #                       severity high (at most 30 days) or critical (7 days).
@@ -32,6 +37,9 @@
 #                       disappear since the base commit. Needs approved_by.
 #     PR-06             finding is a unit test project allowed to disappear since the base commit.
 #                       Needs approved_by.
+#     PR-11             finding is one package, nuget:<id> or npm:<name>, optionally @<version>; severity
+#                       not below the finding (denied high, copyleft medium, unknown low). Needs
+#                       approved_by.
 #     EST-07            finding is a GHSA id of a Dependabot alert (open or dismissed),
 #                       code-scanning:<alert number> for a dismissed code scanning alert, or
 #                       secret-scanning:<alert number> for a secret scanning alert resolved other

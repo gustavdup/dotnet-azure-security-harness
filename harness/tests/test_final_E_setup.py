@@ -1,9 +1,9 @@
 """3.3.0 final, bucket E: harness/azure/setup.sh against stub az and gh (the sandbox of
 test_fix330_F_setup.py).
 
-E-02 (R3-6): AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are read before anything is
-written; one with another value stops setup (and --add-repo) before any Azure or GitHub write;
-teardown deletes a variable only when it holds this install's value.
+E-02 (R3-6, 4.0.0): the harness's variables are read before anything is written; since 4.0.0 they are
+HARNESS_AZURE_CLIENT_ID, HARNESS_AZURE_TENANT_ID and HARNESS_AZURE_SUBSCRIPTION_ID, so a repo's own
+AZURE_* (its deploys) is never touched; teardown deletes a variable only when it holds this install's value.
 E-10 (R3-17): an export name in setup.env that is another team's setting is never written; B2
 sends back every property of the existing Entra setting.
 E-11 (R3-18): federated credential names do not collide; a credential with the subject keeps its
@@ -66,7 +66,8 @@ def test_help_shows_the_whole_header():
     from test_fix330_F_setup import SETUP
     p = subprocess.run(["bash", str(SETUP), "--help"], capture_output=True, text=True)
     assert p.returncode == 0 and "Administrator or Global Administrator in Entra ID" in p.stdout
-    assert "AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID" in p.stdout and "set -euo" not in p.stdout
+    assert "never a repo's own AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID" in p.stdout and "set -euo" not in p.stdout
+    assert "HARNESS_AZURE_CLIENT_ID" in p.stdout
 
 
 def test_repo_baseline_prints_the_same_collision_free_names():

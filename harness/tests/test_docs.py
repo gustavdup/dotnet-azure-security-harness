@@ -48,13 +48,14 @@ def test_backticked_paths_in_the_docs_exist():
 
 def _registry_ids() -> set[str]:
     reg = yaml.safe_load((HARNESS / "config" / "checks.yml").read_text(encoding="utf-8"))
-    return {c["id"] for w in reg["workflows"].values() for c in w["checks"]}
+    # 4.0.0: a planned check is documented when it is wired (group Q2).
+    return {c["id"] for w in reg["workflows"].values() for c in w["checks"] if not c.get("planned")}
 
 
 def test_readme_names_every_registry_check_and_no_unknown_one():
     ids = {i for i in _registry_ids() if CHECK_ID.fullmatch(i)}
     readme = (HARNESS / "README.md").read_text(encoding="utf-8")
-    other = sorted(i for i in _registry_ids() - ids if i not in readme)  # ids like advisory-watch
+    other = sorted(i for i in _registry_ids() - ids if i not in readme)  # ids like repo-watch
     assert not other, f"checks.yml ids the README never names: {other}"
     gates = set((yaml.safe_load((HARNESS / "config" / "rollout.yml").read_text(encoding="utf-8")).get("gates") or {}))
     named = set(CHECK_ID.findall(readme))

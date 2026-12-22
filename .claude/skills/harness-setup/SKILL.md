@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness (GitHub, Azure or both), asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
+description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades, the 4.0.0 checks, agent pull requests, self-improvement, finding issues, beta releases, scheduled drills, one harness per organisation) from the same guide. Use when the person asks to set up, install, continue or finish the harness (GitHub, Azure or both), asks how to do something with the harness, asks to switch self-improvement on or off or check it, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|self-improve|QUESTION].
 ---
 
 # Setup and usage guide: the harness setup (GitHub and Azure), and "how do I ..."
@@ -19,14 +19,17 @@ read more:
 1. `harness/docs/USING.md`: the usage guide (pull requests, gate modes, verdicts, fixing findings,
    suppressions, the pre-commit hook, skip-CI markers, scheduled jobs and schedules, alerts and pages,
    response cards, dashboards, who to ask, the settings reference, recommended setups, install and
-   updates, Dependabot, FortiGate, paid GitHub features, identities, cost, onboarding, offboarding,
-   troubleshooting, limitations, glossary);
+   updates, beta releases, Dependabot, FortiGate, paid GitHub features, identities, cost, onboarding,
+   offboarding, troubleshooting, limitations, glossary; since 4.0.0 also npm audit, the startup smoke
+   test, licences, agent pull requests and HX-BOTPR, switching a check off, coverage drift, flaky tests,
+   finding issues, agent instructions, and section 31, self-improvement);
 2. `harness/docs/SETUP-GUIDE.md` and `harness/azure/setup-questions.json`: setup steps, rights, settings;
 3. `harness/docs/CHECKS.md`: every check; `harness/README.md`: the operator detail the guide links to;
 4. when the guide points there: `harness/CHANGELOG.md` (what a release changes, its "Breaking
    changes" and "Upgrading from"), `harness/azure/estate/VPN.md` and `harness/azure/estate/README.md`
    (the VPN kit, the team's own rules), `harness/github/repo-baseline/README.md` (repo settings),
-   `harness/docs/TO-CONFIGURE.md` (hand-over) and `harness/docs/TESTING.md` (drills, release checks).
+   `harness/docs/TO-CONFIGURE.md` (hand-over), `harness/docs/TESTING.md` (drills, release checks) and
+   `harness/docs/SELF-IMPROVEMENT.md` (self-improvement in depth).
 
 **Name the section on the local page too.** The page `harness/setup-guide/index.html` holds USING.md,
 SETUP-GUIDE.md, CHECKS.md and harness/README.md, and every heading has an anchor: take GitHub's anchor
@@ -65,7 +68,7 @@ pull request template's line "Setup and usage guide updated (or not needed becau
 
 The setup is one journey, in this order (the page's stages, `harness/setup-guide/journey.json`):
 0 before you start (`#prep`: setup kind, people, rights, tools), 1 GitHub (`#gh-release` to
-`#gh-uptime`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#repos` to connect the
+`#gh-uptime`, then the optional `#gh-new-checks` and `#gh-self-improve`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#repos` to connect the
 product repos, `#estate-jobs` for the estate jobs in the harness repo, then `#finish`), 3 prove it works
 (`#prove-pr`, `#prove-jobs`, `#prove-dash`), 4 day to day (`#daytoday`), 5 upgrades, one more repo,
 removal (`#step-upgrade`, `#step-add-repo`, `#step-teardown`). `/harness-setup` with no argument
@@ -139,6 +142,41 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    merged. After each step compare the outcome with its `success` text; on a failure give its
    `if_fails` text and the matching section. Record each step with
    `progress.py step gh-<id> STATE`, so the page shows it.
+   `gh-new-checks` (agent instructions, the startup smoke test, the 4.0.0 checks) writes files in the
+   app clone: `agents-md --write` and copying the smoke test template run only after the person's yes,
+   on a new branch, and go in by a pull request (the files are agent-locked, so a person opens it).
+   `gh-self-improve` runs only when the person asks for it: follow "Self-improvement" below.
+
+   **Self-improvement (`/harness-setup self-improve`, optional, off by default).** One step at a time,
+   in this order, each after the person's yes (SETUP-GUIDE 1.15, `#setup-115-self-improvement-optional-off-by-default`):
+   1. Ask whether the team has decided which AI provider may receive the repo's code, and who approved
+      it. Without that decision stop here: no AI call happens without `data.approved_by` and
+      `data.approved_on`. Never fill those in yourself.
+   2. `harness/azure/setup.sh self-improve settings` asks in a terminal: the person runs it, or you
+      ask the `self-improve` keys of `setup-questions.json` with their `question` and `help`, write them
+      to `setup.env`, and run it with `--yes` after their yes. It only stages files; show them and
+      say they go in by the person's own pull request. Recommend `start: never` for the first week.
+   3. repo-baseline `plan` with the `[harness_variables] self_improve` values, then `plan --apply --yes`
+      after their yes (labels, variables and the environment `harness-self-improve`, default branch
+      only; planned even when an older `baseline.toml` does not list it). `agents-md --write`, after
+      their yes, for a pull request. This comes before any secret: the environment must exist with its
+      branch limit first (one made in Settings by hand has none).
+   4. Credentials: explain which the settings need (the GitHub App, the agent token, the provider's key
+      or sign-in) and that every secret goes in environment `harness-self-improve` only. The person
+      creates and sets them; you never see, type or read a value. `gh secret list --env
+      harness-self-improve -R OWNER/APP` shows the names.
+   5. `harness/azure/setup.sh self-improve on --repo OWNER/APP --dry-run` (the plan only), show it, then
+      `self-improve on --repo OWNER/APP --yes` only after a clear yes for switching on. A refusal names
+      the missing file, `enabled`, validity or data approval: explain it, never work around it.
+   6. `harness/azure/setup.sh self-improve doctor --repo OWNER/APP` (read only); `--live` makes one
+      small AI call per role with the person's own shell credentials, so ask first.
+   Record with `progress.py step gh-self-improve STATE`. Switching off (`self-improve off`) is never
+   refused; still ask before you run it, unless the person asked for exactly that.
+
+   **Beta releases.** `PYTHONPATH=. python3 -P -m harnesslib.channel show --repo-dir APP` (from
+   `harness/lib`; `-P` needs `PYTHONPATH=.` to find `harnesslib`) is read only;
+   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta|stable` edits the app clone's callers and `updates.yml`, so run it only
+   after the person's yes, on a new branch, for a pull request.
 2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
    `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
    tools, the sign-in, the subscription, the resource providers and which steps the account has the
@@ -289,7 +327,8 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
 ## Commands you may run without asking
 
 Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
-`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
+`access check`, `self-improve status`, `self-improve doctor` (without `--live`),
+`python3 -m harnesslib agents-md --check`, `PYTHONPATH=. python3 -P -m harnesslib.channel show` (from `harness/lib`), `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
 `gh auth status`, `gh release view`, `gh repo view`, `gh secret list` (names only), `gh run list`,
 `repo-baseline ... plan --resolve` (without `--apply`) and `repo-baseline ... verify`.
 Everything else that changes Azure or GitHub needs the per-step yes above.

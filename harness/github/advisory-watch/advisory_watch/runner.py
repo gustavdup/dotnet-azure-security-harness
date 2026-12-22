@@ -45,7 +45,7 @@ NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; 
 
 @dataclass
 class RunOptions:
-    check_id: str = "advisory-watch"
+    check_id: str = "repo-watch"   # 4.0.0: was advisory-watch
     baseline: bool = False
     baseline_if_missing: bool = False
     feeds: dict = field(default_factory=dict)  # feed_id -> {enabled, options...}

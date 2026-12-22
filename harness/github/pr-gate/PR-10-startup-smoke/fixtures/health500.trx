@@ -1,0 +1,65 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="652bd537-8bed-4ff1-950e-0654b6c69491" name="runner@smoke-host" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-22T02:52:24.1108309+00:00" queuing="2026-12-22T02:52:24.1108310+00:00" start="2026-12-22T02:52:22.4743114+00:00" finish="2026-12-22T02:52:24.1158702+00:00" />
+  <TestSettings name="default" id="f38f91ee-46b2-4dc3-a974-9dde7917c9d9">
+    <Deployment runDeploymentRoot="_3f2db2f1fe42_2026-12-22_02_52_24" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="c249c259-1feb-4cae-a9f1-492751e160cb" testId="03042db9-720c-9c82-c559-4b915feeafd9" testName="HarnessSmoke.HarnessStartupSmokeTests.the_app_starts" computerName="smoke-host" duration="00:00:00.2701127" startTime="2026-12-22T02:52:23.7180002+00:00" endTime="2026-12-22T02:52:24.0051110+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c249c259-1feb-4cae-a9f1-492751e160cb">
+      <Output>
+        <ErrorInfo>
+          <Message>HARNESS-SMOKE reason=health_not_success :: /health answered 500</Message>
+          <StackTrace>   at HarnessSmoke.HarnessStartupSmokeTests.the_app_starts() in /w/health500/fixture-app/test/Fixture.StartupSmokeTests/HarnessStartupSmoke.cs:line 146
+   at HarnessSmoke.HarnessStartupSmokeTests.the_app_starts() in /w/health500/fixture-app/test/Fixture.StartupSmokeTests/HarnessStartupSmoke.cs:line 146
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="HarnessSmoke.HarnessStartupSmokeTests.the_app_starts" storage="/w/health500/fixture-app/test/fixture.startupsmoketests/bin/release/net10.0/fixture.startupsmoketests.dll" id="03042db9-720c-9c82-c559-4b915feeafd9">
+      <Execution id="c249c259-1feb-4cae-a9f1-492751e160cb" />
+      <TestMethod codeBase="/w/health500/fixture-app/test/Fixture.StartupSmokeTests/bin/Release/net10.0/Fixture.StartupSmokeTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="HarnessSmoke.HarnessStartupSmokeTests" name="the_app_starts" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="03042db9-720c-9c82-c559-4b915feeafd9" executionId="c249c259-1feb-4cae-a9f1-492751e160cb" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="1" executed="1" passed="0" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.16)
+[xUnit.net 00:00:00.25]   Discovering: Fixture.StartupSmokeTests
+[xUnit.net 00:00:00.33]   Discovered:  Fixture.StartupSmokeTests
+[xUnit.net 00:00:00.36]   Starting:    Fixture.StartupSmokeTests
+warn: Microsoft.AspNetCore.DataProtection.Repositories.FileSystemXmlRepository[60]
+      Storing keys in a directory '/root/.aspnet/DataProtection-Keys' that may not be persisted outside of the container. Protected data will be unavailable when container is destroyed. For more information go to https://aka.ms/aspnet/dataprotectionwarning
+info: Microsoft.Hosting.Lifetime[14]
+      Now listening on: http://*:8080
+info: Microsoft.Hosting.Lifetime[0]
+      Application started. Press Ctrl+C to shut down.
+info: Microsoft.Hosting.Lifetime[0]
+      Hosting environment: HarnessSmoke
+info: Microsoft.Hosting.Lifetime[0]
+      Content root path: /w/health500/fixture-app/src/Fixture.Web
+info: Microsoft.Hosting.Lifetime[0]
+      Application is shutting down...
+[xUnit.net 00:00:00.67]       HARNESS-SMOKE reason=health_not_success :: /health answered 500
+[xUnit.net 00:00:00.67]       Stack Trace:
+[xUnit.net 00:00:00.67]         /w/health500/fixture-app/test/Fixture.StartupSmokeTests/HarnessStartupSmoke.cs(146,0): at HarnessSmoke.HarnessStartupSmokeTests.the_app_starts()
+[xUnit.net 00:00:00.67]         /w/health500/fixture-app/test/Fixture.StartupSmokeTests/HarnessStartupSmoke.cs(146,0): at HarnessSmoke.HarnessStartupSmokeTests.the_app_starts()
+[xUnit.net 00:00:00.67]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.68]   Finished:    Fixture.StartupSmokeTests
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="smoke-host" outcome="Error" timestamp="2026-12-22T02:52:24.0079843+00:00">
+        <Text>[xUnit.net 00:00:00.67]     HarnessSmoke.HarnessStartupSmokeTests.the_app_starts [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

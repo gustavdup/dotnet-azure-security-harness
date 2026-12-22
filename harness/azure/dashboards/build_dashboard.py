@@ -17,8 +17,10 @@ from harness/azure/setup-questions.json "dashboards" (3.4.0, decision D1). It wr
                       Advisories; a link to "Azure and Entra"
   health.json         "Harness health" (<DASHBOARD_NAME>-health): heartbeat per workflow and repo,
                       collectors, checks in ERROR, delivery failures, harness version per repo,
-                      settings drift, tokens, gates in warn mode, the harness's own alerts; row
-                      Versions and updates
+                      settings drift, tokens, gates in warn mode, the harness's own alerts; rows
+                      Versions and updates, and Self-improvement (4.0.0: on or off per repo, tasks,
+                      accepted and rejected, attempts, cost, limits hit, snoozed and dismissed, drills,
+                      the audit steps)
   prs-actions.json    "Pull requests and Actions" (<DASHBOARD_NAME>-prs-actions): gate outcomes per
                       day, checks that block most, warnings over time, durations and estimated
                       minutes (per workflow and per gate mode), Dependabot pull requests opened and
@@ -385,6 +387,8 @@ def check_names(path: Path = CHECKS_YML) -> dict[str, tuple[str, bool]]:
     out: dict[str, tuple[str, bool]] = {}
     for checks in reg.workflows.values():
         for c in checks:
+            if c.planned:   # 4.0.0: named on the dashboards once wired
+                continue
             found = reg.find(c.id)
             if found and c.id not in out:
                 out[c.id] = (found.title or found.id, bool(found.internal))
@@ -1631,6 +1635,107 @@ VERSIONS = [
                  "Pending PR": ("link_pr", "Pull request"), "Pinned": ("link_inventory", "harness/versions.yml")}),
 ]
 
+# 4.0.0 (group Z1): self-improvement on Harness health, from the rows of harnesslib/collect.py SI_COLUMNS
+# (self_improve_status per repo per night, self_improve_event per step) and the scheduled drills workflow's
+# notify rows (source drill, check_id DRILL-<id>, component_id the drilled test repo).
+# The status row's switch is stored as switch_state. SI_LABEL is selfimprove.names.LABEL_TASK (a test
+# keeps them equal); SI_CAPS the reasons that are a limit (the same lists as SI-3 in github/alerts.bicep).
+SI_LABEL = "harness-si"
+SI_CAP_STOPS = ("limit_attempts", "limit_budget", "limit_minutes", "limit_wall_time", "limit_review_rounds", "spend_day",
+                "spend_month")
+SI_CAP_WAITS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day", "spend_usd_per_month")
+SI_CAPS = "(" + ", ".join(f'"{r}"' for r in SI_CAP_STOPS + SI_CAP_WAITS) + ")"
+ISSUE_URL = f'iff(isnotempty(repo) and isnotnull(issue_number), {GH}, "/issues/", tostring(issue_number)), "")'
+SI_ISSUES_URL = f'{GH}, "/issues?q=is%3Aissue+label%3A{SI_LABEL}")'
+SI_EVENTS = f"""{T}
+{F_TIME}
+| where RecordType == "self_improve_event"
+{F_REPO}"""
+
+SELF_IMPROVE = [
+    text("About self-improvement", "From the self-improve workflow (4.0.0): one status row per repo per night, sent when the "
+         "switch is off too, one row per step of a task, and one per scheduled drill. Off by default: a repo turns it on "
+         "with `setup.sh self-improve on`. A person always reviews and merges; the alert rules SI-1 to SI-5 e-mail the "
+         "harness owner.", pos(0, 0, 24, 2)),
+    table("Self-improvement per repo: on or off, tasks and limits", f"""{T}
+{STATE_TIME}
+| where RecordType == "self_improve_status"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo
+| project Repository = repo, Switch = switch_state, Why = switch_reason, Provider = provider, Engine = code_engine,
+    Start = start_policy, ["Open tasks"] = open_tasks, Waiting = waiting, Working = working, ["Needs a person"] = needs_human,
+    Snoozed = snoozed, Dismissed = dismissed, ["Stops (7 days)"] = stops_7d, ["Starts today"] = auto_starts_today,
+    ["Agent PRs open"] = open_agent_prs, ["Spend today (USD)"] = spend_day_usd, ["Spend this month (USD)"] = spend_month_usd,
+    ["Last run"] = last_run, Reported = TimeGenerated, link_issues = {SI_ISSUES_URL}, link_run = {RUN_URL}
+| order by Repository asc""", pos(0, 2, 24, 6),
+          "The newest nightly status row per repo (90 days). Switch: on only when the repo variable and the settings "
+          "both say on (Why says which is off). Snoozed and Dismissed: suggestions a person put aside (Addendum A1). "
+          "Starts today, Agent PRs open and Spend are the global limits' counters. Click Repository or Open tasks for the "
+          "task issues, Reported for the run that sent the row.", dashboard_time=False,
+          links={"Repository": ("link_issues", "Task issues"), "Open tasks": ("link_issues", "Task issues"),
+                 "Reported": RUN_LINK}),
+    table("Tasks per category: accepted and rejected, attempts, time, cost", f"""{SI_EVENTS}
+| where isnotempty(category)
+| summarize Opened = countif(stage == "issue" and reason == "opened"), Started = countif(stage == "start"),
+    Merged = countif(stage == "outcome" and outcome == "merged"), Rejected = countif(stage == "outcome" and outcome == "rejected"),
+    Stops = countif(stage == "stop"), Attempts = max(attempt), Spend = sum(spend_usd), Minutes = sum(minutes),
+    StartAt = minif(TimeGenerated, stage == "start"), ReadyAt = minif(TimeGenerated, stage == "ready"),
+    MergedAt = minif(TimeGenerated, stage == "outcome" and outcome == "merged") by category, repo, issue_number
+| extend ToGreen = datetime_diff("minute", ReadyAt, StartAt) / 60.0, ToMerge = datetime_diff("minute", MergedAt, StartAt) / 60.0
+| summarize Opened = sum(Opened), Started = sum(Started), Merged = sum(Merged), Rejected = sum(Rejected), Stops = sum(Stops),
+    Attempts = avgif(Attempts, Attempts > 0), ToGreen = avgif(ToGreen, isnotnull(ToGreen)), ToMerge = avgif(ToMerge, isnotnull(ToMerge)),
+    Spend = sum(Spend), Minutes = sum(Minutes) by category
+| project Category = category, ["Issues opened"] = Opened, Started, Merged, Rejected,
+    ["Accepted (%)"] = iff(Merged + Rejected > 0, round(100.0 * Merged / (Merged + Rejected), 0), real(null)),
+    ["Attempts per task"] = round(Attempts, 1), ["Hours to green"] = round(ToGreen, 1), ["Hours to merge"] = round(ToMerge, 1),
+    Stops, ["Spend (USD)"] = round(Spend, 2), ["Actions minutes"] = Minutes
+| order by Category asc""", pos(0, 8, 24, 6),
+          "Steps in the time range, per category. Accepted: agent pull requests merged out of those merged or rejected "
+          "(closed unmerged). Attempts per task: the highest attempt of each started task, averaged. Hours to green: "
+          "start to ready for review (full gate green and AI review passed); to merge: start to merged. Spend: what "
+          "each provider reported, or an estimate."),
+    table("Stops and waits by reason (limits hit)", f"""{SI_EVENTS}
+| where stage == "stop" or outcome == "waiting"
+| summarize Times = count(), Tasks = dcount(issue_number), arg_max(TimeGenerated, repo, issue_number)
+    by Kind = iff(stage == "stop", "stopped", "waiting"), reason
+| project Reason = reason, Kind, Limit = iff(reason in {SI_CAPS}, "yes", ""), Times, Tasks, Last = TimeGenerated,
+    link_issue = {ISSUE_URL}
+| order by Times desc""", pos(0, 14, 12, 8),
+          "Why tasks stopped or issues wait for a person's go-ahead, in the time range. Limit yes: a per-issue or global "
+          "limit (alert SI-3). Click Reason for the newest such issue.", links={"Reason": ("link_issue", "Task issue")}),
+    table("Snoozed and dismissed suggestions", f"""{SI_EVENTS}
+| where stage in ("snooze", "dismiss")
+| summarize arg_max(TimeGenerated, outcome, reason, actor) by repo, issue_number, stage
+| project When = TimeGenerated, Repository = repo, Issue = issue_number, Action = stage, Outcome = outcome, Reason = reason,
+    By = actor, link_issue = {ISSUE_URL}
+| order by When desc""", pos(12, 14, 12, 8),
+          "Suggestions a person snoozed (until a date) or dismissed (with a reason), the newest action per issue. "
+          "Outcome refused: by a bot, an agent or someone without write access (alert SI-2). Click Issue for it.",
+          links={"Issue": ("link_issue", "Issue")}),
+    table("Scheduled drills (each must be blocked)", f"""{T}
+{STATE_TIME}
+| where RecordType in ("alert", "result") and source == "drill"
+| summarize arg_max(TimeGenerated, status, severity, summary, run_id, run_url, workflow, repo) by check_id, component_id
+| extend Result = case(status == "PASS", "blocked", status == "FAIL" and severity == "high", "not blocked",
+    status == "FAIL", "failed", "could not judge")
+| project Drill = check_id, ["Test repository"] = component_id, Result, Summary = summary, When = TimeGenerated,
+    link_run = {RUN_URL}
+| order by Result desc, Drill asc""", pos(0, 22, 24, 6),
+          "The newest result of each scheduled drill (90 days). not blocked: the gate let a planted problem through "
+          "(alert SI-5); failed: blocked by another check than expected, or a control went wrong; could not judge: "
+          "the drill did not run. Click When for the drill run.", dashboard_time=False,
+          links={"When": RUN_LINK}),
+    table("Self-improvement steps (audit, newest 200)", f"""{SI_EVENTS}
+| top 200 by TimeGenerated desc
+| project When = TimeGenerated, Repository = repo, Issue = issue_number, Category = category, Step = stage, Outcome = outcome,
+    Reason = reason, By = actor, Provider = provider, Model = model,
+    Effort = iff(effort_honoured == false, strcat(effort, " (not honoured)"), effort), Attempt = attempt,
+    ["Spend (USD)"] = spend_usd, link_issue = {ISSUE_URL}, link_run = {RUN_URL}""", pos(0, 28, 24, 10),
+          "One row per step (plan 4.7): who did what, with which provider, model and effort (not honoured: the provider "
+          "cannot set it), and the result. Prompts are kept as a hash and size only, never shown. Click Issue for the "
+          "task, When for the run.", links={"Issue": ("link_issue", "Task issue"), "When": RUN_LINK}),
+]
+
 GLOSSARY = """\
 | Word | Means |
 | --- | --- |
@@ -1715,7 +1820,7 @@ LAYOUT = "rows"
 # Each dashboard: tiles, top panels, then one open row per section, then the folded glossary row last.
 SPECS = {
     "action-needed": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Azure and Entra", AZURE_IN_ACTION)]),
-    "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS)]),
+    "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS), ("Self-improvement", SELF_IMPROVE)]),
     "prs-actions": (ACTIVITY_TILES, ACTIVITY, []),
     "azure-entra": (AZURE_ENTRA_TILES, AZURE_ENTRA, [("Azure alerts", AZURE_ALERTS), ("Entra and control plane", ENTRA_CONTROL),
                                                     ("Log exports", LOG_EXPORTS), ("VPN sign-ins", VPN)]),

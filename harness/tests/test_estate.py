@@ -83,10 +83,10 @@ def _kev():
 
 def test_kev_sweep_detects_matches_the_watch_never_recorded():
     kev = _kev()
-    o = E.kev_sweep(kev, MANIFEST, {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
+    o = E.kev_sweep(kev, MANIFEST, {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
     assert o.status == "FAIL" and o.new_findings > 0
     # once the watch has recorded every match: PASS
-    o2 = E.kev_sweep(kev, MANIFEST, {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {k: "x" for k in _all_keys(kev)}}}}, NOW, {})
+    o2 = E.kev_sweep(kev, MANIFEST, {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {k: "x" for k in _all_keys(kev)}}}}, NOW, {})
     assert o2.status == "PASS", o2.detail
 
 
@@ -104,7 +104,7 @@ def _all_keys(kev):
             return R()
     comps = load_manifest(MANIFEST)
     res = CisaKev().fetch(FetchContext(http=H(), components=comps, cache={}))
-    return {f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}" for m in match_all(res.advisories, comps, "high")}
+    return {f"repo-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}" for m in match_all(res.advisories, comps, "high")}
 
 
 def test_kev_sweep_error_cases():

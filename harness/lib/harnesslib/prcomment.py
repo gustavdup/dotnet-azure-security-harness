@@ -56,6 +56,9 @@ CHECK_JOB = {
     "HX-SELFTEST": "Harness self-test (this repo only)",
     "HX-ACTIONLINT": "Harness self-test (this repo only)",
     "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
+    # 4.0.0
+    "PR-01-JS": "npm and yarn audit (PR-01-JS)", "PR-10": "App starts (PR-10)",
+    "PR-11": "Build, vulnerable packages and unit tests", "HX-BOTPR": "Pipeline safety and .NET version",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
 

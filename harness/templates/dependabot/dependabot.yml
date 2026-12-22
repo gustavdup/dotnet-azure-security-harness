@@ -7,6 +7,14 @@
 # labels each grouped pull request security-update or routine-update from its group name.
 # A 3.1.x file with three groups per app entry (<job>-security, -minor-patch, -major) is refused
 # from 3.3.0 (WF-01 says which groups to write): copy the app entries' groups from this file.
+# Harness channel (4.0.0, .harness/updates.yml harness_channel): this file is the same for stable and
+# beta. Dependabot reads versions from git tags; a tag vX.Y.Z-beta.N (and a GitHub pre-release) is a
+# pre-release, and it is proposed only to a pin that is itself a pre-release version, so a repo on a
+# stable release is never offered a beta and needs no ignore rule. A beta repo is offered the final
+# release when it ships; a newer beta is taken with (from harness/lib of a harness clone)
+# PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta (the nightly
+# HX-VERSIONS row says when one is out). Do not add an ignore rule for the harness callers: on the
+# beta channel it would also hold back the final release.
 version: 2
 updates:
   - package-ecosystem: nuget

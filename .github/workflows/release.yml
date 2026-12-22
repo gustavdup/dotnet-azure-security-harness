@@ -1,5 +1,5 @@
 # release: build, attest and publish one harness version (harness/README.md#releasing-the-harness).
-# Both steps run by hand on main, in the harness-release environment (a reviewer approves each run):
+# Both steps run by hand on main (a beta also on a gate branch, below), in the harness-release environment (a reviewer approves each run):
 #   build   (step 2) harnesslib.releasecheck preflight: the main commit was merged through a pull
 #           request whose "Final verdict" passed, harness/VERSION and the CHANGELOG match, neither
 #           the v<version> tag nor the :<version> image exists (an image tag is pushed once), and
@@ -15,6 +15,12 @@
 #           recorded, and its attestations verify. Then the GitHub release, with the image
 #           reference and the SBOM attached (verify reads the reference there after the run
 #           artifact expires).
+# Beta releases (4.0.0): version X.Y.Z-beta.N. Same steps, same checks, image tag :X.Y.Z-beta.N
+# (pushed once, never moved), and the GitHub release is a pre-release (never "latest"). A beta may run
+# on main or on a branch in the repo variable HARNESS_GATE_BRANCHES whose pull request passed the full
+# gate ("Branch verdict"); releasecheck preflight and verify refuse anything else. A stable X.Y.Z runs
+# on main only, with "Final verdict". Product repos move to a beta only when they opted in
+# (.harness/updates.yml harness_channel: beta).
 # Step 3, the release commit and the v* tag, is the owner's: the v* tag ruleset lets only the repo
 # admin create a v* tag, and this workflow never creates or pushes one. A workflow's GITHUB_TOKEN
 # cannot change workflow files, so it could not make the pin commit anyway. The printed step 3
@@ -26,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The version in harness/VERSION, for example 3.0.0 (no leading v)"
+        description: "The version in harness/VERSION, for example 4.0.0 or 4.0.0-beta.1 (no leading v)"
         required: true
         type: string
       step:
@@ -51,7 +57,8 @@ env:
 jobs:
   build:
     name: Build, attest and check the harness image
-    if: github.ref == 'refs/heads/main' && inputs.step == 'build'
+    # main for every version; a beta also from a gate branch (preflight checks HARNESS_GATE_BRANCHES).
+    if: inputs.step == 'build' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/') && contains(inputs.version, '-beta.')))
     environment: harness-release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -66,20 +73,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0       # main's history: releasecheck checks the commit is on main
+          fetch-depth: 0       # the branch history: releasecheck checks the commit is on main (or the gate branch)
       - name: Release tools (harnesslib from this main checkout)
         run: |
           python3 -m venv "$RUNNER_TEMP/rvenv"
           "$RUNNER_TEMP/rvenv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r harness/requirements.txt
-      - name: Preflight (reviewed commit on main, version, tag and image tag not taken, attestation possible)
+      - name: Preflight (reviewed commit on main or a gate branch, version, tag and image tag not taken, attestation possible)
         id: cfg
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          GATE_BRANCHES: ${{ vars.HARNESS_GATE_BRANCHES }}
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 2; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]] || { echo "::error::version must be X.Y.Z or X.Y.Z-beta.N"; exit 2; }
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck preflight \
-            --version "$VERSION" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"
+            --version "$VERSION" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" \
+            --gate-branches "$GATE_BRANCHES" --summary "$GITHUB_STEP_SUMMARY"
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck config >> "$GITHUB_OUTPUT"
       - name: Scanner mirror (every pinned Docker Hub image has its ghcr.io copy, same digest)
         # A release never ships a pin without its copy: the gate pulls the scanners from the copy
@@ -97,10 +106,18 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           staging="$image:rc-$GITHUB_SHA"
           echo "$GITHUB_REPOSITORY" > harness/SOURCE     # the approved source WF-01 checks in product repos
+          # The image is the harness tree plus this commit's reusable workflows as /harness/workflows:
+          # HX-COVERAGE in a product repo reads what the gates it calls run from there, with no access
+          # to the harness repo (it may be private). Built from a copy; the checkout stays as it is.
+          ctx=$(mktemp -d)
+          cp -R harness/. "$ctx/"
+          mkdir "$ctx/workflows"
+          cp .github/workflows/*.yml "$ctx/workflows/"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$staging" harness
+            -t "$staging" "$ctx"
+          rm -rf "$ctx"
           docker push -q "$staging"
           docker logout ghcr.io >/dev/null
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$staging")
@@ -189,6 +206,7 @@ jobs:
           docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
           docker rm "$cid" >/dev/null
           test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
+          for f in .github/workflows/*.yml; do [ -e "$f" ] || continue; cmp -s "$f" "$RUNNER_TEMP/harness/workflows/${f##*/}" || { echo "::error::the image's workflows/ differs from .github/workflows (${f##*/})"; exit 1; }; done
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r "$RUNNER_TEMP/harness/requirements.txt"
           PYTHONPATH="$RUNNER_TEMP/harness/lib" "$RUNNER_TEMP/venv/bin/python" -P -m harnesslib --help >/dev/null
@@ -196,7 +214,7 @@ jobs:
             for p in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
               gh attestation verify "oci://$STAGING" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$GITHUB_SHA" \
-                --source-ref refs/heads/main --deny-self-hosted-runners --predicate-type "$p" >/dev/null
+                --source-ref "$GITHUB_REF" --deny-self-hosted-runners --predicate-type "$p" >/dev/null
             done
           fi
           echo "$REF" > "$RUNNER_TEMP/release/ref.txt"
@@ -243,18 +261,19 @@ jobs:
             echo "  && harness/bin/pin-image.sh $REF \\"
             echo "  && git add .github/workflows && git commit -m \"Release v$VERSION: pin the harness image\" \\"
             echo "  && test -z \"\$(git status --porcelain)\" && git tag -a v$VERSION -m v$VERSION \\"
-            echo "  && GH_TOKEN=\$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v$VERSION --repo $GITHUB_REPOSITORY \\"
+            echo "  && GH_TOKEN=\$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v$VERSION --repo $GITHUB_REPOSITORY --branch $GITHUB_REF_NAME \\"
             echo "  && git push origin v$VERSION"
             echo "git switch main"
             echo '```'
             echo
             echo "If it stopped: nothing was pushed. Remove a local tag with git tag -d v$VERSION, fix the cause, run it again."
-            echo "Then step 4: run this workflow on main with version $VERSION and step publish."
+            echo "Then step 4: run this workflow on $GITHUB_REF_NAME with version $VERSION and step publish."
+            if [ "${VERSION%-beta.*}" != "$VERSION" ]; then echo; echo "A beta: published as a GitHub pre-release. Only product repos with harness_channel: beta take it."; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     name: Check the release tag and publish the GitHub release
-    if: github.ref == 'refs/heads/main' && inputs.step == 'publish'
+    if: inputs.step == 'publish' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/') && contains(inputs.version, '-beta.')))
     environment: harness-release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -269,7 +288,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0       # main's history and the tags
+          fetch-depth: 0       # the branches' history and the tags
           fetch-tags: true
       - name: Release tools (harnesslib from this main checkout)
         run: |
@@ -281,10 +300,10 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 2; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]] || { echo "::error::version must be X.Y.Z or X.Y.Z-beta.N"; exit 2; }
           # On success it writes ref=, attestation= and reason= (the tag's harness/config/release.yml).
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck verify "v$VERSION" \
-            --repo "$GITHUB_REPOSITORY" --artifact-dir "$RUNNER_TEMP/build" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" --artifact-dir "$RUNNER_TEMP/build" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
       - name: GitHub release (image reference and SBOM attached)
         env:
           VERSION: ${{ inputs.version }}
@@ -305,9 +324,13 @@ jobs:
             att="Not attested: $REASON"
           fi
           { echo "Image: \`$REF\`"; echo; echo "$att"; echo; } > "$RUNNER_TEMP/notes.md"
-          # The version's lead, "Breaking changes" and "Upgrading from" (CHANGELOG at the tag): a product
-          # repo's Dependabot bump pull request shows these notes (3.4.0 round 4 S5).
+          # A beta is a pre-release and never "latest": Dependabot and the stable channel skip it.
+          channel=()   # stable: GitHub's own choice of "latest" (by version), as before 4.0.0
+          case "$VERSION" in *-beta.*) channel=(--prerelease --latest=false)
+            { echo "Beta (pre-release): only product repos with harness_channel: beta in .harness/updates.yml take it."; echo; } >> "$RUNNER_TEMP/notes.md" ;; esac
+          # The version's lead, "Breaking changes" and "Upgrading from" (CHANGELOG at the tag, a beta's own
+          # "## X.Y.Z-beta.N" entry too): a product repo's Dependabot bump pull request shows these notes (3.4.0 round 4 S5).
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck notes \
             --version "$VERSION" --repo "$GITHUB_REPOSITORY" >> "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+          gh release create "v$VERSION" --verify-tag "${channel[@]}" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
             -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/harness-$VERSION.sbom.cdx.json" "$RUNNER_TEMP/harness-$VERSION.ref.txt"

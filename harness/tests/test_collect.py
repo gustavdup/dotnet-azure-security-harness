@@ -330,7 +330,8 @@ def test_no_alert_rule_can_fire_on_collector_rows():
     """Each rule either keeps one RecordType that no collector sends, or needs a due date, which no
     collector row carries (SEND_COLUMNS). main-verdict-failed in particular reads check rows."""
     rules = _rules()
-    assert len(rules) == 10 and "main-verdict-failed" in rules and "w4-monitoring-changed" not in rules
+    # 4.0.0 (Z1): six self-improvement rules, on the self-improvement rows only
+    assert len(rules) == 16 and "main-verdict-failed" in rules and "w4-monitoring-changed" not in rules
     health = rules[COLLECTOR_HEALTH]
     assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
     # 3.4.0 (G12): no page flag; item "missed run" is not a wake-up item, so it goes to notify
@@ -441,7 +442,7 @@ def test_collector_job_is_least_privilege(name):
 def test_collectors_are_independent_of_the_estate_job_and_the_sender_waits():
     assert "needs" not in WF["jobs"]["collect-prs"] and "needs" not in WF["jobs"]["collect-runs"]
     send = WF["jobs"]["collect-send"]
-    assert send["needs"] == ["collect-prs", "collect-runs"] and send["if"].startswith("${{ always() && vars.AZURE_CLIENT_ID")
+    assert send["needs"] == ["collect-prs", "collect-runs"] and send["if"].startswith("${{ always() && vars.HARNESS_AZURE_CLIENT_ID")
     assert WF["permissions"] == {}
 
 

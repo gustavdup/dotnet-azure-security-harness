@@ -8,13 +8,16 @@
 # GitHub holds a merge while the analysis runs, so keep this workflow on every pull request to the
 # default branch: no paths filter. CodeQL is not one of the verdict's inputs because a separate
 # workflow's result cannot be read reliably from inside pr-gate.
+# 4.0.0 (TODO row 62): pull requests into the branches in the repo variable HARNESS_GATE_BRANCHES
+# (the same patterns as the gate's full mode; unset means main) are analysed too. The `scope` job
+# decides from the event payload and that variable only; other bases are skipped.
 name: CodeQL code scan
 # The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
 run-name: "${{ github.event_name == 'pull_request' && format('CodeQL code scan: PR #{0}', github.event.pull_request.number) || format('CodeQL code scan: {0} ({1})', github.ref_name, github.event_name) }}"
 
 on:
   pull_request:
-    branches: [main]
+    # No branches: the scope job picks the default branch and HARNESS_GATE_BRANCHES.
   push:
     branches: [main]
   schedule:
@@ -29,9 +32,52 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which pull requests are analysed: the default branch and the HARNESS_GATE_BRANCHES patterns
+  # (GitHub branch globs, comma or space separated; unset means main). Every other event runs.
+  scope:
+    name: CodeQL scope (default branch and gate branches)
+    if: vars.HARNESS_CODE_SECURITY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Analyse this event?
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GATE_BRANCHES: ${{ vars.HARNESS_GATE_BRANCHES }}
+        shell: python3 -I {0}
+        run: |
+          import os, re
+          def glob(p):
+              # GitHub branch filter globs: * stays inside one path segment, ** crosses /, ? is one character.
+              out, i = "", 0
+              while i < len(p):
+                  if p.startswith("**", i):
+                      out, i = out + ".*", i + 2
+                  elif p[i] == "*":
+                      out, i = out + "[^/]*", i + 1
+                  elif p[i] == "?":
+                      out, i = out + "[^/]", i + 1
+                  else:
+                      out, i = out + re.escape(p[i]), i + 1
+              return re.compile(out + r"\Z")
+          e = os.environ.get
+          base = e("BASE", "")
+          pats = [x for x in re.split(r"[\s,]+", e("GATE_BRANCHES", "") or "main") if x and not x.startswith("!")]
+          run = e("EVENT") != "pull_request" or base == e("DEFAULT_BRANCH", "") or any(glob(p).match(base) for p in pats)
+          print("CodeQL " + ("runs" if run else "skipped: base branch not in HARNESS_GATE_BRANCHES"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("run=" + ("true" if run else "false") + "\n")
+
   analyze:
     name: CodeQL (C#, build-mode none)
-    if: vars.HARNESS_CODE_SECURITY == 'true'
+    needs: [scope]
+    if: vars.HARNESS_CODE_SECURITY == 'true' && needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

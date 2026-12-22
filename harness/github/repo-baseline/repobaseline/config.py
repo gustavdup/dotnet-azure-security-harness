@@ -7,6 +7,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from . import selfimprove as SI
+
 TIERS = ("free", "ghas")
 PLANS = ("free", "pro", "team", "enterprise")
 VISIBILITIES = ("private", "public", "internal")
@@ -39,7 +41,10 @@ FLOOR_ACTIONS = {"default_workflow_permissions": ("read",), "can_approve_pull_re
 # The harness settings files that grant exceptions or decide who hears about what. One list for
 # codeowners.floor (verify, each must have a real owner) and for the security owner's rows in the
 # CODEOWNERS block init writes (R2-M3: the security owner alone owns them).
-SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml")
+# 4.0.0 (B1): the self-improvement settings (who may give a go-ahead, the limits), its dismissals and the
+# flaky-test quarantine are exceptions too (selfimprove.SETTINGS_FILES).
+SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml",
+                  *SI.SETTINGS_FILES)
 # Every other file in the settings folder that decides what the gate scans or how it judges (3.3.1, G4):
 # app.yml (solution, infra_dir, test projects), guard.yml, owners.yml, the update and estate settings,
 # and the scanner baselines. codeowners.floor needs a real owner for each, so a CODEOWNERS that names
@@ -48,6 +53,11 @@ SETTINGS_SCOPE_FILES = ("app.yml", "guard.yml", "owners.yml", "updates.yml", "es
                         "baselines/checkov.baseline.json", "baselines/semgrep.baseline.json")
 # The environment that holds the harness secrets and the Azure identity: main only.
 HARNESS_ENV = "harness-main"
+# 4.0.0 (B1): the environment that holds every self-improvement secret: main only, like harness-main,
+# so a workflow on a pull request branch can never read them.
+SI_ENV = SI.ENVIRONMENT
+# Environments that must deploy from the default branch only (the floor).
+DEFAULT_BRANCH_ONLY_ENVS = (HARNESS_ENV, SI_ENV)
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -83,6 +93,10 @@ DEFAULTS: dict = {
         # Every other pull request gets the light gate (the quick checks a draft runs). The default
         # branch always gets the full gate, listed or not.
         "gate_branches": "main",
+        # 4.0.0 (B1): values for the self-improvement variables (selfimprove.MANAGED_VARIABLES), for
+        # example HARNESS_AGENT_LOGINS. "" or missing: not managed here (setup sets it; verify shows
+        # whether it is set). Never HARNESS_SELF_IMPROVE: setup.sh self-improve on|off owns the switch.
+        "self_improve": {},
     },
     "security": {
         "dependabot_alerts": True,
@@ -147,6 +161,8 @@ DEFAULTS: dict = {
         "dependabot_file": ".github/dependabot.yml",
         "default_color": "ededed",
         "label": [],
+        # 4.0.0 (B1): every self-improvement label (harnesslib/selfimprove/names.py LABELS) is required.
+        "self_improve": True,
     },
     "actions": {
         "default_workflow_permissions": "read",
@@ -173,6 +189,10 @@ DEFAULTS: dict = {
 ENV_DEFAULTS: dict = {
     "deploy_from": "default_branch",
     "deploy_tag_patterns": [],
+    # 4.0.0 (RB): more branches (names or GitHub globs, for example "feature/**") that may deploy, on
+    # top of the default branch. Needs deploy_from = default_branch. Never on harness-main or
+    # harness-self-improve (the floor).
+    "deploy_branch_patterns": [],
     "required_reviewers": [],
     "reviewer_teams": [],
     "prevent_self_review": False,
@@ -199,6 +219,17 @@ def _merge(base: dict, override: dict) -> dict:
         else:
             out[key] = copy.deepcopy(value)
     return out
+
+
+def plan_environments(cfg: dict) -> dict:
+    """The environments plan and apply manage: the config's, plus harness-self-improve with the
+    default-branch-only settings when the config does not list it (4.0.0, SETUP-3). A baseline.toml
+    written before 4.0.0 has no such block; without this, the owner would make the environment by hand
+    (no branch limit) or the first job naming it would create it open. An explicit block wins."""
+    envs = dict(cfg["environments"])
+    if SI_ENV not in envs:
+        envs[SI_ENV] = copy.deepcopy(ENV_DEFAULTS)
+    return envs
 
 
 def parse_config(raw: dict, dependabot_text: str | None = None) -> dict:
@@ -257,8 +288,12 @@ def dependabot_labels(text: str) -> list[str]:
 def required_labels(cfg: dict, dependabot_text: str | None) -> list[dict]:
     """[{name, color, description}] the repo must have: configured labels plus Dependabot's."""
     lab = cfg["labels"]
+    si = {x["name"]: x for x in SI.labels()} if lab.get("self_improve") is True else {}
     by_name = {x["name"]: {"name": x["name"], "color": str(x.get("color") or lab["default_color"]).lstrip("#").lower(),
                            "description": str(x.get("description") or "")} for x in lab["label"]}
+    for n, x in si.items():
+        # The contract's colour and description, so a task label means the same in every repo.
+        by_name[n] = dict(x)
     for n in dependabot_labels(dependabot_text or ""):
         by_name.setdefault(n, {"name": n, "color": lab["default_color"], "description": "Used by .github/dependabot.yml"})
     return list(by_name.values())
@@ -350,6 +385,11 @@ def validate(cfg: dict) -> None:
             errors.append(f"environments.{name}.deploy_from must be default_branch or any")
         if env["deploy_from"] == "any" and env["deploy_tag_patterns"]:
             errors.append(f"environments.{name}: deploy_tag_patterns needs deploy_from = default_branch")
+        dbp = env["deploy_branch_patterns"]
+        if not isinstance(dbp, list) or not all(isinstance(x, str) and GATE_BRANCH_RE.fullmatch(x) for x in dbp):
+            errors.append(f"environments.{name}.deploy_branch_patterns must be a list of branch names or globs")
+        elif env["deploy_from"] == "any" and dbp:
+            errors.append(f"environments.{name}: deploy_branch_patterns needs deploy_from = default_branch")
         total = len(env["required_reviewers"]) + len(env["reviewer_teams"])
         if total > MAX_ENV_REVIEWERS:
             errors.append(f"environments.{name}: at most {MAX_ENV_REVIEWERS} reviewers in total")
@@ -357,6 +397,9 @@ def validate(cfg: dict) -> None:
             errors.append(f"environments.{name}.wait_timer must be 0 to 43200 minutes")
         if env["prevent_self_review"] and total == 0:
             errors.append(f"environments.{name}: prevent_self_review needs at least one reviewer")
+    if not isinstance(cfg["labels"]["self_improve"], bool):
+        errors.append("labels.self_improve must be true or false")
+    errors += SI.config_problems(cfg["harness_variables"]["self_improve"])
     for x in cfg["labels"]["label"]:
         if not isinstance(x, dict) or not str(x.get("name") or "").strip():
             errors.append("labels.label entries need a name")
@@ -402,10 +445,13 @@ def floor_problems(cfg: dict) -> list[str]:
     for k, allowed in FLOOR_ACTIONS.items():
         if cfg["actions"][k] not in allowed or isinstance(cfg["actions"][k], bool) != isinstance(allowed[0], bool):
             errors.append(f"floor: actions.{k} must be {' or '.join(str(x).lower() if isinstance(x, bool) else x for x in allowed)}")
-    hm = cfg["environments"].get(HARNESS_ENV)
-    if hm is not None and (hm["deploy_from"] != "default_branch" or hm["deploy_tag_patterns"]):
-        errors.append(f"floor: environments.{HARNESS_ENV} must deploy from the default branch only "
-                      "(it holds the harness secrets and the Azure identity)")
+    for env_name in DEFAULT_BRANCH_ONLY_ENVS:
+        hm = cfg["environments"].get(env_name)
+        if hm is not None and (hm["deploy_from"] != "default_branch" or hm["deploy_tag_patterns"]
+                               or hm.get("deploy_branch_patterns")):
+            what = ("the harness secrets and the Azure identity" if env_name == HARNESS_ENV
+                    else "every self-improvement secret")
+            errors.append(f"floor: environments.{env_name} must deploy from the default branch only (it holds {what})")
     if not isinstance(br.get("rulesets_unavailable_reason", ""), str):
         errors.append("branch_ruleset.rulesets_unavailable_reason must be text")
     single = br.get("single_maintainer", False)

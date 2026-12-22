@@ -14,23 +14,25 @@ HARNESS = Path(__file__).resolve().parents[1]
 ROOT = HARNESS.parent
 WF = ROOT / ".github" / "workflows"
 SCHEDULED = {"repo-nightly", "repo-watch", "estate-github", "estate-azure", "estate-watch"}
-# Old workflow keys and files. The check id advisory-watch (and its dedup keys, result file, tool
-# folder harness/github/advisory-watch) is not a workflow name and stays.
+# Old workflow keys and files. The tool folder harness/github/advisory-watch is not a workflow name and
+# stays; the check id is repo-watch since 4.0.0 (test_400_k1_renames.py).
 OLD = re.compile(r"nightly-estate|advisory-watch\.yml|harness-run-advisory-watch|advisory-watch-(state|tracked)-"
                  r"|harness-(notify|history)-advisory-watch|harness-state/advisory-watch")
 
 
 def test_every_workflow_key_is_its_file_name_and_exists():
     wfs = yaml.safe_load((HARNESS / "config" / "checks.yml").read_text())["workflows"]
-    assert SCHEDULED | {"pr-gate"} == set(wfs)
+    assert SCHEDULED | {"pr-gate", "self-improve"} == set(wfs)   # self-improve: 4.0.0 (F0)
     for key, body in wfs.items():
-        assert body["file"] == f"{key}.yml" and (WF / body["file"]).exists(), key
+        # 4.0.0: a section whose checks are all planned waits for its workflow file (self-improve, group W1).
+        planned_only = all(c.get("planned") for c in body["checks"])
+        assert body["file"] == f"{key}.yml" and ((WF / body["file"]).exists() or planned_only), key
     assert set(checktable.WORKFLOW_WHEN) == set(wfs)
 
 
-def test_the_repo_watch_writes_the_advisory_watch_check_id():
+def test_the_repo_watch_writes_the_repo_watch_check_id():
     reg = P.load_registry(HARNESS / "config" / "checks.yml")
-    assert reg.workflow_of("advisory-watch") == "repo-watch"
+    assert reg.workflow_of("repo-watch") == "repo-watch"
     assert reg.workflow_of("estate-watch") == "estate-watch"
     assert notify.WATCH_WORKFLOWS == {"repo-watch", "estate-watch"}
 

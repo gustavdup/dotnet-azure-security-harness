@@ -33,14 +33,22 @@ ERROR_TEXT = "ERROR: could not run, not a pass"
 BASELINE_TEXT = "baseline recorded"
 # 3.4.0: GH-ORG records the organisation inventory on its first run; the estate watch absorbs its
 # first run like the repo watch.
-BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("baseline_absorbed",),
+BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "repo-watch": ("baseline_absorbed",),
                     "GH-ORG": ("baseline_recorded",), "estate-watch": ("baseline_absorbed",)}
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).
 # entra_settings_not_readable (3.4.0, EST-08): the estate reader has no role on the Entra diagnostic
 # settings yet (group V: a Global Administrator grants it once); the rest of EST-08 still ran.
-NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable")
+# not_selected (4.0.0, F0): the check runs only for some pull requests and this one was not chosen
+# (PR-10: a person's pull request that changes no startup file, plan 5.2). Never PASS: the aggregator
+# shows it as not running (optional checks only; on a required check it blocks), with DETAIL saying
+# why, e.g. "not run: human pull request, no startup files changed". Write it with not_selected().
+NOT_SELECTED = "not_selected"
+# self_improve_off (4.0.0, FX1): HX-SELFIMPROVE in the nightly while self-improvement is switched off and
+# no activity was seen (activity while off is a FAIL); shown as not running, never as a healthy PASS.
+NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable", NOT_SELECTED,
+                          "self_improve_off")
 KEY_ORDER = (
     "CHECK_ID", "STATUS", "REASON", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS",
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",
@@ -185,6 +193,14 @@ def not_configured(results_dir: Path, check_id: str, detail: str = "", reason: s
     return finish(results_dir, check_id, "NOT_RUN", reason, detail=detail)
 
 
+def not_selected(results_dir: Path, check_id: str, detail: str) -> Result:
+    """STATUS=NOT_RUN REASON=not_selected: a check that runs only for some pull requests was not
+    chosen for this one. detail (required) says why, in the words the report shows."""
+    if not str(detail or "").strip():
+        raise ContractError(f"{check_id}: not_selected needs a detail saying why it did not run")
+    return finish(results_dir, check_id, "NOT_RUN", NOT_SELECTED, detail=detail)
+
+
 def parse(text: str, source: str = "<text>") -> Result:
     """One result file. Lines end at "\n" only (a "\r" before it is dropped): never at the other
     characters str.splitlines() treats as a line break (U+0085, U+2028, ...), which a value could
@@ -274,7 +290,7 @@ def seal(results_dir: Path, checks: list[str]) -> str:
 
 # Jobs that run app code more than once and seal their checks in stages, with the exact groups.
 # Their digest must be these seals; every other job's digest is one plain sha256.
-SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06"}}
+SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06", "PR-11"}}   # PR-11: 4.0.0 (N3, W2)
 DUPLICATE = "!duplicate"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SEAL = re.compile(r"(?P<checks>[A-Z0-9-]+(?:\+[A-Z0-9-]+)*):(?P<sha>[0-9a-f]{64})")

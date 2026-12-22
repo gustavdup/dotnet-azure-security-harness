@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from repobaseline import cli  # noqa: E402
 from repobaseline import config as C  # noqa: E402
 from repobaseline import init as I  # noqa: E402
+from repobaseline import selfimprove as SI  # noqa: E402
 from repobaseline.gh import Response  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "baseline.toml"
@@ -223,7 +224,8 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(pats.count("o/h/.github/workflows/*@*"), 1)
         self.assertIn("azure/login@*", pats)
         self.assertEqual(tomllib.loads(text)["codeowners"]["paths"],
-                         ["/.github/", *I.BUILD_FILE_PATTERNS, *I.HOOK_PATTERNS, "/.harness/"])
+                         ["/.github/", *I.BUILD_FILE_PATTERNS, *I.HOOK_PATTERNS, "/.harness/",
+                          *(p for p, _ in SI.AGENT_LOCKED_PATTERNS)])
         with self.assertRaises(I.InitError):
             I.harness_pattern("not a repo")
 

@@ -21,6 +21,7 @@ from . import config as C
 from . import generate as G
 from . import payloads as P
 from . import planner as PL
+from . import selfimprove as SI
 from . import verify as V
 from .gh import GhRunner, WriteRefused
 from .payloads import Context
@@ -53,7 +54,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     if ctx.visibility != cfg["expected_visibility"]:
         problems.append(f"repo visibility is {ctx.visibility}, config expects {cfg['expected_visibility']}")
     ex = PL.Existing()
-    for name in P.VARIABLE_NAMES:
+    for name in (*P.VARIABLE_NAMES, *SI.managed_values(cfg)):
         v = runner.get(f"{base}/actions/variables/{name}")
         if v.ok:
             ex.variables[name] = str((v.data or {}).get("value", ""))
@@ -75,7 +76,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
             ex.ruleset_detail[name] = d.data
         else:
             problems.append(f"cannot read ruleset '{name}' (HTTP {d.status}): the plan cannot be compared with it")
-    for name, env in cfg["environments"].items():
+    for name, env in C.plan_environments(cfg).items():
         for login in env["required_reviewers"]:
             u = runner.get(f"users/{login}")
             if u.ok:
@@ -95,12 +96,26 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
         if p.ok:
             ex.branch_policies[name] = {(x["name"], x.get("type", "branch"))
                                         for x in (p.data or {}).get("branch_policies", [])}
-    lb = runner.get(f"{base}/labels?per_page=100")
-    if lb.ok and isinstance(lb.data, list):
-        ex.labels = {str(x.get("name", "")).lower() for x in lb.data}
+    got, status = list_labels(runner, base)
+    if got is not None:
+        ex.labels = got
     else:
-        problems.append(f"cannot list labels (HTTP {lb.status})")
+        problems.append(f"cannot list labels (HTTP {status})")
     return ctx, ex, problems
+
+
+def list_labels(runner, base: str, max_pages: int = 10) -> tuple[set[str] | None, int]:
+    """(label names in lower case, 0), or (None, HTTP status) when they cannot be listed. Pages past 100
+    labels (4.0.0: the self-improvement labels add 22 to the Dependabot ones and GitHub's defaults)."""
+    names: set[str] = set()
+    for page in range(1, max_pages + 1):
+        r = runner.get(f"{base}/labels?per_page=100" + ("" if page == 1 else f"&page={page}"))
+        if not r.ok or not isinstance(r.data, list):
+            return None, r.status
+        names |= {str(x.get("name", "")).lower() for x in r.data}
+        if len(r.data) < 100:
+            break
+    return names, 0
 
 
 def _err(msg: str, code: int) -> int:

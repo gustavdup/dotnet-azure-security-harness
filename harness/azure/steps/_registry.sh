@@ -162,9 +162,10 @@ dispatch() {  # dispatch COMMAND TARGET
     add-repo) printf '%s\n' "$t" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "add-repo takes OWNER/REPO" >&2; exit 2; } ;;
     access) case "$t" in snapshot|check) ;; *) echo "access takes snapshot or check" >&2; exit 2 ;; esac ;;
   esac
-  # doctor and status report tools and sign-in themselves; everything else needs a signed-in az.
+  # doctor and status report tools and sign-in themselves; self-improve is GitHub only (no az call);
+  # everything else needs a signed-in az (self-improve-foundry too: its plan is an az what-if).
   case "$c" in
-    doctor|status) ;;
+    doctor|status|self-improve) ;;
     *) command -v az >/dev/null 2>&1 || die "az is not installed (see harness/docs/SETUP-GUIDE.md 0.4)"
        az account show -o none 2>/dev/null || die "not signed in to Azure: az login" ;;
   esac

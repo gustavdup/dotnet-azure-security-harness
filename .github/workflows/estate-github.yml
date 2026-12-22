@@ -21,7 +21,7 @@
 # BASELINE_TOKEN (the repo nightly's, this repo only) are not used here. Without it the job token is
 # used, which cannot read the organisation or other repos: those rows are ERROR naming the permission,
 # never PASS. The job token reads this repo's tags, release runs and pull requests (HX-RELEASE) and
-# the estate watch's runs (AW-HEARTBEAT-ESTATE). Azure: the row login only (AZURE_CLIENT_ID, write-only on
+# the estate watch's runs (AW-HEARTBEAT-ESTATE). Azure: the row login only (HARNESS_AZURE_CLIENT_ID, write-only on
 # the DCR), after the checks ran.
 name: Estate nightly check (GitHub, harness repo)
 # The run title in the Actions list: the event that started the run.
@@ -63,8 +63,8 @@ jobs:
       CI: "true"
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
       HEARTBEAT_URL: ${{ secrets.ESTATE_GITHUB_HEARTBEAT_URL }}
-      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
-      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+      AZURE_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.HARNESS_AZURE_TENANT_ID != '' && vars.HARNESS_AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,9 +156,9 @@ jobs:
         if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
       - name: Logs Ingestion token
         if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'

@@ -44,10 +44,28 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 
 # Left out on purpose. Key: (kind, id). Value: why no guide entry is needed.
+# Settings files whose guide entry is still to be written (name: why). Empty at a release: the
+# release (REL) refuses a non-empty dict. Add a line only in the change that adds the file.
+PENDING_GUIDE: dict[str, str] = {}
+# Files in harness/config that no team copies or edits: general facts the harness code reads from its
+# own tree only (never from a repo's settings folder). The guide does not list them; each has the reason.
+HARNESS_INTERNAL: dict[str, str] = {
+    "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
+}
+
+# A workflow whose guide section is still to be written (every item it brings: triggers, inputs,
+# schedules, variables, secrets). Empty at a release, like PENDING_GUIDE.
+PENDING_WORKFLOWS: dict[str, str] = {}
+
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
     ("script", "archive-digest.sh"): "job-internal: pr-gate and full-scan seal the results archive with it",
+    ("script", "ai-role.sh"): "job-internal: the self-improve workflow runs one AI text role with it",
+    ("script", "si-route.sh"): "job-internal: the self-improve workflow decides what a run does with it",
+    ("script", "si-start-record.sh"): "job-internal: the self-improve workflow passes a start or fix between jobs with it",
+    ("script", "si-parent.sh"): "job-internal: the self-improve workflow finds the commit a change is made on with it",
+    ("script", "si-dependabot.sh"): "job-internal: the self-improve workflow re-runs and scans red Dependabot pull requests with it",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
@@ -78,6 +96,8 @@ def workflows() -> list[dict]:
     yaml = _yaml()
     out: list[dict] = []
     for f in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        if f.name in PENDING_WORKFLOWS:
+            continue
         text = f.read_text(encoding="utf-8")
         data = yaml.safe_load(text) or {}
         on = data.get("on", data.get(True)) or {}
@@ -106,6 +126,8 @@ def workflows() -> list[dict]:
             out.append(_item("environment", name, src))
     # The callers a product repo copies: their own schedules, variables and secrets.
     for f in sorted((REPO / "harness" / "templates" / "caller").glob("*.yml")):
+        if f.name in PENDING_WORKFLOWS:
+            continue
         text = f.read_text(encoding="utf-8")
         data = yaml.safe_load(text) or {}
         on = data.get("on", data.get(True)) or {}
@@ -129,6 +151,8 @@ def checks() -> list[dict]:
     cards = set()
     for wf in (data.get("workflows") or {}).values():
         for c in wf.get("checks") or []:
+            if c.get("planned") is True:   # 4.0.0: registered, not written yet (guide entry when it is wired)
+                continue
             out.append(_item("check", c["id"], _rel(f)))
             if c.get("card"):
                 cards.add(c["card"])
@@ -215,6 +239,8 @@ def config_files() -> list[dict]:
              + [REPO / "harness" / "github" / "repo-baseline" / "baseline.toml"])
     for f in files:
         name = f.name
+        if name in PENDING_GUIDE or name in HARNESS_INTERNAL:
+            continue
         if ("team-file", name) not in seen:
             seen.add(("team-file", name))
             out.append(_item("team-file", name, _rel(f)))

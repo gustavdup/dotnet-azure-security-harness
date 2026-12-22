@@ -5,7 +5,7 @@ from harnesslib import estate as E
 from test_estate import MANIFEST, NOW, _all_keys, _kev
 
 
-def _st(seen=None, absorbed=None, version=2):
+def _st(seen=None, absorbed=None, version=3):
     return {"schema_version": version, "feeds": {"cisa_kev": {"seen": dict(seen or {}), "seen_baseline": dict(absorbed or {})}}}
 
 

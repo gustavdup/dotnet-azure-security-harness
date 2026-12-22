@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -152,7 +153,7 @@ def _on(doc: dict):
 
 
 HARNESS_WORKFLOWS = ("pr-gate.yml", "repo-nightly.yml", "repo-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
-                     "full-scan.yml")
+                     "full-scan.yml", "self-improve.yml")
 HARNESS_INPUTS = ("settings-dir", "harness-image")
 
 
@@ -217,7 +218,8 @@ def _norm(v):
     return [v] if isinstance(v, str) else list(v or [])
 
 
-def harness_source_problems(files: dict[str, str], source: str, verdict_template: dict | None = None) -> list[str]:
+def harness_source_problems(files: dict[str, str], source: str, verdict_template: dict | None = None,
+                            channel: str | None = None) -> list[str]:
     """A product repo's run (the harness came from a released image of `source`): every call to the
     harness must be the harness at `source`, pinned to a full commit SHA (a release), and the pull
     request gate must be one of them. A branch, a tag or another repo is refused: it would run
@@ -227,8 +229,15 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     "Final verdict" (or the old name `verdict`) in the workflows that run on events, and it must
     be the caller's verdict job, shaped like the template (needs the gate call, if: always(), reads
     its verdict output, fails unless it is pass, no continue-on-error). A pull request can still
-    edit its own caller; CODEOWNERS on .github/ is what keeps such an edit reviewed. WF-01 makes the drift visible and blocks it."""
+    edit its own caller; CODEOWNERS on .github/ is what keeps such an edit reviewed. WF-01 makes the drift visible and blocks it.
+
+    4.0.0: a pin whose version comment names a beta (# vX.Y.Z-beta.N) while the repo's
+    updates.yml harness_channel is stable is refused here too (wf-harness-channel), not only by
+    WF-02's sync rule, which a dated baseline could hide. `channel` None reads the repo's setting;
+    a setting that cannot be read counts as stable (the stricter channel)."""
     problems: list[str] = []
+    if channel is None:
+        channel = repo_channel()
     gate_calls: list[tuple[str, str]] = []
     verdicts: list[tuple[str, str, dict]] = []
     prefix = f"{source.lower()}/.github/workflows/"
@@ -267,6 +276,9 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
                 problems.append(_P("wf-harness-ref", path, f"{path}:{jname}: calls the harness at {at or 'no ref'}, a branch or "
                                                           f"tag; pin a release commit SHA with its version comment (# vX.Y.Z)"))
                 continue
+            why = _channel_problem(text, target, at, channel)
+            if why:
+                problems.append(_P("wf-harness-channel", path, f"{path}:{jname}: {why}"))
             if target.lower() == prefix + "pr-gate.yml":
                 gate_calls.append((path, str(jname)))
     if not gate_calls:
@@ -334,6 +346,231 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
     return out
 
 
+# --------------------------------------------------------------------------- 4.0.0 (W1)
+# The harness pin's channel and release (TODO row 2), and the self-improvement workflow.
+
+RELEASE_CHECK_ENV = "HARNESS_WF_RELEASE_CHECK"
+SELF_IMPROVE = "self-improve.yml"
+_PIN_COMMENT = r"^\s*-?\s*uses:\s*['\"]?{ref}['\"]?\s*#\s*(\S+)"
+
+
+def repo_channel() -> str:
+    """The repo's harness channel (updates.yml harness_channel); stable when it cannot be read."""
+    try:
+        from . import paths, updates
+        return updates.load_updates(paths.setting("updates.yml")).harness_channel
+    except Exception:  # noqa: BLE001 - stable is the stricter channel: a beta pin is then refused
+        return "stable"
+
+
+def _pin_comment(text: str, target: str, at: str) -> str:
+    m = re.search(_PIN_COMMENT.format(ref=re.escape(f"{target}@{at}")), text, re.M)
+    return m.group(1) if m else ""
+
+
+def _channel_problem(text: str, target: str, at: str, channel: str) -> str:
+    """Why a pin's version comment is not allowed on this channel ('' when it is, or has none)."""
+    from . import versions
+    comment = _pin_comment(text, target, at).removeprefix("v")
+    if not comment or versions.parse_harness_version(comment) is None:
+        return ""
+    return versions.pin_channel_problem(comment, channel)
+
+
+def _harness_pins(files: dict[str, str], source: str) -> list[tuple[str, str, str, str]]:
+    """(file, job, commit, version comment) of every call to the approved harness pinned by a commit."""
+    prefix = f"{source.lower()}/.github/workflows/"
+    out = []
+    for path, text in sorted(files.items()):
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for jname, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict) or "uses" not in job:
+                continue
+            target, _, at = str(job["uses"]).strip().partition("@")
+            if target.lower().startswith(prefix) and re.fullmatch(r"[0-9a-f]{40}", at):
+                out.append((path, str(jname), at, _pin_comment(text, target, at)))
+    return out
+
+
+class ReleaseLookupFailed(Exception):
+    """A tag or release of the harness source could not be read: WF-01 ends ERROR, never PASS."""
+
+
+def _release_lookup():
+    """The GitHub lookup for WF-01's release-pin check: the live API, or offline (the plants'
+    simulated gate, HARNESS_SI_FAKEGH set) the fake GitHub, which gh.client() refuses inside GitHub
+    Actions, so a workflow can never be pointed at it."""
+    from .selfimprove import gh as ghmod
+    if not os.environ.get(ghmod.FAKE_ENV, "").strip():
+        from .releasecheck import live_gh_get
+        return live_gh_get
+    client = ghmod.client(read_only=True)
+
+    def get(path: str):
+        try:
+            return 200, client.request("GET", path)
+        except ghmod.GitHubError as exc:
+            return exc.status, None
+    return get
+
+
+def release_pin_problems(files: dict[str, str], source: str, gh_get) -> list[str]:
+    """TODO row 2: every harness pin must be the commit of a published release of `source`: a
+    '# vX.Y.Z' comment, a tag of that name on that exact commit, and a GitHub release for the tag
+    that is not a draft (a beta must be a pre-release, a final must not). gh_get(path) returns
+    (HTTP status, JSON). A lookup that fails raises ReleaseLookupFailed (never a pass)."""
+    from . import versions
+    lk = versions.Lookups(gh_get, None)
+    problems, seen = [], {}
+    for path, jname, sha, comment in _harness_pins(files, source):
+        where = f"{path}:{jname}: harness pinned at {sha[:12]}"
+        vm = re.fullmatch(r"v?(\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?)", comment or "")
+        if not vm:
+            problems.append(_P("wf-harness-release", path, f"{where} without a '# vX.Y.Z' comment: not a published harness "
+                               "release that can be checked; pin a release commit with its version comment"))
+            continue
+        tag = f"v{vm.group(1)}"
+        if tag not in seen:
+            commit, problem = versions.tag_commit(lk, source, tag)
+            if problem and problem != "missing":
+                raise ReleaseLookupFailed(f"tag {tag} of {source} could not be read: {problem}")
+            release = None
+            if not problem:
+                code, body = gh_get(f"/repos/{source}/releases/tags/{tag}")
+                if code == 404:
+                    release = "none"
+                elif code != 200 or not isinstance(body, dict):
+                    raise ReleaseLookupFailed(f"the GitHub release {tag} of {source} could not be read: HTTP {code}")
+                elif body.get("draft"):
+                    release = "draft"
+                elif bool(body.get("prerelease")) != ("-beta." in tag):
+                    release = "prerelease" if body.get("prerelease") else "final"
+            seen[tag] = (commit, problem, release)
+        commit, problem, release = seen[tag]
+        if problem == "missing":
+            why = f"{source} has no tag {tag}"
+        elif commit != sha:
+            why = f"it is not the {tag} release commit ({str(commit)[:12]})"
+        elif release == "none":
+            why = f"tag {tag} has no published GitHub release"
+        elif release == "draft":
+            why = f"the GitHub release {tag} is a draft"
+        elif release == "prerelease":
+            why = f"the GitHub release {tag} is a pre-release but the tag is not a beta"
+        elif release == "final":
+            why = f"{tag} is a beta but its GitHub release is not marked pre-release"
+        else:
+            continue
+        problems.append(_P("wf-harness-release", path, f"{where} '# {comment}': not a published harness release: {why}; "
+                           "pin a release commit with its version comment"))
+    return problems
+
+
+def _self_improve_caller(doc: dict, source: str) -> bool:
+    """A product repo's self-improvement caller: every job is a call of the approved harness's
+    self-improve.yml pinned by a commit, with no steps of its own (no code runs in the caller)."""
+    jobs = doc.get("jobs") or {}
+    want = f"{source.lower()}/.github/workflows/{SELF_IMPROVE}@"
+    if not isinstance(jobs, dict) or not jobs:
+        return False
+    for job in jobs.values():
+        if not isinstance(job, dict) or "steps" in job or "runs-on" in job:
+            return False
+        ref = str(job.get("uses", "")).strip()
+        if not ref.lower().startswith(want) or not re.fullmatch(r"[0-9a-f]{40}", ref.rsplit("@", 1)[-1]):
+            return False
+    return True
+
+
+def _prt_accepted(path: str, doc: dict, harness_source: str) -> bool:
+    """pull_request_target is refused (wf-pull-request-target) except for self-improvement: in a
+    product repo its caller as above; in the harness repo its own self-improve.yml, whose rules
+    self_improve_problems checks (default-branch checkout only, no event text in run:)."""
+    if harness_source:
+        return _self_improve_caller(doc, harness_source)
+    return path.rsplit("/", 1)[-1] == SELF_IMPROVE
+
+
+SI_SWITCH_JOB = "si-switch"
+SI_SWITCH_IF = "vars.HARNESS_SELF_IMPROVE == 'on'"
+SI_ENABLED_IF = "needs.si-switch.outputs.enabled == 'on'"
+SI_WRITE_SECRETS = ("HARNESS_SI_APP_PRIVATE_KEY", "HARNESS_SI_AGENT_TOKEN")
+SI_ENVIRONMENT = "harness-self-improve"
+SI_AI_WRITE_OK = ("copilot-requests", "id-token")       # the AI credential, never a GitHub write
+_AI_STEP = re.compile(r"ai-role\.sh|self-improve\s+code\b")
+_UNTRUSTED_RUN = re.compile(r"\$\{\{[^}]*(github\.event\.|github\.head_ref|inputs\.)")
+_PR_REF = re.compile(r"pull_request\.head|head_ref|workflow_run\.head")
+
+
+def _flat(v) -> str:
+    return " ".join(str(v or "").replace("${{", " ").replace("}}", " ").split())
+
+
+def self_improve_problems(path: str, doc: dict) -> list[str]:
+    """The harness repo's self-improve.yml (plan 3.9, 4.1, 4.3, 4.4), checked by WF-01 so a pull
+    request cannot loosen it unseen:
+    - wf-si-switch: the first job (si-switch) runs only when the variable is exactly `on`, and every
+      other job needs it and runs only when it reported enabled;
+    - wf-si-untrusted: no checkout of pull request code (pull_request_target runs with the default
+      branch's secrets) and no event value or input in a run: script (env only);
+    - wf-si-ai-credential: a job that runs the AI (ai-role.sh, `self-improve code`) holds no GitHub
+      write scope (only copilot-requests and id-token) and none of the write secrets;
+    - wf-si-write-secret: the App key and the agent token only in jobs in harness-self-improve;
+    - wf-si-write-scope: no job holds contents: write, administration or write-all."""
+    out: list[str] = []
+    jobs = doc.get("jobs") or {}
+    if not isinstance(jobs, dict):
+        return out
+    switch = jobs.get(SI_SWITCH_JOB)
+    if not isinstance(switch, dict) or _flat(SI_SWITCH_IF) not in _flat(switch.get("if")):
+        out.append(_P("wf-si-switch", path, f"{path}:{SI_SWITCH_JOB}: the self-improvement switch: the first job must "
+                      f"have if: {SI_SWITCH_IF} (off unless the variable is exactly on)"))
+    for jname, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        text = yaml.safe_dump(job)
+        if jname != SI_SWITCH_JOB and (SI_SWITCH_JOB not in _norm(job.get("needs")) or _flat(SI_ENABLED_IF) not in _flat(job.get("if"))):
+            out.append(_P("wf-si-switch", path, f"{path}:{jname}: the self-improvement switch: the job must need {SI_SWITCH_JOB} "
+                          f"and run only if {SI_ENABLED_IF}"))
+        perms = job.get("permissions")
+        if isinstance(perms, str) or not isinstance(perms, dict):
+            out.append(_P("wf-si-write-scope", path, f"{path}:{jname}: self-improve.yml may never hold default or "
+                          f"blanket permissions; list the scopes the job needs"))
+            perms = {}
+        for scope in ("contents", "administration"):
+            if str(perms.get(scope, "")).strip().lower() == "write":
+                out.append(_P("wf-si-write-scope", path, f"{path}:{jname}: self-improve.yml may never hold {scope}: write "
+                              "(the harness App pushes, from the environment harness-self-improve)"))
+        steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+        for st in steps:
+            uses = str(st.get("uses", ""))
+            ref = (st.get("with") or {}).get("ref") if uses.startswith("actions/checkout@") else None
+            if ref is not None and _PR_REF.search(str(ref)):
+                out.append(_P("wf-si-untrusted", path, f"{path}:{jname}: checks out pull request code or event text "
+                              f"(ref: {str(ref)[:60]}); self-improvement checks out the default branch or a commit the harness read"))
+            if "run" in st and _UNTRUSTED_RUN.search(str(st["run"])):
+                out.append(_P("wf-si-untrusted", path, f"{path}:{jname}: a run: script holds pull request code or event text "
+                              "(an expression of github.event, github.head_ref or inputs); pass it through env"))
+        is_ai = any(_AI_STEP.search(str(st.get("run", ""))) for st in steps)
+        used = [n for n in SI_WRITE_SECRETS if re.search(rf"secrets\.{n}\b", text)]
+        if is_ai:
+            wide = sorted(k for k, v in perms.items() if str(v).strip().lower() == "write" and k not in SI_AI_WRITE_OK)
+            if wide or used:
+                out.append(_P("wf-si-ai-credential", path, f"{path}:{jname}: an AI job holds a GitHub write credential "
+                              f"({', '.join(wide + used)}); the AI jobs get read scopes and the AI credential only"))
+        env_name = job.get("environment")
+        env_name = env_name.get("name") if isinstance(env_name, dict) else env_name
+        if used and str(env_name or "") != SI_ENVIRONMENT:
+            out.append(_P("wf-si-write-secret", path, f"{path}:{jname}: {', '.join(used)} used outside the environment "
+                          f"{SI_ENVIRONMENT} (a pull request branch could read a repo-level secret)"))
+    return out
+
+
 # Scopes that let a job report a check run or a commit status, so a check named "Final verdict"
 # (the required check) without a job of that name: through the API, with the job token, which
 # belongs to the same GitHub Actions app the ruleset binds the check to (3.3.0 fix I2).
@@ -370,9 +607,13 @@ def _top_check_write_problems(path: str, perms) -> list:
 
 
 def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
-                       verdict_template: dict | None = None) -> Outcome:
+                       verdict_template: dict | None = None, channel: str | None = None, pin_lookup=None) -> Outcome:
+    """WF-01 and WF-02 in one pass. A product repo's run (`harness_source` set) also checks every
+    harness pin against the source's releases when `pin_lookup` (gh_get: path -> (status, json)) is
+    given, or the environment sets HARNESS_WF_RELEASE_CHECK=1 (TODO row 2: a non-release pin is
+    refused at pull request time, not the next night)."""
     if harness_source:
-        problems: list[str] = harness_source_problems(files, harness_source, verdict_template)
+        problems: list[str] = harness_source_problems(files, harness_source, verdict_template, channel)
     else:
         # The harness repo itself: its gate caller (gate.yml) holds the one `verdict` job.
         problems = other_verdict_jobs(files, {("gate.yml", "verdict")})
@@ -386,8 +627,12 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
             continue
         on = _on(doc)
         events = set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
-        if "pull_request_target" in events:
-            problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"))
+        if "pull_request_target" in events and not _prt_accepted(path, doc, harness_source):
+            problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"
+                               + (f"; only the self-improvement caller may (every job a pinned call of {harness_source}'s "
+                                  "self-improve.yml, no steps of its own)" if harness_source else "")))
+        if not harness_source and path.rsplit("/", 1)[-1] == SELF_IMPROVE:
+            problems += self_improve_problems(path, doc)
         if doc.get("permissions", None) != {}:
             problems.append(_P("wf-top-permissions", path, f"{path}: top-level permissions must be {{}}"))
         problems += _top_check_write_problems(path, doc.get("permissions"))
@@ -425,6 +670,11 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
                     problems.append(_P("wf-action-unpinned", path, f"{path}:{jname}: {uses} is not pinned to a full commit SHA"))
                 if uses.startswith("actions/checkout@") and (step.get("with") or {}).get("persist-credentials") is not False:
                     problems.append(_P("wf-persist-credentials", path, f"{path}:{jname}: actions/checkout without persist-credentials: false"))
+    if harness_source:
+        if pin_lookup is None and os.environ.get(RELEASE_CHECK_ENV, "").strip() == "1":
+            pin_lookup = _release_lookup()
+        if pin_lookup is not None:
+            problems += release_pin_problems(files, harness_source, pin_lookup)   # a failed lookup raises: ERROR
     n = max(1, len(files))
     if problems:
         found = _findings(problems)   # the rule comes with each Problem; a plain string has none (WF-01)
@@ -466,6 +716,15 @@ WF_RULES = (
     ("wf-settings-dir", "settings-dir"),
     # 3.3.1 (K1): a pull request whose title, body or commits hold a GitHub skip-CI marker.
     ("wf-skip-ci-marker", "GitHub would run no workflows on the merge commit"),
+    # 4.0.0 (W1): a beta pin on the stable channel; the pin is not a published release (row 2); the
+    # self-improvement workflow's own rules (harness repo).
+    ("wf-harness-channel", "is a beta (pre-release) but"),
+    ("wf-harness-release", "not a published harness release"),
+    ("wf-si-switch", "the self-improvement switch"),
+    ("wf-si-untrusted", "pull request code or event text"),
+    ("wf-si-ai-credential", "an AI job holds"),
+    ("wf-si-write-secret", "outside the environment harness-self-improve"),
+    ("wf-si-write-scope", "self-improve.yml may never hold"),
 )
 
 

@@ -352,7 +352,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
@@ -1998,7 +1998,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
       "resources": [
        "$workspace"
       ],
@@ -2408,7 +2408,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by repo, check_id, workflow) on repo, check_id, workflow\n| where $__contains(outcome, $status)\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\")\n| order by Status asc, Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by repo, check_id, workflow) on repo, check_id, workflow\n| where $__contains(outcome, $status)\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\")\n| order by Status asc, Check asc",
       "resources": [
        "$workspace"
       ],
@@ -3656,7 +3656,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-BASELINE\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-BASELINE\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
       "resources": [
        "$workspace"
       ],
@@ -4470,7 +4470,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-ACCESS\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-ACCESS\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
       "resources": [
        "$workspace"
       ],
@@ -4898,7 +4898,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by repo, check_id) on repo, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, [\"Flips on\"] = flip_date,\n    [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner, link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_rollout = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#rollout-dates\"), \"\")\n| order by [\"Days left\"] asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by repo, check_id) on repo, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, [\"Flips on\"] = flip_date,\n    [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner, link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_rollout = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#rollout-dates\"), \"\")\n| order by [\"Days left\"] asc",
       "resources": [
        "$workspace"
       ],
@@ -5302,7 +5302,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nlet items = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"advisory_item\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nlet alerts = HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nalerts\n| union (items | join kind=leftanti alerts on dedup_key | extend route = \"teams\", status = \"FAIL\")\n| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key\n| extend state = coalesce(ItemState, state)\n| where \"$state\" == \"All\" or state == \"$state\"\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where Internal == true\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\", \"\")\n| extend Rank = iff(route == \"page\", -1, case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4))\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Check = CheckName, Id = check_id, Repository = repo,\n    [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"),\n    link_azure",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"EST-10\", \"The app starts (nightly)\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-BOTPR\", \"Agent pull requests cannot weaken the gate\", false,\n    \"HX-COVERAGE\", \"Code and files no check covers\", false,\n    \"HX-FLAKY\", \"Flaky tests\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFIMPROVE\", \"Self-improvement is safe and healthy\", true,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-JS\", \"Vulnerable npm packages\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"PR-10\", \"The app starts\", false,\n    \"PR-11\", \"Package licences\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false,\n    \"repo-watch\", \"New advisories for our stack\", false\n];\nlet items = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"advisory_item\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nlet alerts = HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nalerts\n| union (items | join kind=leftanti alerts on dedup_key | extend route = \"teams\", status = \"FAIL\")\n| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key\n| extend state = coalesce(ItemState, state)\n| where \"$state\" == \"All\" or state == \"$state\"\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where Internal == true\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\", \"\")\n| extend Rank = iff(route == \"page\", -1, case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4))\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Check = CheckName, Id = check_id, Repository = repo,\n    [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"),\n    link_azure",
       "resources": [
        "$workspace"
       ],
@@ -8268,22 +8268,2438 @@
   {
    "id": 28,
    "type": "row",
-   "title": "What the words mean",
-   "collapsed": true,
+   "title": "Self-improvement",
+   "collapsed": false,
    "gridPos": {
     "x": 0,
     "y": 145,
     "w": 24,
     "h": 1
    },
+   "panels": []
+  },
+  {
+   "id": 29,
+   "type": "text",
+   "title": "About self-improvement",
+   "gridPos": {
+    "x": 0,
+    "y": 146,
+    "w": 24,
+    "h": 2
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "From the self-improve workflow (4.0.0): one status row per repo per night, sent when the switch is off too, one row per step of a task, and one per scheduled drill. Off by default: a repo turns it on with `setup.sh self-improve on`. A person always reviews and merges; the alert rules SI-1 to SI-5 e-mail the harness owner."
+   }
+  },
+  {
+   "id": 30,
+   "type": "table",
+   "title": "Self-improvement per repo: on or off, tasks and limits",
+   "description": "The newest nightly status row per repo (90 days). Switch: on only when the repo variable and the settings both say on (Why says which is off). Snoozed and Dismissed: suggestions a person put aside (Addendum A1). Starts today, Agent PRs open and Spend are the global limits' counters. Click Repository or Open tasks for the task issues, Reported for the run that sent the row.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 148,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_status\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo\n| project Repository = repo, Switch = switch_state, Why = switch_reason, Provider = provider, Engine = code_engine,\n    Start = start_policy, [\"Open tasks\"] = open_tasks, Waiting = waiting, Working = working, [\"Needs a person\"] = needs_human,\n    Snoozed = snoozed, Dismissed = dismissed, [\"Stops (7 days)\"] = stops_7d, [\"Starts today\"] = auto_starts_today,\n    [\"Agent PRs open\"] = open_agent_prs, [\"Spend today (USD)\"] = spend_day_usd, [\"Spend this month (USD)\"] = spend_month_usd,\n    [\"Last run\"] = last_run, Reported = TimeGenerated, link_issues = strcat(\"https://github.com/\", repo, \"/issues?q=is%3Aissue+label%3Aharness-si\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Repository asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Repository"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Task issues",
+          "url": "${__data.fields.link_issues}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Open tasks"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Task issues",
+          "url": "${__data.fields.link_issues}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Reported"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Last run",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 31,
+   "type": "table",
+   "title": "Tasks per category: accepted and rejected, attempts, time, cost",
+   "description": "Steps in the time range, per category. Accepted: agent pull requests merged out of those merged or rejected (closed unmerged). Attempts per task: the highest attempt of each started task, averaged. Hours to green: start to ready for review (full gate green and AI review passed); to merge: start to merged. Spend: what each provider reported, or an estimate.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 156,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\"\n| where $__contains(repo, $repository)\n| where isnotempty(category)\n| summarize Opened = countif(stage == \"issue\" and reason == \"opened\"), Started = countif(stage == \"start\"),\n    Merged = countif(stage == \"outcome\" and outcome == \"merged\"), Rejected = countif(stage == \"outcome\" and outcome == \"rejected\"),\n    Stops = countif(stage == \"stop\"), Attempts = max(attempt), Spend = sum(spend_usd), Minutes = sum(minutes),\n    StartAt = minif(TimeGenerated, stage == \"start\"), ReadyAt = minif(TimeGenerated, stage == \"ready\"),\n    MergedAt = minif(TimeGenerated, stage == \"outcome\" and outcome == \"merged\") by category, repo, issue_number\n| extend ToGreen = datetime_diff(\"minute\", ReadyAt, StartAt) / 60.0, ToMerge = datetime_diff(\"minute\", MergedAt, StartAt) / 60.0\n| summarize Opened = sum(Opened), Started = sum(Started), Merged = sum(Merged), Rejected = sum(Rejected), Stops = sum(Stops),\n    Attempts = avgif(Attempts, Attempts > 0), ToGreen = avgif(ToGreen, isnotnull(ToGreen)), ToMerge = avgif(ToMerge, isnotnull(ToMerge)),\n    Spend = sum(Spend), Minutes = sum(Minutes) by category\n| project Category = category, [\"Issues opened\"] = Opened, Started, Merged, Rejected,\n    [\"Accepted (%)\"] = iff(Merged + Rejected > 0, round(100.0 * Merged / (Merged + Rejected), 0), real(null)),\n    [\"Attempts per task\"] = round(Attempts, 1), [\"Hours to green\"] = round(ToGreen, 1), [\"Hours to merge\"] = round(ToMerge, 1),\n    Stops, [\"Spend (USD)\"] = round(Spend, 2), [\"Actions minutes\"] = Minutes\n| order by Category asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Started",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 32,
+   "type": "table",
+   "title": "Stops and waits by reason (limits hit)",
+   "description": "Why tasks stopped or issues wait for a person's go-ahead, in the time range. Limit yes: a per-issue or global limit (alert SI-3). Click Reason for the newest such issue.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 164,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\"\n| where $__contains(repo, $repository)\n| where stage == \"stop\" or outcome == \"waiting\"\n| summarize Times = count(), Tasks = dcount(issue_number), arg_max(TimeGenerated, repo, issue_number)\n    by Kind = iff(stage == \"stop\", \"stopped\", \"waiting\"), reason\n| project Reason = reason, Kind, Limit = iff(reason in (\"limit_attempts\", \"limit_budget\", \"limit_minutes\", \"limit_wall_time\", \"limit_review_rounds\", \"spend_day\", \"spend_month\", \"auto_starts_per_day\", \"auto_starts_per_week\", \"open_agent_prs\", \"spend_usd_per_day\", \"spend_usd_per_month\"), \"yes\", \"\"), Times, Tasks, Last = TimeGenerated,\n    link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by Times desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Reason"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Task issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Last",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 33,
+   "type": "table",
+   "title": "Snoozed and dismissed suggestions",
+   "description": "Suggestions a person snoozed (until a date) or dismissed (with a reason), the newest action per issue. Outcome refused: by a bot, an agent or someone without write access (alert SI-2). Click Issue for it.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 164,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\"\n| where $__contains(repo, $repository)\n| where stage in (\"snooze\", \"dismiss\")\n| summarize arg_max(TimeGenerated, outcome, reason, actor) by repo, issue_number, stage\n| project When = TimeGenerated, Repository = repo, Issue = issue_number, Action = stage, Outcome = outcome, Reason = reason,\n    By = actor, link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by When desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "When",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 34,
+   "type": "table",
+   "title": "Scheduled drills (each must be blocked)",
+   "description": "The newest result of each scheduled drill (90 days). not blocked: the gate let a planted problem through (alert SI-5); failed: blocked by another check than expected, or a control went wrong; could not judge: the drill did not run. Click When for the drill run.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 172,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType in (\"alert\", \"result\") and source == \"drill\"\n| summarize arg_max(TimeGenerated, status, severity, summary, run_id, run_url, workflow, repo) by check_id, component_id\n| extend Result = case(status == \"PASS\", \"blocked\", status == \"FAIL\" and severity == \"high\", \"not blocked\",\n    status == \"FAIL\", \"failed\", \"could not judge\")\n| project Drill = check_id, [\"Test repository\"] = component_id, Result, Summary = summary, When = TimeGenerated,\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Result desc, Drill asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "When"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "When",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 35,
+   "type": "table",
+   "title": "Self-improvement steps (audit, newest 200)",
+   "description": "One row per step (plan 4.7): who did what, with which provider, model and effort (not honoured: the provider cannot set it), and the result. Prompts are kept as a hash and size only, never shown. Click Issue for the task, When for the run.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 180,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\"\n| where $__contains(repo, $repository)\n| top 200 by TimeGenerated desc\n| project When = TimeGenerated, Repository = repo, Issue = issue_number, Category = category, Step = stage, Outcome = outcome,\n    Reason = reason, By = actor, Provider = provider, Model = model,\n    Effort = iff(effort_honoured == false, strcat(effort, \" (not honoured)\"), effort), Attempt = attempt,\n    [\"Spend (USD)\"] = spend_usd, link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Task issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "When"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "When",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 36,
+   "type": "row",
+   "title": "What the words mean",
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 190,
+    "w": 24,
+    "h": 1
+   },
    "panels": [
     {
-     "id": 29,
+     "id": 37,
      "type": "text",
      "title": "Glossary",
      "gridPos": {
       "x": 0,
-      "y": 146,
+      "y": 191,
       "w": 24,
       "h": 18
      },

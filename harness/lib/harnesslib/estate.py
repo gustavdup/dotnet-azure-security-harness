@@ -60,7 +60,9 @@ KEV_SCOPES = {"EST-01": "repo", "EST-01-ESTATE": "estate"}
 # The watch whose state each sweep reads, for the messages.
 KEV_WATCH = {"repo": "advisory watch", "estate": "estate advisory watch"}
 # Dedup key prefixes a watch records an alert under: the repo watch's check id, and the estate watch's.
-WATCH_KEY_PREFIXES = ("advisory-watch", "estate-watch")
+# 4.0.0: the repo watch's is repo-watch (was advisory-watch; its state schema rose to 3, so an older
+# state reads as an older schema here until the watch re-seeds it).
+WATCH_KEY_PREFIXES = ("repo-watch", "estate-watch")
 
 
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict,
@@ -1349,7 +1351,7 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
     if not creds_present or not _GUID.match(subscription or ""):
         return Outcome("ERROR", "credentials_missing",
                        detail="no Azure login: the estate-azure workflow logs in as the estate reader (AZURE_ESTATE_CLIENT_ID, "
-                              "AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
+                              "HARNESS_AZURE_TENANT_ID and HARNESS_AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
     try:
         entra_days = int(cfg.get("entra_max_silent_days", 7))
         act_days = int(cfg.get("activity_max_silent_days", 3))
@@ -1510,25 +1512,25 @@ def manifest_coverage(own_manifest_text: str, repos: list[str], gh_get, manifest
 
 # --------------------------------------------------------------------------- HX-RELEASE (3.4.0)
 
-_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-
-
-def _vtuple(v: str) -> tuple[int, int, int] | None:
-    m = _TAG.match(v if v.startswith("v") else "v" + v)
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+def _vtuple(v: str):
+    """A release tag (vX.Y.Z or, 4.0.0, vX.Y.Z-beta.N) in release order (a beta before its final);
+    None for any other tag."""
+    from .versions import parse_harness_version
+    v = str(v or "")
+    return parse_harness_version(v) if v.startswith("v") else None
 
 
 def release_tags(tags: list[str], verify_tag, cfg: dict) -> Outcome:
-    """HX-RELEASE: every vX.Y.Z tag at or after min_version (estate.yml hx_release; tags made before
+    """HX-RELEASE: every vX.Y.Z and vX.Y.Z-beta.N tag at or after min_version (estate.yml hx_release; tags made before
     the attested release flow cannot pass and are not checked) is a reviewed main commit and an
     attested image. verify_tag(tag) -> list of releasecheck Rows (check, outcome, detail)."""
-    floor = _vtuple(str((cfg or {}).get("min_version") or "3.4.0"))
+    floor = _vtuple("v" + str((cfg or {}).get("min_version") or "3.4.0").removeprefix("v"))
     if floor is None:
         return Outcome("ERROR", "configuration_error", detail="hx_release.min_version is not X.Y.Z")
     picked = sorted((t for t in tags if _vtuple(t) and _vtuple(t) >= floor), key=_vtuple)
     skipped = sum(1 for t in tags if _vtuple(t) and _vtuple(t) < floor)
     if not picked:
-        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{'.'.join(map(str, floor))} yet"
+        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{floor} yet"
                                                   + (f" ({skipped} older tag(s) not checked)" if skipped else ""))
     bad, errors = [], []
     for tag in picked:

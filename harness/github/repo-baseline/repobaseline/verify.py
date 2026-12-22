@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import config as C
 from . import payloads as P
+from . import selfimprove as SI
 from .payloads import Context
 
 PASS, FAIL, ERROR, SKIPPED = "PASS", "FAIL", "ERROR", "SKIPPED"
@@ -42,6 +43,8 @@ PERMISSIONS = [
     ("/secret-scanning/", "Secret scanning alerts: read"),
     ("/dependabot/", "Dependabot alerts: read"),
     ("/actions/variables", "Variables: read"),
+    ("/actions/secrets", "Secrets: read"),
+    ("/actions/organization-secrets", "Secrets: read"),
     ("/actions/oidc/", "Actions: read"),
     ("/environments", "Environments: read"),
     ("/labels", "Issues: read"),
@@ -465,6 +468,23 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         else:
             rows.append(Row(f"variables.{name}", ERROR, w))
 
+    # Self-improvement (4.0.0, B1): the switch, its variables and the repo-level secret rule ------------
+    switch_row, switch_on = self_improve_switch_row(runner, base, admin)
+    rows.append(switch_row)
+    for name, want in SI.managed_values(cfg).items():
+        r = runner.get(f"{base}/actions/variables/{name}")
+        k, w = classify(r, admin)
+        if k == "ok":
+            have = str((r.data or {}).get("value", "")).strip()
+            rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
+                            f"{name}={have}" + ("" if have == want else f" (want {want}, from [harness_variables] "
+                                                                        "self_improve)")))
+        elif k == "absent":
+            rows.append(Row(f"variables.{name}", FAIL, f"not set (want {want}; plan --apply sets it)"))
+        else:
+            rows.append(Row(f"variables.{name}", ERROR, w))
+    rows.append(self_improve_secrets_row(runner, base, admin, switch_on))
+
     # Local secret hook (3.4.0): informational, never a failure -----------------------
     rows.append(githooks_row(runner, base, ctx.default_branch))
 
@@ -474,10 +494,23 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         k, w = classify(r, admin)
         if k == "ok" and isinstance(r.data, list):
             have = {str(x.get("name", "")).lower() for x in r.data}
+            page = 1
+            while len(r.data) >= 100 and page < 10:
+                # More than 100 labels (4.0.0: the self-improvement labels): read the next page.
+                page += 1
+                r = runner.get(f"{base}/labels?per_page=100&page={page}")
+                k, w = classify(r, admin)
+                if k != "ok" or not isinstance(r.data, list):
+                    break
+                have |= {str(x.get("name", "")).lower() for x in r.data}
+        if k == "ok" and isinstance(r.data, list):
+            si = {x["name"] for x in SI.labels()}
             for lab in cfg["labels"]["required"]:
                 ok = lab["name"].lower() in have
+                why = ("missing: the harness cannot mark self-improvement issues and pull requests with it"
+                       if lab["name"] in si else "missing: Dependabot cannot label its pull requests")
                 rows.append(Row(f"labels.{lab['name']}", PASS if ok else FAIL,
-                                "exists" if ok else "missing: Dependabot cannot label its pull requests (plan --apply creates it)"))
+                                "exists" if ok else f"{why} (plan --apply creates it)"))
         else:
             rows.append(Row("labels", ERROR, w or "cannot list labels"))
 
@@ -631,12 +664,14 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             for name in cfg["environments"]:
                 rows.append(Row(f"env.{name}", ERROR, f"environments list: {w}"))
             rows.append(Row(f"env.{C.HARNESS_ENV}.floor", ERROR, f"environments list: {w}"))
+            rows.append(Row(f"env.{C.SI_ENV}.floor", ERROR, f"environments list: {w}"))
         else:
             envs = {e.get("name"): e for e in (r.data or {}).get("environments", [])}
             for name, env_cfg in cfg["environments"].items():
                 rows += _check_environment(name, env_cfg, envs.get(name), ctx, runner,
                                            base, admin, rev_cap)
             rows.append(harness_env_floor_row(envs.get(C.HARNESS_ENV), ctx, runner, base, admin))
+            rows.append(si_env_floor_row(envs.get(C.SI_ENV), ctx, runner, base, admin, switch_on))
 
     # Actions -----------------------------------------------------------------
     act = cfg["actions"]
@@ -898,35 +933,107 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict,
     cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")
     sdir = C.settings_dir_in_repo(cfg)
     probes = ([CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])
-              + [f"{sdir}/{n}" if sdir else n for n in SETTINGS_FILES + SETTINGS_SCOPE_FILES])
+              + [f"{sdir}/{n}" if sdir else n for n in SETTINGS_FILES + SETTINGS_SCOPE_FILES]
+              # 4.0.0 (B1): the agent-locked paths outside the settings folder (agent instructions,
+              # .claude/, git attributes, scanner ignore files, local actions).
+              + [p for p in SI.AGENT_LOCKED_PROBES if p not in (cfg_path, ".github/CODEOWNERS")])
     # An owner still named CHANGE-ME is nobody.
     missing = [p for p in probes if not [o for o in codeowners_owner(text, p) if C.PLACEHOLDER not in o]]
     if missing:
-        return gap(f"{where}: no code owner for {', '.join(missing)} (add /.github/ and the settings folder "
-                   "with an owner team; repo-baseline init writes that block)")
-    return Row(rid, PASS, f"{where}: /.github/, {cfg_path or 'the baseline config'} and the settings files in "
-                          f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES + SETTINGS_SCOPE_FILES)}) have code owners")
+        return gap(f"{where}: no code owner for {', '.join(missing)} (add /.github/, the settings folder "
+                   "and the agent-locked paths with an owner team; repo-baseline init writes that block)")
+    return Row(rid, PASS, f"{where}: /.github/, {cfg_path or 'the baseline config'}, the settings files in "
+                          f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES + SETTINGS_SCOPE_FILES)}) and the "
+                          f"agent-locked paths ({', '.join(p for p, _ in SI.AGENT_LOCKED_PATTERNS)}) have code owners")
 
 
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:
     """env.harness-main.floor, whatever the config lists (I8 addendum). The environment holds the
     harness secrets and is the Azure identity's OIDC subject, so it must deploy from the default
-    branch only. When it does not exist but the Azure identity is set up (AZURE_CLIENT_ID), the
+    branch only. When it does not exist but the Azure identity is set up (HARNESS_AZURE_CLIENT_ID), the
     first workflow that names it would create it with no branch limit: FAIL."""
     rid = f"env.{C.HARNESS_ENV}.floor"
     if env is None:
-        v = runner.get(f"{base}/actions/variables/AZURE_CLIENT_ID")
+        v = runner.get(f"{base}/actions/variables/HARNESS_AZURE_CLIENT_ID")
         if v.ok:
-            return Row(rid, FAIL, f"AZURE_CLIENT_ID is set but environment '{C.HARNESS_ENV}' does not exist: a workflow "
+            return Row(rid, FAIL, f"HARNESS_AZURE_CLIENT_ID is set but environment '{C.HARNESS_ENV}' does not exist: a workflow "
                                   "that names it creates it with no branch limit (add it to baseline.toml and apply)")
         k, w = classify(v, admin)
         if k == "absent":
             return Row(rid, PASS, f"no '{C.HARNESS_ENV}' environment and no Azure identity variable")
-        return Row(rid, ERROR, f"AZURE_CLIENT_ID: {w}")
+        return Row(rid, ERROR, f"HARNESS_AZURE_CLIENT_ID: {w}")
     dbp = env.get("deployment_branch_policy")
     if not dbp or not dbp.get("custom_branch_policies") or dbp.get("protected_branches"):
         return Row(rid, FAIL, f"policy={dbp} (want the default branch only)")
     r = runner.get(f"{base}/environments/{C.HARNESS_ENV}/deployment-branch-policies?per_page=100")
+    k, w = classify(r, admin)
+    if k != "ok":
+        return Row(rid, ERROR, w)
+    have = {(x.get("name"), x.get("type", "branch")) for x in (r.data or {}).get("branch_policies", [])}
+    want = {(ctx.default_branch, "branch")}
+    return Row(rid, PASS if have == want else FAIL,
+               f"deploys from {sorted(have)}" + ("" if have == want else f" (want {sorted(want)})"))
+
+
+def self_improve_switch_row(runner, base: str, admin: bool) -> tuple[Row, bool | None]:
+    """(variables.HARNESS_SELF_IMPROVE, on): informational, never a failure. repo-baseline never sets the
+    switch (`setup.sh self-improve on|off` does). on is None when the variable cannot be read."""
+    rid = f"variables.{SI.VAR_SWITCH}"
+    r = runner.get(f"{base}/actions/variables/{SI.VAR_SWITCH}")
+    k, w = classify(r, admin)
+    if k == "absent":
+        return Row(rid, PASS, "not set: self-improvement is off (the default)"), False
+    if k != "ok":
+        return Row(rid, ERROR, w), None
+    on = SI.variable_on(str((r.data or {}).get("value", "")))
+    return Row(rid, PASS, ("on: self-improvement runs in this repo (setup.sh self-improve off stops it)" if on
+                           else "set but not \"on\": self-improvement is off")), on
+
+
+def self_improve_secrets_row(runner, base: str, admin: bool, switch_on: bool | None) -> Row:
+    """secrets.self_improve (4.0.0): no self-improvement secret at repo level, and none from the
+    organisation visible to this repo. Those are readable by a workflow on any branch of the repo, a pull
+    request branch included; the environment harness-self-improve (default branch only) is the one
+    place for them. Names only: a secret's value is never returned by GitHub or read here.
+    Secrets: read. Unreadable: ERROR while self-improvement is on, NOT_CONFIGURED while it is off."""
+    rid = "secrets.self_improve"
+    found: list[str] = []
+    for path, where in ((f"{base}/actions/secrets?per_page=100", "repo"),
+                        (f"{base}/actions/organization-secrets?per_page=100", "organisation")):
+        r = runner.get(path)
+        k, w = classify(r, admin)
+        if k == "absent":
+            continue
+        if k != "ok" or not isinstance(r.data, dict):
+            why = f"cannot list {where} secret names: {w or 'unexpected response'}"
+            if switch_on is False:
+                return Row(rid, NOT_CONFIGURED, f"{why}; self-improvement is off")
+            return Row(rid, ERROR, why)
+        found += [f"{n} ({where})" for n in SI.secret_hits(r.data)]
+    if found:
+        return Row(rid, FAIL, f"self-improvement secret(s) readable by every workflow of the repo: {', '.join(found)}. "
+                              f"Delete them there and add them to environment '{SI.ENVIRONMENT}' (default branch only)")
+    return Row(rid, PASS, f"no self-improvement secret at repo or organisation level (they belong in environment "
+                          f"'{SI.ENVIRONMENT}')")
+
+
+def si_env_floor_row(env, ctx: Context, runner, base: str, admin: bool, switch_on: bool | None) -> Row:
+    """env.harness-self-improve.floor (4.0.0), whatever the config lists. The environment holds every
+    self-improvement secret, so it deploys from the default branch only: a workflow on a pull request
+    branch cannot read them. Missing while self-improvement is on: the first job that names it would
+    create it with no branch limit (FAIL)."""
+    rid = f"env.{SI.ENVIRONMENT}.floor"
+    if env is None:
+        if switch_on:
+            return Row(rid, FAIL, f"{SI.VAR_SWITCH} is on but environment '{SI.ENVIRONMENT}' does not exist: a job "
+                                  "that names it creates it with no branch limit (add it to baseline.toml and apply)")
+        if switch_on is None:
+            return Row(rid, ERROR, f"environment '{SI.ENVIRONMENT}' does not exist and {SI.VAR_SWITCH} cannot be read")
+        return Row(rid, PASS, f"no '{SI.ENVIRONMENT}' environment and self-improvement is off")
+    dbp = env.get("deployment_branch_policy")
+    if not dbp or not dbp.get("custom_branch_policies") or dbp.get("protected_branches"):
+        return Row(rid, FAIL, f"policy={dbp} (want the default branch only)")
+    r = runner.get(f"{base}/environments/{SI.ENVIRONMENT}/deployment-branch-policies?per_page=100")
     k, w = classify(r, admin)
     if k != "ok":
         return Row(rid, ERROR, w)

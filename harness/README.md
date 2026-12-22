@@ -19,17 +19,19 @@ questions: `/harness-setup how do I add a suppression?`). Why the Azure part is 
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. 4.0.0: npm and yarn audit (PR-01-JS), the app starts (PR-10), package licences from the build's SBOM (PR-11), agent pull requests (HX-BOTPR, in the policy job); an agent's pull request always gets the full gate, draft or not. | Yes, through the single required check "Final verdict" |
 | `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `repo-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, whose repo watch never pages (its `estate-watch` does); and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.4.0; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is skipped here and tracked once, KEV pages included, by the harness repo's `estate-watch` (`harness/github/advisory-watch/README.md`) | No |
-| `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). No Azure read: it logs in only to write its rows. | No |
+| `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). 4.0.0: what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY), the app starts on the default branch (EST-10), self-improvement misuse also while it is off (HX-SELFIMPROVE), and with `HARNESS_FINDING_ISSUES` set to `on` one issue per finding and a backlog issue on Mondays. No Azure read: it logs in only to write its rows. | No |
 | `estate-github` (harness repo only) | 00:53 UTC, and by hand | Once for the whole estate, no Azure login for checks: KEV sweep of the shared services in the harness repo's manifest (EST-01-ESTATE), every estate component a product repo lists is watched (EST-09), organisation owners, members, apps, two-factor and base permission (GH-ORG, optional), every harness release tag is a reviewed main commit and an attested image (HX-RELEASE), the estate watch heartbeat (AW-HEARTBEAT-ESTATE) | No |
 | `estate-azure` (harness repo only) | 01:23 UTC, and by hand | The only job with the read-only Azure identity (`harness-estate` environment, default branch only): Entra and Activity Log exports in place and rows arriving (EST-08). Optional: FortiGate configuration diff (EST-04), deployed runtime and hash (EST-05). A separate report job sends the rows, so a broken Azure read login shows as ERROR here and hides nothing elsewhere | No |
 | `estate-watch` (harness repo only) | Every 4 hours: cron `47 */4 * * *`, and by hand | New advisories for the shared services (`scope: estate`: Entra ID, Azure services, the FortiGate, GitHub Actions) in the harness repo's `.harness/stack-manifest.yml`, once for every repo; its KEV matches page (W-6) | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Labels every Dependabot pull request (security-update or routine-update). Merges nothing while every update job's `auto_merge` is `off` (the default); otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > Full security scan (run by hand) > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
-| Harness alert rules (`harness/azure/github/alerts.bicep`) | Every 5 to 15 minutes, or hourly, in Azure | KEV pages (W-6), missed runs of the five scheduled workflows, the gate failing or missing on main, findings opened, items overdue, monitoring changed (W-4) | No; they page or post to Teams |
+| `self-improve` (4.0.0, off by default) | Mondays 03:41 UTC (the scan and the health check), a finished gate run, issue labels and `/snooze` or `/wontfix` comments, agent pull requests, and by hand. Every job is skipped unless the repo variable `HARNESS_SELF_IMPROVE` is exactly `on` and `.harness/self-improve.yml` says `enabled: true` | Finds gaps and breakages (HX-COVERAGE, failing Dependabot pull requests, checks in ERROR, deprecations, flaky tests, drills), opens one issue per root cause, and with a go-ahead has an AI plan, write and review the fix; the full gate runs until it is green, then people review a ready pull request. The repo nightly's HX-SELFIMPROVE checks for misuse. [SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md) | No; people always approve and merge. Its pull requests pass "Final verdict" like any other, and HX-BOTPR judges them |
+| `drills` (harness repo only, 4.0.0) | The 3rd of each month 04:41 UTC, and by hand | The live drills (T3) on the test repos in `HARNESS_DRILL_REPOS`, one Azure row per drill; a drill that is not blocked turns the run red and raises SI-5 ([TESTING.md](docs/TESTING.md)) | No |
+| Harness alert rules (`harness/azure/github/alerts.bicep`) | Every 5 to 15 minutes, or hourly, in Azure | KEV pages (W-6), missed runs of the five scheduled workflows, the gate failing or missing on main, findings opened, items overdue, monitoring changed (W-4); self-improvement SI-1 to SI-5 (4.0.0: a guard violation, misuse, a limit reached, a missed weekly run, a drill not blocked) | No; they page or post to Teams |
 | Azure and Entra rules (`harness/azure/estate/`, the team's after install) | Every 5 to 15 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, the Activity Log export changed (W-4c), users and guests, role assignments, Key Vault access, and optionally VPN sign-ins (V-0 to V-6b) | No; they page or post to Teams |
 
 ### Workflows
@@ -52,6 +54,8 @@ The name is what the Actions tab shows. A product repo sees its caller's name (f
 | `full-scan-harness.yml` | Full security scan: harness repo (run by hand) | By hand only | Harness repo only | Optional, informational |
 | `release.yml` | Release a harness version (harness repo only) | By hand, two steps, each approved in `harness-release` | Harness repo only | Needed for a release |
 | `ghcr-cleanup.yml` | Clean up test images (harness repo only) | Sundays 03:41 UTC, and by hand (lists only) | Harness repo only | Optional |
+| `self-improve.yml` | Self-improvement (harness) | Weekly on Mondays, on gate runs, issue events and agent pull requests, and by hand (`task`: scan, manual, report, health) | Product repos (caller `harness/templates/caller/self-improve.yml`) and the harness repo | Optional, 4.0.0, off by default |
+| `drills.yml` | Scheduled drills (monthly, harness repo) | The 3rd of each month, and by hand (`only`) | Harness repo only (not reusable) | Optional: needs the environment `harness-drills` and test repos |
 
 ### What each check protects against
 
@@ -67,11 +71,13 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
 | Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
 | New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Vulnerable npm packages | Shipping an npm or yarn package with a known High or Critical vulnerability | Pull requests (optional) | <sub>npm audit, `PR-01-JS`</sub> |
+| Package licences | Shipping a package whose licence is denied, copyleft or unknown | Pull requests (optional) | <sub>SBOM licence scan, `PR-11`</sub> |
 | Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
 | .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
-| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `advisory-watch`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `repo-watch`</sub> |
 | Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
 | New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo (optional) | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
@@ -82,6 +88,9 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| The app starts | A dependency update or agent change that builds and passes the tests but stops the app from starting | Pull requests (optional) | <sub>Startup smoke test, `PR-10`</sub> |
+| The app starts (nightly) | A merged change that stops the app from starting, found the same night | Nightly (optional) | <sub>Startup smoke test, `EST-10`</sub> |
+| Flaky tests | Tests that pass and fail on the same code, and quarantined tests left quarantined past their date | Nightly (optional) | <sub>Test result history, `HX-FLAKY`</sub> |
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
@@ -93,14 +102,17 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
 | Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
 | Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Agent pull requests cannot weaken the gate | A bot or AI agent pull request that edits workflows or settings, or weakens a check, to get its change through | Pull requests | <sub>Harness agent guard, `HX-BOTPR`</sub> |
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
 | Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
 | Merges went through the real security gate | A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run | Nightly | <sub>GitHub Actions runs, `GH-GATEPROOF`</sub> |
+| Code and files no check covers | A new language, package ecosystem, infrastructure or pipeline file type arriving with no check that looks at it | Nightly | <sub>Coverage inventory, `HX-COVERAGE`</sub> |
 | Who can access the organisation | A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed | Nightly, harness repo (optional) | <sub>GitHub organisation inventory, `GH-ORG`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
 | Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+| Self-improvement is safe and healthy | Agent activity while switched off, a go-ahead from someone not allowed, a merge by a harness identity, or a cap reached unnoticed | Nightly (optional) | <sub>Self-improvement controller, `HX-SELFIMPROVE`</sub> |
 | Shared services all watched | A shared service a product repo depends on that no advisory watch covers | Nightly, harness repo | <sub>Stack manifests, `EST-09`</sub> |
 | Harness releases are genuine | A harness release tag that points at an unreviewed commit or an image the release workflow did not build | Nightly, harness repo | <sub>releasecheck verify, `HX-RELEASE`</sub> |
 | Estate advisory watch is running | New advisories for the shared services going unnoticed because the estate watch stopped | Nightly, harness repo | <sub>Heartbeat, `AW-HEARTBEAT-ESTATE`</sub> |
@@ -136,11 +148,13 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | --- | --- | --- |
 | Secrets and private keys in code | Secrets in code, Private key files | <sub>`PR-04`, `PR-04-KEYS`</sub> |
 | Code security scan (injection, unsafe patterns) | Code security scan (community rules), Code security scan (harness rules), ABP framework rules | <sub>`PR-02`, `PR-02-HX`, `PR-05`</sub> |
-| Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`</sub> |
+| Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests, Package licences | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`, `PR-11`</sub> |
 | Security tests (access, tenants, secrets) | Security tests | <sub>`PR-06-SEC`</sub> |
 | Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps | <sub>`PR-07`, `PR-07-BASICAUTH`</sub> |
-| Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`</sub> |
+| Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners, Agent pull requests cannot weaken the gate | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`, `HX-BOTPR`</sub> |
 | Harness self-test (this repo only) | Harness self-test, Workflow file errors | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`</sub> |
+| npm and yarn audit (PR-01-JS) | Vulnerable npm packages | <sub>`PR-01-JS`</sub> |
+| App starts (PR-10) | The app starts | <sub>`PR-10`</sub> |
 | New dependencies review (needs GitHub Code Security) | New dependencies review | <sub>`PR-03`</sub> |
 <!-- end generated:job-table -->
 
@@ -307,7 +321,7 @@ with its own PR-04-KEYS entry (table below).
 
    ```yaml
    - id: EX-2027-001              # next free number
-     check: PR-01                 # PR-01, PR-01-MED, PR-01-CA, PR-02-HX, PR-03, PR-04-KEYS, PR-05, PR-06, PR-06-SEC, PR-07 or EST-07 (see below)
+     check: PR-01                 # PR-01, PR-01-MED, PR-01-CA, PR-01-JS, PR-02, PR-02-HX, PR-03, PR-04-KEYS, PR-05, PR-06, PR-06-SEC, PR-07, PR-11 or EST-07 (see below)
      finding: GHSA-xxxx-xxxx-xxxx # the advisory (PR-01, PR-03, EST-07) or Checkov check (PR-07)
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 and PR-01-MED: required
      severity: high                    # required: critical, high, medium or low
@@ -338,6 +352,9 @@ with its own PR-04-KEYS entry (table below).
    | PR-01-CA | an analyser rule (`CA3001`), or `CA3001:src/App/Orders.cs` for one file | the analyser warning no longer counts, and HX-SUPPRESS accepts a `#pragma warning disable`, `[SuppressMessage]`, `NoWarn` or config severity for that rule (in that file) |
    | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry. May last up to 365 days, whatever its severity |
    | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
+   | PR-02 (4.0.0) | the finding's fingerprint (24 hex characters, `suppress_fingerprint` in the PR-02 findings) | that one community Semgrep finding no longer counts, until the code on its line changes. Never a locked rule's finding (only a PR-02-HX entry covers those). Needs `approved_by` |
+   | PR-01-JS (4.0.0) | the GHSA id of an npm or yarn advisory | the advisory no longer counts in the audit. Needs `approved_by` |
+   | PR-11 (4.0.0) | `nuget:<id>` or `npm:<name>`, optionally with `@<version>` | that package's licence finding no longer counts. Needs `approved_by` |
    | PR-04-KEYS | one repo-relative file path (no leading `/`, no `..`, no `*`), the same path as its `key_file_allowlist` line in `.harness/guard.yml` | the key file may stay. A `key_file_allowlist` line counts only while such an entry is active; a line without one fails HX-SUPPRESS and the file stays a PR-04-KEYS finding. An entry with no allowlist line lets nothing through. Needs `approved_by` |
 
    An entry for any other check fails HX-POLICY: an exception that is accepted but never applied
@@ -422,9 +439,9 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 
 | Class | Checks | Allowed modes |
 | --- | --- | --- |
-| Always blocks | PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF, EST-01-ESTATE, AW-HEARTBEAT-ESTATE, EST-08, EST-09, HX-RELEASE | `block` only |
+| Always blocks | PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF, EST-01-ESTATE, AW-HEARTBEAT-ESTATE, EST-08, EST-09, HX-RELEASE, HX-BOTPR, HX-SELFIMPROVE | `block` only |
 | New findings always block | PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02, GH-ACCESS, GH-ORG | `block` or `block-new`: existing findings wait in a dated baseline or a suppression (GH-ACCESS: its existing entries are accepted in `accepted-access.yml`) |
-| Free | every other check | any mode, with two limits: a `warn-until` date at most 90 days ahead, and `warn` with no date only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05 |
+| Free | every other check | any mode, with two limits: a `warn-until` date at most 90 days ahead, and `warn` with no date only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04, EST-05, HX-COVERAGE and HX-FLAKY |
 
 `default` must be `block`. EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE and GH-GATEPROOF, and
 the estate checks EST-01-ESTATE, AW-HEARTBEAT-ESTATE, EST-08, EST-09 and HX-RELEASE, are locked
@@ -432,7 +449,20 @@ because a warning is never sent: in warn mode the nightly's KEV page, a dismisse
 quiet advisory watch or a merge past the gate would go unnoticed. GH-ACCESS is not locked to
 `block` (a read collaborator is backlog and may wait), but it can never warn: a new admin, write
 key, webhook, app or runner always blocks. GH-ORG works the same way for the organisation: a new
-owner or organisation-wide app blocks, a new member only warns.
+owner or organisation-wide app blocks, a new member only warns. HX-BOTPR (the agent pull request
+guard) and HX-SELFIMPROVE (self-improvement misuse) are locked because the controls around AI work
+must never only warn (4.0.0).
+
+**A check a `rollout.yml` does not list yet** (4.0.0) runs as: HX-COVERAGE and HX-FLAKY `warn`,
+PR-01-JS and PR-11 `block-new`, every other check `block` (PR-10 included). Add the new entries from
+`harness/templates/settings/rollout.yml` with their dates.
+
+**Switching a check off** (4.0.0): `gates.<id>.enabled: false` in `rollout.yml`, with `owner` and
+`note`, stops a check that does not fit the repo; it is listed as "not running" on every run. Never
+allowed for the secrets checks (PR-04, PR-04-KEYS), workflow hardening (WF-01, WF-02, HX-SUPPRESS,
+HX-BOTPR), the build (PR-01, PR-01-CA), any check in the first two rows of the lock table, or the
+harness's own HX-* checks: such a line is a configuration error. The switch counts from the base
+commit, so a pull request cannot switch a check off for itself.
 
 A value the table does not allow is a **configuration error** (3.3.0): the verdict is
 CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.
@@ -481,6 +511,9 @@ Current dates (set 14 Dec 2026, moved on 17 Dec 2026; suggestions until the back
 | PR-01-CA, PR-01-MED | warn | 11 Jan 2027 |
 | PR-02 backlog | block-new | 11 Jan 2027 |
 | PR-01 (projects outside the solution), PR-07 backlog (Bicep outside `infra_dir`; Checkov's baseline expires the same day) | block-new | 16 Jan 2027 |
+| PR-01-JS, PR-11 (4.0.0; **change each to `block-new` before the date**: left on `warn-until`, from the date they block on everything, build-only packages and unknown licences included) | warn | 21 Jan 2027 |
+| PR-10 (4.0.0, the app starts) | warn | 21 Jan 2027 |
+| HX-COVERAGE, HX-FLAKY (4.0.0) | warn | never (reports for people) |
 | PR-09, WF-02, HX-VERSIONS, GH-ACCESS (default when unlisted) | block-new | now, for new findings |
 | Everything else | block | now |
 
@@ -720,7 +753,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
 | W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
 | W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | advisory-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | repo-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 | V-3b, V-6b | text, call | VPN: a successful sign-in right after a failure burst; a FortiGate administrator login from outside the allowed countries (optional VPN kit, `setup.sh estate-vpn`) | `alert-<stem>-v3b-vpn-success-after-failures`, `alert-<stem>-v6b-firewall-admin-login-outside-countries` | [Network owner] | Treat the account as compromised until the user confirms: disable it, revoke sessions, check what it reached. `harness/azure/estate/VPN.md` |
 
 ### Not wake-up (level notify: Teams and e-mail, working hours)
@@ -743,7 +776,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch`, `EST-01`, `EST-07`, `estate-watch` and `EST-01-ESTATE`, only for
+- `page`: only for `repo-watch`, `EST-01`, `EST-07`, `estate-watch` and `EST-01-ESTATE`, only for
   KEV sources (`cisa_kev`, `EST-01`, `EST-01-ESTATE`, `dependabot-kev`), only with `page=true`. In the
   harness repo only the estate workflows page (`estate-watch`, `EST-01-ESTATE`: the one place a KEV
   match on a shared service such as the FortiGate is reported); its repo workflows go to `teams`. EST-07 sends `dependabot-kev` the first night
@@ -944,7 +977,7 @@ organisation's apps from every repo.
 
 <a id="card-advisory-match"></a>
 
-**advisory-match** (advisory-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
+**advisory-match** (repo-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
 
 <a id="card-watch-missed"></a>
 
@@ -1254,7 +1287,7 @@ applies: with one required approval, someone must still approve each pull reques
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
 access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
-Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret
+Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
 the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
 secret works too); `ESTATE_READER_TOKEN` is only needed if
@@ -1292,7 +1325,7 @@ container image. Nothing assumes the harness and the app share a repo.
 | Where | What |
 |---|---|
 | this repo | the reusable workflows (`.github/workflows/*.yml`, `on: workflow_call`), the harness code (`harness/`), the image (`harness/Dockerfile`), the release workflow, the caller and settings templates (`harness/templates/`) |
-| product repo `.github/workflows/` | six callers from `harness/templates/caller/` (repo-watch, codeql, dependabot-auto-merge, full-scan, repo-nightly, pr-gate), each pinned to a release commit SHA with its `# vX.Y.Z` comment, and granting `packages: read` (HX-VERSIONS fails when the tag is missing, the SHA is not that release's commit, or the comment is missing: a pin to a commit that is not a release is a red nightly, 3.3.0) |
+| product repo `.github/workflows/` | the callers from `harness/templates/caller/` (repo-watch, codeql, dependabot-auto-merge, full-scan, repo-nightly, pr-gate, and self-improve when the repo uses self-improvement), each pinned to a release commit SHA with its `# vX.Y.Z` comment, and granting `packages: read` (HX-VERSIONS fails when the tag is missing, the SHA is not that release's commit, or the comment is missing: a pin to a commit that is not a release is a red nightly, 3.3.0) |
 | product repo `.harness/` | `app.yml`, `rollout.yml`, `suppressions.yml`, `estate.yml`, `updates.yml`, `alert-routes.yml`, `stack-manifest.yml` (required), `advisory-decisions.yml`, `accepted-access.yml`, `guard.yml` (allowlists only), `owners.yml` and `baseline.toml` (from `repo-baseline init`), `baselines/`, optional `semgrep-rules/` and `locked-rules.yml` |
 | product repo tests | its own security test projects (PR-06-SEC), found by `app.yml` `security_test_projects` |
 
@@ -1314,7 +1347,7 @@ job id `verdict` or the name "Final verdict" (or the old name `verdict`), the ca
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `3.4.3 (OWNER/dotnet-azure-security-harness)`; anything else (for
+version and source, for example `4.0.0-beta.1 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1504,25 +1537,32 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr -
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v3.4.3, the harness at `OWNER/dotnet-azure-security-harness` and the product
+The examples use release v4.0.0-beta.1, the harness at `OWNER/dotnet-azure-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v3.4.3 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v3.4.3 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.1 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.1 https://github.com/OWNER/dotnet-azure-security-harness
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
    remote; the loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) does
    it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v3.4.3`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v4.0.0-beta.1`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
    (step 5) sets them from the repo, and HX-VERSIONS warns when a caller leaves the default
    branch out.
+   `harness/bin/install-callers` does this step, and an upgrade: it re-pins the callers a repo
+   has, keeps the team's edits, and says when one differs from the new template. From the product
+   checkout, with the harness clone at the release tag beside it:
+   `python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --apply` (a dry
+   run without `--apply`; `--self-improve` adds that caller; `--help` lists the rest). It refuses a
+   checkout with uncommitted changes and a version without a release tag, and prints the
+   `repo-baseline` command of step 5.
 3. Copy `harness/templates/settings/` to `.harness/` and `harness/templates/dependabot/dependabot.yml`
    to `.github/dependabot.yml`. Set `.harness/app.yml` (where the solution, `global.json`, infra
    and test projects are; `infra_dir: none` when the repo has no Bicep), the dates in
@@ -1624,16 +1664,16 @@ automation pushes `v*` tags with a token sets `restrict_creation = false` in `.h
 An environment with required reviewers (`harness-release`, `prod`) is applied with
 `can_admins_bypass: false`, so a repo admin cannot deploy or release past the reviewers; `verify`
 FAILs `env.<name>.admin_bypass` while the live value is true (GitHub's default).
-The example releases 3.4.3.
+The example releases 4.0.0-beta.1.
 
-1. Merge the change through a pull request, with `harness/VERSION` (`3.4.3`) and a
+1. Merge the change through a pull request, with `harness/VERSION` (`4.0.0-beta.1`) and a
    `harness/CHANGELOG.md` entry. Call that merge commit on `main` X.
-2. **Build.** Run the `release` workflow on `main` with version `3.4.3` and step `build`, and
+2. **Build.** Run the `release` workflow on `main` with version `4.0.0-beta.1` and step `build`, and
    approve the run. Before it builds, `harnesslib.releasecheck preflight` checks that:
    - X is on `main` and was merged there through a pull request whose "Final verdict" passed;
-   - `harness/VERSION` and the CHANGELOG say 3.4.3;
-   - no tag `v3.4.3` exists (read through the API with the job token, so a private repo works),
-     and no image `ghcr.io/OWNER/dotnet-azure-security-harness:3.4.3` exists;
+   - `harness/VERSION` and the CHANGELOG say 4.0.0-beta.1;
+   - no tag `v4.0.0-beta.1` exists (read through the API with the job token, so a private repo works),
+     and no image `ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.1` exists;
    - `harness/config/release.yml` can work on this repo: `attestation: required` on a private repo
      stops here, before anything is built ([Attestation and the repo's plan](#release-attestation)).
 
@@ -1641,9 +1681,9 @@ The example releases 3.4.3.
    under the staging tag `:rc-<commit>` only. It writes a CycloneDX SBOM of the image, attests the
    build provenance and the SBOM for the image digest (GitHub artifact attestations; skipped with
    `attestation: unavailable`), pulls the image by digest and checks it (and verifies the
-   attestations), and uploads the artifact `release-image-3.4.3` (the image reference and the
-   SBOM). Only the job's last step adds the `:3.4.3` tag to that digest. A failure before that step
-   leaves only `rc-<commit>`: fix the cause and run build again. Once `:3.4.3` exists the version is
+   attestations), and uploads the artifact `release-image-4.0.0-beta.1` (the image reference and the
+   SBOM). Only the job's last step adds the `:4.0.0-beta.1` tag to that digest. A failure before that step
+   leaves only `rc-<commit>`: fix the cause and run build again. Once `:4.0.0-beta.1` exists the version is
    used: a failure after it means releasing the next patch version. The run summary prints the
    command for step 3.
 3. **Tag (repo admin, by hand).** Paste the command from the build run's summary. It is one chain
@@ -1655,25 +1695,38 @@ The example releases 3.4.3.
    ```sh
    git fetch origin && git switch --detach X \
      && test -z "$(git status --porcelain)" \
-     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-azure-security-harness:3.4.3@sha256:<digest from step 2> \
-     && git add .github/workflows && git commit -m "Release v3.4.3: pin the harness image" \
-     && test -z "$(git status --porcelain)" && git tag -a v3.4.3 -m v3.4.3 \
-     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v3.4.3 --repo OWNER/dotnet-azure-security-harness \
-     && git push origin v3.4.3     # the tag only: no release/* branch on GitHub
+     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.1@sha256:<digest from step 2> \
+     && git add .github/workflows && git commit -m "Release v4.0.0-beta.1: pin the harness image" \
+     && test -z "$(git status --porcelain)" && git tag -a v4.0.0-beta.1 -m v4.0.0-beta.1 \
+     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v4.0.0-beta.1 --repo OWNER/dotnet-azure-security-harness \
+     && git push origin v4.0.0-beta.1     # the tag only: no release/* branch on GitHub
    git switch main
    ```
 
-   If it stopped, nothing was pushed: remove a local tag with `git tag -d v3.4.3`, fix the cause
+   If it stopped, nothing was pushed: remove a local tag with `git tag -d v4.0.0-beta.1`, fix the cause
    and run it again. A workflow's own `GITHUB_TOKEN` cannot change workflow files, so a person
    makes this commit. The commit never reaches `main`, because `main` keeps an empty pin: the
    harness repo's own gate runs the harness from its checkout.
-4. **Publish.** Run the `release` workflow on `main` again with version `3.4.3` and step
+4. **Publish.** Run the `release` workflow on `main` again with version `4.0.0-beta.1` and step
    `publish`, and approve it. It runs the checks in [Verifying a harness release](#verifying-a-harness-release)
    on the tag. It creates the GitHub release only when every check passes, with the image
-   reference in the notes and two assets: the SBOM (`harness-3.4.3.sbom.cdx.json`) and the image
-   reference (`harness-3.4.3.ref.txt`, which `verify` reads once the run artifact has expired). If
+   reference in the notes and two assets: the SBOM (`harness-4.0.0-beta.1.sbom.cdx.json`) and the image
+   reference (`harness-4.0.0-beta.1.ref.txt`, which `verify` reads once the run artifact has expired). If
    a check fails, no release is made. The tag cannot be moved or deleted (ruleset), so tell the
    product repos not to take it, fix the cause and release the next patch version.
+
+**Beta releases** (4.0.0). A beta has version `X.Y.Z-beta.N` (in `harness/VERSION` and a CHANGELOG
+heading of the same name), tag `vX.Y.Z-beta.N`, and is published as a GitHub pre-release. It goes
+through the same four steps, with the same build, SBOM, attestation and verify. A stable release is
+cut from `main` only; a beta may also be cut from a branch in `HARNESS_GATE_BRANCHES` whose merge
+passed "Branch verdict": run the `release` workflow on that branch (the `harness-release`
+environment allows `main` and `feature/**`), and the tag command and verify name the branch
+(`releasecheck verify vX.Y.Z-beta.N --repo OWNER/dotnet-azure-security-harness --branch <branch>`). A
+product repo takes a beta only when its `.harness/updates.yml` says `harness_channel: beta`
+(`PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`, from
+`harness/lib` of a harness clone); WF-01, WF-02 and HX-VERSIONS refuse a beta
+pin on the stable channel, and Dependabot never offers a pre-release to a repo pinned to a stable
+tag. 4.0.0 ships first as a beta to the test app.
 
 <a id="release-attestation"></a>
 #### Attestation and the repo's plan
@@ -1710,7 +1763,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.4.3 --repo OWNER/dotnet-azure-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.1 --repo OWNER/dotnet-azure-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1729,7 +1782,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:3.4.3@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.1@sha256:<digest> \
   --repo OWNER/dotnet-azure-security-harness \
   --signer-workflow OWNER/dotnet-azure-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners

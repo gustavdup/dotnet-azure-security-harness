@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Commands status, doctor and access (3.4.0, plan 2.3 and 2.12, decision D15). All read only: no
-# Azure or GitHub write anywhere in this file. Contract in steps/_registry.sh; functions only.
+# Azure or GitHub write anywhere in this file. 4.0.0: status and doctor show self-improvement first. Contract in steps/_registry.sh; functions only.
 #
 #   status [--snapshot F]  each step installed or not (resumable progress: the next step to run), the
 #                          version per part, drift of the harness-owned part, what is the team's, what
@@ -9,7 +9,8 @@
 #                          creation times, DCR, client ids, credentials, exports and GitHub variable
 #                          hashes to F (mode 600; lib/snapshot.py; no contact, no variable value).
 #   doctor                 tools, sign-in, subscription, providers, and which steps the signed-in account
-#                          has the rights for.
+#                          has the rights for; 4.0.0: self-improvement per repo (switch, credentials by name,
+#                          limits; steps/self-improve.sh), shown before the Azure part (no sign-in needed).
 #   access snapshot|check  snapshot: the signed-in account's role assignments, kept next to setup.env;
 #                          check: every role setup added to its identities (role and scope, OK or
 #                          MISSING, core-reader's included), and the person's roles added since the
@@ -99,6 +100,7 @@ cmd_status() {
   [ -z "${1:-}" ] || die "status takes no argument"
   say "Tools:"
   status_tool az || true; status_tool gh || true; status_tool python3 || true
+  status_self_improve
   if ! status_signed_in; then [ -z "$SNAPSHOT" ] || die "no snapshot written"; return 1; fi
   if [ ! -f "$CONFIG" ]; then
     say "No answers file $CONFIG: nothing is set up from this checkout yet."
@@ -162,6 +164,14 @@ cmd_status() {
   if [ -n "$SNAPSHOT" ]; then status_snapshot "$SNAPSHOT"; fi
 }
 
+status_self_improve() {  # 4.0.0: the master switch per repo (GitHub only, so it shows without an Azure sign-in)
+  [ -f "$CONFIG" ] || return 0
+  load_config "$CONFIG"
+  say ""
+  say "Self-improvement (repo variable HARNESS_SELF_IMPROVE; off unless exactly on):"
+  si_switch_lines
+}
+
 # ------------------------------------------------------------------------------------------- snapshot
 status_snapshot() {  # status_snapshot FILE: read only; the raw answers go to a private temp dir, lib/snapshot.py builds FILE
   local out="$1" d r v val n
@@ -181,7 +191,7 @@ status_snapshot() {  # status_snapshot FILE: read only; the raw answers go to a 
   entra_exports > "$d/entra-exports.tsv" || true
   : > "$d/vars.tsv"
   for r in $(teardown_repos); do
-    for v in $GENERIC_VARS $HARNESS_VARS HARNESS_AZURE_SCHEMA; do
+    for v in $HARNESS_VARS HARNESS_AZURE_SCHEMA; do
       if val="$(var_get "$r" "$v")"; then printf '%s\t%s\t%s\n' "$r" "$v" "$val" >> "$d/vars.tsv"
       else printf '%s\t%s\t\000unset\n' "$r" "$v" >> "$d/vars.tsv"; fi
     done
@@ -245,6 +255,20 @@ doctor_extensions() {
   doctor_extension monitor-control-service "data collection rules: estate-vpn, teardown"
 }
 
+doctor_self_improve() {  # 4.0.0: switch, provider credentials present (names only), limits per repo; GitHub only.
+  # A problem counts only for a repo where self-improvement is on or enabled (off is the default and fine).
+  [ -f "$CONFIG" ] || return 0
+  load_config "$CONFIG"
+  say ""
+  say "Self-improvement:"
+  if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1 || ! si_lib_ok; then
+    si_switch_lines
+    say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in and pip install -r harness/requirements.txt)"
+    return 0
+  fi
+  si_report doctor
+}
+
 cmd_doctor() {
   [ -z "${1:-}" ] || die "doctor takes no argument"
   local problems=0 sub rg me roles p st
@@ -259,6 +283,7 @@ cmd_doctor() {
   if command -v gh >/dev/null 2>&1; then
     if gh auth status >/dev/null 2>&1; then say "   gh       signed in"; else say "   gh       NOT signed in: gh auth login (as a repo admin)"; problems=$((problems + 1)); fi
   fi
+  if ! doctor_self_improve; then problems=$((problems + 1)); fi
   say ""
   say "Azure:"
   if ! status_signed_in; then say ""; say "doctor: $((problems + 1)) problem(s); fix them before any step."; return 1; fi

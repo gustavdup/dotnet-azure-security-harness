@@ -24,7 +24,7 @@ def _owned_digests(tmp_path, config_dir):
         R.finish(res / f"harness-results-{owners[cid]}", cid, "PASS", "ok", 1, 1)
     bt = res / "harness-results-build-test"
     digests = {j: R.results_digest(res / f"harness-results-{j}") for j in {owners[c] for c in PR_IDS}}
-    digests["build-test"] = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    digests["build-test"] = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"]), R.seal(bt, ["PR-11"])])
     return res, digests
 
 

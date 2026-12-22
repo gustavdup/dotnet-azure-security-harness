@@ -1,0 +1,50 @@
+# Security harness, self-improvement engine cloud-agent: the Copilot cloud agent's setup steps.
+# Copy to .github/workflows/copilot-setup-steps.yml on the default branch (GitHub reads it only
+# there; the job must be named copilot-setup-steps). It prepares the agent's session: the .NET SDK,
+# the restored packages and Python, so the agent can build and run the tests before it pushes.
+# It runs with a read-only token and no secrets; the agent's own firewall does not cover these steps,
+# so add nothing here that downloads from a source you do not already trust in your build.
+name: Copilot setup steps
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/copilot-setup-steps.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the SDK version
+        id: sdk
+        run: |
+          if [ -f global.json ]; then echo "file=global.json" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.sdk.outputs.file == ''
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.sdk.outputs.file != ''
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Restore packages
+        run: |
+          shopt -s nullglob
+          solutions=(*.slnx *.sln)
+          if [ "${#solutions[@]}" -gt 0 ]; then
+            dotnet restore "${solutions[0]}"
+          else
+            echo "No solution file at the repo root: nothing restored."
+          fi

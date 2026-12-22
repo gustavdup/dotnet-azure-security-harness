@@ -87,7 +87,7 @@ if s.startswith("identity show"):
     out("aaaaaaaa-0000-0000-0000-000000000001")
 if s.startswith("deployment group show"):
     if "schemaVersion" in q:
-        out(os.environ.get("STUB_SCHEMA", "3"))
+        out(os.environ.get("STUB_SCHEMA", "4"))   # 4.0.0: the core template outputs schema 4
     out("/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x" if "Id" in q else "value-" + q.split(".")[-2])
 # 3.4.0 (G5): a github-alerts deployment leaves its rules (the suffixes of setup-questions.json next to the
 # template), scheduled-query list returns them; a dashboard shows under its own name (the step checks).

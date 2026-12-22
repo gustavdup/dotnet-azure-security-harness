@@ -1,5 +1,5 @@
 # advisory-watch configuration. Paths are relative to this file.
-check_id: advisory-watch
+check_id: repo-watch   # 4.0.0: was advisory-watch (TODO row 54); the tool and its folder keep their name
 manifest: stack-manifest.yml
 alert_routes: ../../config/alert-routes.yml   # paging rules: its advisory_watch section (the workflow passes the product's own with --rules)
 state_dir: .state            # state.json lives here; persisted by actions/cache in CI

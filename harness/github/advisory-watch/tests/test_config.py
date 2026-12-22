@@ -68,7 +68,7 @@ notify_when:
   - { name: critical-internet-facing, severity: [critical], internet_facing: true, confidence: high, route: teams, escalate_if_open_hours: 24 }
 unknown_version_confidence: low
 """
-OLD_ROUTES = "version: 1\ngithub: { page_allowed_checks: [advisory-watch], page_allowed_sources: [cisa_kev] }\n"
+OLD_ROUTES = "version: 1\ngithub: { page_allowed_checks: [repo-watch], page_allowed_sources: [cisa_kev] }\n"
 
 
 def test_old_paging_rules_file_is_a_configuration_error(tmp_path):

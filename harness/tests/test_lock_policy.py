@@ -22,7 +22,8 @@ HARNESS = Path(__file__).resolve().parent.parent
 TODAY = date(2026, 12, 15)
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT"]
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
 
 
 def rollout(tmp_path, gates: dict, default="block", baselines=None) -> P.Rollout:
@@ -45,10 +46,12 @@ def refused(tmp_path, gates: dict, default="block") -> str:
 def test_lock_table_is_one_table_with_the_agreed_members():
     assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
                         "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF",
-                        "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE"}
+                        "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE",
+                        "HX-BOTPR", "HX-SELFIMPROVE"}   # 4.0.0 (F0)
     assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS", "GH-ORG"}
     assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
-    assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
+    assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05",
+                                   "HX-COVERAGE", "HX-FLAKY"}   # 4.0.0 (F0)
     assert not P.PERMANENT_WARN_OK & (P.LOCKED | P.NEW_ALWAYS_BLOCKS)
     # Every id in the table is a real check (or a check the aggregator builds itself).
     reg = P.load_registry(HARNESS / "config" / "checks.yml")
@@ -494,7 +497,10 @@ def test_every_wf_rule_is_classified():
     assert {"wf-verdict-continue-on-error", "wf-verdict-template", "wf-verdict-if", "wf-verdict-needs", "wf-verdict-output",
             "wf-verdict-duplicate", "wf-verdict-placement", "wf-verdict-name-expression", "wf-pull-request-target",
             "wf-harness-ref", "wf-harness-source", "wf-harness-image", "wf-harness-missing", "wf-runner",
-            "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker"} == G.WF_INTEGRITY_RULES
+            "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker",
+            # 4.0.0 (W1): the pin's channel and release, and the self-improvement workflow's rules.
+            "wf-harness-channel", "wf-harness-release", "wf-si-switch", "wf-si-untrusted", "wf-si-ai-credential",
+            "wf-si-write-secret", "wf-si-write-scope"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy

@@ -167,12 +167,15 @@ def test_verdict_takes_each_check_only_from_its_own_job_and_reruns_find_the_arch
     reg = P.load_registry(ROOT / "harness" / "config" / "checks.yml")
     owners = reg.owners("pr-gate")
     for c in reg.workflows["pr-gate"]:
+        if c.planned:   # 4.0.0: its job lands with the wiring (group W2)
+            continue
         assert c.job in doc["jobs"], c.id
         assert f"harness-results-{c.job}" in wf
         if c.job == "build-test":
-            # Sealed in stages (restore, build, tests): the job output is the seals, joined by the runner.
+            # Sealed in stages (restore, build, tests; 4.0.0 licences): the job output is the seals, joined by the runner.
             assert doc["jobs"][c.job]["outputs"]["results-digest"] == (
-                "${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }}")
+                "${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }};"
+                "${{ steps.seal-licences.outputs.seal }}")
         else:
             assert doc["jobs"][c.job]["outputs"]["results-digest"] == "${{ steps.digest.outputs.sha }}"
         var = "D_" + c.job.upper().replace("-", "_")

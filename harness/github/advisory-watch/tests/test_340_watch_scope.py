@@ -17,7 +17,7 @@ from advisory_watch.feeds.base import FetchContext
 from advisory_watch.manifest import ConfigError, load_manifest
 from advisory_watch.matching import match_all
 from advisory_watch.runner import EXIT_OK, RunOptions, run
-from advisory_watch.tracking import open_item_rows
+from advisory_watch.tracking import TRACKED_SCHEMA, open_item_rows
 
 from .conftest import NOW, ROOT, FakeHttp
 from .test_runner import Collect
@@ -27,7 +27,7 @@ ESTATE = {"app-service", "azure-sql", "key-vault", "entra-id", "github-actions",
 KEV_FORTI = "CVE-2025-68686"   # a KEV FortiOS entry in the recorded cisa_kev.json
 
 
-def _kev(tmp_path, components, rules, scope, check_id="advisory-watch", now=NOW):
+def _kev(tmp_path, components, rules, scope, check_id="repo-watch", now=NOW):
     sink = Collect()
     code, summary = run(components, rules, tmp_path / "state.json", [sink], FakeHttp(),
                         RunOptions(feeds={"cisa_kev": {"enabled": True}}, scope=scope, check_id=check_id,
@@ -78,7 +78,7 @@ def test_the_skipped_components_are_named_in_the_job_summary(tmp_path, component
 
 
 def _tracked(tmp_path, check, *items):
-    doc = {"schema": 1, "items": {}}
+    doc = {"schema": TRACKED_SCHEMA, "items": {}}
     for adv, comp, kev in items:
         doc["items"][f"{check}:fake:{adv}:{comp}"] = {
             "check_id": check, "feed": "fake", "advisory_id": adv, "component_id": comp, "severity": "critical",
@@ -92,7 +92,7 @@ def _items(tmp_path):
 
 
 def test_a_repo_watch_resolves_its_estate_items_once_kev_included(tmp_path, components, rules):
-    _tracked(tmp_path, "advisory-watch", (KEV_FORTI, "fortigate-vpn", True), ("CVE-2026-7", "entra-id", False),
+    _tracked(tmp_path, "repo-watch", (KEV_FORTI, "fortigate-vpn", True), ("CVE-2026-7", "entra-id", False),
              ("CVE-2026-8", "dotnet-runtime", True))
     _, summary, _ = _kev(tmp_path, components, rules, "repo")
     got = {i["advisory_id"]: (i["state"], i["due"]) for i in _items(tmp_path)}
@@ -137,7 +137,7 @@ def test_open_item_rows_take_estate_watch_items_and_refuse_a_mixed_key():
             "dedup_key": "estate-watch:cisa_kev:CVE-1:fortigate-vpn"}
     assert open_item_rows({"schema": 1, "items": [item]})[0]["check_id"] == "estate-watch"
     with pytest.raises(ValueError, match="estate-watch"):
-        open_item_rows({"schema": 1, "items": [{**item, "dedup_key": "advisory-watch:cisa_kev:CVE-1:fortigate-vpn"}]})
+        open_item_rows({"schema": 1, "items": [{**item, "dedup_key": "repo-watch:cisa_kev:CVE-1:fortigate-vpn"}]})
     with pytest.raises(ValueError):
         open_item_rows({"schema": 1, "items": [{**item, "check_id": "other", "dedup_key": "other:x"}]})
 
@@ -154,12 +154,12 @@ def _cli_files(tmp_path, cfg_extra=None, manifest=None):
     return tmp_path / "config.yml"
 
 
-@pytest.mark.parametrize("argv,want", [([], "advisory-watch"), (["--scope", "repo"], "advisory-watch"),
+@pytest.mark.parametrize("argv,want", [([], "repo-watch"), (["--scope", "repo"], "repo-watch"),
                                        (["--scope", "estate"], "estate-watch"),
                                        (["--scope", "estate", "--check-id", "x-watch"], "x-watch")])
 def test_cli_check_id_follows_the_scope(argv, want):
     args = cli.parse_args(argv)
-    assert cli.check_id_for(args, {"check_id": "advisory-watch"}) == want
+    assert cli.check_id_for(args, {"check_id": "repo-watch"}) == want
 
 
 def test_cli_default_scope_is_all_and_bad_scope_is_refused():

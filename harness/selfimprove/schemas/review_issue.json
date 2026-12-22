@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "concerns": {
+      "items": {
+        "maxLength": 500,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "type": "array"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "revision": {
+      "maxLength": 20000,
+      "type": "string"
+    },
+    "risk": {
+      "enum": [
+        "low",
+        "high"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "ok",
+    "concerns",
+    "risk"
+  ],
+  "type": "object"
+}

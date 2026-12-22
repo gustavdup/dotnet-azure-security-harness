@@ -207,9 +207,9 @@ own code (.NET runtime, ABP). Two workflows split them with the `--scope` option
 
 | Run | Where | `--scope` | Check id (result file, dedup keys) | Components |
 |---|---|---|---|---|
-| `repo-watch.yml` | every repo, the harness repo included | `repo` | `advisory-watch` | `scope: repo` only |
+| `repo-watch.yml` | every repo, the harness repo included | `repo` | `repo-watch` | `scope: repo` only |
 | `estate-watch.yml` | the harness repo only, every 4 hours | `estate` | `estate-watch` | `scope: estate` only |
-| a local run | anywhere | `all` (the default) | `advisory-watch` (config.yml `check_id`) | every component |
+| a local run | anywhere | `all` (the default) | `repo-watch` (config.yml `check_id`) | every component |
 
 So an advisory on an estate component, KEV included, is alerted once, in the harness repo, never once
 per product repo. A product repo's manifest may still list estate components: its watch skips them
@@ -257,13 +257,13 @@ handling).
 Shared by every harness check; see `alert-payload.schema.json`:
 
 ```json
-{"schema_version": "2.0", "check_id": "advisory-watch", "source": "cisa_kev",
+{"schema_version": "2.0", "check_id": "repo-watch", "source": "cisa_kev",
  "severity": "critical", "status": "FAIL", "confidence": "high",
  "title": "fortigate-vpn: CVE-2024-21762 Fortinet FortiOS Out-of-Bound Write Vulnerability",
  "summary": "... Match: product 'FortiOS', version not evaluated; confidence high. Owner: <network-owner>. ...",
  "component_id": "fortigate-vpn", "advisory_id": "CVE-2024-21762",
  "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-21762", "run_url": "https://github.com/<org>/<repo>/actions/runs/<id>",
- "dedup_key": "advisory-watch:cisa_kev:CVE-2024-21762:fortigate-vpn", "page": true,
+ "dedup_key": "repo-watch:cisa_kev:CVE-2024-21762:fortigate-vpn", "page": true,
  "timestamp": "2026-12-14T12:00:00Z"}
 ```
 
@@ -318,8 +318,13 @@ it holds `seen` (dedup key to first-alerted time: matches that were alerted),
 `seen_baseline` (matches a baseline absorbed without an alert), `consecutive_errors`,
 `last_status`, `last_run`, `last_success`, `last_attempt`, `baselined_at`, and a
 small adapter `cache` (the Fortinet CSAF product lists). The file has
-`schema_version: 2` (3.3.0); an older file is treated as missing and re-seeded,
-because its `seen` mixed alerted and absorbed matches.
+`schema_version: 3` (4.0.0); an older file is treated as missing and re-seeded:
+a schema 1 file because its `seen` mixed alerted and absorbed matches, a schema 2
+file because its dedup keys start with the check id from before 4.0.0
+(`advisory-watch`, now `repo-watch`). The tracked-items file (`tracked.json`) rose
+to schema 2 for the same reason; an older one is moved aside and the open items
+are tracked again from that run. A re-seed alerts a KEV match again (it pages
+once) and absorbs the rest.
 
 - The dedup key is `check_id:feed:advisory_id:component_id`. A match is marked
   seen once every sink on its route accepted it. In CI the watch's own sink is

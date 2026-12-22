@@ -1,0 +1,19 @@
+# 4.0.0 group N4: PR-04 findings by fingerprint, the PR-02 per-finding exception and the per-check
+# on and off switch (n4_policy.py, in process, offline).
+suites:
+  n4-policy:
+    script: n4_policy.py
+    scenarios:
+      - n4-pr04-moved-known-stays-known
+      - n4-pr04-new-secret-blocks
+      - n4-pr02-exception-control
+      - n4-pr02-exception-no-reason
+      - n4-pr02-exception-no-expiry
+      - n4-pr02-exception-own-approver
+      - n4-pr02-exception-on-locked-rule
+      - n4-off-control
+      - n4-off-secrets
+      - n4-off-workflow-hardening
+      - n4-off-build
+      - n4-off-no-note
+      - n4-off-in-own-pull-request

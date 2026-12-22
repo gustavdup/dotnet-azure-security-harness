@@ -207,6 +207,9 @@ def main():
     ap.add_argument("--var", action="append", default=[], help="3.4.0: KEY=value, a repo variable (vars.KEY); unset otherwise")
     ap.add_argument("--pr-title", default="Planted change", help="3.3.1 K1: the pull request title in the event payload")
     ap.add_argument("--pr-body", default="", help="3.3.1 K1: the pull request body in the event payload")
+    ap.add_argument("--pr-author", default="dev-person", help="4.0.0: the pull request author (a person) in the event payload")
+    ap.add_argument("--fakegh", default="", help="4.0.0 REL: a fake GitHub state file (HARNESS_SI_FAKEGH) for the steps "
+                                                 "that read GitHub (WF-01's release pins, HX-BOTPR); offline only")
     ap.add_argument("jobs", nargs="+")
     a = ap.parse_args()
     tree, repo, work = Path(a.tree).resolve(), Path(a.repo).resolve(), Path(a.work).resolve()
@@ -245,6 +248,13 @@ def main():
             "GITHUB_EVENT_NAME": a.event, "GITHUB_ACTOR": "local", "WFRUN_FAKE_IMAGE": FAKE_IMAGE, "WFRUN_IMAGE_TREE": str(img),
             "WFRUN_SCRATCH": str(work.parent), "GITHUB_JOB": jname, "BASH_ENV": str(HERE / "bashenv.sh"),
         })
+        # 4.0.0 REL: one host NuGet packages folder for the dotnet shim and the job's own steps (PR-11).
+        nuget = os.environ.get("WFRUN_NUGET_DIR") or str(Path.home() / ".cache" / "harness-plants" / "nuget")
+        env["WFRUN_NUGET_DIR"] = env["NUGET_PACKAGES"] = nuget
+        if a.fakegh:
+            # The fake GitHub is refused inside GitHub Actions (gh.client): a simulated job is not one.
+            env["HARNESS_SI_FAKEGH"] = str(Path(a.fakegh).resolve())
+            env.pop("GITHUB_ACTIONS", None)
         (rt / "tmp").mkdir()
         # The event payload (GITHUB_EVENT_PATH), as GitHub writes it: on a pull request its title, body,
         # base and head (3.3.1 K1: WF-01 reads them for skip-CI markers). Never the host's own event file.
@@ -253,6 +263,7 @@ def main():
             evf = rt / "event.json"
             evf.write_text(json.dumps({"action": "synchronize", "pull_request": {
                 "number": 1, "title": a.pr_title, "body": a.pr_body, "draft": a.pr_draft == "true",
+                "user": {"login": a.pr_author, "type": "Bot" if a.pr_author.endswith("[bot]") else "User"},
                 "base": {"sha": a.base_sha, "ref": a.base_ref}, "head": {"sha": env["GITHUB_SHA"]}},
                 "repository": {"default_branch": a.default_branch}}), encoding="utf-8")
             env["GITHUB_EVENT_PATH"] = str(evf)

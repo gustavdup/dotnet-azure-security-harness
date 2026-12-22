@@ -20,6 +20,8 @@
 #   teardown github|harness|all   remove a part (asks for the resource group name); bare: deletes nothing
 #   status | doctor         read only: what is installed, drift, next step, dashboard links; tools, sign-in, rights
 #   access snapshot|check   read only: role assignments before and after setup
+#   self-improve settings|on|off|status|doctor   4.0.0 self-improvement (GitHub only, no Azure)
+#   self-improve-foundry    optional, plan only: Claude in Microsoft Foundry (what-if)
 #
 # Flags:
 #   --config F              answers file (default harness/azure/setup.env, gitignored)
@@ -37,14 +39,18 @@
 #   --keep-github           teardown: keep the GitHub variables and environment
 #   --confirm-group NAME    teardown with --yes: the resource group name, typed
 #   --snapshot FILE         status: write a snapshot of the install (ids, creation times, hashes; mode 600)
+#   --repo OWNER/REPO       self-improve: act on this repo only (repeat for more) instead of SI_REPOS
+#   --all-repos             self-improve: act on every repo in setup.env (SI_REPOS and GITHUB_REPO)
+#   --live                  self-improve doctor: one tiny AI call per role to prove each model id and effort
+#                           (uses the credentials in your own shell; never the repo's secrets)
 #
 # Removed in 3.4.0 (refused, with the replacement named): --only dashboard, --only missed-run-rules,
 # --teardown, --add-repo, --adopt.
 #
-# GitHub variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are the usual names for
-# azure/login, so a repo may already use them for its own deploys. Setup never overwrites one that
-# holds another value (it stops and names it), and teardown deletes a variable only when it still
-# holds this install's value.
+# GitHub variables (4.0.0): the harness writes only its own names (HARNESS_AZURE_CLIENT_ID,
+# HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_*, HARNESS_AZURE_SCHEMA),
+# never a repo's own AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID (the usual names for
+# azure/login). Teardown deletes a variable only when it still holds this install's value.
 #
 # The steps, keys, questions and rule lists are defined once in harness/azure/setup-questions.json
 # (read through harness/azure/lib/questions.py). Shared code is in harness/azure/lib/, one file per
@@ -76,6 +82,7 @@ CONFIG="$HERE/setup.env"
 HARNESS_VERSION="$( { tr -d '[:space:]' < "$ROOT/harness/VERSION"; } 2>/dev/null || echo unknown)"
 YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; KEEP_GITHUB=0; CONFIRM_GROUP=
 ADVANCED=0; RULES_ONLY=""; REPLACE=0; OVERWRITE_DRIFT=0; SNAPSHOT=""
+SI_REPO_ARG=""; SI_ALL_REPOS=0; SI_LIVE=0
 COMMAND=""; TARGET=""; PLAN_OF=""
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -96,6 +103,10 @@ while [ $# -gt 0 ]; do
     --keep-github) KEEP_GITHUB=1; shift ;;
     --confirm-group) CONFIRM_GROUP="${2:-}"; [ $# -ge 2 ] || { echo "--confirm-group takes the resource group name" >&2; exit 2; }; shift 2 ;;
     --snapshot) SNAPSHOT="${2:-}"; [ -n "$SNAPSHOT" ] || { echo "--snapshot takes FILE" >&2; exit 2; }; shift 2 ;;
+    --repo) printf '%s\n' "${2:-}" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "--repo takes OWNER/REPO" >&2; exit 2; }
+      SI_REPO_ARG="${SI_REPO_ARG:+$SI_REPO_ARG,}$2"; shift 2 ;;
+    --all-repos) SI_ALL_REPOS=1; shift ;;
+    --live) SI_LIVE=1; shift ;;
     --only) case "${2:-}" in
         dashboard) removed "--only dashboard" "use: harness/azure/setup.sh github-dashboards" ;;
         missed-run-rules) removed "--only missed-run-rules" "set MISSED_RUN_RULES='yes' in setup.env, then run: harness/azure/setup.sh github-alerts" ;;
@@ -126,6 +137,10 @@ only_for --replace "$REPLACE" github-dashboards estate-dashboard upgrade
 only_for --confirm-group "${CONFIRM_GROUP:-}" teardown
 only_for --keep-github "${KEEP_GITHUB:-0}" teardown
 only_for --snapshot "$SNAPSHOT" status
+only_for --repo "$SI_REPO_ARG" self-improve
+only_for --all-repos "$SI_ALL_REPOS" self-improve
+only_for --live "$SI_LIVE" self-improve
+if [ -n "$SI_REPO_ARG" ] && [ "$SI_ALL_REPOS" = 1 ]; then echo "--repo and --all-repos: give one of them" >&2; exit 2; fi
 
 for f in common names exports github drift paging; do
   # shellcheck source=/dev/null

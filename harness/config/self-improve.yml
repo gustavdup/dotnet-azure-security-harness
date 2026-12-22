@@ -1,0 +1,49 @@
+# Self-improvement defaults (4.0.0). A repo overrides any key except agent_editable_workflows in
+# its own .harness/self-improve.yml (template: harness/templates/settings/self-improve.yml), read
+# from the default branch only. harnesslib/selfimprove/config.py checks the shape and the ceilings.
+#
+# Off by default, twice: the repo variable HARNESS_SELF_IMPROVE must be exactly "on" AND
+# enabled: true must be set in the repo's file. Either off: no AI call, no issue, no pull request,
+# no comment. Merging and approving code is always a person; nothing here changes that.
+version: 1
+enabled: false
+provider: copilot               # default for every role: copilot | claude | claude-subscription | foundry
+code_engine: runner             # runner | cloud-agent (cloud-agent: provider copilot only)
+start: low-risk                 # when work may start without a person: never | low-risk | always
+roles:                          # model: a provider model id or auto; effort: low | medium | high | xhigh | max
+  create_issue: { model: auto, effort: medium }
+  review_issue: { model: auto, effort: high }
+  plan:         { model: auto, effort: high }
+  code:         { model: auto, effort: high }       # provider: and engine: may be set per role
+  review:       { model: auto, effort: high, copilot_code_review: "off" }   # off | lite | balanced | max
+categories:                     # risk is fixed in code: low = dependency-fix, missing-test; the rest high
+  dependency-fix: { enabled: true }
+  missing-test:   { enabled: true }
+  repo-config:    { enabled: true }
+  new-gate:       { enabled: true }                 # harness repo only
+  harness-fix:    { enabled: true }                 # harness repo only
+per_issue:                      # a category may override any of these (categories.<name>.per_issue)
+  max_attempts: 3               # fix loops; ceiling 6 (raise labels included)
+  budget_usd: 5                 # AI spend for the issue
+  actions_minutes: 90           # gate and agent minutes for the issue
+  wall_hours: 24                # from start to stop
+  review_rounds: 2              # ceiling 2
+limits:                         # when one is reached, new issues wait for a person's go-ahead
+  auto_starts_per_day: 3
+  auto_starts_per_week: 8
+  open_agent_prs: 2
+  spend_usd_per_day: 10
+  spend_usd_per_month: 50
+  issues_per_run: 3
+  reopen_cooldown_days: 30
+go_ahead_by: []                 # logins who may give the go-ahead and raise limits; empty = repo admins
+handoff_to: []                  # who is assigned when a task stops; empty = owners.yml routing
+data:                           # AI calls stay off until the team approves sending this repo's code
+  approved_by: ""
+  approved_on: ""
+  never_send: ["**/appsettings.Production.json", "**/*.pfx", "**/*.p12", "**/*.snk", "**/*.key"]
+accepted_gaps: []               # signal, owner, reason, expires (at most 180 days ahead)
+# Harness repo only (never read from a repo's own file): workflows an agent may change, with a
+# person's go-ahead, by adding values only (plan 4.2). Recognised by content, never by file name.
+agent_editable_workflows:
+  - kind: code-scanning

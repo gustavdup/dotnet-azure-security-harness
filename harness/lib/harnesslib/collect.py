@@ -3,6 +3,7 @@
     python -m harnesslib.collect prs  --out harness-out/collect/prs.jsonl
     python -m harnesslib.collect runs --out harness-out/collect/runs.jsonl
     python -m harnesslib.collect send --rows DIR --result prs=success --result runs=failure
+    python -m harnesslib.collect si-send --rows FILE_OR_DIR...     (4.0.0: self-improvement rows, see si_send)
 
 Three jobs of repo-nightly.yml run them (see that file for their permissions):
 
@@ -97,6 +98,129 @@ SEND_COLUMNS: dict[str, dict] = {
                "event": str, "started_at": "dt", "run_url": str},
     SNAPSHOT: {**_COMMON, "source": str, "outcome": str, "reason": str, "row_count": int},
 }
+
+# ------------------------------------------------------------------------------ 4.0.0 self-improvement rows
+# The row contract (group F0) for the audit rows of plan 4.7 and the nightly status row (plan 3.9).
+# They are not collector rows (not in COLLECTOR_TYPES or SEND_COLUMNS): self-improvement code builds
+# them with si_row(), and group Z1 sends them, adds SI_NEW_COLUMNS to core/results.bicep (raising
+# HARNESS_AZURE_SCHEMA by one) and writes the SI-1 to SI-5 rules on them. They never carry due or
+# route, so the overdue and paging rules cannot match them; dedup_key is the task's fingerprint.
+SI_EVENT, SI_STATUS = "self_improve_event", "self_improve_status"     # = selfimprove.names.RECORD_*
+SI_STAGES = ("detect", "issue", "issue-review", "plan", "go-ahead", "start", "attempt", "review", "ready", "handoff",
+             "stop", "outcome", "misuse", "snooze", "dismiss")    # = selfimprove.model.Stage
+# Columns that core/results.bicep did not have before 4.0.0 (type "real" is a float). Z1 added them
+# (schema 4); "switch" is stored as switch_state (notify.AZURE_COLUMN_RENAMES), like title and group.
+SI_NEW_COLUMNS: dict[str, object] = {
+    "category": str, "stage": str, "actor": str, "provider": str, "model": str, "effort": str, "effort_honoured": bool,
+    "prompt_sha256": str, "prompt_bytes": int, "spend_usd": "real", "spend_estimated": bool, "minutes": int,
+    "switch": str, "switch_reason": str, "code_engine": str, "start_policy": str, "open_tasks": int, "waiting": int,
+    "working": int, "needs_human": int, "snoozed": int, "dismissed": int, "stops_7d": int, "auto_starts_today": int,
+    "open_agent_prs": int, "spend_day_usd": "real", "spend_month_usd": "real",
+}
+# The schema level (core/results.bicep output schemaVersion, Actions variable HARNESS_AZURE_SCHEMA) that
+# has the columns above. Self-improvement rows are never sent below it: the ingestion API would drop
+# the new columns and the SI rules and panels would read nothing.
+SI_SCHEMA = 4
+SI_COLUMNS: dict[str, dict] = {
+    # One row per step: who, what, with which model and effort (and whether honoured), the result.
+    # outcome: ok | refused | waiting | stopped | merged | rejected | error; reason: a fixed reason code
+    # (model.StopReason, model.WaitReason, an HX-BOTPR reason); prompt_*: hash and size only, never the text.
+    SI_EVENT: {**_COMMON, "issue_number": int, "pr_number": int, "dedup_key": str, "category": str, "stage": str,
+               "actor": str, "provider": str, "model": str, "effort": str, "effort_honoured": bool, "attempt": int,
+               "outcome": str, "reason": str, "check_id": str, "prompt_sha256": str, "prompt_bytes": int,
+               "spend_usd": "real", "spend_estimated": bool, "minutes": int},
+    # One row per repo per night, sent when the switch is off too (the dashboard tile per repo).
+    SI_STATUS: {**_COMMON, "switch": str, "switch_reason": str, "provider": str, "code_engine": str, "start_policy": str,
+                "open_tasks": int, "waiting": int, "working": int, "needs_human": int, "snoozed": int, "dismissed": int,
+                "stops_7d": int, "auto_starts_today": int, "open_agent_prs": int, "spend_day_usd": "real",
+                "spend_month_usd": "real", "last_run": str, "outcome": str},
+}
+SI_OUTCOMES = frozenset({"ok", "refused", "waiting", "stopped", "merged", "rejected", "error"})
+
+
+def si_row(record_type: str, **values) -> dict:
+    """A self-improvement row: RecordType plus typed, one-line, capped values. An unknown column, a
+    wrong type, an unknown stage or outcome raises ValueError (the producers are harness code)."""
+    cols = SI_COLUMNS.get(record_type)
+    if cols is None:
+        raise ValueError(f"unknown self-improvement RecordType {record_type!r}")
+    row = {"RecordType": record_type}
+    for k, v in values.items():
+        if k not in cols:
+            raise ValueError(f"{record_type}: unknown column {k!r}")
+        if v is None:
+            continue
+        t = cols[k]
+        if t == "real":
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"{record_type}.{k}: a number, not {v!r}")
+            v = round(float(v), 4)
+        elif t is int:
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError(f"{record_type}.{k}: a whole number, not {v!r}")
+        elif t is bool:
+            if not isinstance(v, bool):
+                raise ValueError(f"{record_type}.{k}: true or false, not {v!r}")
+        else:
+            v = re.sub(r"[\x00-\x1f\x7f]+", " ", str(v))[:300]
+        row[k] = v
+    if record_type == SI_EVENT and row.get("stage") not in SI_STAGES:
+        raise ValueError(f"{SI_EVENT}: stage must be one of {', '.join(SI_STAGES)}")
+    if record_type == SI_EVENT and "outcome" in row and row["outcome"] not in SI_OUTCOMES:
+        raise ValueError(f"{SI_EVENT}: outcome must be one of {', '.join(sorted(SI_OUTCOMES))}")
+    return row
+
+
+def si_rows_from(values) -> tuple[list[dict], int]:
+    """(valid rows, number dropped) from what the self-improvement commands write: JSON lines of rows
+    (C1 --rows / HARNESS_SI_ROWS, C2 HARNESS_SI_EVENTS), or a JSON object with a "row" (A3 assign --out,
+    C1 status --json) or "rows" key. Every row is built again with si_row, so only a self-improvement
+    RecordType with its typed columns gets through; TimeGenerated is set by the sink when it is sent.
+    A JSON object with none of RecordType, row and rows is another command's output (a role answer),
+    not a row: it is skipped, never counted as dropped."""
+    rows, dropped = [], 0
+    for v in values:
+        found = []
+        if isinstance(v, dict) and ("row" in v or "rows" in v) and "RecordType" not in v:
+            found = ([v["row"]] if isinstance(v.get("row"), dict) else []) + [r for r in v.get("rows") or [] if isinstance(r, dict)]
+            dropped += sum(1 for r in v.get("rows") or [] if not isinstance(r, dict))
+        elif isinstance(v, dict) and "RecordType" not in v:
+            continue
+        elif isinstance(v, dict):
+            found = [v]
+        else:
+            dropped += 1
+        for r in found:
+            r = {k: x for k, x in r.items() if k != "TimeGenerated"}
+            rt = r.pop("RecordType", None)
+            try:
+                rows.append(si_row(rt, **r))
+            except (ValueError, TypeError):
+                dropped += 1
+    return rows, dropped
+
+
+def read_si_rows(paths: list[Path]) -> tuple[list[dict], int]:
+    """Rows and the number dropped from files: JSON lines, or one JSON document (object or list)."""
+    values, dropped = [], 0
+    for p in paths:
+        text = p.read_text(encoding="utf-8")
+        try:
+            doc = json.loads(text)
+            values += doc if isinstance(doc, list) else [doc]
+            continue
+        except ValueError:
+            pass
+        for line in text.splitlines()[:100_000]:
+            if not line.strip():
+                continue
+            try:
+                values.append(json.loads(line))
+            except ValueError:
+                dropped += 1
+    rows, bad = si_rows_from(values)
+    return rows, dropped + bad
+
 
 WINDOW_DAYS = 2            # runs and closed pull requests: two nights, so one missed night loses nothing
 MAX_RUNS = 400             # workflow_run rows per night (newest first); a note says when more were left out
@@ -738,6 +862,40 @@ def send(rows: list[dict], env: dict, poster=None) -> tuple[int, str]:
     return 0, f"collector rows: sent {sent} to Azure Monitor"
 
 
+def si_send(rows: list[dict], env: dict, poster=None, dropped: int = 0) -> tuple[int, str]:
+    """Send self-improvement rows (plan 4.7, the audit rows; 3.9, the status row). (exit code, message):
+    0 sent, nothing to send, or Azure not set up for this repo; 2 the workspace is below SI_SCHEMA (a
+    named failure: redeploy core), a batch failed, or a row was not valid (the producers are harness code,
+    so a bad row is a bug that must show; the valid rows are still sent)."""
+    from . import notify
+    note = f"; {dropped} row(s) not valid, not sent" if dropped else ""
+    if not rows:
+        return (2 if dropped else 0), f"self-improvement rows: nothing to send{note}"
+    ok, why = notify.azure_configured(env, env.get("GITHUB_EVENT_NAME", ""))
+    if not ok:
+        return (2 if dropped else 0), f"self-improvement rows not sent: Azure Monitor {why}{note}"
+    level = notify.schema_level(env)
+    if level < SI_SCHEMA:
+        return 2, (f"self-improvement rows not sent: HARNESS_AZURE_SCHEMA is {level}, these rows need {SI_SCHEMA}: redeploy "
+                   "step core with harness/azure/setup.sh (it sets the variable after harness-core is deployed)")
+    from .notify import AzureMonitorSink, http_post_json
+    sent, failed = 0, []
+    for chunk in batches(rows):
+        sink = AzureMonitorSink(env["AZURE_MONITOR_DCR_ENDPOINT"], env["AZURE_MONITOR_DCR_ID"], env["AZURE_MONITOR_TOKEN"],
+                                poster or http_post_json)
+        for r in chunk:
+            sink.add(r)
+        d = sink.flush()
+        if d.outcome == "sent":
+            sent += len(chunk)
+        else:
+            failed.append(d.error or "error")
+    if failed:
+        return 2, (f"self-improvement rows: sent {sent} of {len(rows)}; {len(failed)} batch(es) failed "
+                   f"({', '.join(failed[:3])}){note}")
+    return (2 if dropped else 0), f"self-improvement rows: sent {sent} to Azure Monitor{note}"
+
+
 # ------------------------------------------------------------------------------ CLI
 
 def _write(out: Path, rows: list[dict]) -> None:
@@ -795,7 +953,23 @@ def main(argv=None) -> int:
     s = sub.add_parser("send")
     s.add_argument("--rows", required=True, help="folder with the collectors' .jsonl files (downloaded artifacts)")
     s.add_argument("--result", action="append", default=[], help="<collector>=<job result>, e.g. prs=success")
+    s = sub.add_parser("si-send", help="send self-improvement rows (self_improve_event, self_improve_status) "
+                                       "to HarnessResults_CL")
+    s.add_argument("--rows", nargs="+", required=True,
+                   help="files or folders (*.jsonl, *.json): JSON lines of rows, or a JSON object with row or rows")
     a = ap.parse_args(argv)
+    if a.cmd == "si-send":
+        files: list[Path] = []
+        for r in a.rows:
+            p = Path(r)
+            if p.is_dir():
+                files += sorted(x for x in p.rglob("*") if x.suffix in (".jsonl", ".json") and x.is_file())
+            elif p.is_file():
+                files.append(p)
+        rows, dropped = read_si_rows(files)
+        code, msg = si_send(rows, dict(os.environ), dropped=dropped)
+        print(msg if code == 0 else f"::error title=self-improvement rows::{msg}")
+        return code
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     now = datetime.now(timezone.utc)
     if a.cmd in ("prs", "runs"):

@@ -59,9 +59,9 @@ class Poster:
 
 
 def kev(**kw):
-    base = dict(check_id="advisory-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
+    base = dict(check_id="repo-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
                 title="fw: KEV", summary="KEV match on the firewall.", component_id="fortigate-vpn", advisory_id="CVE-2025-1",
-                url=None, run_url=None, dedup_key="advisory-watch:cisa_kev:CVE-2025-1:fortigate-vpn", page=True,
+                url=None, run_url=None, dedup_key="repo-watch:cisa_kev:CVE-2025-1:fortigate-vpn", page=True,
                 timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
@@ -182,8 +182,8 @@ def p_retry_repages():
 def p_status_rows_open():
     """R3-13: per-run feed status records stored as open alerts that never resolve."""
     d = tmp()
-    st = nightly_fail(check_id="advisory-watch", source="msrc", status="ERROR", severity="medium", page=False,
-                      dedup_key="advisory-watch:msrc:status:42")
+    st = nightly_fail(check_id="repo-watch", source="msrc", status="ERROR", severity="medium", page=False,
+                      dedup_key="repo-watch:msrc:status:42")
     r, *_ = send(d, 1, [st], AZ)
     opened = N.NotifyState(d / "state.json").data["open"]
     return not opened and r.envelopes[0]["RecordType"] == "result", f"open entries {list(opened)}, RecordType {r.envelopes[0]['RecordType']}"
@@ -326,15 +326,15 @@ def p_decision_timestamp():
 
 def _teams_only(**kw):
     """A critical internet-facing advisory that does not page (N-9): routed teams by both shipped alert-routes.yml."""
-    base = dict(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
+    base = dict(check_id="repo-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                 title="dotnet-runtime: CVE-2026-9", summary="critical internet-facing", component_id="dotnet-runtime",
-                advisory_id="CVE-2026-9", url=None, run_url=None, dedup_key="advisory-watch:msrc:CVE-2026-9:dotnet-runtime",
+                advisory_id="CVE-2026-9", url=None, run_url=None, dedup_key="repo-watch:msrc:CVE-2026-9:dotnet-runtime",
                 page=False, timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
 
 def p_teams_alert_no_channel():
-    """3.3.1 W1 (T2): an advisory-watch alert routed teams, with no Teams URL and no Azure, was a green
+    """3.3.1 W1 (T2): an repo-watch alert routed teams, with no Teams URL and no Azure, was a green
     run whose watch state was saved: the match was marked seen and never sent anywhere."""
     d = tmp()
     r, *_ = send(d, 1, [_teams_only()], {})
@@ -401,7 +401,7 @@ def p_est01_no_canary():
     f = d / "m.yml"
     f.write_text(yaml.safe_dump(m))
     k = te._kev()
-    st = {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {x: "x" for x in te._all_keys(k)}, "seen_baseline": {}}}}
+    st = {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {x: "x" for x in te._all_keys(k)}, "seen_baseline": {}}}}
     o = E.kev_sweep(k, f, st, te.NOW, {})
     return (o.status, o.reason) == ("ERROR", "kev_canary_missing"), f"EST-01 {o.status}:{o.reason}"
 
@@ -571,7 +571,7 @@ def c_teams_alert_no_channel_nightly():
 def c_est01_with_canary_passes():
     te = importlib.import_module("test_estate")
     k = te._kev()
-    st = {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {x: "x" for x in te._all_keys(k)}, "seen_baseline": {}}}}
+    st = {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {x: "x" for x in te._all_keys(k)}, "seen_baseline": {}}}}
     o = E.kev_sweep(k, te.MANIFEST, st, te.NOW, {})
     return o.status == "PASS", f"EST-01 {o.status}:{o.reason}"
 

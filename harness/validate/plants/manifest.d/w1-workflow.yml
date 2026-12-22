@@ -1,0 +1,19 @@
+# 4.0.0 group W1: the self-improvement workflow and its caller, as WF-01 judges them (w1_workflow.py).
+suites:
+  si-workflow:
+    script: w1_workflow.py
+    scenarios:
+      - 'control: the caller template on pull_request_target'
+      - caller-runs-its-own-step
+      - caller-calls-another-workflow-on-pr-target
+      - 'control: the harness repo self-improve.yml as shipped'
+      - job-runs-without-the-switch
+      - ai-job-gets-issues-write
+      - ai-job-gets-the-app-key
+      - approve-runs-checks-out-the-pr-head
+      - event-text-in-a-script
+      - agent-token-outside-the-environment
+      - contents-write-on-a-job
+      - beta-pin-on-the-stable-channel
+      - pin-not-a-published-release
+      - 'control: pin of a published release'

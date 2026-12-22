@@ -49,11 +49,17 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GITHUB_REPOSITORY" > harness/SOURCE
+          # As the release builds it: the harness tree plus this commit's workflows as /harness/workflows.
+          ctx=$(mktemp -d)
+          cp -R harness/. "$ctx/"
+          mkdir "$ctx/workflows"
+          cp .github/workflows/*.yml "$ctx/workflows/"
           # A throwaway Docker config, removed when the step ends (3.3.0 fix M4).
           DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG; trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
-            -t "$image:ci-$SHA" harness
+            -t "$image:ci-$SHA" "$ctx"
+          rm -rf "$ctx"
           docker push -q "$image:ci-$SHA"
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
           echo "ref=$image:ci-$SHA@${ref#*@}" >> "$GITHUB_OUTPUT"
@@ -67,6 +73,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
+      issues: read
       id-token: write
       packages: read
     uses: ./.github/workflows/pr-gate.yml

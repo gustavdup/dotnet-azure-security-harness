@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from harnesslib import aggregate as A
+from harnesslib import policy
 from harnesslib import prcomment as P
 from harnesslib import result as R
 from harnesslib import scanners as S
@@ -149,7 +150,7 @@ def test_pass_verdict(tmp_path, config_dir):
     body = P.render(_verdict(tmp_path, config_dir, {}), _hints(), _ctx())
     top, collapsed = _sections(body)
     assert "PASS: nothing blocks this pull request" in top and "**Blocking**" not in top
-    assert "**All checks** (20 passed of 20)" in top and "<summary>Harness internals" in collapsed
+    assert "**All checks** (24 passed of 24)" in top and "<summary>Harness internals" in collapsed
 
 
 def test_no_verdict_is_not_a_pass():
@@ -162,6 +163,8 @@ def test_every_pr_gate_check_has_a_fallback_hint_and_a_job():
     h = _hints()
     for c in checks:
         assert c["id"] in h.checks and h.checks[c["id"]].fix, c["id"]
+        if c.get("planned"):   # 4.0.0: its job name joins CHECK_JOB when the pr-gate step lands (group W2)
+            continue
         assert c["id"] in P.CHECK_JOB, c["id"]
     for v in list(h.rules.values()) + list(h.checks.values()) + list(h.reasons.values()) + list(h.dependabot.values()):
         assert "\u2014" not in v.fix + v.what
@@ -176,6 +179,9 @@ def test_check_job_map_matches_pr_gate():
             if "harnesslib job-status" in run:
                 for cid in re.findall(r"--check (\S+)", run):
                     seen[cid] = job["name"]
+    # 4.0.0: a planned check's job-status step runs only once switched on; its CHECK_JOB entry lands then.
+    planned = set(policy.load_registry(HARNESS / "config" / "checks.yml").planned())
+    seen = {cid: name for cid, name in seen.items() if cid not in planned}
     assert seen and all(P.CHECK_JOB[cid] == name for cid, name in seen.items()), seen
     assert {k for k in P.CHECK_JOB if k not in ("HX-POLICY", "HX-RESULTS")} == set(seen)
     comment = wf["jobs"]["comment"]

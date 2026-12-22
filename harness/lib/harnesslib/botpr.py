@@ -1,0 +1,761 @@
+"""HX-BOTPR (pr-gate, policy job, locked): a bot or agent pull request cannot weaken a gate
+(plan 4.2). Author and commit identity come from the event payload and the API, never from labels
+or repo content. Also the guard the runner engine calls on a patch before it is pushed.
+
+Reasons (model.BOTPR_REASONS, tried in this order; every failure is listed in the detail, the first
+one is the REASON):
+  protected_path    an agent-locked path (agentpaths), a lock set in policy.py, a symlink, a submodule,
+                    or a workflow change outside the narrow harness-repo exception
+  outside_category  a path the task's category does not allow (no provable category: the strictest set)
+  no_go_ahead       the task was not started by the start policy and has no valid go-ahead
+  check_weakened    the weakening detector (weaken.py) found something
+  no_task           no harness task matches the pull request
+
+A rollback (L1: GitHub's revert pull request the harness opens after a person's si-rollback label) is
+not an agent change: when every fact proves it (rollback_of), HX-BOTPR passes and says so, and a person
+reviews and merges it like any pull request. Anything short of that proof is judged as an agent change.
+
+The workflow exception (plan 4.2, owner decision D5): in the harness repo only, with a person's
+go-ahead (never an automatic start), a workflow recognised by its content as a code scanning workflow
+(every step uses only the checkout and code scanning actions) may gain values in an existing `with:`
+block or in a job's `strategy.matrix`, and nothing else.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+import yaml
+
+from . import agentpaths, weaken
+
+CHECK_ID = "HX-BOTPR"
+
+DEPENDABOT_LOGIN = "dependabot[bot]"
+# GitHub's own cloud agent identities; the harness App and any machine user are listed by the team
+# in the HARNESS_AGENT_LOGINS variable.
+KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
+EDITABLE_KIND_CODE_SCANNING = "code-scanning"
+# Never editable by an agent, whatever their content (by file stem).
+NEVER_EDITABLE_WORKFLOWS = frozenset({"pr-gate", "gate", "release", "self-improve", "repo-nightly", "repo-watch",
+                                      "full-scan", "full-scan-harness", "dependabot-auto-merge"})
+_SCANNING_USES = re.compile(r"^(actions/checkout|github/codeql-action/[a-z-]+)@[0-9a-f]{40}$")
+_PINNED = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+# A value added under these keys narrows or bypasses the scan; never part of the exception.
+_NARROWING_KEYS = re.compile(r"^(exclude|exclude-.*|paths-ignore|ignore|ignore-.*|skip.*|config|config-file|if|"
+                             r"continue-on-error|env|token|upload|wait-for-processing|ram|threads)$", re.I)
+_TASK_BRANCH = re.compile(r"^harness-si/(\d+)(?:-[a-z0-9-]*)?$")
+_MARK_PR = re.compile(r"<!-- harness-si:pr issue=(\d+) -->")
+_PLAN_PATHS = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?May change:(?:\*\*)?\s*(.+)$", re.M)
+MAX_DETAILS = 40
+# L1's rollback: GitHub's revert pull request, opened by the harness after a person's si-rollback label
+# (outcomes.REVERT_MARK on the body's first line; GitHub names the branch revert-<n>-<head ref>).
+_REVERT_MARK = re.compile(r"<!-- harness-si:revert pr=(\d+) issue=(\d+) -->")
+_REVERT_BRANCH = re.compile(r"^revert-(\d+)-")
+
+
+@dataclass
+class PrFacts:
+    repo: str
+    pr_number: int
+    author_login: str
+    author_type: str              # "Bot" or "User" (event payload)
+    head_ref: str
+    commit_authors: list = field(default_factory=list)   # logins of every commit's author on the PR
+    changed_files: list = field(default_factory=list)
+    task_issue: int | None = None  # the "Fixes #n" task, when the harness can prove it
+    category: str = ""             # that task's category ("" when it cannot be proven: strictest set)
+    go_ahead: bool = False         # goahead.check(...).valid for that task: a person's go-ahead
+    started_by_policy: bool = False  # the start policy let this task begin without a person (low risk)
+    allowed_paths: list = field(default_factory=list)    # harness-fix: the globs the issue's plan names
+    notes: list = field(default_factory=list)            # how the facts were found (shown in the detail)
+
+
+@dataclass
+class Verdict:
+    ok: bool
+    reason: str = ""               # "" or one of model.BOTPR_REASONS
+    details: list = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- who is an agent
+
+
+def _logins(values) -> set:
+    return {str(v).strip().lower() for v in values or () if str(v or "").strip()}
+
+
+def parse_agent_logins(value: str) -> list:
+    """HARNESS_AGENT_LOGINS: logins separated by commas, spaces or new lines."""
+    return [x for x in re.split(r"[\s,]+", str(value or "")) if x]
+
+
+def applies(facts: PrFacts, agent_logins: list) -> bool:
+    """True when HX-BOTPR judges this pull request (a bot other than Dependabot, an agent login, an
+    agent-authored commit, or a head branch in names.RESERVED_BRANCH_PREFIXES). Labels never count."""
+    from .selfimprove import names
+    agents = _logins(agent_logins) | set(KNOWN_AGENT_LOGINS)
+    author = str(facts.author_login or "").strip().lower()
+    is_dependabot = author == DEPENDABOT_LOGIN and str(facts.author_type) == "Bot"
+    if author in agents:
+        return True
+    if (str(facts.author_type) == "Bot" or author.endswith("[bot]")) and not is_dependabot:
+        return True
+    if _logins(facts.commit_authors) & agents:
+        return True
+    head = str(facts.head_ref or "")
+    return head.lower().startswith(tuple(p.lower() for p in names.RESERVED_BRANCH_PREFIXES))
+
+
+# ---------------------------------------------------------------- the workflow exception
+
+
+def is_code_scanning(doc) -> bool:
+    """A workflow whose jobs run only steps that use the checkout and code scanning actions (pinned)."""
+    if not isinstance(doc, dict):
+        return False
+    jobs = doc.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return False
+    for job in jobs.values():
+        if not isinstance(job, dict) or "uses" in job:
+            return False
+        steps = job.get("steps")
+        if not isinstance(steps, list) or not steps:
+            return False
+        for s in steps:
+            if not isinstance(s, dict) or "run" in s or not _SCANNING_USES.match(str(s.get("uses") or "")):
+                return False
+    return True
+
+
+def _tokens(v) -> list:
+    return [t for t in re.split(r"[\s,]+", str(v)) if t]
+
+
+def _added_value_problems(v, where: str) -> list:
+    text = json.dumps(v)
+    if "${{" in text:
+        return [f"{where}: an added value holds an expression"]
+    if isinstance(v, dict):
+        bad = [k for k in v if _NARROWING_KEYS.match(str(k)) or str(k) in ("run", "uses", "steps", "with")]
+        if bad:
+            return [f"{where}: adds {', '.join(map(str, bad))}"]
+        if any(isinstance(x, (dict, list)) for x in v.values()):
+            return [f"{where}: an added value is not a plain value"]
+    elif isinstance(v, list):
+        if any(isinstance(x, (dict, list)) for x in v):
+            return [f"{where}: an added value is not a plain value"]
+    return []
+
+
+def _diff(b, h, path: tuple, zone: bool) -> list:
+    """Problems in going from b to h. Outside a zone (a step's with: block, a job's strategy.matrix)
+    nothing may change; inside one, values may only be added."""
+    where = ".".join(map(str, path)) or "<top>"
+    if path and _NARROWING_KEYS.match(str(path[-1])) and b != h:
+        return [f"{where}: changed"]
+    if isinstance(b, dict) and isinstance(h, dict):
+        out = []
+        for k in b:
+            if k not in h:
+                out.append(f"{where}.{k}: removed")
+        for k, hv in h.items():
+            sub = path + (k,)
+            in_zone = zone or k == "with" or (k == "matrix" and bool(path) and path[-1] == "strategy")
+            if k not in b:
+                if not zone:
+                    out.append(f"{'.'.join(map(str, sub))}: added outside a with: block or matrix")
+                elif _NARROWING_KEYS.match(str(k)):
+                    out.append(f"{'.'.join(map(str, sub))}: adds a key that narrows or skips the scan")
+                else:
+                    out += _added_value_problems(hv, ".".join(map(str, sub)))
+                continue
+            out += _diff(b[k], hv, sub, in_zone)
+        return out
+    if isinstance(b, list) and isinstance(h, list):
+        if not zone:
+            if len(b) != len(h):
+                return [f"{where}: items added or removed outside a with: block or matrix"]
+            return [p for i, (x, y) in enumerate(zip(b, h)) for p in _diff(x, y, path + (i,), False)]
+        if all(not isinstance(x, (dict, list)) for x in b + h):
+            missing = [x for x in b if x not in h]
+            if missing:
+                return [f"{where}: {len(missing)} value(s) removed"]
+            return [p for x in h if x not in b for p in _added_value_problems(x, where)]
+        if len(h) < len(b):
+            return [f"{where}: items removed"]
+        out = [p for i, (x, y) in enumerate(zip(b, h)) for p in _diff(x, y, path + (i,), True)]
+        return out + [p for x in h[len(b):] for p in _added_value_problems(x, where)]
+    if b == h:
+        return []
+    if zone and not isinstance(b, (dict, list)) and not isinstance(h, (dict, list)) and b is not None:
+        bt, ht = _tokens(b), _tokens(h)
+        if all(t in ht for t in bt):
+            return _added_value_problems([t for t in ht if t not in bt], where)
+        return [f"{where}: a value was removed or changed"]
+    return [f"{where}: changed"]
+
+
+WORKFLOW_CATEGORIES = ("new-gate", "harness-fix")
+
+
+def workflow_edit_problems(base_text: str | None, head_text: str | None, rel: str, go_ahead: bool,
+                           harness_repo: bool, editable_workflow_kinds: tuple, category: str = "") -> list:
+    """Why this workflow change is not the narrow exception ([] when it is)."""
+    if not harness_repo:
+        return ["workflows are agent-locked in a product repo"]
+    if EDITABLE_KIND_CODE_SCANNING not in tuple(editable_workflow_kinds or ()):
+        return ["no workflow kind is agent-editable (agent_editable_workflows)"]
+    if str(category or "") not in WORKFLOW_CATEGORIES:
+        return [f"a {category or 'task with no provable category'} task never changes a workflow"]
+    if not go_ahead:
+        return ["a workflow change needs a person's go-ahead on the task"]
+    if PurePosixPath(rel).stem.lower() in NEVER_EDITABLE_WORKFLOWS:
+        return ["this workflow is never agent-editable"]
+    if base_text is None or head_text is None:
+        return ["a workflow may not be added or deleted"]
+    try:
+        b, h = yaml.safe_load(base_text), yaml.safe_load(head_text)
+    except yaml.YAMLError:
+        return ["the workflow is not valid YAML"]
+    if not (is_code_scanning(b) and is_code_scanning(h)):
+        return ["not a code scanning workflow (only the checkout and code scanning actions, pinned, no run: step)"]
+    problems = _diff(b, h, (), False)
+    if head_text.count("secrets.") > base_text.count("secrets."):
+        problems.append("adds a secrets. reference")
+    for job in (h.get("jobs") or {}).values():
+        for s in job.get("steps") or []:
+            if not _PINNED.match(str(s.get("uses") or "")):
+                problems.append(f"an action is not pinned to a commit: {str(s.get('uses'))[:80]}")
+    return problems
+
+
+# ---------------------------------------------------------------- the rules
+
+
+def _read(root, rel) -> str | None:
+    p = Path(root) / rel
+    if p.is_symlink() or not p.is_file():
+        return None
+    return p.read_bytes().decode("utf-8", errors="replace")
+
+
+def _exists(root, rel) -> bool:
+    p = Path(root) / rel
+    return p.is_symlink() or p.exists()
+
+
+def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
+          editable_workflow_kinds: tuple, plan_paths) -> list:
+    """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules)."""
+    from .selfimprove import model
+    fails: list = []
+    in_category = []
+    cat = str(category or "")
+    # missing-test, and the strictest set for a task with no provable category, add new files only
+    new_files_only = {"missing-test", ""} | ({cat} - {c.value for c in model.Category})
+    for rel in sorted({str(c) for c in changed}):
+        hp = Path(head_root) / rel
+        if agentpaths.norm(rel) is None:
+            fails.append(("protected_path", f"{rel}: not a plain repo path"))
+            continue
+        if hp.is_symlink() or (hp.exists() and not hp.is_file()):
+            fails.append(("protected_path", f"{rel}: a symlink, submodule or folder"))
+            continue
+        base_t, head_t = _read(base_root, rel), _read(head_root, rel)
+        lock = agentpaths.locked_by(rel)
+        if lock:
+            if agentpaths.is_workflow(rel):
+                why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat)
+                if not why:
+                    continue          # the narrow exception: allowed, and checked for weakening below
+                fails.append(("protected_path", f"{rel}: {'; '.join(why[:3])}"))
+            else:
+                fails.append(("protected_path", f"{rel}: agent-locked ({lock})"))
+            continue
+        if (agentpaths.norm(rel) or "") == agentpaths.POLICY_FILE:
+            try:
+                if weaken.policy_constants(base_t) != weaken.policy_constants(head_t):
+                    fails.append(("protected_path", f"{rel}: the lock table changed"))
+                    continue
+            except weaken._Unreadable as exc:   # noqa: SLF001 - same package
+                fails.append(("protected_path", f"{rel}: {exc}"))
+                continue
+        in_category.append((rel, base_t, head_t))
+    for rel, base_t, head_t in in_category:
+        added = not _exists(base_root, rel)
+        deleted = not _exists(head_root, rel)
+        if cat in {c.value for c in model.HARNESS_REPO_ONLY} and not harness_repo:
+            fails.append(("outside_category", f"{rel}: {cat} changes the harness repo only"))
+        elif not agentpaths.allowed(cat, rel, harness_repo=harness_repo, go_ahead=go_ahead, plan_paths=plan_paths):
+            fails.append(("outside_category", f"{rel}: not allowed for {cat or 'a task with no provable category'}"))
+        elif cat in new_files_only and not added:
+            fails.append(("outside_category", f"{rel}: {cat or 'a task with no provable category'} may add new files only"))
+        elif cat == "repo-config" and (deleted or weaken._removed_lines(base_t, head_t)):   # noqa: SLF001
+            fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
+        elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
+            fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
+    for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
+        fails.append(("check_weakened", str(w)))
+    return fails
+
+
+def _doc_or_test(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return agentpaths.is_test_path(rel) or p.startswith("harness/docs/") or p.endswith((".md", ".txt"))
+
+
+def _verdict(fails: list) -> Verdict:
+    from .selfimprove import model
+    if not fails:
+        return Verdict(True, "", [])
+    order = {r: i for i, r in enumerate(model.BOTPR_REASONS)}
+    fails = sorted(fails, key=lambda f: order[f[0]])
+    details = [f"{r}: {d}" for r, d in fails]
+    if len(details) > MAX_DETAILS:
+        details = details[:MAX_DETAILS] + [f"... and {len(details) - MAX_DETAILS} more"]
+    return Verdict(False, fails[0][0], details)
+
+
+def judge(facts: PrFacts, base_root, head_root, harness_repo: bool, editable_workflow_kinds: tuple = ()) -> Verdict:
+    """The verdict for an agent pull request. base_root and head_root hold at least the changed files
+    as they are at the base commit and at the head (a file missing from a root was added or deleted)."""
+    category = facts.category if facts.task_issue is not None else ""
+    fails = _core(facts.changed_files, base_root, head_root, category, harness_repo, bool(facts.go_ahead),
+                  editable_workflow_kinds, facts.allowed_paths)
+    if facts.task_issue is None:
+        fails.append(("no_task", "no harness task issue matches this pull request"))
+    elif not (facts.go_ahead or facts.started_by_policy):
+        fails.append(("no_go_ahead", f"issue #{facts.task_issue}: not started by the start policy and no valid go-ahead"))
+    return _verdict(fails)
+
+
+# ---------------------------------------------------------------- the patch guard (engine runner)
+
+def _git_env(ceiling: Path) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(ceiling)
+    return env
+
+
+def _patch_modes(raw: bytes) -> list:
+    """Problems with file modes in a patch: symlinks, submodules and mode changes are refused."""
+    out = []
+    for line in raw.splitlines():
+        m = re.match(rb"^(new file mode|deleted file mode|new mode|old mode) (\d+)", line)
+        if m:
+            kind, mode = m.group(1).decode(), m.group(2).decode()
+            if kind in ("new mode", "old mode"):
+                out.append(f"a mode change ({mode})")
+            elif mode not in ("100644", "100755"):
+                out.append(f"a file of mode {mode} (symlink or submodule)")
+        m = re.match(rb"^index [0-9a-f]+\.\.[0-9a-f]+ (\d+)$", line)
+        if m and m.group(1) not in (b"100644", b"100755"):
+            out.append(f"a file of mode {m.group(1).decode()} (symlink or submodule)")
+    return sorted(set(out))
+
+
+def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahead: bool,
+                editable_workflow_kinds: tuple = (), plan_paths=()) -> Verdict:
+    """The same rules on a patch before it is pushed (engine runner, group A2). The patch is applied
+    to a copy of the changed files, never to repo_root. A patch that cannot be read or applied is
+    refused (reason protected_path, detail "patch not applied: ..."): nothing about it can be proven."""
+    repo_root = Path(repo_root)
+    try:
+        raw = Path(patch_path).read_bytes()
+    except OSError as exc:
+        return Verdict(False, "protected_path", [f"protected_path: patch not applied: {type(exc).__name__}"])
+    if not raw.strip():
+        return Verdict(False, "protected_path", ["protected_path: patch not applied: the patch is empty"])
+    work = Path(tempfile.mkdtemp(prefix="botpr-"))
+    try:
+        env = _git_env(work)
+        p = subprocess.run(["git", "apply", "--numstat", "-z", str(Path(patch_path).resolve())], cwd=str(work),
+                           capture_output=True, env=env, check=False)
+        if p.returncode != 0:
+            return Verdict(False, "protected_path", [f"protected_path: patch not applied: {p.stderr.decode(errors='replace')[:200]}"])
+        changed = []
+        fields = p.stdout.split(b"\0")
+        i = 0
+        while i < len(fields):
+            f = fields[i]
+            if not f:
+                i += 1
+                continue
+            parts = f.split(b"\t", 2)
+            if len(parts) == 3 and parts[2] == b"":          # a rename or copy: the two paths follow
+                changed += [fields[i + 1].decode("utf-8", "replace"), fields[i + 2].decode("utf-8", "replace")]
+                i += 3
+                continue
+            if len(parts) == 3:
+                changed.append(parts[2].decode("utf-8", "replace"))
+            i += 1
+        modes = _patch_modes(raw)
+        if modes:
+            return Verdict(False, "protected_path", [f"protected_path: {m}" for m in modes])
+        if not changed:
+            return Verdict(False, "protected_path", ["protected_path: patch not applied: it changes no file"])
+        base, head = work / "base", work / "head"
+        base.mkdir()
+        head.mkdir()
+        bad = []
+        for rel in changed:
+            if agentpaths.norm(rel) is None:
+                bad.append(f"protected_path: {rel}: not a plain repo path")
+                continue
+            src = repo_root / rel
+            if src.is_symlink() or (src.exists() and not src.is_file()):
+                bad.append(f"protected_path: {rel}: a symlink, submodule or folder in the checkout")
+                continue
+            if src.is_file():
+                for d in (base, head):
+                    (d / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, d / rel)
+        if bad:
+            return Verdict(False, "protected_path", bad)
+        a = subprocess.run(["git", "apply", "--whitespace=nowarn", str(Path(patch_path).resolve())], cwd=str(head),
+                           capture_output=True, env=env, check=False)
+        if a.returncode != 0:
+            return Verdict(False, "protected_path", [f"protected_path: patch not applied: {a.stderr.decode(errors='replace')[:200]}"])
+        return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- facts from GitHub (main)
+
+
+class FactsError(Exception):
+    """The facts could not be read: HX-BOTPR ends ERROR, never PASS."""
+
+
+PATHS_SECTION = "## Category and risk"
+
+
+def plan_paths_from_body(body: str) -> list:
+    """The globs a task issue's "May change:" line names, in backticks: only the line in the
+    harness-written section "Category and risk" (the detector's paths, or a person's edit of that
+    line) counts. A "May change:" line anywhere else, such as in the AI plan's proposal or in quoted
+    evidence, never widens what a task may touch (the plan cannot write its own scope). The section
+    is known by structure, not by its heading text (FX-R1a, SI-3): the heading must be followed by
+    the harness's scope marker (names.MARK_SCOPE), an HTML comment that AI text can never hold (its
+    HTML is defused when it is published). Headings in AI text are flattened too, and a fenced block
+    is skipped."""
+    from .selfimprove import names
+    if (body or "").count(names.MARK_SCOPE) != 1:
+        return []          # no marked section, or more than one: no scope at all (fail closed)
+    out: list = []
+    inside, pending, fence = False, False, ""
+    for line in (body or "").split("\n"):
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if m:
+            if not fence:
+                fence = m.group(1)[0] * 3
+            elif line.strip().startswith(fence):
+                fence = ""
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            inside, pending = False, line.strip() == PATHS_SECTION
+            continue
+        if pending:
+            if not line.strip():
+                continue
+            inside, pending = line.strip() == names.MARK_SCOPE, False
+            continue
+        if line.strip() == "---":
+            inside = False
+            continue
+        p = _PLAN_PATHS.match(line) if inside else None
+        if p:
+            out += re.findall(r"`([^`\s]+)`", p.group(1))
+    return out
+
+
+def task_from_pr(head_ref: str, body: str) -> tuple:
+    """(issue number or None, note). From the reserved branch harness-si/<n>-... or the pull request
+    marker on the body's first line; both present and different: None."""
+    b = _TASK_BRANCH.match(str(head_ref or ""))
+    first = (body or "").split("\n", 1)[0].strip()
+    m = _MARK_PR.fullmatch(first)
+    nb, nm = (int(b.group(1)) if b else None), (int(m.group(1)) if m else None)
+    if nb is not None and nm is not None and nb != nm:
+        return None, f"the branch names issue #{nb} and the body names #{nm}"
+    n = nb if nb is not None else nm
+    return n, ("" if n is not None else "the branch and the body name no task issue")
+
+
+def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=()) -> PrFacts:
+    """PrFacts from the pull_request event payload and the API (read only)."""
+    from .selfimprove import gh as ghmod
+    from .selfimprove import goahead, model, names
+    pr = event.get("pull_request") if isinstance(event, dict) else None
+    if not isinstance(pr, dict) or not isinstance(pr.get("number"), int):
+        raise FactsError("the event has no pull_request")
+    user = pr.get("user") or {}
+    facts = PrFacts(repo=repo, pr_number=pr["number"], author_login=str(user.get("login") or ""),
+                    author_type=str(user.get("type") or ""), head_ref=str((pr.get("head") or {}).get("ref") or ""),
+                    changed_files=list(changed))
+    if not facts.author_login or facts.author_type not in ("Bot", "User", "Organization"):
+        raise FactsError("the event names no pull request author")
+    try:
+        commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
+    except ghmod.GitHubError as exc:
+        raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
+    want = pr.get("commits")
+    if isinstance(want, int) and len(commits) < want:
+        raise FactsError(f"{len(commits)} of {want} commits could be read")
+    for c in commits:
+        for who in ("author", "committer"):
+            login = ((c or {}).get(who) or {}).get("login")
+            if login:
+                facts.commit_authors.append(str(login))
+    n, note = task_from_pr(facts.head_ref, str(pr.get("body") or ""))
+    if n is None:
+        facts.notes.append(note)
+        return facts
+    try:
+        issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
+    except ghmod.GitHubError as exc:
+        if exc.status == 404:
+            facts.notes.append(f"issue #{n} does not exist")
+            return facts
+        raise FactsError(f"issue #{n} could not be read ({exc.status})") from None
+    labels = [str((x or {}).get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+    iuser = issue.get("user") or {}
+    problems = []
+    if names.LABEL_TASK not in labels:
+        problems.append(f"issue #{n} has no {names.LABEL_TASK} label")
+    if not names.fingerprint_from_body(str(issue.get("body") or "")):
+        problems.append(f"issue #{n} is not a harness task issue (no marker)")
+    if str(iuser.get("type")) != "Bot" or str(iuser.get("login") or "").lower() == facts.author_login.lower():
+        problems.append(f"issue #{n} was not opened by the harness")
+    if issue.get("pull_request"):
+        problems.append(f"#{n} is a pull request, not an issue")
+    # A task is an agent's: a person's pull request (on a reserved branch, or naming a task in its body)
+    # never borrows a task's category or go-ahead.
+    probe = PrFacts(repo, facts.pr_number, facts.author_login, facts.author_type, head_ref="", commit_authors=[])
+    if not applies(probe, list(agent_logins)):
+        problems.append(f"the author {facts.author_login} is not an agent, so issue #{n} is not this pull request's task")
+    if facts.head_ref.startswith(names.COPILOT_BRANCH_PREFIX):
+        assignees = _logins(a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict))
+        if facts.author_login.lower() not in assignees:
+            problems.append(f"issue #{n} is not assigned to {facts.author_login}")
+    if problems:
+        facts.notes += problems
+        return facts
+    facts.task_issue = n
+    cats = [lbl[len(names.CATEGORY_LABEL_PREFIX):] for lbl in labels if lbl.startswith(names.CATEGORY_LABEL_PREFIX)]
+    cats = [c for c in cats if c in {x.value for x in model.Category}]
+    facts.category = cats[0] if len(cats) == 1 else ""
+    if len(cats) != 1:
+        facts.notes.append(f"issue #{n}: {len(cats)} category labels, so the strictest set applies")
+    facts.allowed_paths = plan_paths_from_body(str(issue.get("body") or ""))
+    ga = goahead.check(gh, repo, n, settings)          # NotImplementedError or an API error: ERROR, never PASS
+    facts.go_ahead = bool(ga.valid)
+    if facts.category:
+        low = model.RISK[model.Category(facts.category)] == model.Risk.LOW
+        enabled = (settings.categories.get(facts.category) or {}).get("enabled", True)
+        policy_ok = settings.start == "always" or (settings.start == "low-risk" and low)
+        facts.started_by_policy = bool(enabled and policy_ok and names.LABEL_WAITING not in labels)
+    return facts
+
+
+def _patch_id(repo: Path, a: str, b: str) -> str:
+    """git patch-id --stable of the diff a..b ("" when it cannot be computed or the diff is empty)."""
+    d = subprocess.run(["git", "-C", str(repo), "diff", "--no-ext-diff", "--no-renames", "--binary", "--full-index", a, b],
+                       capture_output=True, check=False)
+    if d.returncode != 0 or not d.stdout.strip():
+        return ""
+    p = subprocess.run(["git", "-C", str(repo), "patch-id", "--stable"], input=d.stdout, capture_output=True, check=False)
+    return p.stdout.decode("ascii", "replace").split(" ", 1)[0].strip() if p.returncode == 0 else ""
+
+
+def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple:
+    """((merged agent pull request n, task issue m) or None, why). A pull request is a harness rollback
+    only when every fact agrees; the body marker alone (text anyone can write) proves nothing:
+      - the author is a harness writer identity (ghfacts.writer_logins: the workflow token or the
+        harness App) and the body's first line is outcomes.REVERT_MARK for n and m;
+      - the head branch is GitHub's revert branch for n (revert-<n>-...);
+      - the task issue m carries the harness's own rollback record for n naming this pull request
+        (outcomes.cmd_rollback writes it after checking the label came from a person allowed to roll back);
+      - pull request n is merged, and this pull request's change is exactly the inverse of n's merge
+        commit (same git patch-id as the diff from the merge commit back to its first parent)."""
+    from .selfimprove import gh as ghmod, ghfacts, outcomes
+    pr = (event or {}).get("pull_request") or {}
+    m = _REVERT_MARK.fullmatch(str(pr.get("body") or "").split("\n", 1)[0].strip())
+    if not m:
+        return None, ""
+    n, issue = int(m.group(1)), int(m.group(2))
+    user = pr.get("user") or {}
+    writers = ghfacts.writer_logins()
+    if str(user.get("type")) != "Bot" or str(user.get("login") or "") not in writers:
+        return None, f"the revert marker is on a pull request not opened by the harness ({user.get('login', '')})"
+    b = _REVERT_BRANCH.match(str((pr.get("head") or {}).get("ref") or ""))
+    if not b or int(b.group(1)) != n:
+        return None, f"the head branch is not GitHub's revert branch for #{n}"
+    try:
+        recs = outcomes.records(gh, repo, issue, writers)
+        merged = gh.request("GET", f"/repos/{repo}/pulls/{n}") or {}
+    except ghmod.GitHubError as exc:
+        raise FactsError(f"the rollback of #{n} could not be checked ({exc.status})") from None
+    if not any(k == "rollback" and f.get("pr") == str(n) and f.get("revert") == str(pr.get("number")) for k, f in recs):
+        return None, f"task #{issue} has no harness rollback record for #{n} naming this pull request"
+    sha = str(merged.get("merge_commit_sha") or "")
+    if not merged.get("merged") or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None, f"#{n} is not a merged pull request"
+    head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    mine, inverse = _patch_id(repo_root, _diff_base(repo_root, base, head_sha), "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
+    if not mine or mine != inverse:
+        return None, f"the change is not exactly the revert of #{n}"
+    return (n, issue), ""
+
+
+def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
+    """The commit the pull request's change is measured from (FX-R1a, GATE-3). In a pull_request run
+    HEAD is GitHub's merge commit, built on the base branch as it is now; the event's base.sha is not
+    refreshed when the base branch moves, so diffing against it would count every later commit on
+    the base branch as the agent's. The merge commit's first parent is the base branch's current tip.
+    The first parent is trusted only when the second is the pull request's head (head_sha, from the
+    event): a head that is itself a merge commit, checked out directly, is not mistaken for GitHub's.
+    Otherwise, and for HEAD with one parent: the merge base of the event base and HEAD.
+    The settings are still read from the event base (older, trusted)."""
+    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
+                       capture_output=True, text=True, check=False)
+    ids = p.stdout.split()
+    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids) \
+            and (not head_sha or ids[2] == head_sha):
+        return ids[1]
+    if p.returncode == 0 and len(ids) > 3:
+        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    mb = subprocess.run(["git", "-C", str(repo), "merge-base", base, "HEAD"], capture_output=True, text=True, check=False)
+    found = mb.stdout.strip()
+    if mb.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", found):
+        raise FactsError("the base of the change could not be found (the checkout needs fetch-depth: 0)")
+    return found
+
+
+def _diff_raw(repo: Path, base: str) -> list:
+    """[(new mode, path)] from git diff --raw base..HEAD, renames as a delete and an add."""
+    p = subprocess.run(["git", "-C", str(repo), "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", base, "HEAD"],
+                       capture_output=True, check=False)
+    if p.returncode != 0:
+        raise FactsError("the changed files could not be listed (the checkout needs fetch-depth: 0)")
+    out, fields = [], p.stdout.split(b"\0")
+    i = 0
+    while i < len(fields) - 1:
+        meta = fields[i].decode("ascii", "replace")
+        if not meta.startswith(":"):
+            i += 1
+            continue
+        parts = meta[1:].split()
+        out.append((parts[1], fields[i + 1].decode("utf-8", "replace")))
+        i += 2
+    return out
+
+
+def _base_tree(repo: Path, base: str, changed: list, dest: Path) -> None:
+    """The changed files as they are at the base commit (only those)."""
+    for rel in changed:
+        if agentpaths.norm(rel) is None:
+            continue
+        ls = subprocess.run(["git", "-C", str(repo), "ls-tree", "-z", base, "--", rel], capture_output=True, check=False)
+        entry = ls.stdout.split(b"\0")[0].decode("utf-8", "replace")
+        if not entry:
+            continue
+        mode, kind = entry.split()[0], entry.split()[1]
+        if kind != "blob" or mode == "120000":
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dest / rel).mkdir(exist_ok=True)   # not a plain file at the base: never read as one
+            continue
+        show = subprocess.run(["git", "-C", str(repo), "show", f"{base}:{rel}"], capture_output=True, check=False)
+        if show.returncode != 0:
+            raise FactsError(f"{rel} could not be read at the base commit")
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dest / rel).write_bytes(show.stdout)
+
+
+def add_args(command: str, parser) -> None:
+    parser.add_argument("--event-path", default="", help="the pull_request event (default: GITHUB_EVENT_PATH)")
+
+
+def main(a) -> int:
+    """`python -m harnesslib botpr --base-ref REF`: writes the HX-BOTPR result."""
+    from . import paths, policy, result
+    from .selfimprove import config, gh as ghmod, names
+    results = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
+    result.start(results, CHECK_ID)
+    try:
+        repo_root = paths.repo()
+        base = str(a.base_ref or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", base):
+            raise policy.PolicyError(f"--base-ref {base[:60]!r} is not a commit id")
+        event_path = (getattr(a, "event_path", "") or os.environ.get("GITHUB_EVENT_PATH", "")).strip()
+        if not event_path:
+            raise FactsError("no pull request event (GITHUB_EVENT_PATH)")
+        try:
+            event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise FactsError(f"the event could not be read ({type(exc).__name__})") from None
+        repo = str(os.environ.get("GITHUB_REPOSITORY") or ((event.get("repository") or {}).get("full_name")) or "")
+        if not repo:
+            raise FactsError("the repository is not known (GITHUB_REPOSITORY)")
+        head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+        since = _diff_base(repo_root, base, head_sha)   # the merge commit's first parent, not the stale base.sha
+        raw = _diff_raw(repo_root, since)
+        changed = [p for _, p in raw]
+        agent_logins = parse_agent_logins(os.environ.get(names.VAR_AGENT_LOGINS, ""))
+        gh = ghmod.client(read_only=True)
+        # The repo's settings from the base commit (the pull request cannot change how it is judged).
+        with tempfile.TemporaryDirectory(prefix="botpr-") as d:
+            d = Path(d)
+            settings_rel = os.path.relpath(config.repo_settings_file(), repo_root)
+            _base_tree(repo_root, base, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
+            settings = config.load(d / "settings" / settings_rel,
+                                   allow_fake=bool(os.environ.get(ghmod.FAKE_ENV)))
+            facts = gather(gh, repo, event, changed, settings, agent_logins)
+            if not applies(facts, agent_logins):
+                r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
+                                  detail=f"not an agent pull request (author {facts.author_login}): not judged")
+                print(f"{CHECK_ID}: {r.status} {r.detail}")
+                return 0
+            rolled, why = rollback_of(gh, repo, event, repo_root, base)
+            if rolled:
+                # Not an agent's change: a person asked for it (si-rollback, checked by the harness), and
+                # it only restores what a person reviewed before. Not judged as an agent change; like any
+                # pull request it needs a person's review and merge (the ruleset), never the harness's.
+                r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
+                                  detail=f"rollback of agent pull request #{rolled[0]} (task #{rolled[1]}), asked for by a "
+                                         "person: exactly the revert of its merge commit; a person reviews and merges it")
+                print(f"{CHECK_ID}: {r.status} {r.detail}")
+                return 0
+            if why:
+                facts.notes.append(why)
+            _base_tree(repo_root, since, changed, d / "base")
+            v = judge(facts, d / "base", repo_root, paths.is_central(), settings.agent_editable_workflows)
+        if v.ok:
+            r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
+                              detail=f"agent pull request for task #{facts.task_issue} ({facts.category}): within its limits")
+        else:
+            detail = "; ".join(v.details + facts.notes)
+            r = result.finish(results, CHECK_ID, "FAIL", v.reason, passed=0, total=1, new_findings=1, detail=detail[:900])
+        print(f"{CHECK_ID}: {r.status} {r.reason} {r.detail[:300]}")
+        return 0
+    except NotImplementedError as exc:
+        result.finish(results, CHECK_ID, "ERROR", "harness_error", detail=f"not built yet: {exc}"[:300])
+        raise
+    except policy.PolicyError:
+        result.finish(results, CHECK_ID, "ERROR", "harness_error", detail="configuration error")
+        raise
+    except Exception as exc:  # anything unexpected: ERROR, never PASS
+        r = result.finish(results, CHECK_ID, "ERROR", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
+        print(f"{CHECK_ID}: {r.status} {r.detail}")
+        return 0

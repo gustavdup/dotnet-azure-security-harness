@@ -108,14 +108,13 @@ repo-baseline apply, harness/docs/SETUP-GUIDE.md 1.3), then run setup.sh again."
 }
 
 # ------------------------------------------------------------------------------------- repo variables
-# 3.3.0 final (R3-6; the names stay until 4.0): AZURE_CLIENT_ID, AZURE_TENANT_ID and
-# AZURE_SUBSCRIPTION_ID are the usual names for azure/login with OIDC, so a product repo may
-# already hold them for its own deploys. Each variable is read before anything is written: one of
-# those three with another value stops setup (plan: REFUSED), named; teardown deletes a variable
-# only when it still holds this install's value. AZURE_MONITOR_DCR_* are the harness's own names:
-# another value is shown as changed and replaced.
-GENERIC_VARS="AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID"
-HARNESS_VARS="AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID"
+# 4.0.0 (TODO row 40, decision D9): the harness's GitHub variables all carry harness names
+# (HARNESS_AZURE_CLIENT_ID, HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID and
+# AZURE_MONITOR_DCR_*), so they no longer meet a repo's own AZURE_CLIENT_ID, AZURE_TENANT_ID or
+# AZURE_SUBSCRIPTION_ID (the usual names for azure/login), which setup never reads, writes or deletes.
+# Each variable is read before anything is written (UNREADABLE stops setup); another value is shown
+# as changed and replaced. Teardown deletes a variable only when it still holds this install's value.
+HARNESS_VARS="HARNESS_AZURE_CLIENT_ID HARNESS_AZURE_TENANT_ID HARNESS_AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID"
 var_get() {  # var_get OWNER/REPO NAME: prints the value; status 0 set, 3 not set, 1 could not be read
   local out
   if out="$(gh variable get "$2" --repo "$1" 2>&1)"; then printf '%s' "$out"; return 0; fi
@@ -124,16 +123,16 @@ var_get() {  # var_get OWNER/REPO NAME: prints the value; status 0 set, 3 not se
 }
 var_mask() { local v="$1"; [ "${#v}" -le 8 ] && printf '****' || printf '%s****' "${v:0:4}"; }
 install_values() {  # this install's values, read only: VAL_<NAME>; empty when not known yet (a new install)
-  VAL_AZURE_CLIENT_ID="${CLIENT_ID:-$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)}"
-  VAL_AZURE_TENANT_ID="$(get TENANT_ID)"; VAL_AZURE_SUBSCRIPTION_ID="$SUB"
+  VAL_HARNESS_AZURE_CLIENT_ID="${CLIENT_ID:-$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)}"
+  VAL_HARNESS_AZURE_TENANT_ID="$(get TENANT_ID)"; VAL_HARNESS_AZURE_SUBSCRIPTION_ID="$SUB"
   VAL_AZURE_MONITOR_DCR_ENDPOINT="${DCR_ENDPOINT:-$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)}"
   VAL_AZURE_MONITOR_DCR_ID="${DCR_IMMUTABLE_ID:-$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)}"
 }
-vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VAR_PROBLEMS (refusals)
+vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VAR_PROBLEMS (unreadable ones)
   local v cur rc want state
   VAR_TEXT=""; VAR_PROBLEMS=""
   install_values
-  for v in $GENERIC_VARS $HARNESS_VARS; do
+  for v in $HARNESS_VARS; do
     rc=0; cur="$(var_get "$1" "$v")" || rc=$?
     eval "want=\${VAL_$v:-}"
     if [ "$rc" = 3 ]; then state=new
@@ -141,11 +140,6 @@ vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VA
       VAR_PROBLEMS="$VAR_PROBLEMS
    $v on $1 could not be read (gh signed in as a repo admin?): setup does not write a variable it cannot see."
     elif [ -n "$want" ] && [ "$cur" = "$want" ]; then state=unchanged
-    elif case " $GENERIC_VARS " in *" $v "*) true ;; *) false ;; esac; then state="REFUSED, holds $(var_mask "$cur")"
-      VAR_PROBLEMS="$VAR_PROBLEMS
-   $v on $1 already holds $(var_mask "$cur"), not this install's value$( [ -n "$want" ] || printf ' (none yet)'). It is probably the repo's
-   own deploy login (azure/login); setup would overwrite it and teardown would delete it. Remove it if it
-   is stale, or move the repo's own workflows to other variable names, then run setup.sh again."
     else state="changed from $(var_mask "$cur")"; fi
     VAR_TEXT="$VAR_TEXT $v ($state),"
   done
@@ -158,12 +152,12 @@ stage_e2() {
   vars_check "$REPO"
   [ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO:$VAR_PROBLEMS"
 
-  gh variable set AZURE_CLIENT_ID --repo "$REPO" --body "$CLIENT_ID"
-  gh variable set AZURE_TENANT_ID --repo "$REPO" --body "$(get TENANT_ID)"
-  gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
+  gh variable set HARNESS_AZURE_CLIENT_ID --repo "$REPO" --body "$CLIENT_ID"
+  gh variable set HARNESS_AZURE_TENANT_ID --repo "$REPO" --body "$(get TENANT_ID)"
+  gh variable set HARNESS_AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
   gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo "$REPO" --body "$DCR_ENDPOINT"
   gh variable set AZURE_MONITOR_DCR_ID --repo "$REPO" --body "$DCR_IMMUTABLE_ID"
-  say "   variables set: AZURE_CLIENT_ID=$CLIENT_ID AZURE_MONITOR_DCR_ID=$DCR_IMMUTABLE_ID"
+  say "   variables set: HARNESS_AZURE_CLIENT_ID=$CLIENT_ID AZURE_MONITOR_DCR_ID=$DCR_IMMUTABLE_ID"
   set_schema_var "$REPO"
 }
 
@@ -172,12 +166,13 @@ stage_e2() {
 # install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
 # only from the deployed template's output, after the core deployment deployed successfully, so a repo
 # never sends 3.2.0 rows to a 3.1.x table.
-SCHEMA_TARGET=3
+# 4.0.0: schema 4 adds the self-improvement columns (collect.SI_SCHEMA).
+SCHEMA_TARGET=4
 deployed_schema() {  # schemaVersion output of the core deployment; 1 for a template from before 3.2.0
   local v; v="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
   case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
 }
-set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (3.3.0: 3) or more
+set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (4.0.0: 4) or more
   if [ "${SCHEMA_LEVEL:-1}" -ge "$SCHEMA_TARGET" ]; then
     if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
     else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
@@ -236,4 +231,55 @@ default_github_repo() {  # default_from of GITHUB_REPO: the repo gh sees in this
 }
 default_estate_repo() {  # default_from of ESTATE_REPO: offered from this clone's repo only when a person is asked
   [ "${NOASK:-0}" = 1 ] || default_github_repo   # --yes: never a silent guess (round 2 B1); setup.env names it or it stays empty
+}
+
+# ------------------------------------------------------------------------------------- 4.0.0 self-improvement
+# Read only, except si_switch_set. Names of secrets are listed, never a value (GitHub never returns one).
+SI_SWITCH_VAR=HARNESS_SELF_IMPROVE
+SI_ENVIRONMENT=harness-self-improve
+si_file_get() {  # si_file_get OWNER/REPO PATH DEST: the default branch's copy. 0 written, 3 not there, 1 could not read
+  local out rc=0
+  out="$(gh api -H "Accept: application/vnd.github.raw" "repos/$1/contents/$2" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then mkdir -p "$(dirname "$3")"; printf '%s\n' "$out" > "$3"; return 0; fi
+  case "$out" in *"HTTP 404"*|*"Not Found"*) return 3 ;; esac
+  return 1
+}
+si_names() {  # si_names API-PATH JQ-ARRAY: one name per line (secrets or variables); 3 not there (404), 1 could not be read
+  local out rc=0
+  out="$(gh api "$1?per_page=100" -q ".$2[].name" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then [ -z "$out" ] || printf '%s\n' "$out"; return 0; fi
+  case "$out" in *"HTTP 404"*|*"Not Found"*) return 3 ;; esac
+  return 1
+}
+si_switch_get() {  # si_switch_get OWNER/REPO: the variable's value; 0 set, 3 not set, 1 could not be read
+  var_get "$1" "$SI_SWITCH_VAR"
+}
+si_switch_set() {  # si_switch_set OWNER/REPO on|off
+  gh variable set "$SI_SWITCH_VAR" --repo "$1" --body "$2" >/dev/null
+}
+si_collect() {  # si_collect OWNER/REPO DIR: what selfimprove_setup.py report reads (names only, never a value)
+  local r="$1" d="$2" rc v
+  mkdir -p "$d"
+  for f in self-improve.yml self-improve-ignores.yml updates.yml app.yml; do
+    rc=0; si_file_get "$r" ".harness/$f" "$d/$f" || rc=$?
+    [ "$rc" != 1 ] || : > "$d/$f.unreadable"
+  done
+  for f in .github/workflows/copilot-setup-steps.yml .github/agents/harness-self-improve.agent.md; do
+    si_file_get "$r" "$f" "$d/copilot/$f" || true
+  done
+  gh api "repos/$r" -q .owner.type > "$d/owner-type" 2>/dev/null || rm -f "$d/owner-type"
+  rc=0; v="$(si_switch_get "$r")" || rc=$?
+  case "$rc" in 0) printf '%s\n' "$v" > "$d/switch" ;; 3) ;; *) : > "$d/switch.unreadable" ;; esac
+  rc=0; si_names "repos/$r/environments/$SI_ENVIRONMENT/secrets" secrets > "$d/env-secrets" || rc=$?
+  case "$rc" in 0) ;; 3) : > "$d/env.missing" ;; *) : > "$d/env.unreadable" ;; esac
+  si_names "repos/$r/environments/$SI_ENVIRONMENT/variables" variables > "$d/env-variables" || true
+  si_names "repos/$r/actions/secrets" secrets > "$d/repo-secrets" || true
+  si_names "repos/$r/actions/variables" variables > "$d/repo-variables" || true
+  # FX-R1a SETUP-4: the environment's deployment branch limit (env_check: ok, new, empty, refused: ..., unreadable: ...).
+  if [ ! -f "$d/env.missing" ]; then
+    ( REPO="$r"; ENVN="$SI_ENVIRONMENT"; env_check; printf '%s\n' "$ENV_STATE" ) > "$d/env-branch-state" 2>/dev/null || true
+  fi
+  # FX-R1a SETUP-1: the one variable whose value (a date, never a secret) doctor needs; not readable: no file.
+  rc=0; v="$(var_get "$r" HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED)" || rc=$?
+  if [ "$rc" = 0 ]; then printf '%s\n' "$v" > "$d/var-HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED"; fi
 }

@@ -27,7 +27,7 @@ def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path):
     rules = load_rules(path)
     routes = N.load_routes(path)
     # 3.4.0: the estate watch and the estate KEV sweep page from the harness repo (test_340_estate_kev_paging).
-    assert routes.page_allowed_checks == {"advisory-watch", "EST-01", "EST-07", "estate-watch", "EST-01-ESTATE"}
+    assert routes.page_allowed_checks == {"repo-watch", "EST-01", "EST-07", "estate-watch", "EST-01-ESTATE"}
     for r in rules.page_when:
         assert r.get("kev") is True, f"page_when {r.get('name')}: only KEV pages"
         feeds = set(r.get("feeds") or KEV_FEEDS)
@@ -63,9 +63,9 @@ def test_the_old_paging_rules_file_is_gone_and_nothing_names_it_as_current():
 def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
     monkeypatch.setenv("HARNESS_CENTRAL", "0")   # a product repo (the harness repo never pages)
     routes = N.load_routes(ROUTES[0])
-    p = N.AWP.make(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
+    p = N.AWP.make(check_id="repo-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                    title="t", summary="s", component_id="c", advisory_id="CVE-1", url=None, run_url=None,
-                   dedup_key="advisory-watch:msrc:CVE-1:c", page=True, timestamp="2026-12-15T00:00:00Z")
+                   dedup_key="repo-watch:msrc:CVE-1:c", page=True, timestamp="2026-12-15T00:00:00Z")
     assert N.route_for(p, routes, "repo-watch", "schedule") == "teams"
     kev = {**p, "source": "cisa_kev"}
     assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"

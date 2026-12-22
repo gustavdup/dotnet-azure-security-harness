@@ -63,9 +63,9 @@ INGEST_API_VERSION = "2023-01-01"
 # reserved"). The payload contract and the run archive keep their own names; only the rows sent
 # to HarnessResults_CL use these. harness/azure/core/results.bicep declares the same names.
 # 'group' and 'scope' (schema 2 rows) are renamed too: not known to be reserved, not worth a failed
-# deploy to find out.
+# deploy to find out. 4.0.0: the self-improvement status row's 'switch' is stored as switch_state (same reason).
 AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "group": "update_group",
-                        "scope": "dependency_scope"}
+                        "scope": "dependency_scope", "switch": "switch_state"}
 
 
 def schema_level(env: dict | None = None) -> int:
@@ -162,6 +162,17 @@ def _check_page_levels(data: dict) -> None:
                                 "To page, move it to wake_up with level call or text")
 
 
+def _check_page_allowed_ids(allowed: list) -> None:
+    """4.0.0 (TODO row 54): every page_allowed_checks entry is a check id in checks.yml. A renamed or
+    misspelt id used to stop that check paging with no error (a KEV match went to Teams only)."""
+    registry = P.load_registry(paths.central_config() / "checks.yml")
+    for cid in allowed:
+        if registry.find(str(cid)) is None:
+            raise P.PolicyError(f"alert-routes.yml: github.page_allowed_checks names {cid!r}, which is not a check id in "
+                                "checks.yml (4.0.0 renamed the repo watch's check id advisory-watch to repo-watch). Fix the id "
+                                "(see harness/templates/settings/alert-routes.yml)")
+
+
 def load_routes(path: Path) -> Routes:
     """Every route value and retry.max_attempts is checked (3.3.0 final review R3-12): a misspelt
     route used to send every ERROR or main verdict nowhere, with no error."""
@@ -198,8 +209,12 @@ def load_routes(path: Path) -> Routes:
     attempts = retry.get("max_attempts", 3)
     if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
         raise P.PolicyError(f"alert-routes.yml: github.retry.max_attempts must be a whole number of at least 1, not {attempts!r}")
+    allowed = g.get("page_allowed_checks") or []
+    if not isinstance(allowed, list):
+        raise P.PolicyError("alert-routes.yml: github.page_allowed_checks must be a list of check ids")
+    _check_page_allowed_ids(allowed)
     return Routes(
-        page_allowed_checks=set(g.get("page_allowed_checks") or []),
+        page_allowed_checks=set(allowed),
         page_allowed_sources=set(g.get("page_allowed_sources") or []),
         severity_route=sev, workflow_route=wfr,
         pass_route=pass_route, error_route=error_route,

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from repobaseline import config as C  # noqa: E402
 from repobaseline import generate as G  # noqa: E402
+from repobaseline import selfimprove as SI  # noqa: E402
 from repobaseline import verify as V  # noqa: E402
 from test_fix330_A2_floor import CO, row, run  # noqa: E402
 from test_repo_baseline import base_cfg, codeowners_response  # noqa: E402
@@ -25,7 +26,7 @@ def floor(text, **cfg):
 
 class SettingsFilesFloorTests(unittest.TestCase):
     def test_folder_owned_passes_and_names_the_files(self):
-        r = floor("/.github/ @o/sec\n/tools/repo-baseline/ @o/sec\n")
+        r = floor("/.github/ @o/sec\n/tools/repo-baseline/ @o/sec\n" + SI.codeowners_lines("@o/sec"))
         self.assertEqual(r.status, V.PASS, r.detail)
         self.assertIn("suppressions.yml", r.detail)
 
