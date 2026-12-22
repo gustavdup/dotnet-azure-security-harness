@@ -964,8 +964,10 @@ jobs:
           p="$RUNNER_TEMP/patch"
           mkdir -p "$p"
           if [ ! -s "$p/change.patch.json" ]; then
-            jq -n --argjson n "$N" --arg code "$CODE" \
-              '{version: 1, issue: $n, attempt: 1, failed: "provider_error", error: ("the code job ended before the AI wrote a change (code step: " + $code + ")")}' \
+            attempt=$(cat "$RUNNER_TEMP/start/attempt" 2>/dev/null || echo 1)
+            [[ "$attempt" =~ ^[0-9]{1,3}$ ]] || attempt=1
+            jq -n --argjson n "$N" --argjson attempt "$attempt" --arg code "$CODE" \
+              '{version: 1, issue: $n, attempt: $attempt, failed: "provider_error", error: ("the code job ended before the AI wrote a change (code step: " + $code + ")")}' \
               > "$p/change.patch.json"
           fi
           rm -f "$p/change.patch"

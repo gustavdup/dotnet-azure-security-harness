@@ -155,7 +155,7 @@ def test_a03_a_failed_code_call_hands_the_task_to_a_person(tmp_path, answer, rea
     rc, patch, pd = w.code(n, w.base, 1, task=start)
     assert rc == 2 and not patch.exists()
     facts = json.loads((pd / "change.patch.json").read_text())
-    assert facts["failed"] == reason and "1800" in facts["error"] or "spend" in facts["error"]
+    assert facts["failed"] == reason and ("1800" in facts["error"] or "spend" in facts["error"])
     before = len([x for x in w.writes() if "/git/" in x[2]])
     p = w.push(n, patch, w.base, branch=d["branch"], task=start)
     assert p.returncode == 1 and f"refused={reason}" in p.stdout and "handover=true" in p.stdout, p.stdout + p.stderr

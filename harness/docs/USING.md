@@ -693,8 +693,10 @@ read-only repo permissions and only the credential of the provider the settings 
 `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID` and
 `HARNESS_SI_FOUNDRY_RESOURCE`); they hold no GitHub write credential. A job with no AI (`si-push`,
 `si-rollback`) pushes and opens pull requests with the harness GitHub App (`HARNESS_SI_APP_ID`,
-`HARNESS_SI_APP_PRIVATE_KEY`); `si-assign` hands the task to the Copilot cloud agent with
-`HARNESS_SI_AGENT_TOKEN`. The audit rows go to Azure from `si-send` (environment `harness-main`,
+`HARNESS_SI_APP_PRIVATE_KEY`); `si-judge` and `si-publish` (no AI either, also in the environment)
+mark a pull request ready with an App token scoped to pull requests only, or with
+`HARNESS_SI_AGENT_TOKEN` for engine `cloud-agent`, so the final gate run starts; `si-assign` hands the
+task to the Copilot cloud agent with `HARNESS_SI_AGENT_TOKEN`. The audit rows go to Azure from `si-send` (environment `harness-main`,
 Azure identity only, never on `pull_request_target`). It also reads `HARNESS_SI_WRITER_LOGINS` and
 `HARNESS_AGENT_LOGINS`. How it all fits: [section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps).
 
