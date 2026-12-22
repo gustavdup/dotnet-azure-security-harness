@@ -50,6 +50,11 @@ PENDING_GUIDE: dict[str, str] = {
     "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
     "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
 }
+# Files in harness/config that no team copies or edits: general facts the harness code reads from its
+# own tree only (never from a repo's settings folder). The guide does not list them; each has the reason.
+HARNESS_INTERNAL: dict[str, str] = {
+    "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
+}
 
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
@@ -232,7 +237,7 @@ def config_files() -> list[dict]:
              + [REPO / "harness" / "github" / "repo-baseline" / "baseline.toml"])
     for f in files:
         name = f.name
-        if name in PENDING_GUIDE:
+        if name in PENDING_GUIDE or name in HARNESS_INTERNAL:
             continue
         if ("team-file", name) not in seen:
             seen.add(("team-file", name))

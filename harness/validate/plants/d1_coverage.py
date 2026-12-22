@@ -51,7 +51,7 @@ jobs:
 CALLER = f"on: [pull_request]\njobs:\n  gate:\n    uses: {HX}/.github/workflows/sec-gate.yml@{SHA}\n"
 OWN_SCAN = ("on: [push]\njobs:\n  a:\n    runs-on: x\n    steps:\n"
             f"      - uses: github/codeql-action/init@{SHA}\n        with: {{languages: '{{langs}}'}}\n")
-OWN_IAC = "on: [push]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: checkov -d infra --framework bicep terraform\n"
+OWN_IAC = "on: [push]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: checkov -d iac --framework terraform\n"
 DEPENDABOT = "version: 2\nupdates:\n" + "".join(
     f"  - {{package-ecosystem: {e}, directory: /}}\n" for e in ("nuget", "github-actions"))
 
@@ -69,7 +69,7 @@ def setup(base: Path, name: str) -> tuple[Path, Path]:
     shutil.copy(TREE / "harness" / "config" / coverage.CAPABILITIES_FILE, home / "config")
     w(home.parent, ".github/workflows/sec-gate.yml", GATE)
     repo = base / name / "app"
-    w(repo, "App.sln", "Microsoft Visual Studio Solution File\n")
+    w(repo, "my-app.sln", "Microsoft Visual Studio Solution File\n")
     for i in range(4):
         w(repo, f"src/Api/C{i}.cs", f"class C{i} {{}}\n")
     w(repo, "infra/main.bicep", "param x string\n")
@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as d:
     # Control: Terraform inside the scanned folder, with the framework on.
     home, repo = setup(base, "tf3")
     w(repo, ".github/workflows/iac.yml", OWN_IAC)
-    w(repo, "infra/network.tf", 'resource "a" "b" {}\n')
+    w(repo, "iac/network.tf", 'resource "a" "b" {}\n')
     control("cov-terraform-control", signals(home, repo), "coverage:infrastructure:", "Terraform in the scanned folder")
 
     # A repo that gains a package ecosystem: no Dependabot entry (repo-config) and no gate (new-gate).
