@@ -87,7 +87,7 @@ def test_a_switched_on_guard_blocks_even_when_the_head_plans_it_again(tmp_path):
     G.git(repo, "checkout", "-q", base)
     G.git(repo, "checkout", "-q", "-b", "base-on")
     reg.write_text(_planned(reg.read_text(), on=False))
-    G.git(repo, "commit", "-qam", "switch HX-BOTPR on")
+    G.git(repo, "commit", "-q", "--allow-empty", "-am", "switch HX-BOTPR on")   # already on since INT-B: may be empty
     new_base = G.git(repo, "rev-parse", "HEAD")
     G.git(repo, "checkout", "-q", "-b", "head")
     f = repo / "harness" / "lib" / "harnesslib" / "botpr.py"

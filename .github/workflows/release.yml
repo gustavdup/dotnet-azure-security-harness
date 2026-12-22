@@ -206,7 +206,7 @@ jobs:
           docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
           docker rm "$cid" >/dev/null
           test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
-          for f in .github/workflows/*.yml; do cmp -s "$f" "$RUNNER_TEMP/harness/workflows/${f##*/}" || { echo "::error::the image's workflows/ differs from .github/workflows (${f##*/})"; exit 1; }; done
+          for f in .github/workflows/*.yml; do [ -e "$f" ] || continue; cmp -s "$f" "$RUNNER_TEMP/harness/workflows/${f##*/}" || { echo "::error::the image's workflows/ differs from .github/workflows (${f##*/})"; exit 1; }; done
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r "$RUNNER_TEMP/harness/requirements.txt"
           PYTHONPATH="$RUNNER_TEMP/harness/lib" "$RUNNER_TEMP/venv/bin/python" -P -m harnesslib --help >/dev/null
