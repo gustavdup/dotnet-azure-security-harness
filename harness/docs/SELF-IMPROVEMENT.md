@@ -374,9 +374,9 @@ quarantined test only.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to pull requests write only, the judge and publish jobs that mark
   a pull request ready; all in the environment `harness-self-improve`. The App has Contents, Pull
-  requests and Issues write and Actions and Metadata read (the push and rollback jobs read runs),
-  down-scoped per job; Workflows write only in the harness repo (its push token always asks for it);
-  never Administration.
+  requests and Issues write, Actions and Metadata read (the push and rollback jobs read runs) and,
+  in the harness repo only, Workflows write (its push token always asks for it), down-scoped per
+  job; never Administration.
 - **Every self-improvement secret is an environment secret** in `harness-self-improve`
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.

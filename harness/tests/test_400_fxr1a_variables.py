@@ -22,10 +22,10 @@ REPO = "o/app"
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class Stub:
-    """A GitHub that answers 403 on the variables API (the workflow token), records every call."""
+class Stub(ghmod.HttpGitHub):
+    """api.github.com as the workflow token sees it: 403 on the variables API; records every call."""
 
-    def __init__(self, status: int = 403, value: str = "on"):
+    def __init__(self, status: int = 403, value: str = "on"):    # noqa: super() not called: no network
         self.status, self.value, self.calls = status, value, []
 
     def request(self, method, path, body=None, params=None, headers=None):
@@ -82,6 +82,13 @@ def test_a_reader_token_is_used_for_the_live_read(monkeypatch):
     with pytest.raises(ghmod.GitHubError):
         ghmod.live_variable(job, REPO, names.VAR_SWITCH, env)
     assert seen == {"token": "t0ken", "read_only": True} and job.variable_calls() == []
+
+
+def test_in_actions_a_fake_or_stub_client_is_still_read_through():
+    class Fake:
+        def request(self, method, path, body=None, params=None, headers=None):
+            return {"value": "on"}
+    assert ghmod.live_variable(Fake(), REPO, names.VAR_SWITCH, dict(ACTIONS)) == "on"
 
 
 def test_job_variable_prefers_the_env_even_offline():
@@ -206,3 +213,14 @@ def test_health_switch_unreadable_offline_is_reported_with_the_right_reason():
     assert s["switch_reason"] == "switch_unreadable"
     found = health.problems(s, _settings(), {})
     assert any("could not be read live" in p and "actions: read" not in p for p in found)
+
+
+def test_every_job_that_reads_the_token_date_gets_it_from_vars():
+    """health.claude_token reads the date from the job's environment inside Actions."""
+    import re
+    root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    for wf in ("repo-nightly.yml", "self-improve.yml"):
+        text = (root / wf).read_text()
+        for m in re.finditer(r"python -m harnesslib self-improve (health|status)", text):
+            block = text[max(0, text.rfind("- name:", 0, m.start())):m.start()]
+            assert "HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}" in block, (wf, block[:80])

@@ -449,6 +449,8 @@ def plan_paths_from_body(body: str) -> list:
     HTML is defused when it is published). Headings in AI text are flattened too, and a fenced block
     is skipped."""
     from .selfimprove import names
+    if (body or "").count(names.MARK_SCOPE) != 1:
+        return []          # no marked section, or more than one: no scope at all (fail closed)
     out: list = []
     inside, pending, fence = False, False, ""
     for line in (body or "").split("\n"):
@@ -610,23 +612,27 @@ def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple
     sha = str(merged.get("merge_commit_sha") or "")
     if not merged.get("merged") or not re.fullmatch(r"[0-9a-f]{40}", sha):
         return None, f"#{n} is not a merged pull request"
-    mine, inverse = _patch_id(repo_root, _diff_base(repo_root, base), "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
+    head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    mine, inverse = _patch_id(repo_root, _diff_base(repo_root, base, head_sha), "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
     if not mine or mine != inverse:
         return None, f"the change is not exactly the revert of #{n}"
     return (n, issue), ""
 
 
-def _diff_base(repo: Path, base: str) -> str:
+def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
     """The commit the pull request's change is measured from (FX-R1a, GATE-3). In a pull_request run
     HEAD is GitHub's merge commit, built on the base branch as it is now; the event's base.sha is not
     refreshed when the base branch moves, so diffing against it would count every later commit on
     the base branch as the agent's. The merge commit's first parent is the base branch's current tip.
-    HEAD with one parent (a checkout of the head itself): the merge base of the event base and HEAD.
+    The first parent is trusted only when the second is the pull request's head (head_sha, from the
+    event): a head that is itself a merge commit, checked out directly, is not mistaken for GitHub's.
+    Otherwise, and for HEAD with one parent: the merge base of the event base and HEAD.
     The settings are still read from the event base (older, trusted)."""
     p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
                        capture_output=True, text=True, check=False)
     ids = p.stdout.split()
-    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids):
+    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids) \
+            and (not head_sha or ids[2] == head_sha):
         return ids[1]
     if p.returncode == 0 and len(ids) > 3:
         raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
@@ -702,7 +708,8 @@ def main(a) -> int:
         repo = str(os.environ.get("GITHUB_REPOSITORY") or ((event.get("repository") or {}).get("full_name")) or "")
         if not repo:
             raise FactsError("the repository is not known (GITHUB_REPOSITORY)")
-        since = _diff_base(repo_root, base)      # the merge commit's first parent, not the stale base.sha
+        head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+        since = _diff_base(repo_root, base, head_sha)   # the merge commit's first parent, not the stale base.sha
         raw = _diff_raw(repo_root, since)
         changed = [p for _, p in raw]
         agent_logins = parse_agent_logins(os.environ.get(names.VAR_AGENT_LOGINS, ""))

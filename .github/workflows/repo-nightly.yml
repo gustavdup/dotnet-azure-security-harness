@@ -410,6 +410,7 @@ jobs:
           # From vars: the job token cannot read the variables API (GitHub answers 403).
           HARNESS_SELF_IMPROVE: ${{ vars.HARNESS_SELF_IMPROVE }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json
       # HX-SELFIMPROVE (FX1): every night, switched on or off. Off: any self-improvement activity since
       # it went off (a task issue opened or worked, an agent pull request opened or pushed to, a
@@ -422,6 +423,7 @@ jobs:
           HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
           HARNESS_SELF_IMPROVE: ${{ vars.HARNESS_SELF_IMPROVE }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: python -m harnesslib self-improve health --nightly
 
       - name: Aggregate

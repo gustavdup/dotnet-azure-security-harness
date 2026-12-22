@@ -79,8 +79,11 @@ def _app_passage(text: str) -> str:
     keep = []
     for para in re.split(r"\n\s*\n", text):
         flat = " ".join(para.split())
-        if re.search(r"\bApp\b", flat) and "Pull requests" in flat and "Contents" in flat:
-            keep.append(flat)
+        # One sentence, list item or table cell at a time: a neighbouring token (cloud agent,
+        # drills) that names Actions must not stand in for the App.
+        for part in re.split(r"(?<=[.;])\s+(?=[A-Z])|\s+-\s+|\s\|\s", flat):
+            if re.search(r"\bApp\b", part) and "Pull requests" in part and "Contents" in part:
+                keep.append(part)
     return "\n".join(keep)
 
 

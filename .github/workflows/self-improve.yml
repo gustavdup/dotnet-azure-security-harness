@@ -226,6 +226,7 @@ jobs:
         if: steps.switch.outputs.enabled == 'on'
         env:
           GH_API_TOKEN: ${{ github.token }}
+          HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: |
           set -euo pipefail
           python -m harnesslib self-improve status --json --out "$RUNNER_TEMP/status.json" >/dev/null
