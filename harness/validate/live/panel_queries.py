@@ -196,7 +196,8 @@ def si_plants(a) -> int:
                             "--analytics-query", q, "-o", "json"], capture_output=True, text=True)
         if p.returncode != 0:
             bad += 1
-            print(f"si\t{title}\tERROR\t{re.sub(r'[\s]+', ' ', p.stderr)[-200:]}")
+            err = re.sub(r"\s+", " ", p.stderr)[-200:]
+            print(f"si\t{title}\tERROR\t{err}")
             continue
         rows = json.loads(p.stdout or "[]")
         good = ok(rows)
