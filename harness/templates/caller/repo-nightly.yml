@@ -22,7 +22,7 @@ jobs:
       vulnerability-alerts: read
       id-token: write
       packages: read
-    uses: OWNER/dotnet-security-harness/.github/workflows/repo-nightly.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/HARNESS/.github/workflows/repo-nightly.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
     secrets:

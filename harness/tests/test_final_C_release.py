@@ -267,7 +267,7 @@ def _bash(run, tmp_path, env):
     return r, log
 
 
-STAGING = f"ghcr.io/owner/dotnet-security-harness:rc-{SHA}@{DIGEST}"
+STAGING = f"ghcr.io/owner/dotnet-azure-security-harness:rc-{SHA}@{DIGEST}"
 
 
 @pytest.mark.parametrize("mode,verifies", [("required", 2), ("unavailable", 0)])

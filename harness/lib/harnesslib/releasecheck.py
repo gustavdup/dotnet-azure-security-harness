@@ -16,7 +16,7 @@ tag ruleset):
 
 `verify` is also how a product repo's owner checks a release (harness/README.md#verifying-a-harness-release):
 
-  python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/dotnet-security-harness --git .
+  python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/HARNESS --git .
 
 Every row is PASS, FAIL, ERROR (could not check; never a pass) or NOT_CONFIGURED (only the
 attestation row, only when harness/config/release.yml says attestation: unavailable). The exit code

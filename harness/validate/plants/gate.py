@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 PY = Path(sys.executable)
 FIXTURES = HERE / "fixtures"
 # The placeholder harness repo the simulated product repo calls (never a real repo name).
-PLACEHOLDER_SOURCE = "example-owner/dotnet-security-harness"
+PLACEHOLDER_SOURCE = "example-owner/dotnet-azure-security-harness"
 SOURCE = PLACEHOLDER_SOURCE   # set in main() by derive_source()
 SIM_SHA = "1" * 40
 # The day the scenario dates below were written. Dates in a scenario's .harness files (base commit
@@ -1453,7 +1453,7 @@ def build_sim(tree: Path, dest: Path) -> None:
     (dest / ".github/workflows").mkdir(parents=True)
     for f in sorted((tree / "harness/templates/caller").glob("*.yml")):
         (dest / ".github/workflows" / f.name).write_text(
-            f.read_text().replace("OWNER/dotnet-security-harness", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA))
+            f.read_text().replace("OWNER/HARNESS", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA))
     shutil.copy(tree / "harness/templates/dependabot/dependabot.yml", dest / ".github/dependabot.yml")
     sh("git init -q -b main", dest)
     commit(dest, "simulated product repo")

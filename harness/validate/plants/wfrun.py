@@ -193,7 +193,7 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--event", default="push")
     ap.add_argument("--workflow", default=".github/workflows/pr-gate.yml")
-    ap.add_argument("--source", default="example-owner/dotnet-security-harness")
+    ap.add_argument("--source", default="example-owner/dotnet-azure-security-harness")
     ap.add_argument("--repository", default="OWNER/product")
     ap.add_argument("--attempt", default="1")
     ap.add_argument("--wf-repo", default="", help="job.workflow_repository (default: --source)")

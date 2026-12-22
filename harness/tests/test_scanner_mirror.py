@@ -32,7 +32,7 @@ BASE = "ghcr.io/owner/harness/scanners"
 # ---------------------------------------------------------------- reference resolution
 
 def test_mirror_base_is_lowercase_and_refuses_odd_sources():
-    assert V.mirror_base("Owner/Dotnet-Security-Harness") == "ghcr.io/owner/dotnet-security-harness/scanners"
+    assert V.mirror_base("Owner/Dotnet-Azure-Security-Harness") == "ghcr.io/owner/dotnet-azure-security-harness/scanners"
     assert V.mirror_base("") == ""
     for bad in ("owner", "owner/repo/extra", "own er/repo", "owner/repo\nX_IMAGE=evil", "-owner/repo"):
         with pytest.raises(PolicyError):
