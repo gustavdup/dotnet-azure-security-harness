@@ -385,6 +385,7 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                     skip(s, "issues_per_run", "the limit of new issues per run is reached; next run")
                     continue
             n = issues.open_or_update(step.gh, step.repo, s, step.settings)
+            _dependabot_record(step, int(n), s)
         except config.SwitchedOff:
             stop_reason = StopReason.SWITCHED_OFF.value
             break
@@ -400,6 +401,35 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                  dedup_key=s.fingerprint, category=s.category)
     return {"version": 1, "repo": step.repo, "tasks": tasks, "skipped": skipped, "opened": opened, "updated": updated,
             "skipped_count": len(skipped), "stop_reason": stop_reason, "rows": step.rows, "notes": step.notes}
+
+
+def _dependabot_record(step: Step, n: int, signal) -> None:
+    """For a dependency fix, the Dependabot pull request and head commit the fix starts from, kept as
+    a harness record on the issue: decide names the branch harness-si/dep-<n> from it (SI-5), and a
+    resume reads it again (the signal is gone by then). Written again only when Dependabot moved."""
+    d = signal.data or {}
+    if signal.category != "dependency-fix" or signal.issue_only or not str(d.get("dependabot_pr") or "").isdigit():
+        return
+    pr, sha = int(d["dependabot_pr"]), str(d.get("head_sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return
+    last = ghfacts.last(ghfacts.records(step.reader, step.repo, n, step.writers), "dependabot")
+    if last and last.fields.get("pr") == str(pr) and last.fields.get("head_sha") == sha:
+        return
+    ghfacts.record(step.gh, step.repo, n, "dependabot",
+                   f"The fix starts at Dependabot's pull request #{pr} (commit {sha[:12]}), on branch "
+                   f"`{names.dependency_fix_branch(pr)}`.", pr=pr, head_sha=sha)
+
+
+def _task_branch(f: ghfacts.Facts) -> str:
+    """The branch work starts on: the task pull request's branch, else harness-si/dep-<n> for a
+    dependency fix the harness recorded a Dependabot pull request for (SI-5), else harness-si/<n>-<slug>."""
+    if f.task.branch:
+        return f.task.branch
+    rec = ghfacts.last(f.records, "dependabot") if f.task.category == "dependency-fix" else None
+    if rec and str(rec.fields.get("pr", "")).isdigit():
+        return names.dependency_fix_branch(int(rec.fields["pr"]))
+    return names.task_branch(f.task.issue_number, f.issue.get("title", ""))
 
 
 def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
@@ -467,7 +497,7 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine)
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
-               branch=f.task.branch or names.task_branch(f.task.issue_number, f.issue.get("title", "")))
+               branch=_task_branch(f))
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
     step.row(Stage.START.value, "ok", kind, f.task, provider=spec.provider, model=spec.model, effort=spec.effort)

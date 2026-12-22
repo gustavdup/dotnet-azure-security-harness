@@ -347,9 +347,15 @@ def commit_and_push(gh, repo: str, branch: str, parent: str, contents: dict, mod
     return sha
 
 
-def pr_body(issue_number: int, attempt: int, spec: RoleSpec | None, honoured: dict, files: list) -> str:
+def pr_body(issue_number: int, attempt: int, spec: RoleSpec | None, honoured: dict, files: list,
+            supersedes: int | None = None, start_sha: str = "") -> str:
     n = int(issue_number)
-    lines = [names.MARK_PR.format(issue=n), f"Fixes #{n}", "",
+    lines = [names.MARK_PR.format(issue=n), f"Fixes #{n}", ""]
+    if supersedes:
+        lines += [f"Supersedes #{int(supersedes)}: this branch starts at Dependabot's commit {start_sha[:12]} and adds "
+                  "the fix on top, so the update itself is exactly Dependabot's. When this merges, the Dependabot "
+                  "pull request is closed.", ""]
+    lines += [
              "Draft pull request opened by the harness (engine runner). The full gate runs on every attempt; "
              "the harness marks it ready only when the gate is green and the AI review passed. "
              "A person reviews and merges it; the harness never approves or merges.", ""]
@@ -628,9 +634,15 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         new = gh.request("POST", f"/repos/{repo}/pulls", {
             "title": _one_line(f"harness-si #{int(issue_number)}: {facts['title']}", 120), "head": branch,
             "base": default, "draft": True, "maintainer_can_modify": False,
-            "body": pr_body(issue_number, attempt, spec, meta.get("honoured") or {}, out.files)}) or {}
+            "body": pr_body(issue_number, attempt, spec, meta.get("honoured") or {}, out.files,
+                            supersedes=dependabot_pr, start_sha=parent)}) or {}
         out.pr_number, out.created_pr = int(new["number"]), True
         gh.request("POST", f"/repos/{repo}/issues/{out.pr_number}/labels", {"labels": [names.LABEL_TASK]})
+        if dependabot_pr:
+            # The one comment the Dependabot pull request gets (SI-5, plan 3.7).
+            gh.request("POST", f"/repos/{repo}/issues/{int(dependabot_pr)}/comments", {"body": (
+                f"The harness opened #{out.pr_number} for this update: it starts at this pull request's commit "
+                f"{parent[:12]} and adds the fix. This pull request is closed when #{out.pr_number} merges.")})
     return out
 
 

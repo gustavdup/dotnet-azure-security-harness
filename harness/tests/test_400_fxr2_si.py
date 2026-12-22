@@ -356,3 +356,66 @@ def test_si7_approve_runs_needs_the_agent_and_this_repo(tmp_path, monkeypatch, a
     before = len(g.writes())
     out = CA.approve(g, g, REPO, pr["number"], "e" * 40, tmp_path, s, False)
     assert not out["approved"] and out["reason"] == "not_agent_pr" and len(g.writes()) == before
+
+
+# ---------------------------------------------------------------- SI-5: a dependency fix starts from Dependabot's commit
+
+def _dep_signal(pr=42, sha="d" * 40):
+    return Signal(kind="dependabot", category="dependency-fix", repo=REPO, identity=f"dependabot:nuget:lib:{pr}",
+                  title="Dependency update breaks the gate: nuget Lib", summary="Breaks the build.",
+                  data={"dependabot_pr": pr, "head_sha": sha, "head_ref": "dependabot/nuget/lib", "base_ref": "main",
+                        "fix_branch": names.dependency_fix_branch(pr)})
+
+
+def test_si5_triage_records_the_dependabot_pr_and_decide_names_the_dep_branch(tmp_path):
+    import json
+    import os
+    import subprocess
+    import si_c1_world as C1
+    w = C1.World()
+    out = controller.triage(w.step(), [_dep_signal()])
+    n = out["tasks"][0]["issue_number"]
+    controller.triage(w.step(), [_dep_signal()])            # seen again: no second record
+    recs = [c for c in w.comments(n) if "kind=dependabot" in c]
+    assert len(recs) == 1 and "pr=42" in recs[0] and "head_sha=" + "d" * 40 in recs[0]
+    w.r["issues"][str(n)]["body"] = w.r["issues"][str(n)]["body"].replace(issues.PLAN_MISSING, "1. Pin the API.")
+    d = controller.decide(w.step(), n)
+    assert d["start"] == "yes" and d["branch"] == "harness-si/dep-42", d
+    # the start record turns that branch into the Dependabot pull request the parent is read from
+    rec = tmp_path / "rec"
+    rec.mkdir()
+    (rec / "out.json").write_text(json.dumps(d))
+    env = dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "gh_out"))
+    p = subprocess.run(["bash", str(HARNESS / "bin" / "si-start-record.sh"), "start", str(rec), str(n)], env=env,
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert (rec / "dependabot_pr").read_text() == "42" and (rec / "branch").read_text() == "harness-si/dep-42"
+
+
+def test_si5_a_dependabot_record_by_a_person_is_ignored():
+    import si_c1_world as C1
+    w = C1.World()
+    n = w.task_issue("dependency-fix")
+    w.as_("dev").request("POST", f"/repos/{C1.REPO}/issues/{n}/comments",
+                         {"body": ghfacts.marker("dependabot", pr=7, head_sha="e" * 40)})
+    d = controller.decide(w.step(), n)
+    assert d["start"] == "yes" and d["branch"].startswith("harness-si/") and "dep-" not in d["branch"]
+
+
+def test_si5_the_fix_pr_supersedes_the_dependabot_pr_and_comments_on_it_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(botpr, "guard_patch", lambda *a, **k: botpr.Verdict(True))
+    world = W.World(tmp_path)
+    dep = world.fake.as_actor("dependabot[bot]").request("POST", f"/repos/{W.REPO}/pulls", {
+        "title": "Bump x", "head": "dependabot/nuget/x", "base": "main", "body": "notes"})
+    world.fake.repo(W.REPO)["pulls"][str(dep["number"])]["head"]["sha"] = world.base
+    s = W.settings(world.root)
+    eng = runner.RunnerEngine(checkout=world.checkout, provider=W.Coder(W.write("src/app/calc.py", "x = 2\n")),
+                              settings=s, env={})
+    req = EngineRequest(repo=W.REPO, issue_number=world.issue, category="dependency-fix", spec=s.role("code"),
+                        instructions="x", branch=names.dependency_fix_branch(dep["number"]), base_ref=world.base,
+                        attempt=1, pr_number=None)
+    r = eng.start(world.guarded(s), req)
+    body = world.fake.request("GET", f"/repos/{W.REPO}/pulls/{r.pr_number}")["body"]
+    assert body.startswith(names.MARK_PR.format(issue=world.issue)) and f"Supersedes #{dep['number']}" in body
+    on_dep = [c["body"] for c in world.fake.repo(W.REPO)["comments"].values() if c["issue_number"] == dep["number"]]
+    assert len(on_dep) == 1 and f"#{r.pr_number}" in on_dep[0]
