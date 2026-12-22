@@ -24,7 +24,12 @@ def _event(f, r, number, event, **extra):
 
 def get_repo(f, p, body, q):
     r = _repo(f, p)
-    return (200, {"full_name": f"{p['owner']}/{p['repo']}", "default_branch": r["default_branch"]}) if r else _nf()
+    if not r:
+        return _nf()
+    out = {"full_name": f"{p['owner']}/{p['repo']}", "default_branch": r["default_branch"]}
+    # Optional facts a scenario sets: archived (D2's deprecation detector), the owner (its type).
+    out.update({k: r[k] for k in ("archived", "owner") if k in r})
+    return 200, out
 
 
 # ---------------------------------------------------------------- issues
@@ -230,7 +235,11 @@ def get_variable(f, p, body, q):
     r = _repo(f, p)
     if r is None or p["name"] not in r["variables"]:
         return _nf()
-    return 200, {"name": p["name"], "value": r["variables"][p["name"]]}
+    out = {"name": p["name"], "value": r["variables"][p["name"]]}
+    when = (r.get("variable_times") or {}).get(p["name"])
+    if when:
+        out["updated_at"] = when          # when it was last set (a scenario sets it)
+    return 200, out
 
 
 # ---------------------------------------------------------------- pull requests

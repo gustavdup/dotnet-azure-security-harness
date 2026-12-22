@@ -3,7 +3,7 @@
 
 Only issues the harness itself opened count (author is a harness identity, label harness-si, the
 marker on the first line): an issue a person writes with the same marker changes nothing.
-A snoozed suggestion (label si:snooze, Addendum A1) is not in cooldown: the snooze date decides
+A snoozed or dismissed suggestion (label si:snooze or si:wontfix, Addendum A1) is not in cooldown: the snooze date decides
 when it comes back (snooze.suppressed, group C2).
 """
 from __future__ import annotations
@@ -33,7 +33,10 @@ def in_cooldown(gh, repo: str, fingerprint: str, days: int, now) -> bool:
         return False
     now = ghfacts.parse_time(now) if not isinstance(now, datetime) else now
     for issue in _task_issues(gh, repo, fingerprint, "closed"):
-        if issue.get("state_reason") != "not_planned" or names.LABEL_SNOOZE in ghfacts.labels_of(issue):
+        # A snooze or a pending dismissal closed it: the snooze date decides (snooze.suppressed), never
+        # the cooldown (C2).
+        held = {names.LABEL_SNOOZE, names.LABEL_WONTFIX} & set(ghfacts.labels_of(issue))
+        if issue.get("state_reason") != "not_planned" or held:
             continue
         closed = ghfacts.parse_time(issue.get("closed_at"))
         if closed and now - closed < timedelta(days=days):

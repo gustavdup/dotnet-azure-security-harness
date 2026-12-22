@@ -181,7 +181,7 @@ def test_cmd_backlog_report_dry_run_writes_out_only(tmp_path):
     (d / "self-improve.yml").write_text("enabled: true\n")
     out = tmp_path / "report.md"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "GITHUB_"))}
-    env.update({"PYTHONPATH": str(LIB), "HARNESS_HOME": str(HARNESS), names.VAR_SWITCH: "on"})
+    env.update({"PYTHONPATH": str(LIB), "HARNESS_HOME": str(HARNESS), names.VAR_FINDING_ISSUES: "on"})
     p = subprocess.run([sys.executable, "-m", "harnesslib", "self-improve", "backlog-report", "--out", str(out), "--dry-run"],
                        env=env, capture_output=True, text=True, cwd=str(tmp_path))
     assert p.returncode == 0, p.stderr
@@ -189,8 +189,9 @@ def test_cmd_backlog_report_dry_run_writes_out_only(tmp_path):
     p = subprocess.run([sys.executable, "-m", "harnesslib", "self-improve", "backlog-report"],
                        env=env, capture_output=True, text=True, cwd=str(tmp_path))
     assert p.returncode == 2 and "dry-run" in p.stderr
-    del env[names.VAR_SWITCH]
+    del env[names.VAR_FINDING_ISSUES]
+    env[names.VAR_SWITCH] = "on"          # the self-improvement switch does not turn it on
     p = subprocess.run([sys.executable, "-m", "harnesslib", "self-improve", "backlog-report", "--dry-run"],
                        env=env, capture_output=True, text=True, cwd=str(tmp_path))
-    assert p.returncode == 0 and "self-improvement is off" in p.stdout
+    assert p.returncode == 0 and "finding issues and the backlog report are off" in p.stdout
 

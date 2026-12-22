@@ -511,20 +511,28 @@ def audit(**values) -> dict | None:
 # ------------------------------------------------------------------ the GitHub client for writers
 
 
-def writer(settings, repo: str, env: dict | None = None):
+def writer(settings, repo: str, env: dict | None = None, finding_issues: bool = False):
     """gh.client() wrapped so the switch is re-read from GitHub before every write (plan 3.9).
-    A variable that is gone or unreadable is off."""
+    A variable that is gone or unreadable is off. finding_issues: the switch of rows 16 and 20
+    (HARNESS_FINDING_ISSUES) instead of the self-improvement switch."""
     from . import config, gh
     env = os.environ if env is None else env
     inner = gh.client(env)
+    var = names.VAR_FINDING_ISSUES if finding_issues else names.VAR_SWITCH
+
+    def require(**kw):
+        if finding_issues:
+            config.require_finding_issues_on(env, **kw)
+        else:
+            config.require_on(env, settings, **kw)
 
     def check():
         try:
-            live = gh.read_variable(inner, repo, names.VAR_SWITCH)
+            live = gh.read_variable(inner, repo, var)
         except gh.GitHubError:
-            config.require_on(env, settings, live_error=True)
+            require(live_error=True)
             return
-        config.require_on(env, settings, live_value="" if live is None else live)
+        require(live_value="" if live is None else live)
     return gh.GuardedGitHub(inner, check)
 
 
@@ -535,7 +543,7 @@ def run_command(command: str, fn) -> int:
     try:
         return int(fn() or 0)
     except config.SwitchedOff as exc:
-        print(f"self-improvement is off: {exc} ({command} stopped before the next write)")
+        print(f"{exc.what} off: {exc} ({command} stopped before the next write)")
         return 0
     except gh.GitHubError as exc:
         print(f"{command}: GitHub: {exc}", file=sys.stderr)
@@ -765,7 +773,8 @@ def sync_findings(gh, repo: str, verdict: dict, owners_file=None, max_new: int =
             counts["waiting"] += 1
             continue
         title, body, _due_date = finding_issue(row, f, key, today, verdict)
-        payload = {"title": title, "body": body}
+        _ensure_labels(gh, repo, [names.LABEL_FINDING])
+        payload = {"title": title, "body": body, "labels": [names.LABEL_FINDING]}
         try:
             who = routing.owner_logins(str(row.get("owner") or ""), owners_file or routing.owners_path())
         except Exception:  # noqa: BLE001 - owners.yml unreadable: HX-POLICY says so; the issue still opens
@@ -797,7 +806,7 @@ def cmd_finding_issues(a) -> int:
             raise ValueError("the verdict file is not a verdict")
         repo = _repo_env()
         settings = _settings()
-        counts = sync_findings(writer(settings, repo), repo, verdict, max_new=int(getattr(a, "max_new", MAX_NEW_FINDING_ISSUES)))
+        counts = sync_findings(writer(settings, repo, finding_issues=True), repo, verdict, max_new=int(getattr(a, "max_new", MAX_NEW_FINDING_ISSUES)))
         print("finding issues: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
         return 0
     return run_command("finding-issues", go)

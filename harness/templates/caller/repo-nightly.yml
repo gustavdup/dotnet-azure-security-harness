@@ -22,6 +22,7 @@ jobs:
       vulnerability-alerts: read
       id-token: write
       packages: read
+      issues: write            # 4.0.0: finding issues and the backlog report (only when HARNESS_FINDING_ISSUES is on)
     uses: OWNER/dotnet-security-harness/.github/workflows/repo-nightly.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness

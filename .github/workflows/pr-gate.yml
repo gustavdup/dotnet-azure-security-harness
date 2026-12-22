@@ -22,7 +22,10 @@ on:
           pass or fail on a full run; draft-pass or draft-fail on a draft pull request (draft-quick-checks),
           never pass; empty when the verdict did not finish. The caller's `verdict` job reads it, for its
           exit code and for its name (a draft-* result reports as "Draft verdict", not "Final verdict").
-        value: ${{ jobs.verdict.outputs.result }}
+        # 4.0.0: in the harness repo, HX-BOTPR's decision from the base commit's code (policy job, before
+        # any of the pull request's code ran) turns the result to fail here, evaluated by the runner:
+        # nothing the pull request's harness code does in a later step or job can turn it back.
+        value: ${{ jobs.policy.outputs.botpr-central == 'true' && jobs.policy.outputs.botpr-blocks != 'false' && (startsWith(jobs.verdict.outputs.result, 'draft-') && 'draft-fail' || 'fail') || jobs.verdict.outputs.result }}
       draft-message:
         description: On a draft, one plain line for the caller's job (quick checks passed, or N problems found, and the next step).
         value: ${{ jobs.verdict.outputs.draft-message }}
@@ -906,46 +909,95 @@ jobs:
       issues: read                     # HX-BOTPR: the task issue, its labels and timeline (the go-ahead)
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
+      # HX-BOTPR in the harness repo, decided by the base commit's code before any pull request code
+      # ran (step botpr-base): the workflow's verdict output reads these, not the result file.
+      botpr-central: ${{ steps.botpr-base.outputs.central }}
+      botpr-blocks: ${{ steps.botpr-base.outputs.blocks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - *setup-python
+      # HX-BOTPR (4.0.0): an agent or bot pull request cannot touch agent-locked paths, leave its
+      # task's category, start without a person's go-ahead or weaken a check. The pull request is only
+      # data (its diff and files, read with git); the code that judges it never comes from the pull
+      # request. Identity from the event payload and the API only (HARNESS_AGENT_LOGINS); labels never count.
+      # The harness repo (whose gate otherwise runs the pull request's own harness, setup-job.sh
+      # included): this step runs before the harness step, so no code of the pull request has run
+      # yet. It judges with the base commit's harness from its own worktree outside the checkout, and
+      # its decision leaves as step outputs (central, blocks), which no later step can change; the
+      # workflow's verdict output fails on blocks. The result file is copied into the job's results
+      # after the harness step (setup-job.sh starts from an empty harness-out/).
+      - name: Agent pull request guard, harness repo (HX-BOTPR from the base commit, before any pull request code)
+        id: botpr-base
+        if: github.event_name == 'pull_request' && job.workflow_repository == github.repository
+        continue-on-error: true
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+          PY: ${{ steps.python.outputs.python-path }}
+        run: |
+          # Decided = central plus blocks; a step that stops before the end leaves blocks unset, which
+          # the verdict output reads as blocking (fail closed).
+          echo "central=true" >> "$GITHUB_OUTPUT"
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=HX-BOTPR::no base commit in the event"; exit 3; }
+          if [[ ! "$SETTINGS" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$SETTINGS" == *..* ]]; then
+            echo "::error title=HX-BOTPR::settings-dir must be a plain folder path in the repo"; exit 3
+          fi
+          base="$RUNNER_TEMP/botpr-base"
+          out="$RUNNER_TEMP/botpr-out"
+          rm -rf "$base" "$out"
+          mkdir -p "$out/results" "$out/findings"
+          git worktree add --detach "$base" "$BASE_SHA" >/dev/null
+          home="$base/harness"
+          # The harness's Python packages, from the base commit's hash-pinned list (setup-job.sh does
+          # the same later, from the tree under test).
+          "$PY" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL=1 \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$out/results" \
+            HARNESS_FINDINGS_DIR="$out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 HARNESS_BASE_REF="$BASE_SHA"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          # Switched on or planned, from the base commit's checks.yml (an unreadable registry: on).
+          wired=$("$PY" -c 'import sys; from harnesslib import paths, policy as p; c = p.load_registry(paths.central_config() / "checks.yml").find(sys.argv[1]); print("false" if c is not None and c.planned else "true")' HX-BOTPR) || wired=true
+          [ "$wired" = false ] || wired=true
+          echo "HX-BOTPR judged by the harness at $home (base commit, before any pull request code)"
+          rc=0
+          "$PY" -m harnesslib botpr --base-ref "$BASE_SHA" || rc=$?
+          status=$(sed -n 's/^STATUS=\([A-Z_]*\)$/\1/p' "$out/results/HX-BOTPR.result" 2>/dev/null | head -n 1)
+          blocks=false
+          if [ "$wired" = true ] && [ "$status" != PASS ]; then blocks=true; fi
+          { echo "status=${status:-none}"; echo "wired=$wired"; echo "blocks=$blocks"; } >> "$GITHUB_OUTPUT"
+          echo "HX-BOTPR: ${status:-no result} (exit $rc); switched on: $wired; blocks the verdict: $blocks"
       - *harness
       - *wired
-      # HX-BOTPR (4.0.0): an agent or bot pull request cannot touch agent-locked paths, leave its
-      # task's category, start without a person's go-ahead or weaken a check. It runs first, before
-      # any other harness step of this job. The pull request is only data (its diff and files, read
-      # with git); the code that judges it never comes from the pull request: a product repo runs the
-      # pinned harness image, and the harness repo (whose gate otherwise runs the pull request's own
-      # harness) runs the harness from a separate worktree of the base commit, so an agent pull request
-      # that edits botpr.py, weaken.py, agentpaths.py or the lock list is judged by the base version.
-      # Identity from the event payload and the API only (HARNESS_AGENT_LOGINS); labels never count.
-      - name: Agent pull request guard (HX-BOTPR, harness from the base commit or the pinned image)
-        if: github.event_name == 'pull_request'
+      - name: HX-BOTPR result into this job's results (harness repo, judged above)
+        if: always() && steps.botpr-base.outcome != 'skipped'
+        run: |
+          cp "$RUNNER_TEMP"/botpr-out/results/HX-BOTPR.* harness-out/results/ 2>/dev/null || true
+          mkdir -p harness-out/findings
+          cp "$RUNNER_TEMP"/botpr-out/findings/* harness-out/findings/ 2>/dev/null || true
+      # Product repos: the guard from the pinned harness image (trusted), first after the harness step.
+      - name: Agent pull request guard (HX-BOTPR, harness from the pinned image)
+        if: github.event_name == 'pull_request' && steps.harness.outputs.central != '1'
         continue-on-error: ${{ steps.wired.outputs.wired != 'true' }}
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         env:
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CENTRAL: ${{ steps.harness.outputs.central }}
           IMAGE_HOME: ${{ steps.harness.outputs.home }}
           SETTINGS: ${{ steps.harness.outputs.settings }}
           PY: ${{ steps.python.outputs.python-path }}
         run: |
           [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=HX-BOTPR::no base commit in the event"; exit 3; }
           home="$IMAGE_HOME"
-          if [ "$CENTRAL" = "1" ]; then
-            # The harness repo: the judging code from the base commit, in its own worktree outside
-            # the checkout. The pull request's files are read only as data (git diff, git show).
-            base="$RUNNER_TEMP/botpr-base"
-            rm -rf "$base"
-            git worktree add --detach "$base" "$BASE_SHA" >/dev/null
-            home="$base/harness"
-          fi
-          export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL="$CENTRAL" \
+          export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL=0 \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
             HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
             HARNESS_BASE_REF="$BASE_SHA"

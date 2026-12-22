@@ -265,6 +265,8 @@ def _globs(where: str, value, allow_empty: bool = True) -> tuple:
 def startup_smoke_from(raw, root: str = ".") -> StartupSmoke:
     r = _only("startup_smoke", raw, ("run_on", "also_when_changed", "startup_files", "hosts"))
     run_on = r.get("run_on", "dependency-and-agent")
+    if run_on is False:
+        run_on = "off"          # YAML reads an unquoted `off` as false; true stays refused (no such value)
     if run_on not in SMOKE_RUN_ON:
         raise PolicyError(f"{APP_YML}: startup_smoke.run_on must be one of {', '.join(SMOKE_RUN_ON)}")
     also = r.get("also_when_changed", True)

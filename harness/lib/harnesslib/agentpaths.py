@@ -78,6 +78,12 @@ LOCKED_PATTERNS = (
     "harness/templates/caller/**",
     "harness/templates/githooks/**",
     "harness/github/repo-baseline/**",
+    # the startup smoke test (PR-10, EST-10): the harness-owned template and a repo's smoke project
+    "**/*.startupsmoketests/**",
+    "harness/lib/harnesslib/startup.py",
+    "harness/templates/tests/startupsmoketests/**",
+    # the scheduled drills: the planted scenarios and what each must show
+    "harness/validate/live/**",
 )
 # policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
 # refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).

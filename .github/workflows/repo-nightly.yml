@@ -489,6 +489,54 @@ jobs:
           if [ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]; then exit "${VERDICT_EXIT:-3}"; fi
           if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi
 
+  # ------------------------------------------------------------------ finding issues and the backlog report (4.0.0)
+  # Rows 16 and 20, not AI: one issue per finding of this run's verdict that needs a person (owner,
+  # due date by severity; closed when a full run no longer finds it), and on Mondays the exception and
+  # backlog report issue. Both carry the label harness-finding. OFF unless the repo variable
+  # HARNESS_FINDING_ISSUES is exactly `on` (re-read before every write); the self-improvement switch
+  # plays no part. A job of its own so that the estate job (secrets, Azure identity) never holds
+  # issues: write. It reads only the verdict file of this run and the default branch's settings.
+  finding-issues:
+    needs: [estate]
+    if: ${{ always() && vars.HARNESS_FINDING_ISSUES == 'on' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read           # the settings (owners.yml) and, in the harness repo, its harness/ folder
+      issues: write            # open, reopen and close the finding issues; the backlog report issue
+      actions: read            # the switch variable, read live before every write
+      pull-requests: read      # the backlog report: open pull requests that change a dated suppression
+      packages: read           # pull the harness image when its package is private
+    env:
+      HARNESS_NO_APP: "1"
+      HARNESS_FINDING_ISSUES: ${{ vars.HARNESS_FINDING_ISSUES }}
+    steps:
+      - *estate-checkout
+      - *estate-python
+      - *estate-harness
+      - name: This run's verdict
+        id: verdict
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-run-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nightly
+      - # No verdict (the estate job crashed before it aggregated): nothing to sync; a finding issue is
+        # never closed on a run that did not report.
+        name: One issue per finding that needs a person
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          v="$RUNNER_TEMP/nightly/archive/verdict.json"
+          if [ ! -f "$v" ]; then echo "finding issues: no verdict from this run, nothing synced"; exit 0; fi
+          python -m harnesslib self-improve finding-issues --verdict "$v"
+      - name: The weekly exception and backlog report (Mondays)
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%u)" = 1 ]; then python -m harnesslib self-improve backlog-report; else echo "backlog report: Mondays only"; fi
+
   # ------------------------------------------------------------------ EST-06 (3.3.0 fix M31)
   # The default branch's dependency restore runs the app's MSBuild code, so it runs here, in a job
   # with a read-only token and no secret, no cloud identity and no environment. The estate job

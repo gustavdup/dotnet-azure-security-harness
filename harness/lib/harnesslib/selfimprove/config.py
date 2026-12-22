@@ -61,6 +61,7 @@ def central_path() -> Path:
 
 class SwitchedOff(Exception):
     """The switch is off (or went off during the run): stop before the next AI call or write."""
+    what = "self-improvement is"
 
 
 # ------------------------------------------------------------------ settings
@@ -333,6 +334,27 @@ def require_on(env: dict | None = None, settings: Settings | None = None, live_v
     s = switch_state(env, settings, live_value, live_error)
     if not s.on:
         raise SwitchedOff(s.reason)
+
+
+class FindingIssuesOff(SwitchedOff):
+    """The finding issues and backlog report switch is off (not the self-improvement switch)."""
+    what = "finding issues and the backlog report are"
+
+
+def finding_issues_state(env: dict | None = None, live_value=None, live_error: bool = False) -> SwitchState:
+    """Rows 16 and 20: on only when HARNESS_FINDING_ISSUES is exactly `on` (re-read live before every
+    write, like the master switch; unreadable is off). The self-improvement settings play no part."""
+    env = os.environ if env is None else env
+    if live_error:
+        return SwitchState(False, "switch_unreadable")
+    value = live_value if live_value is not None else env.get(names.VAR_FINDING_ISSUES)
+    return SwitchState(True, "on") if variable_on(value) else SwitchState(False, "variable_not_on")
+
+
+def require_finding_issues_on(env: dict | None = None, live_value=None, live_error: bool = False) -> None:
+    s = finding_issues_state(env, live_value, live_error)
+    if not s.on:
+        raise FindingIssuesOff(s.reason)
 
 
 # ------------------------------------------------------------------ the ignores file (Addendum A1)

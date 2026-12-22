@@ -260,7 +260,23 @@
       "Edit(./harness/github/repo-baseline/**)",
       "Write(./harness/github/repo-baseline/**)",
       "MultiEdit(./harness/github/repo-baseline/**)",
-      "NotebookEdit(./harness/github/repo-baseline/**)"
+      "NotebookEdit(./harness/github/repo-baseline/**)",
+      "Edit(**/*.StartupSmokeTests/**)",
+      "Write(**/*.StartupSmokeTests/**)",
+      "MultiEdit(**/*.StartupSmokeTests/**)",
+      "NotebookEdit(**/*.StartupSmokeTests/**)",
+      "Edit(./harness/lib/harnesslib/startup.py)",
+      "Write(./harness/lib/harnesslib/startup.py)",
+      "MultiEdit(./harness/lib/harnesslib/startup.py)",
+      "NotebookEdit(./harness/lib/harnesslib/startup.py)",
+      "Edit(./harness/templates/tests/StartupSmokeTests/**)",
+      "Write(./harness/templates/tests/StartupSmokeTests/**)",
+      "MultiEdit(./harness/templates/tests/StartupSmokeTests/**)",
+      "NotebookEdit(./harness/templates/tests/StartupSmokeTests/**)",
+      "Edit(./harness/validate/live/**)",
+      "Write(./harness/validate/live/**)",
+      "MultiEdit(./harness/validate/live/**)",
+      "NotebookEdit(./harness/validate/live/**)"
     ]
   },
   "hooks": {

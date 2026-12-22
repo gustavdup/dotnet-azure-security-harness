@@ -1510,25 +1510,25 @@ def manifest_coverage(own_manifest_text: str, repos: list[str], gh_get, manifest
 
 # --------------------------------------------------------------------------- HX-RELEASE (3.4.0)
 
-_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-
-
-def _vtuple(v: str) -> tuple[int, int, int] | None:
-    m = _TAG.match(v if v.startswith("v") else "v" + v)
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+def _vtuple(v: str):
+    """A release tag (vX.Y.Z or, 4.0.0, vX.Y.Z-beta.N) in release order (a beta before its final);
+    None for any other tag."""
+    from .versions import parse_harness_version
+    v = str(v or "")
+    return parse_harness_version(v) if v.startswith("v") else None
 
 
 def release_tags(tags: list[str], verify_tag, cfg: dict) -> Outcome:
-    """HX-RELEASE: every vX.Y.Z tag at or after min_version (estate.yml hx_release; tags made before
+    """HX-RELEASE: every vX.Y.Z and vX.Y.Z-beta.N tag at or after min_version (estate.yml hx_release; tags made before
     the attested release flow cannot pass and are not checked) is a reviewed main commit and an
     attested image. verify_tag(tag) -> list of releasecheck Rows (check, outcome, detail)."""
-    floor = _vtuple(str((cfg or {}).get("min_version") or "3.4.0"))
+    floor = _vtuple("v" + str((cfg or {}).get("min_version") or "3.4.0").removeprefix("v"))
     if floor is None:
         return Outcome("ERROR", "configuration_error", detail="hx_release.min_version is not X.Y.Z")
     picked = sorted((t for t in tags if _vtuple(t) and _vtuple(t) >= floor), key=_vtuple)
     skipped = sum(1 for t in tags if _vtuple(t) and _vtuple(t) < floor)
     if not picked:
-        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{'.'.join(map(str, floor))} yet"
+        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{floor} yet"
                                                   + (f" ({skipped} older tag(s) not checked)" if skipped else ""))
     bad, errors = [], []
     for tag in picked:

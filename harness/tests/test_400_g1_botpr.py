@@ -296,8 +296,8 @@ def test_plan_paths_from_body():
 
 
 @pytest.fixture
-def goahead_from_timeline(monkeypatch):
-    monkeypatch.setattr(goahead, "check", G.fallback_goahead())
+def goahead_from_timeline():
+    """The go-ahead is C1's goahead.check itself, on the fake timeline (no stand-in)."""
 
 
 def run(tmp_path, **kw):
@@ -324,7 +324,6 @@ def test_main_go_ahead_unbuilt_is_error_never_pass(tmp_path, monkeypatch):
     def unbuilt(*a, **k):
         raise NotImplementedError("C1")
     monkeypatch.setattr(goahead, "check", unbuilt)
-    monkeypatch.setattr(G, "fallback_goahead", lambda: unbuilt)
     s, r, _ = run(tmp_path, base_files=G.DEP_BASE, edits=G.DEP_FIX)
     assert (s, r) == ("ERROR", "NotImplementedError")      # main re-raises: the command line exits 4
     assert result.read(result.path_for(tmp_path / "results", "HX-BOTPR")).status == "ERROR"

@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import config, names
-from .issues import (_labels, _repo_env, _settings, code_span, create_issue, is_harness_author, one_line, parse_finding_marker,
+from .issues import (_ensure_labels, _labels, _repo_env, _settings, code_span, create_issue, is_harness_author, one_line, parse_finding_marker,
                      run_command, status_fields, writer)
 
 WINDOW_DAYS = 30
@@ -181,7 +181,8 @@ def publish(gh, repo: str, rep: Report) -> int:
             current = i
             break
     if current is None:
-        payload = {"title": TITLE, "body": body}
+        _ensure_labels(gh, repo, [names.LABEL_FINDING])
+        payload = {"title": TITLE, "body": body, "labels": [names.LABEL_FINDING]}
         try:
             who = routing.owner_logins(routing.ROLE_DEV, routing.owners_path()) + \
                 routing.owner_logins(routing.ROLE_SEC, routing.owners_path())
@@ -217,7 +218,7 @@ def cmd_backlog_report(a) -> int:
         client = None
         if repo:
             try:
-                client = ghmod.client(read_only=True) if dry else writer(settings, _repo_env())
+                client = ghmod.client(read_only=True) if dry else writer(settings, _repo_env(), finding_issues=True)
             except ghmod.GitHubError:
                 if not dry:
                     raise

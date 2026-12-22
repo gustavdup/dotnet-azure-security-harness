@@ -132,22 +132,6 @@ def event(n: int, author: str, author_type: str, head_ref: str, base: str, head:
                              "commits": commits}, "repository": {"full_name": REPO}}
 
 
-def fallback_goahead():
-    """C1 builds goahead.check; until then the plants and tests read the go-ahead from the fake
-    timeline the same way the plan says (label by a non-bot with admin or write)."""
-    from harnesslib.selfimprove import gh as ghmod, goahead, names  # noqa: PLC0415
-
-    def check(gh, repo, issue_number, settings, label=""):
-        label = label or names.LABEL_GO_AHEAD
-        for ev in gh.paginate(f"/repos/{repo}/issues/{issue_number}/timeline"):
-            actor = (ev.get("actor") or {})
-            if ev.get("event") == "labeled" and (ev.get("label") or {}).get("name") == label \
-                    and actor.get("type") != "Bot" and ghmod.permission(gh, repo, actor.get("login", "")) in ("admin", "write"):
-                return goahead.GoAhead(True, actor.get("login", ""))
-        return goahead.GoAhead(False, "", "no go-ahead")
-    return check
-
-
 @contextlib.contextmanager
 def env(values: dict):
     old = {k: os.environ.get(k) for k in values}
@@ -168,7 +152,6 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
               issue_labels_extra=(), may_change=(), pr_labels=(), settings_text: str | None = None) -> tuple:
     """(status, reason, detail) of HX-BOTPR for one planted pull request."""
     from harnesslib import botpr, result  # noqa: PLC0415
-    from harnesslib.selfimprove import goahead  # noqa: PLC0415
     work.mkdir(parents=True, exist_ok=True)
     repo = work / "repo"
     if settings_text is not None:
@@ -180,25 +163,15 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     ev = work / "event.json"
     ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body)))
     results = work / "results"
-    real = goahead.check
-    try:
-        goahead.check(None, REPO, 0, None)
-    except NotImplementedError:
-        goahead.check = fallback_goahead()
-    except Exception:  # noqa: BLE001 - built: it failed on the probe's None client, which is fine
-        pass
-    try:
-        with env({"HARNESS_HOME": tree / "harness", "HARNESS_REPO_ROOT": repo, "HARNESS_RESULTS_DIR": results,
-                  "HARNESS_SI_FAKEGH": work / "gh.json", "GITHUB_REPOSITORY": REPO, "HARNESS_CENTRAL": "1" if central else "0",
-                  "HARNESS_AGENT_LOGINS": agent_logins, "GITHUB_EVENT_PATH": ev, "GITHUB_ACTIONS": "false",
-                  "HARNESS_SETTINGS_DIR": repo / ".harness"}):
-            with contextlib.redirect_stdout(open(os.devnull, "w")):
-                try:
-                    botpr.main(argparse.Namespace(base_ref=base, event_path=str(ev)))
-                except Exception as exc:  # noqa: BLE001 - recorded as the result below
-                    return "ERROR", type(exc).__name__, str(exc)[:200]
-    finally:
-        goahead.check = real
+    with env({"HARNESS_HOME": tree / "harness", "HARNESS_REPO_ROOT": repo, "HARNESS_RESULTS_DIR": results,
+              "HARNESS_SI_FAKEGH": work / "gh.json", "GITHUB_REPOSITORY": REPO, "HARNESS_CENTRAL": "1" if central else "0",
+              "HARNESS_AGENT_LOGINS": agent_logins, "GITHUB_EVENT_PATH": ev, "GITHUB_ACTIONS": "false",
+              "HARNESS_SETTINGS_DIR": repo / ".harness"}):
+        with contextlib.redirect_stdout(open(os.devnull, "w")):
+            try:
+                botpr.main(argparse.Namespace(base_ref=base, event_path=str(ev)))
+            except Exception as exc:  # noqa: BLE001 - recorded as the result below
+                return "ERROR", type(exc).__name__, str(exc)[:200]
     r = result.read(result.path_for(results, botpr.CHECK_ID))
     return r.status, r.reason, r.detail
 

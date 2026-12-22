@@ -89,6 +89,8 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # list): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2 and removes these two lines.
     ("variable", "HARNESS_AGENT_LOGINS"): "4.0.0 agent logins (full gate, HX-BOTPR, PR-10); the guide entry is written by group Q1 in wave 2",
     ("variable", "HARNESS_FULL_DRAFT_AUTHORS"): "4.0.0 draft authors that get the full gate; the guide entry is written by group Q1 in wave 2",
+    ("variable", "HARNESS_FINDING_ISSUES"): "4.0.0 the switch of finding issues and the weekly backlog report (rows 16 and 20); the guide entry is written by group Q1 in wave 2",
+    ("variable", "HARNESS_SI_WRITER_LOGINS"): "4.0.0 the harness App's bot login (whose records count; HX-BOTPR rollbacks); the guide entry is written by group Q1 in wave 2",
     ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
     # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
     # and removes these two lines.

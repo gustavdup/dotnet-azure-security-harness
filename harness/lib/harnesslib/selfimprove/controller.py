@@ -32,12 +32,12 @@ import os
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import collect, paths, result
 from ..policy import load_yaml
-from . import config, dedupe, detect, ghfacts, goahead, limits, names
+from . import config, dedupe, detect, detect_dependabot, flaky, ghfacts, goahead, limits, names
 from . import gh as ghmod
 from .model import (REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
                     check_schema)
@@ -267,6 +267,28 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     _status(step, task, [f"Stopped: {words}" + (f" ({numbers})" if numbers else "")])
     step.row(Stage.STOP.value, "stopped", reason, task)
     step.row(Stage.HANDOFF.value, "ok", reason, task)
+
+
+def stop_task(gh, repo: str, issue_number: int, reason: str, details: list | None = None, settings=None,
+              env: dict | None = None) -> list:
+    """Stop a task from outside the controller's own steps (a patch refused before it was pushed, the
+    runner engine): the same handoff as a judge stop (harness-needs-human, stop record, assignment per
+    handoff_to, status, audit rows). `gh` is the caller's client; every write still re-checks the
+    switch. Returns the audit rows, also appended to $HARNESS_SI_ROWS when set."""
+    env = dict(os.environ if env is None else env)
+    env["GITHUB_REPOSITORY"] = repo
+    step = Step.from_env(env, settings=settings, client=gh)
+    f = step.facts(int(issue_number))
+    if not f.is_task:
+        raise ValueError(f"#{int(issue_number)} is not a harness task issue")
+    handoff(step, f, reason, "", list(details or []))
+    rows_file = env.get(ROWS_ENV, "")
+    if rows_file and step.rows:
+        Path(rows_file).parent.mkdir(parents=True, exist_ok=True)
+        with open(rows_file, "a", encoding="utf-8") as fh:
+            for r in step.rows:
+                fh.write(json.dumps(r, sort_keys=True) + "\n")
+    return step.rows
 
 
 # ---------------------------------------------------------------- triage
@@ -511,9 +533,42 @@ def _hint(hints: dict, cid: str, reason: str) -> str:
     return result.one_line(h)[:300]
 
 
-def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | None = None) -> Verdict:
+def _is_break(cid: str, status: str, reason: str) -> bool:
+    """A failure the change itself caused (D2's table): a compile error is PR-01-CA ERROR
+    build_failed, a version conflict PR-01 FAIL restore_failed, failing tests PR-06 FAIL. Never
+    infrastructure, so an agent's broken patch is an attempt, not a re-run."""
+    return detect_dependabot.is_break({"check_id": cid, "status": status, "reason": reason})
+
+
+def _quarantined_only(failing: list, findings_dir: Path | None, quarantine: dict) -> bool:
+    """True when the only failures are unit tests (PR-06, never PR-06-SEC) that are all in the
+    default branch's flaky quarantine (D2). Without the failing test names (no findings, or the list
+    was capped) nothing is proven: the run stays red."""
+    if not failing or not quarantine:
+        return False
+    if any((cid, status, reason) != ("PR-06", "FAIL", "tests_failed") for cid, status, reason in failing):
+        return False
+    findings = result.read_findings(findings_dir, "PR-06") if findings_dir else []
+    tests = [str(f.get("test")) for f in findings if f.get("test")]
+    if not tests or len(findings) >= result.MAX_FINDINGS or len(tests) != len(findings):
+        return False
+    return all(flaky.is_quarantined(quarantine, t) for t in tests)
+
+
+def quarantine() -> dict:
+    """The active flaky quarantine of the checkout the judge runs in (the default branch: the judge
+    job checks it out; a pull request's own quarantine never counts)."""
+    return flaky.quarantine_for(paths.repo(), datetime.now(timezone.utc).date())
+
+
+def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | None = None,
+             quarantined: dict | None = None) -> Verdict:
     """The gate run, judged from structured facts only: the run's conclusion, the result files
-    (check id, status, reason) and, without them, the failed job names. Never logs or tool output."""
+    (check id, status, reason) and, without them, the failed job names. Never logs or tool output.
+
+    Infrastructure (re-run once) is a cancelled or timed-out run, or failures that are all ERROR and
+    none of them a break (detect_dependabot.BREAKS: a compile error is ERROR build_failed and is the
+    change's own failure). Failing unit tests that are all quarantined as flaky count as a flake."""
     conclusion = str(run.get("conclusion") or "")
     if results:
         g = results.get(GUARD_CHECK)
@@ -524,9 +579,11 @@ def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | N
     else:
         failing = []
     failed_jobs = sorted(str(j.get("name", "")) for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled"))
-    if conclusion == "success" and not any(s == "FAIL" for _c, s, _r in failing):
+    if conclusion == "success" and not any(s == "FAIL" or _is_break(c, s, r) for c, s, r in failing):
         return Verdict("green")
-    if conclusion in RERUN_CONCLUSIONS or (failing and all(s == "ERROR" for _c, s, _r in failing)):
+    if conclusion in RERUN_CONCLUSIONS or (failing and all(s == "ERROR" and not _is_break(c, s, r) for c, s, r in failing)):
+        return Verdict("infra", failing=failing, jobs=failed_jobs)
+    if _quarantined_only(failing, findings_dir, quarantine() if quarantined is None else quarantined):
         return Verdict("infra", failing=failing, jobs=failed_jobs)
     hints = _hints()
     keys, lines, quoted = [], [], []

@@ -199,7 +199,9 @@ def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], lis
     var_names = _lines(d / "repo-variables")
     switch_unreadable = (d / "switch.unreadable").exists()
     switch_value = (d / "switch").read_text(encoding="utf-8").strip() if (d / "switch").exists() else ""
-    env = {"GITHUB_REPOSITORY": "", names.VAR_SWITCH: switch_value, health.ghmod.FAKE_ENV: ""}
+    org = (d / "owner-type").exists() and (d / "owner-type").read_text(encoding="utf-8").strip() == "Organization"
+    env = {"GITHUB_REPOSITORY": "", names.VAR_SWITCH: switch_value, health.ghmod.FAKE_ENV: "",
+           health.OWNER_TYPE_ENV: "Organization" if org else "User"}
     env.update({n: "1" for n in env_names + var_names})   # present, never a value
     env[names.VAR_SWITCH] = switch_value                  # the one value read: the switch itself
     old = os.environ.get("HARNESS_SETTINGS_DIR")
@@ -212,9 +214,6 @@ def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], lis
         else:
             os.environ["HARNESS_SETTINGS_DIR"] = old
     s["repo"] = repo
-    org = (d / "owner-type").exists() and (d / "owner-type").read_text(encoding="utf-8").strip() == "Organization"
-    if org:   # plan 3.2: an organization's repo needs no Copilot token (the job's copilot-requests: write)
-        s["credentials"].pop(names.SECRET_COPILOT_TOKEN, None)
     if switch_unreadable:
         s["switch"], s["switch_reason"] = "off", "switch_unreadable"
     with contextlib.redirect_stdout(io.StringIO()):
@@ -224,7 +223,7 @@ def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], lis
         found = [p.replace("credentials not set for this run: ,", "credentials not set for this run:") for p in found]
     # Locally the environment's secrets are not in the shell: C1's credential lines are built from the names
     # GitHub listed, so "MISSING" means "not in environment harness-self-improve".
-    text += health._text(s).splitlines()
+    text += health.text(s).splitlines()
     text = [ln for ln in text if "GitHub not read" not in ln]
     text.insert(1, f"  repo variable {names.VAR_SWITCH}: "
                 + ("could not be read (gh needs a repo admin)" if switch_unreadable else (repr(switch_value) if switch_value else "not set")))

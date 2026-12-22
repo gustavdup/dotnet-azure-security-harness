@@ -52,13 +52,40 @@ def _provider(name: str):
         return None
 
 
-def credentials(settings, env: dict) -> dict:
-    """name -> present (bool). Names only; a value is never read beyond "is it set"."""
+OWNER_TYPE_ENV = "HARNESS_REPO_OWNER_TYPE"      # Organization or User, when the caller knows it (setup)
+# The self-improvement caller's file name: its newest scheduled run is the status row's last_run (SI-4).
+SI_WORKFLOW_FILES = ("self-improve.yml",)
+STOPS_WINDOW_DAYS = 7
+
+
+def owner_type(env: dict, client=None, repo: str = "") -> str:
+    """Organization or User for the repo's owner: from the caller (env), the event payload, or the API."""
+    v = str(env.get(OWNER_TYPE_ENV, "")).strip()
+    if v:
+        return v
+    try:
+        ev = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")) if env.get("GITHUB_EVENT_PATH") else {}
+        v = str((((ev or {}).get("repository") or {}).get("owner") or {}).get("type") or "")
+    except (OSError, ValueError, AttributeError):
+        v = ""
+    if v or client is None or not repo:
+        return v
+    try:
+        return str(((client.request("GET", f"/repos/{repo}") or {}).get("owner") or {}).get("type") or "")
+    except ghmod.GitHubError:
+        return ""
+
+
+def credentials(settings, env: dict, org: bool = False) -> dict:
+    """name -> present (bool). Names only; a value is never read beyond "is it set". An organization's
+    repo needs no Copilot token: the job token with copilot-requests: write bills the organization (plan 3.2)."""
     need: list = []
     for role in Role:
         spec = settings.role(role.value)
         p = _provider(spec.provider)
         creds = tuple(getattr(p, "credentials", ()) or ()) if p is not None else PROVIDER_CREDENTIALS.get(spec.provider, ())
+        if org:
+            creds = tuple(c for c in creds if c != names.SECRET_COPILOT_TOKEN)
         need += [c for c in creds if c not in need]
         if role is Role.CODE:
             need += [c for c in ENGINE_CREDENTIALS.get(spec.engine, ()) if c not in need]
@@ -102,25 +129,29 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
         clock = getattr(client, "now", None)
         now = ghfacts.parse_time(clock()) if callable(clock) else ghfacts.utcnow()
     ignores = config.load_ignores(paths.settings_dir() / names.IGNORES_FILE, now.date())
+    org = owner_type(env, client, repo) == "Organization"
     out = {"repo": repo, "switch": "on" if sw.on else "off", "switch_reason": sw.reason, "enabled": settings.enabled,
            "provider": settings.provider, "code_engine": settings.code_engine, "start_policy": settings.start,
-           "roles": _roles(settings), "credentials": credentials(settings, env),
+           "roles": _roles(settings), "credentials": credentials(settings, env, org), "organization": org,
            "data_approved": settings.data_approved, "go_ahead_by": list(settings.go_ahead_by),
            "handoff_to": list(settings.handoff_to), "per_issue": dict(settings.per_issue), "limits": dict(settings.limits),
            "categories": {c: settings.category_enabled(c) for c in names.CATEGORIES},
            "dismissed": len(ignores.active), "dismissals_due": len(ignores.expired), "github": client is not None,
-           "tasks": {}, "counters": {}, "snoozed": 0, "last_run": "", "settings_source": settings.source}
+           "tasks": {}, "counters": {}, "snoozed": 0, "stops_7d": 0, "last_run": "", "settings_source": settings.source}
     if client is None or not repo:
         return out
     try:
         writers = ghfacts.writer_logins(env)
         counts = {"waiting": 0, "working": 0, "needs_human": 0, "open": 0}
-        last = ""
+        week = now - timedelta(days=STOPS_WINDOW_DAYS)
         for issue in client.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK}):
             if not ghfacts.is_task_issue(issue, writers):
                 continue
             labels = ghfacts.labels_of(issue)
-            last = max(last, str(issue.get("updated_at") or ""))
+            updated = ghfacts.parse_time(issue.get("updated_at"))
+            if updated is None or updated >= week:
+                out["stops_7d"] += sum(1 for r in ghfacts.records(client, repo, int(issue["number"]), writers)
+                                       if r.kind == "stop" and r.at >= week)
             if names.LABEL_SNOOZE in labels:
                 out["snoozed"] += 1
             if issue.get("state") != "open":
@@ -132,12 +163,36 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
                 counts["working"] += 1
             else:
                 counts["waiting"] += 1
-        out["tasks"], out["last_run"] = counts, last
+        out["tasks"], out["last_run"] = counts, last_run(client, repo)
         out["counters"] = limits.counters(client, repo, now, writers).__dict__
         out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
     except ghmod.GitHubError as exc:
         out["github_error"] = str(exc)[:200]
     return out
+
+
+def last_run(client, repo: str) -> str:
+    """When self-improvement last ran on its schedule: the newest completed scheduled run of the
+    caller (SI_WORKFLOW_FILES); without one, when the switch variable was last set (turned on). ""
+    when neither is known. SI-4 fires when the switch is on and this is empty or older than 8 days."""
+    newest = ""
+    for wf in SI_WORKFLOW_FILES:
+        try:
+            data = client.request("GET", f"/repos/{repo}/actions/workflows/{wf}/runs",
+                                  params={"event": "schedule", "status": "completed", "per_page": 20}) or {}
+        except ghmod.GitHubError:
+            continue
+        for run in data.get("workflow_runs") or []:
+            if run.get("event") not in (None, "schedule") or (run.get("status") not in (None, "completed")):
+                continue
+            newest = max(newest, str(run.get("updated_at") or run.get("created_at") or ""))
+    if newest:
+        return newest
+    try:
+        v = client.request("GET", f"/repos/{repo}/actions/variables/{names.VAR_SWITCH}") or {}
+    except ghmod.GitHubError:
+        return ""
+    return str(v.get("updated_at") or v.get("created_at") or "")
 
 
 def status_row(s: dict, env: dict | None = None) -> dict:
@@ -148,13 +203,15 @@ def status_row(s: dict, env: dict | None = None) -> dict:
                           provider=s["provider"], code_engine=s["code_engine"], start_policy=s["start_policy"],
                           open_tasks=int(t.get("open", 0)), waiting=int(t.get("waiting", 0)), working=int(t.get("working", 0)),
                           needs_human=int(t.get("needs_human", 0)), snoozed=int(s.get("snoozed", 0)),
+                          stops_7d=int(s.get("stops_7d", 0)),
                           dismissed=int(s.get("dismissed", 0)), auto_starts_today=int(c.get("auto_starts_today", 0)),
                           open_agent_prs=int(c.get("open_agent_prs", 0)), spend_day_usd=float(c.get("spend_today_usd", 0)),
                           spend_month_usd=float(c.get("spend_month_usd", 0)), last_run=s.get("last_run", ""),
                           outcome="error" if s.get("github_error") else "ok")
 
 
-def _text(s: dict) -> str:
+def text(s: dict) -> str:
+    """The status in plain lines (status, doctor, and setup.sh self-improve status)."""
     lines = [f"Self-improvement for {s['repo'] or '(no repo)'}: {s['switch'].upper()} ({s['switch_reason']})",
              f"  provider {s['provider']}, code engine {s['code_engine']}, start policy {s['start_policy']}, "
              f"data approved: {'yes' if s['data_approved'] else 'no'}"]
@@ -191,7 +248,7 @@ def cmd_status(a) -> int:
     s = gather()
     s["row"] = status_row(s)
     _emit(a, s)
-    print(json.dumps(s, indent=1, sort_keys=True, default=str) if getattr(a, "json", False) else _text(s))
+    print(json.dumps(s, indent=1, sort_keys=True, default=str) if getattr(a, "json", False) else text(s))
     return 0
 
 
@@ -234,7 +291,7 @@ def cmd_doctor(a) -> int:
     settings = _settings(env)
     s = gather(env, settings)
     found = problems(s, settings, env, live=bool(getattr(a, "live", False)))
-    print(_text(s))
+    print(text(s))
     print("\nProblems:" if found else "\nNo problems found.")
     for p in found:
         print(f"  - {p}")
@@ -286,10 +343,10 @@ def stale_instructions(home: Path, root: Path) -> str | None:
     except NotImplementedError:
         return None
     p = Path(root) / "AGENTS.md"
-    text = p.read_text(encoding="utf-8") if p.exists() else ""
-    if agentsmd.BEGIN not in text or agentsmd.END not in text:
+    body = p.read_text(encoding="utf-8") if p.exists() else ""
+    if agentsmd.BEGIN not in body or agentsmd.END not in body:
         return "AGENTS.md has no generated agent instructions block"
-    block = text.split(agentsmd.BEGIN, 1)[1].split(agentsmd.END, 1)[0]
+    block = body.split(agentsmd.BEGIN, 1)[1].split(agentsmd.END, 1)[0]
     return "" if block.strip() == str(want).strip() else "the agent instructions block in AGENTS.md is stale"
 
 
