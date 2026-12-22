@@ -83,7 +83,7 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # 4.0.0 Z2 (setup.sh self-improve): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
     # (the setup command and its keys in setup-questions.json) and removes these.
     ("setup-command", "self-improve"): "4.0.0 setup.sh self-improve; the guide entry is written by group Q1 in wave 2",
-    ("setup-command", "self-improve-foundry"): "4.0.0 optional step, plan (what-if) only; the guide entry is written by group Q1 in wave 2",
+    ("setup-command", "self-improve-foundry"): "4.0.0 optional command, plan (what-if) only; the guide entry is written by group Q1 in wave 2",
     ("azure-resource", "Microsoft.CognitiveServices/accounts"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
     ("azure-resource", "Microsoft.CognitiveServices/accounts/deployments"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
     **{("setup-key", k): "4.0.0 setup.sh self-improve key; the guide entry is written by group Q1 in wave 2" for k in (

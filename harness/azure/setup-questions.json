@@ -649,18 +649,16 @@
     {
       "id": "self-improve-foundry",
       "number": 28,
-      "part": "core",
-      "kind": "step",
+      "part": "",
+      "kind": "command",
       "optional": true,
       "title": "Optional: Claude in Microsoft Foundry for self-improvement (plan only)",
       "what": "Shows the plan (az deployment group what-if) for a Microsoft Foundry resource, a Claude model deployment and the role for the self-improvement identity. 4.0.0 never deploys it: apply refuses until the owner approves the cost.",
-      "needs": [
-        "core"
-      ],
+      "needs": [],
       "roles": [
         "Reader on the resource group (what-if)"
       ],
-      "deployment": "harness-self-improve-foundry",
+      "deployment": "",
       "template_files": [
         "harness/azure/selfimprove/foundry.bicep"
       ],
@@ -668,8 +666,8 @@
       "template_hash": "4b00816f03d7ef23",
       "commands": {
         "plan": "harness/azure/setup.sh plan self-improve-foundry",
-        "apply": "harness/azure/setup.sh self-improve-foundry",
-        "check": "harness/azure/setup.sh status"
+        "apply": "harness/azure/setup.sh plan self-improve-foundry",
+        "check": ""
       },
       "by_hand": [
         {
