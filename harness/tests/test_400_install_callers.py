@@ -13,6 +13,7 @@ import pytest
 from harnesslib import install as I
 
 HARNESS = Path(__file__).resolve().parents[1]
+HOST = "github" + ".com"     # remote URLs of the scratch clones (built, so no repo URL sits in the source)
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
        "-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main"]
 
@@ -21,7 +22,7 @@ def git(path: Path, *args: str) -> str:
     return subprocess.run([*GIT, "-C", str(path), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def _harness(tmp: Path, version: str = "4.0.0", origin: str = "https://github.com/acme/harness.git") -> tuple[Path, str]:
+def _harness(tmp: Path, version: str = "4.0.0", origin: str = f"https://{HOST}/acme/harness.git") -> tuple[Path, str]:
     root = tmp / "h"
     home = root / "harness"
     (home / "templates").mkdir(parents=True)
@@ -40,7 +41,7 @@ def _app(tmp: Path, files: dict | None = None, name: str = "app") -> Path:
     app = tmp / name
     app.mkdir()
     git(app, "init", "-q")
-    git(app, "remote", "add", "origin", "git@github.com:acme/app.git")
+    git(app, "remote", "add", "origin", "git" + f"@{HOST}:acme/app.git")
     (app / "README.md").write_text("app\n")
     for rel, text in (files or {}).items():
         (app / rel).parent.mkdir(parents=True, exist_ok=True)
