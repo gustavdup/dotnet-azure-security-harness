@@ -222,9 +222,10 @@ def cmd_detect(a) -> int:
         results_dir=Path(a.results) if a.results else None, event=event)
     result = detect.run(ctx, [k for k in a.only.split(",") if k] or None)
     detect.write(Path(a.out), result)
-    for line in result.not_run + result.failed:
+    for line in result.not_run + result.failed + result.no_input:
         print(f"detector {line}", file=sys.stderr)
-    print(f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed")
+    print(f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed, "
+          f"{len(result.no_input)} not run for want of input")
     if result.failed:
         return EXIT_ERROR
     return EXIT_NOT_BUILT if result.not_run else EXIT_OK

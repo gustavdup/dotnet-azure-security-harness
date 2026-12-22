@@ -248,6 +248,10 @@ def _target(ctx, harness_side: bool) -> tuple[str, str]:
     return Category.REPO_CONFIG.value, ""
 
 
+def _has_input(ctx, name: str) -> bool:
+    return bool(ctx.results_dir and Path(ctx.results_dir).is_dir() and next(Path(ctx.results_dir).rglob(name), None))
+
+
 def detect(ctx) -> list:
     from .model import Evidence, Signal, SignalKind
     kind = SignalKind.DEPRECATION.value
@@ -269,6 +273,11 @@ def detect(ctx) -> list:
                               affected=[p["file"]], target_repo=target, issue_only=True,
                               data={"source": "action-pin", "action": name, "why": why, "pinned": p["version"],
                                     "pinned_sha": p["sha"], "latest": facts[name]["latest"], "file": p["file"]}))
+    for name, what in (("api-deprecations.jsonl", "API deprecation and sunset headers"),
+                       ("model-check.json", "models a provider refused")):
+        if not _has_input(ctx, name):
+            # Nothing in this release writes these yet: say so instead of a clean "0 signals" (SI-6).
+            ctx.notes.append(f"{what}: no {name} in the results")
     cat, target = _target(ctx, harness_side=True)
     for pid, paths in annotation_findings(annotations_from(ctx)).items():
         out.append(Signal(kind=kind, category=cat, repo=ctx.repo, identity=f"deprecation:annotation:{pid}",

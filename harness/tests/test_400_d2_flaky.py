@@ -191,4 +191,6 @@ def test_detector_one_issue_only_signal_per_unquarantined_flaky_test(tmp_path, m
     (tmp_path / "repo" / ".harness").mkdir()
     qfile(tmp_path / "repo" / ".harness", [entry()])
     assert [s.data["test"] for s in F.detect(c)] == ["sectests.login"]
-    assert F.detect(ctx(tmp_path, None)) == []
+    from harnesslib.selfimprove.detect import NoInput
+    with pytest.raises(NoInput):         # no history: not run (SI-6)
+        F.detect(ctx(tmp_path, None))

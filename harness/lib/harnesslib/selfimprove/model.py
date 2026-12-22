@@ -350,7 +350,9 @@ REVIEW_SCHEMA = {
 SIGNALS_FILE_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["version", "signals", "not_run"],
     "properties": {"version": {"type": "integer", "enum": [1]}, "signals": {"type": "array", "items": {"type": "object"}},
-                   "not_run": {"type": "array", "items": {"type": "string", "maxLength": 300}}},
+                   "not_run": {"type": "array", "items": {"type": "string", "maxLength": 300}},
+                   # a detector, or a part of one, that had nothing to read (SI-6); optional
+                   "no_input": {"type": "array", "items": {"type": "string", "maxLength": 300}}},
 }
 # The output schema each text role must meet (None: markdown text, sanitised before use).
 ROLE_OUTPUT_SCHEMA = {Role.CREATE_ISSUE: None, Role.REVIEW_ISSUE: REVIEW_ISSUE_SCHEMA, Role.PLAN: None,

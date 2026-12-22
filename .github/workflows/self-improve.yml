@@ -306,12 +306,50 @@ jobs:
           github-token: ${{ github.token }}
           pattern: harness-*
           path: ${{ runner.temp }}/trigger
+      # The inputs of the check ERROR, flaky and drill detectors (SI-6). The gate and the nightly keep
+      # their history in the actions cache of the default branch (this job runs there); read only,
+      # never saved here. A detector that still has no input says "not run" in the signals file.
+      - name: Nightly history (check ERROR), read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/repo-nightly.json
+          key: harness-history-repo-nightly-si-${{ github.run_id }}
+          restore-keys: harness-history-repo-nightly-
+      - name: Gate history (check ERROR), read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/pr-gate.json
+          key: harness-history-pr-gate-si-${{ github.run_id }}
+          restore-keys: harness-history-pr-gate-
+      - name: Flaky-test history, read only
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/flaky
+          key: harness-flaky-si-${{ github.run_id }}
+          restore-keys: harness-flaky-
+      - # The harness repo only: the newest finished drills run's rows (a drill that was not blocked).
+        name: Drill rows of the newest drills run
+        if: env.HARNESS_CENTRAL == '1' && contains(fromJSON('["scan","check-error"]'), needs.si-switch.outputs.route)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow drills.yml --status completed -L 1 --json databaseId --jq '.[0].databaseId // empty')
+          [[ "$id" =~ ^[0-9]{1,20}$ ]] || { echo "no finished drills run"; exit 0; }
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'harness-drills-*' -D "$RUNNER_TEMP/drills" || echo "drills run $id has no rows artifact"
       - name: Detect (code only; no AI, no write)
         id: detect
         env:
           GH_API_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           ROUTE: ${{ needs.si-switch.outputs.route }}
+          HARNESS_HISTORY_DIR: ${{ github.workspace }}/harness-state
+          HARNESS_FLAKY_HISTORY: ${{ github.workspace }}/harness-state/flaky/flaky-history.json
+          HARNESS_DRILLS_DIR: ${{ runner.temp }}/drills
         run: |
           set +e
           case "$ROUTE" in

@@ -419,3 +419,48 @@ def test_si5_the_fix_pr_supersedes_the_dependabot_pr_and_comments_on_it_once(tmp
     assert body.startswith(names.MARK_PR.format(issue=world.issue)) and f"Supersedes #{dep['number']}" in body
     on_dep = [c["body"] for c in world.fake.repo(W.REPO)["comments"].values() if c["issue_number"] == dep["number"]]
     assert len(on_dep) == 1 and f"#{r.pr_number}" in on_dep[0]
+
+
+# ---------------------------------------------------------------- SI-6: detectors without input say "not run"
+
+import yaml  # noqa: E402
+
+from harnesslib.selfimprove import detect as DT  # noqa: E402
+
+ROOT = HARNESS.parent
+
+
+def test_si6_a_detector_without_input_is_listed_as_not_run(tmp_path, monkeypatch):
+    for k in ("HARNESS_HISTORY_DIR", "HARNESS_FLAKY_HISTORY", "HARNESS_DRILLS_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    ctx = DT.DetectContext(repo=REPO, repo_root=tmp_path, harness_home=HARNESS, settings=_settings(),
+                           is_harness_repo=True, results_dir=tmp_path / "none")
+    r = DT.run(ctx, ["check-error", "flaky", "drill", "deprecation"])
+    d = r.to_dict()
+    assert d["not_run"] == [] and not r.signals
+    kinds = sorted(x.split(":", 1)[0] for x in d["no_input"])
+    assert kinds == ["check-error", "deprecation", "deprecation", "drill", "flaky"], d["no_input"]
+    from harnesslib.selfimprove.model import SIGNALS_FILE_SCHEMA, check_schema
+    check_schema(d, SIGNALS_FILE_SCHEMA, "signals file")
+
+
+def test_si6_the_detect_job_restores_the_histories_the_gate_and_nightly_save():
+    wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
+    steps = wf["jobs"]["si-detect"]["steps"]
+    restored = {(s["with"]["path"], s["with"]["restore-keys"]) for s in steps
+                if str(s.get("uses", "")).startswith("actions/cache/restore@")}
+    saved = set()
+    for name in ("repo-nightly.yml", "pr-gate.yml"):
+        for job in yaml.safe_load((ROOT / ".github/workflows" / name).read_text())["jobs"].values():
+            for s in job.get("steps") or []:
+                if str(s.get("uses", "")).startswith(("actions/cache/save@", "actions/cache/restore@")):
+                    saved.add((s["with"]["path"], s["with"].get("restore-keys") or s["with"]["key"].split("$")[0]))
+    for path, prefix in restored:
+        assert any(p == path and k.startswith(prefix.rstrip("-")) for p, k in saved), (path, prefix)
+    assert {p for p, _ in restored} >= {"harness-state/history/repo-nightly.json", "harness-state/history/pr-gate.json",
+                                        "harness-state/flaky"}
+    env = next(s for s in steps if s.get("id") == "detect")["env"]
+    assert {"HARNESS_HISTORY_DIR", "HARNESS_FLAKY_HISTORY", "HARNESS_DRILLS_DIR"} <= set(env)
+    assert any("gh run download" in str(s.get("run", "")) for s in steps)
+    for s in steps:                       # read only: nothing is saved from this job
+        assert not str(s.get("uses", "")).startswith("actions/cache/save@")
