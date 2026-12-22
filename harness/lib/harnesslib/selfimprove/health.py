@@ -56,6 +56,7 @@ def _provider(name: str):
 OWNER_TYPE_ENV = "HARNESS_REPO_OWNER_TYPE"      # Organization or User, when the caller knows it (setup)
 # The self-improvement caller's file name: its newest scheduled run is the status row's last_run (SI-4).
 SI_WORKFLOW_FILES = ("self-improve.yml",)
+SI_PR_WORKFLOW = "self-improve-pr.yml"        # the pull_request_target routes, apart (GitHub may block them)
 STOPS_WINDOW_DAYS = 7
 
 
@@ -187,11 +188,26 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
             else:
                 counts["waiting"] += 1
         out["tasks"], out["last_run"] = counts, last_run(client, repo)
+        out["pr_trigger_blocked"] = pr_trigger_blocked(client, repo)
         out["counters"] = limits.counters(client, repo, now, writers).__dict__
         out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
     except ghmod.GitHubError as exc:
         out["github_error"] = str(exc)[:200]
     return out
+
+
+def pr_trigger_blocked(client, repo: str) -> str:
+    """The newest run of self-improve-pr.yml when it failed to start (startup_failure): GitHub blocks
+    pull_request_target in public repositories unless an owner's Actions policy allows it. "" when
+    the newest run started, there is none, or the runs cannot be read."""
+    try:
+        data = client.request("GET", f"/repos/{repo}/actions/workflows/{SI_PR_WORKFLOW}/runs", params={"per_page": 5}) or {}
+    except ghmod.GitHubError:
+        return ""
+    runs = sorted(data.get("workflow_runs") or [], key=lambda r: str(r.get("created_at") or ""))
+    if runs and runs[-1].get("conclusion") == "startup_failure":
+        return str(runs[-1].get("created_at") or "") or "yes"
+    return ""
 
 
 def last_run(client, repo: str) -> str:
@@ -313,6 +329,12 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
     out += not_built_problems(settings, env)
     if s.get("github_error"):
         out.append(f"GitHub could not be read: {s['github_error']}")
+    if s.get("pr_trigger_blocked"):
+        out.append(f"{SI_PR_WORKFLOW} did not start (startup_failure, {s['pr_trigger_blocked']}): GitHub blocks "
+                   "pull_request_target in public repositories by default, so the cloud agent's held runs are not "
+                   "approved and closed agent pull requests are not recorded. An owner allows the event with an "
+                   "Actions policy (Settings > Actions > Policies, rule: restrict events, include "
+                   "pull_request_target), or keeps the repository private")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))

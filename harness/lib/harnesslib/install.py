@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import versions as V
 
-OPTIONAL = ("self-improve.yml",)
+OPTIONAL = ("self-improve.yml", "self-improve-pr.yml")   # self-improvement: both callers together
 _SOURCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
 _GITHUB_URL = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 # A reusable workflow call: uses: OWNER/REPO/.github/workflows/NAME.yml@REF [# comment]

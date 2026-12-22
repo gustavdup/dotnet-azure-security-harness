@@ -196,7 +196,7 @@ def test_wf01_refuses_a_branch_another_source_a_local_gate_and_the_test_image_in
     o = G.workflow_hardening(files, harness_source=SRC)
     assert o.status == "FAIL" and "a branch or tag" in o.detail
     o = G.workflow_hardening(_callers(owner="someone-else"), harness_source=SRC)
-    assert "not the approved harness source" in o.detail and "no workflow calls" in o.detail
+    assert "not the approved harness source" in str(o.findings) and "no workflow calls" in str(o.findings)
     files = _callers()
     files[".github/workflows/pr-gate.yml"] = files[".github/workflows/pr-gate.yml"].replace(
         f"{SRC}/.github/workflows/pr-gate.yml@{SHA}", "./.github/workflows/my-gate.yml")

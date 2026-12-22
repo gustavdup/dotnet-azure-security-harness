@@ -824,3 +824,72 @@ def test_si16_an_engine_error_in_push_hands_the_task_over(monkeypatch):
     monkeypatch.setattr(runner, "run_push", lambda *a, **k: (_ for _ in ()).throw(runner.TaskNotWorking("#4 stop")))
     seen.clear()
     assert runner.cmd_push(a) == 1 and not seen                 # a stopped task: nothing written
+
+
+# ---------------------------------------------------------------- PRT: pull_request_target lives alone (startup_failure)
+
+def _wf_rules(files, **kw):
+    from harnesslib import guards as GD
+    return {f.get("rule") for f in GD.workflow_hardening(files, **kw).findings or []}
+
+
+def test_prt_the_harness_repo_keeps_pull_request_target_alone():
+    wfs = ROOT / ".github" / "workflows"
+    main = yaml.safe_load((wfs / "self-improve.yml").read_text())
+    pr = yaml.safe_load((wfs / "self-improve-pr.yml").read_text())
+    on = lambda d: d.get("on", d.get(True))                        # noqa: E731
+    assert "pull_request_target" not in on(main)
+    assert set(on(pr)) == {"pull_request_target"}
+    assert [j["uses"] for j in pr["jobs"].values()] == ["./.github/workflows/self-improve.yml"]
+    files = {"self-improve.yml": (wfs / "self-improve.yml").read_text(), "self-improve-pr.yml": (wfs / "self-improve-pr.yml").read_text()}
+    rules = _wf_rules(files)
+    assert not rules & {"wf-pull-request-target", "wf-si-prt-split"}
+
+
+def test_prt_wf01_refuses_pull_request_target_beside_other_triggers():
+    wfs = ROOT / ".github" / "workflows"
+    main = (wfs / "self-improve.yml").read_text().replace(
+        "  issue_comment:\n    types: [created]\n", "  issue_comment:\n    types: [created]\n  pull_request_target:\n    types: [closed]\n", 1)
+    assert "wf-pull-request-target" in _wf_rules({"self-improve.yml": main})          # harness repo: main file
+    pr = yaml.safe_load((wfs / "self-improve-pr.yml").read_text())
+    pr["on"] = {"pull_request_target": {"types": ["closed"]}, "schedule": [{"cron": "1 1 * * 1"}]}
+    assert "wf-si-prt-split" in _wf_rules({"self-improve-pr.yml": yaml.safe_dump(pr, sort_keys=False)})
+    pr["on"] = {"pull_request_target": {"types": ["closed"]}}
+    pr["jobs"]["harness"]["uses"] = "./.github/workflows/other.yml"
+    assert "wf-pull-request-target" in _wf_rules({"self-improve-pr.yml": yaml.safe_dump(pr, sort_keys=False)})
+
+
+def test_prt_product_callers_split_and_the_old_single_caller_is_refused():
+    tpl = HARNESS / "templates" / "caller"
+    src, sha = "acme/harness-src", "a" * 40
+
+    def pin(t):
+        return t.replace("OWNER/HARNESS", src).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # v4.0.0")
+    main, pr = pin((tpl / "self-improve.yml").read_text()), pin((tpl / "self-improve-pr.yml").read_text())
+    assert "pull_request_target" not in yaml.safe_load(main)[True]
+    rules = _wf_rules({"self-improve.yml": main, "self-improve-pr.yml": pr}, harness_source=src)
+    assert not rules & {"wf-pull-request-target", "wf-si-prt-split"}
+    old = main.replace("  issue_comment:\n    types: [created]", "  issue_comment:\n    types: [created]\n  pull_request_target:\n    types: [closed]", 1)
+    assert "wf-si-prt-split" in _wf_rules({"self-improve.yml": old}, harness_source=src)
+
+
+def test_prt_doctor_says_when_github_blocked_the_trigger():
+    from harnesslib.selfimprove import health as H
+    from harnesslib.selfimprove.model import Role
+
+    class C:
+        def __init__(self, conclusion):
+            self.c = conclusion
+
+        def request(self, method, path, params=None, **k):
+            assert path.endswith("/actions/workflows/self-improve-pr.yml/runs")
+            return {"workflow_runs": [{"created_at": "2026-12-20T01:00:00Z", "conclusion": "success"},
+                                      {"created_at": "2026-12-22T01:00:00Z", "conclusion": self.c}]}
+    assert H.pr_trigger_blocked(C("startup_failure"), REPO) == "2026-12-22T01:00:00Z"
+    assert H.pr_trigger_blocked(C("success"), REPO) == ""
+    s = _settings()
+    st = {"switch": "on", "enabled": True, "switch_reason": "", "data_approved": True, "credentials": {},
+          "claude_token": {}, "roles": {r.value: {"honoured": {}} for r in Role},
+          "pr_trigger_blocked": "2026-12-22T01:00:00Z"}
+    found = H.problems(st, s, {})
+    assert any("Actions policy" in p and "pull_request_target" in p for p in found)

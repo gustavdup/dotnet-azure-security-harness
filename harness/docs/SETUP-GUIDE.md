@@ -198,8 +198,13 @@ them with yours.
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
    that asks for less than the harness workflow needs makes GitHub refuse the whole run.
-   `self-improve.yml` comes along with the others: it is skipped (no job runs) until self-improvement
-   is switched on (1.15), so keeping it costs nothing.
+   `self-improve.yml` and `self-improve-pr.yml` come along with the others: they are skipped (no job
+   runs) until self-improvement is switched on (1.15), so keeping them costs nothing.
+   `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
+   public repository GitHub blocks that event by default and its runs show `startup_failure`; the
+   other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a
+   policy for this repository whose "restrict events" rule includes `pull_request_target`
+   (SELF-IMPROVEMENT.md; `self-improve doctor` reports a blocked run).
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
    requires exactly one such job, shaped like the template's.
@@ -248,7 +253,8 @@ them with yours.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
-`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml`, each with the
+`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml` and
+`self-improve-pr.yml`, each with the
 40-character SHA and `# v4.0.0-beta.1`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
@@ -859,7 +865,7 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    With engine `cloud-agent` it also stages the two Copilot files from `harness/templates/copilot/`:
    `copilot-setup-steps.yml` (into .github/workflows) and `harness-self-improve.agent.md` (into
    .github/agents).
-3. **Merge them by pull request** (with the `self-improve.yml` caller from 1.1, if it is not on the
+3. **Merge them by pull request** (with the `self-improve.yml` and `self-improve-pr.yml` callers from 1.1, if they are not on the
    default branch yet). These paths are agent-locked: a person's pull request.
 4. **Create the credentials** (only the ones the settings need; the harness never handles them):
    - engine `runner` (default): a **GitHub App** owned by the organisation (or you), with repository

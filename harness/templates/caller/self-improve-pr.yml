@@ -1,0 +1,44 @@
+# Security harness: self-improvement for agent pull requests (4.0.0), run by the central harness at a
+# pinned release. Copy to .github/workflows/self-improve-pr.yml with self-improve.yml; same pin.
+# Only the routes that need pull_request_target (harness-si/ and copilot/ pull requests: the cloud
+# agent's held runs, the outcome of a closed agent pull request, a rollback). Apart on purpose:
+# GitHub blocks pull_request_target in public repositories by default, and a blocked run fails to
+# start as a whole (startup_failure); here that stops only these routes. To allow it, an owner adds
+# an Actions policy that allows the event (Settings > Actions > Policies; SELF-IMPROVEMENT.md).
+# `self-improve doctor` reports a blocked run. WF-01 accepts pull_request_target here only while every
+# job is this one pinned call (the harness checks out the default branch only, never the pull request).
+# OFF BY DEFAULT, as self-improve.yml.
+name: Self-improvement (harness, agent pull requests)
+run-name: "Self-improvement (${{ github.event_name }})"
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, closed, labeled]   # agent pull requests only (harness-si/, copilot/)
+
+permissions: {}
+
+jobs:
+  harness:
+    name: Self-improvement
+    if: vars.HARNESS_SELF_IMPROVE == 'on'
+    # The most the harness jobs may ask for; each job asks for less. No contents: write: the
+    # harness GitHub App pushes, from a job in the environment harness-self-improve.
+    permissions:
+      contents: read
+      actions: write           # read runs and result files; re-run a gate run that could not run (once)
+      issues: write            # one issue per root cause, labels, the status comment
+      pull-requests: write     # mark ready, back to draft, request reviewers
+      copilot-requests: write  # provider copilot in an organization's repo
+      id-token: write          # provider foundry: Azure sign-in, no stored key
+      packages: read           # pull the harness image when its package is private
+    uses: OWNER/HARNESS/.github/workflows/self-improve.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness
+    # By name, never `secrets: inherit`. Each resolves to the environment harness-self-improve's
+    # value in the harness job that names that environment; none is a repo or organisation secret.
+    secrets:
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ secrets.HARNESS_SI_ANTHROPIC_API_KEY }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN }}
+      HARNESS_SI_COPILOT_TOKEN: ${{ secrets.HARNESS_SI_COPILOT_TOKEN }}
+      HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
+      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}

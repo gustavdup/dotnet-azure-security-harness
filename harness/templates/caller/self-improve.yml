@@ -4,8 +4,7 @@
 # below is skipped otherwise) and .harness/self-improve.yml says enabled: true. The secrets live in
 # the environment harness-self-improve (deployment branch: the default branch only). This caller
 # passes each one by name: GitHub gives a called job in an environment that environment's secret only
-# when the caller passes the name too; a name not passed is an empty string, with no error. WF-01 accepts pull_request_target here only while every job is this one pinned call
-# (the harness checks out the default branch only, never the pull request).
+# when the caller passes the name too; a name not passed is an empty string, with no error. Copy self-improve-pr.yml too (agent pull requests).
 name: Self-improvement (harness)
 # The run title in the Actions list: the event only, never an issue or pull request title.
 run-name: "Self-improvement (${{ github.event_name }})"
@@ -41,8 +40,8 @@ on:
     types: [labeled]          # harness-go-ahead, harness-raise:*, harness-improve, si:snooze, si:wontfix
   issue_comment:
     types: [created]          # /snooze and /wontfix
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed, labeled]   # agent pull requests only (harness-si/, copilot/)
+  # Agent pull requests (pull_request_target) come through self-improve-pr.yml, never this file: GitHub
+  # blocks that event in public repositories by default, and a blocked run fails to start as a whole.
 
 permissions: {}
 

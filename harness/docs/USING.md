@@ -682,8 +682,10 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 - `pull_request_target` (opened, synchronize, reopened, closed, labeled) on agent heads only
   (`harness-si/`, `copilot/`): approving the agent's held workflow runs after the guard passes (engine
   `cloud-agent`), recording the outcome, and `si-rollback`. It checks out the default branch only,
-  never the pull request; WF-01 accepts `pull_request_target` only in this caller, as a pinned call with
-  no steps;
+  never the pull request; WF-01 accepts `pull_request_target` only in the separate caller
+  `self-improve-pr.yml`, alone (no other trigger: `wf-si-prt-split`), as a pinned call with no steps.
+  GitHub blocks the event in public repositories until an owner's Actions policy allows it
+  (SELF-IMPROVEMENT.md);
 - `workflow_call`, inputs `settings-dir` (default `.harness`), `task`, `harness-image` (set by the
   release; never edit).
 

@@ -18,9 +18,11 @@
 # attempt is judged; a red Dependabot pull request becomes a dependency-fix task); a red scheduled
 # or main run (a check that reported ERROR); labels on issues (the go-ahead, the two raise labels, a
 # person's harness-improve request, snooze and dismiss); /snooze and /wontfix comments; and by hand.
-# pull_request_target is used for two things only: the guard that approves held workflow runs of a
-# cloud-agent pull request, and the outcome of a closed agent pull request. It checks out the
-# default branch only, never the pull request, and passes event values through env, never into run:.
+# pull_request_target (agent pull requests: the guard that approves held workflow runs of a
+# cloud-agent pull request, the outcome of a closed one, a rollback) comes only through the separate
+# self-improve-pr.yml, which calls this file: GitHub blocks that event in public repositories unless
+# an owner allows it (SELF-IMPROVEMENT.md), and a blocked trigger must not stop the others. Those
+# jobs check out the default branch only, never the pull request, and pass event values through env.
 #
 # Who can do what (plan 4.4). The AI runs in si-roles, si-code and si-review: read-only job token,
 # no GitHub write credential, checkouts with persist-credentials false, the AI command line given
@@ -66,8 +68,9 @@ on:
     types: [labeled]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed, labeled]
+  # No pull_request_target here: it lives alone in self-improve-pr.yml, which calls this file. GitHub
+  # blocks pull_request_target in public repositories by default and a blocked run fails to start as
+  # a whole (startup_failure), so sharing a file would stop every other trigger too. WF-01 keeps it so.
   # A product repo calls this from its own .github/workflows/self-improve.yml (harness/templates/caller/).
   workflow_call:
     inputs:

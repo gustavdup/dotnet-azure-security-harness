@@ -81,7 +81,7 @@ def test_apply_pins_every_caller_and_a_second_run_changes_nothing(tmp_path):
     assert code == 0, text
     files = _wf(app)
     templates = {p.name for p in (HARNESS / "templates" / "caller").glob("*.yml")}
-    assert set(files) == templates - {"self-improve.yml"}
+    assert set(files) == templates - {"self-improve.yml", "self-improve-pr.yml"}
     for name, body in files.items():
         uses = [line for line in body.splitlines() if "/.github/workflows/" in line and "uses:" in line]
         assert uses, name

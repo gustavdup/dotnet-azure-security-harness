@@ -91,6 +91,18 @@ pull request's attempt, a red Dependabot pull request, a red default-branch or s
 labels and `/snooze` or `/wontfix` comments, and `pull_request_target` on agent pull requests only
 (run approval for the cloud agent, outcomes, rollback; it never checks out pull request code).
 
+`pull_request_target` comes through a second caller, `self-improve-pr.yml`
+(`harness/templates/caller/self-improve-pr.yml`), never `self-improve.yml` itself. GitHub blocks
+`pull_request_target` in public repositories by default, and a blocked run fails to start as a whole
+(`startup_failure`): in one file it would stop the scan, the judge and every other route too. WF-01
+refuses `pull_request_target` beside any other trigger (`wf-si-prt-split`). While it is blocked, the
+cloud agent's held runs are not approved and closed agent pull requests are not recorded; the rest of
+self-improvement works. `self-improve doctor` says so when the newest `self-improve-pr.yml` run did
+not start. To allow it, an owner adds an Actions policy (repository or organisation **Settings >
+Actions > Policies**: a policy whose "restrict events" rule includes `pull_request_target`, aimed at
+this repository). A private repository is not blocked. Engine `runner` needs the event only for
+outcomes and rollback.
+
 ### What finds the work (detectors)
 
 | Detector | Finds | Category |
