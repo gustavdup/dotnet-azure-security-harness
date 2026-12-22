@@ -1,0 +1,45 @@
+# Self-improvement settings for this repo (4.0.0). Copy to .harness/self-improve.yml. Read from the
+# default branch only. Every key is optional: a key left out takes the harness default
+# (harness/config/self-improve.yml). The full reference is in the Setup and usage guide.
+#
+# Off until BOTH are true: the repo variable HARNESS_SELF_IMPROVE is "on" (setup.sh self-improve on)
+# and enabled: true below. AI calls also wait for the data approval under data:.
+# The harness never merges or approves a pull request; a person always reviews and merges.
+version: 1
+enabled: true
+provider: claude-subscription               # copilot | claude | claude-subscription | foundry (default for every role)
+code_engine: runner             # runner | cloud-agent (cloud-agent: provider copilot only)
+start: never                    # never for the first week; then low-risk. never | low-risk | always
+roles:
+  create_issue: { model: claude-opus-5-5, effort: medium }
+  review_issue: { model: claude-opus-5-5, effort: medium }
+  plan:         { model: claude-opus-5-5, effort: medium }
+  code:         { model: claude-opus-5-5, effort: medium }
+  review:       { model: claude-opus-5-5, effort: medium, copilot_code_review: "off" }
+categories:
+  dependency-fix: { enabled: true }
+  missing-test:   { enabled: true }
+  repo-config:    { enabled: true }
+  new-gate:       { enabled: true }
+  harness-fix:    { enabled: true }
+per_issue:
+  max_attempts: 3               # at most 6
+  budget_usd: 5
+  actions_minutes: 90
+  wall_hours: 24
+  review_rounds: 2              # at most 2
+limits:
+  auto_starts_per_day: 3
+  auto_starts_per_week: 8
+  open_agent_prs: 2
+  spend_usd_per_day: 10
+  spend_usd_per_month: 50
+  issues_per_run: 3
+  reopen_cooldown_days: 30
+go_ahead_by: []                 # GitHub logins; empty = repo admins
+handoff_to: []                  # GitHub logins; empty = owners.yml routing
+data:
+  approved_by: "gustavdup"               # who decided this repo's code may go to the provider above
+  approved_on: "2026-12-23"               # YYYY-MM-DD
+  never_send: ["**/appsettings.Production.json", "**/*.pfx", "**/*.p12", "**/*.snk", "**/*.key"]
+accepted_gaps: []               # - { signal: <signal id>, owner: <name>, reason: <why>, expires: YYYY-MM-DD }
