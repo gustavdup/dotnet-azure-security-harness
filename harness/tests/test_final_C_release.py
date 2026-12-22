@@ -164,6 +164,33 @@ def test_tag_image_refuses_another_image_under_the_version():
     assert R.tag_image(same, REPO, same.digest, V).outcome == "PASS" and not same.puts
 
 
+def test_tag_image_waits_for_the_registry_to_show_the_new_tag():
+    """3.4.3: ghcr.io answered 404 for :3.4.2 right after the push; the read-back asks again."""
+    class Lagging(Registry):
+        def __init__(self, misses):
+            super().__init__()
+            self.misses = misses
+            self.heads = 0
+
+        def head(self, tag):
+            self.heads += 1
+            if tag in self.tags and self.misses > 0:
+                self.misses -= 1
+                return 404, ""
+            return super().head(tag)
+    slept = []
+    lag = Lagging(misses=2)
+    row = R.tag_image(lag, REPO, lag.digest, V, sleep=slept.append)
+    assert row.outcome == "PASS" and "visible after 6 s" in row.detail and slept == [2, 4]
+    never = Lagging(misses=99)
+    slept = []
+    row = R.tag_image(never, REPO, never.digest, V, sleep=slept.append)
+    assert row.outcome == "FAIL" and "asked again for" in row.detail and slept == list(R.READBACK_DELAYS)
+    other = Registry(put_digest="sha256:" + "8" * 64)
+    slept = []
+    assert R.tag_image(other, REPO, other.digest, V, sleep=slept.append).outcome == "FAIL" and slept == []
+
+
 def test_tag_image_fails_closed():
     reg = Registry()
     assert R.tag_image(reg, REPO, "sha256:" + "0" * 64, V).outcome == "ERROR"          # digest not in the registry
