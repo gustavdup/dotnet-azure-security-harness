@@ -122,6 +122,35 @@ def gate_branches(db: dict, tree: Path, cfg_text: str) -> None:
         "created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T00:00:00Z"})
 
 
+def config_envs(db: dict, cfg_text: str) -> None:
+    """Each [environments.<name>] of the config that the recording lacks, in the shape apply leaves it
+    (apply PUTs the environment and POSTs its branch and tag policies; the fake gh records writes but
+    does not change what it serves). 3.4.0: harness-estate came after the recording."""
+    import tomllib
+    envs = (tomllib.loads(cfg_text).get("environments") or {})
+    _, lst = split_(db[f"{B}/environments?per_page=100"])
+    have = {e["name"] for e in lst["environments"]}
+    for name, e in envs.items():
+        if name in have:
+            continue
+        rules, policy = [], None
+        users = list(e.get("required_reviewers") or [])
+        if users:
+            rules.append({"type": "required_reviewers", "prevent_self_review": bool(e.get("prevent_self_review")),
+                          "reviewers": [{"type": "User", "reviewer": {"login": u}} for u in users]})
+        if e.get("wait_timer"):
+            rules.append({"type": "wait_timer", "wait_timer": e["wait_timer"]})
+        if e.get("deploy_from", "default_branch") == "default_branch":
+            policy = {"protected_branches": False, "custom_branch_policies": True}
+            rules.append({"type": "branch_policy"})
+            db[f"{B}/environments/{name}/deployment-branch-policies?per_page=100"] = join("HTTP/2.0 200 OK", {
+                "branch_policies": [{"name": "main", "type": "branch"}] +
+                [{"name": t, "type": "tag"} for t in e.get("deploy_tag_patterns") or []]})
+        entry = {"name": name, "can_admins_bypass": not users, "protection_rules": rules,
+                 "deployment_branch_policy": policy}
+        edit(db, f"{B}/environments?per_page=100", lambda d, entry=entry: d["environments"].append(entry))
+
+
 def branch(db, fn):
     edit(db, f"{B}/rulesets/29498719", fn)
 
@@ -172,6 +201,7 @@ def main():
     co_set(clean, co_text(tree))   # 3.3.0 fix G: the recording had no CODEOWNERS (codeowners.floor)
     cfg = (tree / ".harness" / "baseline.toml").read_text()
     gate_branches(clean, tree, cfg)
+    config_envs(clean, cfg)
     results = []
 
     def rec(name, blocked, why):
