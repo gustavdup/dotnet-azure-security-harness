@@ -178,7 +178,7 @@ def test_ready_for_review_runs_the_full_gate_and_reports_verdict():
 def _callers():
     out = {}
     for f in sorted(TPL.parent.glob("*.yml")):
-        out[f".github/workflows/{f.name}"] = f.read_text().replace("OWNER/", "example-owner/").replace(
+        out[f".github/workflows/{f.name}"] = f.read_text().replace("OWNER/HARNESS", "example-owner/dotnet-azure-security-harness").replace(
             "CHANGE-ME-40-char-commit-sha", SHA)
     return out
 
@@ -258,7 +258,7 @@ def test_wf01_flags_an_old_caller_verdict_job():
     """Upgrade note: with the 3.3 template, WF-01 fails a caller that kept the 3.2.1 verdict job
     (fail closed; the pin bump alone turns every pull request red until the job is copied)."""
     files = _callers()
-    old = OLD_CALLER.read_text().replace("OWNER/", "example-owner/").replace("CHANGE-ME-40-char-commit-sha", SHA)
+    old = OLD_CALLER.read_text().replace("OWNER/HARNESS", "example-owner/dotnet-azure-security-harness").replace("CHANGE-ME-40-char-commit-sha", SHA)
     files[".github/workflows/pr-gate.yml"] = old.split("# FIXTURE:", 1)[-1].split("\n", 1)[1]
     o = _wf01(files)
     assert o.status == "FAIL" and "differs from the template job" in o.detail, o.detail

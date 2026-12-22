@@ -166,19 +166,23 @@ them with yours.
    The release tags are annotated, so some Git versions print `warning: refs/tags/v3.4.1 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
-2. Copy the caller workflows into `.github/workflows/` and pin them. Replace `OWNER` with the
-   harness owner, `CHANGE-ME-40-char-commit-sha` with `$SHA`, and `vX.Y.Z` with the tag:
+2. Copy the caller workflows into `.github/workflows/` and pin them. The templates name the
+   harness as the placeholder `OWNER/HARNESS`: the loop replaces it with the owner/repo of your
+   harness clone (its `origin` remote, so a renamed harness or another organisation's copy needs no
+   edit), `CHANGE-ME-40-char-commit-sha` with `$SHA`, and `vX.Y.Z` with the tag:
    ```sh
-   HARNESS_OWNER=OWNER                                          # the owner of the harness repo
+   HARNESS=$(git -C dotnet-azure-security-harness remote get-url origin \
+     | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')   # owner/repo of the harness
    T=dotnet-azure-security-harness/harness/templates
    mkdir -p APP/.github/workflows
    for f in "$T"/caller/*.yml; do
-     sed -e "s|OWNER/dotnet-azure-security-harness|$HARNESS_OWNER/dotnet-azure-security-harness|" \
+     sed -e "s|OWNER/HARNESS|$HARNESS|" \
          -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.4.1|" \
          "$f" > "APP/.github/workflows/$(basename "$f")"
    done
    ```
-   Each `uses:` line now reads `OWNER/dotnet-azure-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.4.1`.
+   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v3.4.1`,
+   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v3.4.1`.
    Keep each caller's `packages: read` grant: the jobs pull the harness image with it.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01

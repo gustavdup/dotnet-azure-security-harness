@@ -300,7 +300,7 @@ def test_full_scan_jobs_are_read_only_hardened_and_pin_the_image_on_one_marked_l
 def test_the_caller_template_inputs_match_and_pass_wf01_as_a_product_repo():
     call = _on(_doc(WF))["workflow_call"]
     job = _doc(CALLER)["jobs"]["harness"]
-    assert job["uses"].startswith("OWNER/dotnet-azure-security-harness/.github/workflows/full-scan.yml@CHANGE-ME-40-char-commit-sha")
+    assert job["uses"].startswith("OWNER/HARNESS/.github/workflows/full-scan.yml@CHANGE-ME-40-char-commit-sha")
     assert "# vX.Y.Z" in CALLER.read_text()
     assert set(job.get("with") or {}) <= set(call.get("inputs") or {})
     assert _doc(SELF)["jobs"]["harness"]["uses"] == "./.github/workflows/full-scan.yml"

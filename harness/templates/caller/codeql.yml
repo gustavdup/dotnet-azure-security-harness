@@ -27,4 +27,4 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: OWNER/dotnet-azure-security-harness/.github/workflows/codeql.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/HARNESS/.github/workflows/codeql.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z

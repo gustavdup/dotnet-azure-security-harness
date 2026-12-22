@@ -116,7 +116,7 @@ def test_gate_run_name_tells_draft_and_full_runs_apart():
 
 
 def _callers():
-    return {f".github/workflows/{f.name}": f.read_text().replace("OWNER/", "example-owner/").replace(
+    return {f".github/workflows/{f.name}": f.read_text().replace("OWNER/HARNESS", "example-owner/dotnet-azure-security-harness").replace(
         "CHANGE-ME-40-char-commit-sha", SHA) for f in sorted(TPL.glob("*.yml"))}
 
 

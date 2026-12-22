@@ -764,7 +764,7 @@ def test_identical_sink_lines_get_different_fingerprints(tmp_path):
 def test_full_scan_caller_passes_wf01_and_wf02():
     tpl = HARNESS / "templates" / "caller"
     sha, src = "0123456789abcdef0123456789abcdef01234567", "example-owner/dotnet-azure-security-harness"
-    files = {f".github/workflows/{f.name}": f.read_text().replace("OWNER/", "example-owner/").replace("CHANGE-ME-40-char-commit-sha", sha)
+    files = {f".github/workflows/{f.name}": f.read_text().replace("OWNER/HARNESS", "example-owner/dotnet-azure-security-harness").replace("CHANGE-ME-40-char-commit-sha", sha)
              for f in sorted(tpl.glob("*.yml"))}
     assert ".github/workflows/full-scan.yml" in files
     verdict = yaml.safe_load((tpl / "pr-gate.yml").read_text())["jobs"]["verdict"]

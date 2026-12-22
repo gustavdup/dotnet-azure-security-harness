@@ -18,7 +18,7 @@ REUSABLE = ("pr-gate", "repo-nightly", "repo-watch", "codeql", "dependabot-auto-
 def _callers(sha=SHA, owner="example-owner"):
     out = {}
     for f in sorted((TPL / "caller").glob("*.yml")):
-        text = f.read_text().replace("OWNER/", f"{owner}/").replace("CHANGE-ME-40-char-commit-sha", sha)
+        text = f.read_text().replace("OWNER/HARNESS", f"{owner}/dotnet-azure-security-harness").replace("CHANGE-ME-40-char-commit-sha", sha)
         out[f".github/workflows/{f.name}"] = text
     return out
 
@@ -33,7 +33,7 @@ def test_every_reusable_workflow_is_callable_and_inputs_match_the_callers():
         call = _on(doc)["workflow_call"] or {}
         caller = yaml.safe_load((TPL / "caller" / f"{name}.yml").read_text())
         job = caller["jobs"]["harness"]
-        assert job["uses"].startswith(f"OWNER/dotnet-azure-security-harness/.github/workflows/{name}.yml@")
+        assert job["uses"].startswith(f"OWNER/HARNESS/.github/workflows/{name}.yml@")
         assert set(job.get("with") or {}) <= set(call.get("inputs") or {}), name
         assert set(job.get("secrets") or {}) <= set(call.get("secrets") or {}), name
 

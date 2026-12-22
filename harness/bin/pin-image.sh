@@ -3,7 +3,7 @@
 # image, pinned by digest. Run from the repo root on the release commit (harness/README.md#releasing-the-harness). The
 # line becomes the plain pinned reference: a release ignores the harness-image input, so a product
 # repo cannot run another image through a released workflow.
-#   harness/bin/pin-image.sh ghcr.io/owner/dotnet-azure-security-harness:3.0.0@sha256:<64 hex>
+#   harness/bin/pin-image.sh ghcr.io/owner/harness:3.0.0@sha256:<64 hex>
 # Every workflow file whose HARNESS_IMAGE line carries "# harness-image" (any spacing) must be
 # rewritten; one that is not (a line that drifted from the exact form) fails the script, and so does
 # finding fewer than MIN_PINNED files. harnesslib.releasecheck checks the same on the tag.

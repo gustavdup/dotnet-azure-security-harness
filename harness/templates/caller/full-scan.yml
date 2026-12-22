@@ -17,6 +17,6 @@ jobs:
     permissions:
       contents: read
       packages: read           # pull the harness image when the package is private
-    uses: OWNER/dotnet-azure-security-harness/.github/workflows/full-scan.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/HARNESS/.github/workflows/full-scan.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness

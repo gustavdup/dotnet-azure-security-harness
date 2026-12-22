@@ -74,7 +74,7 @@ else
     git -C "$CLONE" switch -q -c "$BR" 2>/dev/null || git -C "$CLONE" switch -q "$BR"
     for f in "$ROOT"/harness/templates/caller/*.yml; do
       n=$(basename "$f"); [ -f "$CLONE/.github/workflows/$n" ] || [ "$n" = full-scan.yml ] || continue
-      sed -e "s#OWNER/dotnet-azure-security-harness#$HREPO#g" -e "s#CHANGE-ME-40-char-commit-sha \# vX.Y.Z#$SHA \# v$TO#g" \
+      sed -e "s#OWNER/HARNESS#$HREPO#g" -e "s#CHANGE-ME-40-char-commit-sha \# vX.Y.Z#$SHA \# v$TO#g" \
           -e "s#CHANGE-ME-40-char-commit-sha#$SHA#g" "$f" > "$CLONE/.github/workflows/$n"
     done
     git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Upgrade the security harness to v$TO" || log "nothing to commit on $BR"

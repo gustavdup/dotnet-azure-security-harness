@@ -14,7 +14,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 **A patch release for the harness repo's new name: `OWNER/dotnet-azure-security-harness`.** The
 repo was renamed from `OWNER/dotnet-security-harness` after 3.4.0 was published. 3.4.1 is 3.4.0
-with the new name everywhere: no check, setting or result changes. It is listed as breaking because
+built under the new name, with the name taken out of the code and templates: no check, setting or
+result changes. It is listed as breaking because
 every product repo must edit its callers by hand: Dependabot cannot do this upgrade alone.
 
 Why a release is needed: GitHub does not redirect a reusable workflow call after a repo rename, so a
@@ -24,16 +25,23 @@ name as the approved harness source.
 
 ### What changed
 
-- The harness's identity (the `SOURCE` file in the image, which WF-01 and the caller checks compare
-  against) comes from the repo that built the release, so the 3.4.1 image accepts
-  `OWNER/dotnet-azure-security-harness` and refuses the old name.
-- The harness image is now `ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1` and the scanner
-  copies are under `ghcr.io/OWNER/dotnet-azure-security-harness/scanners/<tool>`. Both names come
-  from the repo name, as before. Images of 3.4.0 and earlier stay at
+- **The harness repo's name is a property of the release, not of the code.** The release build
+  records the repo it was built from in the image (`harness/SOURCE`); WF-01 and the caller checks
+  accept only callers of that repo, the image is `ghcr.io/<owner>/<repo>` and the scanner copies are
+  under `ghcr.io/<owner>/<repo>/scanners/<tool>`. This was already so in 3.4.0; 3.4.1 removes the
+  name from everything else that a person copies, so a renamed harness or another organisation's
+  copy needs no code edit. Built from the renamed repo, the 3.4.1 image accepts
+  `OWNER/dotnet-azure-security-harness` and its image is
+  `ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1`. Images of 3.4.0 and earlier stay at
   `ghcr.io/OWNER/dotnet-security-harness` (3.4.0 still pulls from there); they are not moved.
-- The caller templates (`harness/templates/caller/*.yml`), the README, the Setup and usage guide,
-  the skill's sources, the examples (`ESTATE_REPO`, the release and verify commands) and the tests
-  and plants use the new name. Doc examples use v3.4.1, since a caller on the new name needs it.
+- **The caller templates use the placeholder `OWNER/HARNESS`** (`harness/templates/caller/*.yml`).
+  The copy loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) and the
+  guide fill it from the harness clone's `origin` remote. `ESTATE_REPO` (setup) and the
+  repo-baseline actions allowlist (`repo-baseline init`) already came from the clone.
+- **A test keeps it so:** `harness/tests/test_341_harness_name.py` fails when code, a workflow or a
+  template names the harness repo (docs, the CHANGELOG and test data may, as examples).
+- **Docs:** the examples use the new name and v3.4.1. USING has "Renaming the harness repo" and a
+  private harness checklist (section 10) that links the existing steps.
 - The harness repo's own `.harness/estate.yml` lists the test app under `repos:` (EST-05, EST-09).
 
 ### Breaking changes

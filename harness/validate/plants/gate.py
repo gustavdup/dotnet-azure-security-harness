@@ -1453,7 +1453,7 @@ def build_sim(tree: Path, dest: Path) -> None:
     (dest / ".github/workflows").mkdir(parents=True)
     for f in sorted((tree / "harness/templates/caller").glob("*.yml")):
         (dest / ".github/workflows" / f.name).write_text(
-            f.read_text().replace("OWNER/dotnet-azure-security-harness", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA))
+            f.read_text().replace("OWNER/HARNESS", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA))
     shutil.copy(tree / "harness/templates/dependabot/dependabot.yml", dest / ".github/dependabot.yml")
     sh("git init -q -b main", dest)
     commit(dest, "simulated product repo")

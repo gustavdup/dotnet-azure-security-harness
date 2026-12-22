@@ -1514,7 +1514,9 @@ repo `OWNER/APP`, cloned side by side.
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
-   replace `OWNER` and `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
+   replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
+   remote; the loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) does
+   it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
    tag, for example `@<40-char sha> # v3.4.1`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
