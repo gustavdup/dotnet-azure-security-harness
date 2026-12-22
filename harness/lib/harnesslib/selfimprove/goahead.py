@@ -19,7 +19,7 @@ from .gh import GitHubError, job_variable, permission
 LABELS = (names.LABEL_GO_AHEAD, names.LABEL_RAISE_ATTEMPTS, names.LABEL_RAISE_BUDGET)
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 EDITS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
-               "issue(number: $number) { userContentEdits(first: 100) { nodes { editedAt editor { login } } } } } }")
+               "issue(number: $number) { userContentEdits(first: 100) { nodes { editedAt editor { __typename login } } } } } }")
 
 
 @dataclass
@@ -37,13 +37,31 @@ def agent_logins(gh, repo: str) -> set:
 
 
 def body_edits(gh, repo: str, issue_number: int) -> list[tuple[str, object]]:
-    """(editor login, edited at) for every edit of the issue body, from GitHub's edit history."""
+    """(editor, edited at) for every edit of the issue body, from GitHub's edit history. The editor is
+    in REST form: GraphQL gives a bot's login without "[bot]" (github-actions, not github-actions[bot])
+    and says it is a bot in __typename, so a Bot's login gets the suffix back here (LIVE4-5). A person's
+    login is kept as it is, so a person named like a bot never matches a harness login."""
     owner, name = repo.split("/", 1)
     data = gh.graphql(EDITS_QUERY, {"owner": owner, "name": name, "number": int(issue_number)})
     nodes = ((((data or {}).get("repository") or {}).get("issue") or {}).get("userContentEdits") or {}).get("nodes")
     if nodes is None:
         raise GitHubError(0, "the issue's edit history could not be read", "/graphql")
-    return [(str((n.get("editor") or {}).get("login", "")), ghfacts.parse_time(n.get("editedAt"))) for n in nodes]
+    return [(rest_login(n.get("editor")), ghfacts.parse_time(n.get("editedAt"))) for n in nodes]
+
+
+def rest_login(editor) -> str:
+    """A GraphQL actor ({__typename, login}) as the REST login: "<login>[bot]" for a Bot. No editor
+    (a deleted account) or no type is "" and never counts as the harness (fail closed)."""
+    if not isinstance(editor, dict):
+        return ""
+    login = str(editor.get("login") or "")
+    if not login:
+        return ""
+    if editor.get("__typename") == "Bot":
+        return login if login.lower().endswith("[bot]") else login + "[bot]"
+    if editor.get("__typename") is None and login.lower().endswith("[bot]"):
+        return login            # already REST form (only a bot login can end in [bot])
+    return login if editor.get("__typename") else ""
 
 
 def check(gh, repo: str, issue_number: int, settings, label: str = "") -> GoAhead:
@@ -73,9 +91,9 @@ def check(gh, repo: str, issue_number: int, settings, label: str = "") -> GoAhea
         if perm not in WRITE_PERMISSIONS:
             return GoAhead(False, login, f"{login} has {perm} permission now; a go-ahead needs write or admin")
         at = ghfacts.parse_time(ev.get("created_at"))
-        writers = ghfacts.writer_logins()
+        writers = {w.lower() for w in ghfacts.writer_logins()}
         for editor, when in body_edits(gh, repo, issue_number):
-            if editor not in writers and (at is None or when is None or when >= at):
+            if editor.lower() not in writers and (at is None or when is None or when >= at):
                 return GoAhead(False, login, "the issue text was edited by someone other than the harness after the label "
                                              "was applied; a person applies the label again after reading it")
         return GoAhead(True, login, "")

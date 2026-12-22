@@ -6,7 +6,8 @@
 - scrubbed_env(env, extra): the child's environment is built from an allowlist, never the job's
   whole environment, so a token the provider does not need never reaches the AI process.
 - run(...): one subprocess call. The prompt goes on stdin; the command line holds fixed strings and
-  validated settings values only. A missing binary, a time-out or a non-zero exit is a ProviderError.
+  validated settings values only. A missing binary, a time-out or a non-zero exit is a ProviderError
+  (a non-zero exit is an ExitError that keeps stdout, where a CLI may have written why: LIVE4-4).
 """
 from __future__ import annotations
 
@@ -69,6 +70,15 @@ def estimate(prompt: str, answer: str, price: tuple = DEFAULT_PRICE) -> Usage:
                  tokens_in=tin, tokens_out=tout)
 
 
+class ExitError(ProviderError):
+    """A non-zero exit. stdout is kept: Claude Code exits 1 on an API error (a failed sign-in, a model the
+    plan may not use, a usage limit) and writes the reason in its JSON result there, not on stderr."""
+
+    def __init__(self, binary: str, returncode: int, message: str, stdout: str = ""):
+        super().__init__(f"{binary}: exit {returncode}: {message}")
+        self.binary, self.returncode, self.stdout = binary, returncode, stdout
+
+
 class Cli:
     """The subprocess side of a provider. runner and which are injectable for tests."""
 
@@ -93,7 +103,7 @@ class Cli:
             raise ProviderError(f"{self.binary}: could not start ({exc.__class__.__name__})") from None
         if p.returncode != 0:
             tail = sanitize.text((p.stderr or p.stdout or "")[-600:], 300)
-            raise ProviderError(f"{self.binary}: exit {p.returncode}: {tail}")
+            raise ExitError(self.binary, p.returncode, tail, p.stdout or "")
         return p.stdout or ""
 
 

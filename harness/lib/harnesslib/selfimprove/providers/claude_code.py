@@ -109,7 +109,15 @@ class ClaudeCode(Provider):
         prompt = _cli.render(call, mark)
         argv = self.argv(spec, call)
         cwd = call.workdir if call.tools != "none" and call.workdir else str(_cli.scratch_dir("si-role-"))
-        raw = self.cli.run(argv, prompt, self.child_env(), cwd, call.timeout_s)
+        try:
+            raw = self.cli.run(argv, prompt, self.child_env(), cwd, call.timeout_s)
+        except _cli.ExitError as exc:
+            # Claude Code exits 1 when the result is an error and says why in the JSON result on stdout,
+            # with nothing on stderr (LIVE4-4): that reason is the error, not the tail of the JSON.
+            why = self.result_error(exc.stdout)
+            if why:
+                raise ProviderError(f"{exc.binary}: exit {exc.returncode}: the call ended with {why}") from None
+            raise
         answer, usage = self.parse(raw, prompt)
         text, value = parse_output(call, answer)
         return RoleOutput(text=text, json=value, usage=usage, honoured=self.honours(spec),
@@ -142,6 +150,23 @@ class ClaudeCode(Provider):
             usage = _cli.estimate(prompt, answer)
         return answer, usage
 
+    @classmethod
+    def result_error(cls, raw: str) -> str:
+        """The readable reason of an error result in raw (the last stdout line), or "" when raw holds no
+        result object or the result is not an error."""
+        lines = (raw or "").strip().splitlines()
+        try:
+            env = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            return ""
+        if isinstance(env, list):
+            env = next((e for e in reversed(env) if isinstance(e, dict) and e.get("type") == "result"), None)
+        if not isinstance(env, dict) or env.get("type") != "result":
+            return ""
+        if env.get("is_error") or str(env.get("subtype", "success")) != "success":
+            return cls.error_text(env)
+        return ""
+
     @staticmethod
     def error_text(env: dict) -> str:
         """The subtype, and for an API error (a failed sign-in, a usage or rate limit: is_error true
@@ -151,9 +176,12 @@ class ClaudeCode(Provider):
         if subtype != "success":
             return subtype
         msg = str(env.get("result") or "")
+        status = env.get("api_error_status")
+        code = f" (API status {int(status)})" if isinstance(status, int) and not isinstance(status, bool) else ""
         if not msg.strip() or sanitize.secrets_in(msg):
-            return "an error (is_error)"
-        return "an error: " + sanitize.text(msg, 160)
+            return "an error (is_error)" + code
+        text = sanitize.text(msg, 160)
+        return "an error: " + text + ("" if str(status) in text else code)
 
     def notes(self, spec: RoleSpec, call: RoleCall) -> list:
         return []
