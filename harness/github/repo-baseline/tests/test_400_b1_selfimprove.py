@@ -324,6 +324,57 @@ class EnvironmentFloorTests(unittest.TestCase):
         pols = [s.body for s in steps if s.path.endswith(f"/environments/{SI.ENVIRONMENT}/deployment-branch-policies")]
         self.assertEqual(pols, [{"name": "main", "type": "branch"}])
 
+    def _pre_400_config(self, d):
+        """A baseline.toml as 3.4.0 wrote it: the template without the harness-self-improve block."""
+        text = TEMPLATE.read_text(encoding="utf-8")
+        start = text.index(f"[environments.{SI.ENVIRONMENT}]")
+        end = text.index("[environments.", start + 1)
+        p = Path(d) / "baseline.toml"
+        p.write_text(text[:start] + text[end:], encoding="utf-8")
+        return C.load_config(p)
+
+    def _si_steps(self, steps):
+        return [s for s in steps if f"/environments/{SI.ENVIRONMENT}" in (s.path or "")
+                or f"'{SI.ENVIRONMENT}'" in s.why]
+
+    def test_pre_400_config_still_plans_it_main_only(self):
+        """SETUP-3: a 3.4.0 baseline.toml (no block) plans the environment and its branch policy, with
+        the same settings as the 4.0.0 template block."""
+        with tempfile.TemporaryDirectory() as d:
+            old = self._pre_400_config(d)
+        self.assertNotIn(SI.ENVIRONMENT, old["environments"])   # verify still reads the config as written
+        new = C.load_config(TEMPLATE)
+        got = [(s.method, s.path, s.body) for s in self._si_steps(PL.build_plan(old, ctx()))]
+        want = [(s.method, s.path, s.body) for s in self._si_steps(PL.build_plan(new, ctx()))]
+        self.assertEqual(got, want)
+        self.assertEqual([b for m, p, b in got if p.endswith("/deployment-branch-policies")],
+                         [{"name": "main", "type": "branch"}])
+        put = [b for m, p, b in got if m == "PUT"]
+        self.assertEqual(len(put), 1)
+        self.assertEqual(put[0]["deployment_branch_policy"],
+                         {"protected_branches": False, "custom_branch_policies": True})
+
+    def test_unlisted_environment_is_read_before_apply(self):
+        """resolve reads its live branch policies too, so a second --apply does not add the policy again."""
+        cfg = cfg_ghas()
+        routes = compliant_routes(cfg)
+        routes[f"{B}"] = Response(200, {"visibility": "private", "default_branch": "main",
+                                        "permissions": {"admin": True}, "owner": {"type": "User"}})
+        with_si_env(routes)
+        runner = FakeRunner(routes)
+        _, existing, _ = cli.resolve(cfg, "o", "r", runner)
+        self.assertEqual(existing.branch_policies.get(SI.ENVIRONMENT), {("main", "branch")})
+        steps = self._si_steps(PL.build_plan(cfg, ctx(), existing))
+        self.assertFalse([s for s in steps if s.method == "POST"])
+        self.assertTrue([s for s in steps if s.kind == "note" and "Already present" in s.note])
+
+    def test_explicit_block_wins(self):
+        cfg = base_cfg(environments={SI.ENVIRONMENT: {"wait_timer": 5}})
+        puts = [s for s in self._si_steps(PL.build_plan(cfg, ctx(visibility="public"))) if s.method == "PUT"]
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(puts[0].body["wait_timer"], 5)
+        self.assertEqual(C.plan_environments(cfg)[SI.ENVIRONMENT]["wait_timer"], 5)
+
     def test_verify_whatever_the_config_lists(self):
         cfg = cfg_ghas()   # no harness-self-improve in the config
         rid = f"env.{SI.ENVIRONMENT}.floor"

@@ -1721,7 +1721,8 @@ passed "Branch verdict": run the `release` workflow on that branch (the `harness
 environment allows `main` and `feature/**`), and the tag command and verify name the branch
 (`releasecheck verify vX.Y.Z-beta.N --repo OWNER/dotnet-security-harness --branch <branch>`). A
 product repo takes a beta only when its `.harness/updates.yml` says `harness_channel: beta`
-(`python -P -m harnesslib.channel set --channel beta`); WF-01, WF-02 and HX-VERSIONS refuse a beta
+(`PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`, from
+`harness/lib` of a harness clone); WF-01, WF-02 and HX-VERSIONS refuse a beta
 pin on the stable channel, and Dependabot never offers a pre-release to a repo pinned to a stable
 tag. 4.0.0 ships first as a beta to the test app.
 

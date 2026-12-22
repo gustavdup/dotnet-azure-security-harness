@@ -76,7 +76,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
             ex.ruleset_detail[name] = d.data
         else:
             problems.append(f"cannot read ruleset '{name}' (HTTP {d.status}): the plan cannot be compared with it")
-    for name, env in cfg["environments"].items():
+    for name, env in C.plan_environments(cfg).items():
         for login in env["required_reviewers"]:
             u = runner.get(f"users/{login}")
             if u.ok:

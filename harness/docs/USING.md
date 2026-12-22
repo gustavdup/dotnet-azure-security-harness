@@ -1273,8 +1273,8 @@ limits 5 for harness jobs and 3 for app jobs), `jobs` (per update job: `kind`, `
 `.github/dependabot.yml`: change both in one pull request.
 
 `harness_channel` (4.0.0): `stable` (the default) or `beta`. Do not edit it by hand: run
-`python -P -m harnesslib.channel set --channel beta` (or `stable`) from the harness repo's `harness/lib`
-with `--repo-dir` pointing at the product repo; it writes the key and pins the callers in one change for
+`PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta` (or
+`stable`) from `harness/lib` of a harness clone; it writes the key and pins the callers in one change for
 a pull request ([Beta releases](#beta-releases-opt-in)). WF-02 and HX-VERSIONS fail a beta pin on the
 stable channel.
 
@@ -1497,18 +1497,27 @@ repos until a release is cut and each repo merges its bump.
 refuse the whole run. Run `setup.sh core` first (results table schema 4, `HARNESS_AZURE_SCHEMA` 4), then
 `github-alerts` and `github-dashboards` (`upgrade` does all three). Copy the new caller
 `self-improve.yml` (it stays skipped until switched on). Then `repo-baseline plan --apply` for the new
-labels and the environment `harness-self-improve`, and give `BASELINE_TOKEN` Secrets: read. The new checks
+labels and the environment `harness-self-improve` (default branch only; planned even though a
+`baseline.toml` written before 4.0.0 has no `[environments.harness-self-improve]` block), before any
+self-improvement secret goes in it, and give `BASELINE_TOKEN` Secrets: read. The new checks
 start in warn mode until 2027-01-21 ([Gate modes](#gate-modes)).
 
 ### Beta releases (opt in)
 
 A harness beta is a pre-release `vX.Y.Z-beta.N`. Betas never reach a repo on the stable channel
 (the default): Dependabot proposes only final releases to a stable pin, and WF-02 and HX-VERSIONS fail a
-beta pin on the stable channel. To try betas in one repo, from the harness repo's `harness/lib`:
+beta pin on the stable channel. To try betas in one repo, from `harness/lib` of a harness clone:
 
 ```bash
-python -P -m harnesslib.channel set --channel beta --repo-dir /path/to/product-repo
+cd dotnet-security-harness/harness/lib
+PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta
 ```
+
+`-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
+The harness repo is the image's `SOURCE` file, else the clone's github.com `origin` remote; with neither
+the command stops (exit 3): pass `--source OWNER/dotnet-security-harness`. Move the pins to the beta and set
+`harness_channel: beta` in the same pull request: the command does both in one change, and a beta pin
+without the channel is refused by the gate (WF-02).
 
 It writes `harness_channel: beta` to `.harness/updates.yml` and pins the callers at the newest release
 (a beta, or a newer final), changing files only; open a pull request with the change. A newer beta is
@@ -1839,7 +1848,7 @@ after `releasecheck verify` says OK; tags are permanent). (4) **Publish**: run `
 | `questions.py` (`harness/azure/lib/`) | Maintainer | Reads `setup-questions.json`; `--write-example` regenerates `setup.env.example` |
 | `make_samples.py` (`harness/github/repo-baseline/`) | Maintainer | Regenerates the repo-baseline samples (`--check` compares) |
 | `python -m harnesslib agents-md` (`--write`, `--check`) | Dev lead | Writes or checks the harness's agent instructions block in `AGENTS.md` ([Agent instructions](#agent-instructions-agents-md)) |
-| `python -P -m harnesslib.channel` (`show`, `set --channel beta\|stable`) | Dev lead | Opts a repo in or out of beta releases ([Beta releases](#beta-releases-opt-in)) |
+| `PYTHONPATH=. python3 -P -m harnesslib.channel` (from `harness/lib`; `show`, `set --channel beta\|stable`) | Dev lead | Opts a repo in or out of beta releases ([Beta releases](#beta-releases-opt-in)) |
 | `python -m harnesslib licences --sbom-out FILE` | Developer | Writes the CycloneDX SBOM of the build locally |
 
 Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, and since 4.0.0 the

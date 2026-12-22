@@ -418,7 +418,9 @@ class PlannerTests(unittest.TestCase):
 
     def test_idempotent_existing_branch_policy_not_reposted(self):
         ex = PL.Existing(branch_policies={"prod": {("main", "branch"), ("v*", "tag")},
-                                          "dev": {("main", "branch"), ("feature/*", "branch")}})
+                                          "dev": {("main", "branch"), ("feature/*", "branch")},
+                                          # planned even when the config does not list it (SETUP-3)
+                                          "harness-self-improve": {("main", "branch")}})
         steps = PL.build_plan(base_cfg(), ctx(), ex)
         posts = [s for s in steps if s.kind == "write" and s.path.endswith("deployment-branch-policies")]
         self.assertEqual(posts, [])

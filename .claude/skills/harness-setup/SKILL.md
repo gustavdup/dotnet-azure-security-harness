@@ -156,13 +156,15 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
       ask the `self-improve` keys of `setup-questions.json` with their `question` and `help`, write them
       to `setup.env`, and run it with `--yes` after their yes. It only stages files; show them and
       say they go in by the person's own pull request. Recommend `start: never` for the first week.
-   3. Credentials: explain which the settings need (the GitHub App, the agent token, the provider's key
+   3. repo-baseline `plan` with the `[harness_variables] self_improve` values, then `plan --apply --yes`
+      after their yes (labels, variables and the environment `harness-self-improve`, default branch
+      only; planned even when an older `baseline.toml` does not list it). `agents-md --write`, after
+      their yes, for a pull request. This comes before any secret: the environment must exist with its
+      branch limit first (one made in Settings by hand has none).
+   4. Credentials: explain which the settings need (the GitHub App, the agent token, the provider's key
       or sign-in) and that every secret goes in environment `harness-self-improve` only. The person
       creates and sets them; you never see, type or read a value. `gh secret list --env
       harness-self-improve -R OWNER/APP` shows the names.
-   4. repo-baseline `plan` with the `[harness_variables] self_improve` values, then `plan --apply --yes`
-      after their yes (labels, environment, variables). `agents-md --write`, after their yes, for a
-      pull request.
    5. `harness/azure/setup.sh self-improve on --repo OWNER/APP --dry-run` (the plan only), show it, then
       `self-improve on --repo OWNER/APP --yes` only after a clear yes for switching on. A refusal names
       the missing file, `enabled`, validity or data approval: explain it, never work around it.
@@ -171,8 +173,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    Record with `progress.py step gh-self-improve STATE`. Switching off (`self-improve off`) is never
    refused; still ask before you run it, unless the person asked for exactly that.
 
-   **Beta releases.** `python3 -P -m harnesslib.channel show --repo-dir APP` (from `harness/lib`) is read
-   only; `set --channel beta|stable` edits the app clone's callers and `updates.yml`, so run it only
+   **Beta releases.** `PYTHONPATH=. python3 -P -m harnesslib.channel show --repo-dir APP` (from
+   `harness/lib`; `-P` needs `PYTHONPATH=.` to find `harnesslib`) is read only;
+   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta|stable` edits the app clone's callers and `updates.yml`, so run it only
    after the person's yes, on a new branch, for a pull request.
 2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
    `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
@@ -325,7 +328,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
 
 Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
 `access check`, `self-improve status`, `self-improve doctor` (without `--live`),
-`python3 -m harnesslib agents-md --check`, `python3 -P -m harnesslib.channel show`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
+`python3 -m harnesslib agents-md --check`, `PYTHONPATH=. python3 -P -m harnesslib.channel show` (from `harness/lib`), `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
 `gh auth status`, `gh release view`, `gh repo view`, `gh secret list` (names only), `gh run list`,
 `repo-baseline ... plan --resolve` (without `--apply`) and `repo-baseline ... verify`.
 Everything else that changes Azure or GitHub needs the per-step yes above.
