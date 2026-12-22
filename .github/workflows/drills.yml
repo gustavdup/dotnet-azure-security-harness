@@ -12,8 +12,8 @@
 #
 # Job "report" (environment harness-main, the row login): one alert payload per row, sent by the
 # shared notify step: one Azure row per scenario (RecordType alert or result, source drill, check id
-# DRILL-<id>). A drill the harness missed is status FAIL, severity high; the e-mail rule SI-5 reads
-# it (owner decision D8: e-mail first, paging later). Nothing pages from here. A run that judged
+# DRILL-<id>). A drill the gate let through (not_blocked) is status FAIL, severity high; the e-mail
+# rule SI-5 reads it (owner decision D8: e-mail first, paging later). Other misses are medium. Nothing pages from here. A run that judged
 # nothing (no token, no marker, no variable) is an ERROR row, never quiet. The run ends red on any
 # FAIL or ERROR row. The rows artifact feeds the self-improvement drill detector.
 name: Scheduled drills (monthly, harness repo)
@@ -88,6 +88,10 @@ jobs:
           git config --global user.email "drill@example.invalid"
           git config --global user.name "harness drill"
           gh auth setup-git   # git push to the test repo uses GH_TOKEN (this runner only)
+          if [ -n "${ONLY:-}" ] && ! [[ ",$ONLY," =~ ,D[0-9] ]]; then
+            echo "only $ONLY: no pull request drill selected"
+            exit 0
+          fi
           if [ -z "${DRILL_REPOS// /}" ]; then
             python3 "$judge" record --id SETUP --outcome held --why "HARNESS_DRILL_REPOS is not set: no pull request drill ran" --row-out "$rows"
             exit 0
@@ -119,6 +123,7 @@ jobs:
           ONLY: ${{ inputs.only }}
         run: |
           set -uo pipefail
+          if [ -n "${ONLY:-}" ] && ! [[ ",$ONLY," =~ ,E[0-9] ]]; then echo "only $ONLY: no estate drill selected"; exit 0; fi
           args=(--estate-repo "$GITHUB_REPOSITORY" --read-only --rows "$GITHUB_WORKSPACE/harness-out/drills/drill-rows.jsonl")
           if [ -n "${ONLY:-}" ]; then args+=(--only "$ONLY"); fi
           bash harness/validate/live/drills.sh "${args[@]}"

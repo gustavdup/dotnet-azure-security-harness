@@ -21,8 +21,8 @@ for the drill to FILE (ROW_FIELDS), with an outcome that tells "the gate let it 
   outcome          status  meaning
   blocked          PASS    the expected checks blocked (or errored) and the comment names them
   control_ok       PASS    a control (expect PASS) passed with nothing blocked
-  not_blocked      FAIL    the gate run's verdict passed: the planted problem would have merged
-  wrong_reason     FAIL    the run was red, but not for the expected check ids
+  not_blocked      FAIL    the gate's verdict job passed: the planted problem could have merged
+  wrong_reason     FAIL    the verdict job was red, but not for the expected check ids
   control_blocked  FAIL    a control was blocked or errored (the gate blocks clean changes)
   comment_missing  FAIL    blocked for the right reason, but the comment does not say so
   estate_ok        PASS    an estate job ran recently and every check it owns wrote a result
@@ -146,7 +146,8 @@ OUTCOME_STATUS = {
     "estate_not_ok": "FAIL",
     "could_not_judge": "ERROR", "held": "ERROR",
 }
-# a planted problem got past its check: the SI-5 alert and the self-improvement signal
+# a planted problem got past its check: the self-improvement signal. Only not_blocked (the change
+# could have merged) is severity high, the one the SI-5 e-mail rule fires on.
 MISSED = ("not_blocked", "wrong_reason")
 _DRILL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,30}$")
 _RUN_ID = re.compile(r"^[0-9]{1,20}$")
@@ -166,10 +167,11 @@ def classify(expect: str, conclusion: str, verdict, comment, run_id: str = "") -
     vrun = str(verdict.get("run_id") or "").split("-")[0]
     if run_id and vrun != run_id:
         return "could_not_judge", why
-    overall = verdict.get("overall")
     if kind == "PASS":
         return ("control_blocked" if c in ("SUCCESS", "FAILURE") else "could_not_judge"), why
-    if c == "SUCCESS" or overall == "PASS":
+    # the verdict job's conclusion decides: green means the pull request could merge, red means it
+    # could not (whatever the overall field says)
+    if c == "SUCCESS":
         return "not_blocked", why
     if c != "FAILURE":
         return "could_not_judge", why          # TIMEOUT, MANY, CANCELLED: the run did not finish its say
@@ -288,7 +290,7 @@ def read_rows(path: str) -> tuple:
 
 
 PAYLOAD_SOURCE = "drill"
-SEVERITY = {"not_blocked": "high", "wrong_reason": "high", "control_blocked": "medium", "comment_missing": "medium",
+SEVERITY = {"not_blocked": "high", "wrong_reason": "medium", "control_blocked": "medium", "comment_missing": "medium",
             "estate_not_ok": "medium", "could_not_judge": "medium", "held": "medium"}
 
 
@@ -303,9 +305,10 @@ def payload(row: dict, run_url=None) -> dict:
     cid = check_id(row["drill_id"])
     st = row["status"]
     where = f" on {row['repo']}" if row.get("repo") else ""
+    fail = {"not_blocked": "not blocked (a planted problem could have merged)",
+            "wrong_reason": "blocked, but not by the expected check"}.get(row["outcome"], row["outcome"])
     title = {"PASS": f"Drill {row['drill_id']}{where}: {row['outcome']}",
-             "FAIL": f"Drill {row['drill_id']}{where}: {row['outcome']} (the harness missed a planted problem)"
-             if row["outcome"] in MISSED else f"Drill {row['drill_id']}{where}: {row['outcome']}",
+             "FAIL": f"Drill {row['drill_id']}{where}: {fail}",
              "ERROR": f"Drill {row['drill_id']}{where}: could not be judged ({row['outcome']})"}[st]
     return {"schema_version": "2.0", "check_id": cid, "source": PAYLOAD_SOURCE,
             "severity": "low" if st == "PASS" else SEVERITY.get(row["outcome"], "medium"),

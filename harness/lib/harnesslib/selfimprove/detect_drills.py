@@ -28,9 +28,9 @@ _REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 _EXPECT = re.compile(r"^(PASS|MERGE-BLOCKED|(FAIL|DRAFT-FAIL|ERROR):[A-Za-z0-9,-]{1,180})$")
 _RUN_ID = re.compile(r"^[0-9]{1,20}$")
 
-# The files a fix for a missed drill may touch (shown in the issue; the guard still decides).
-ALLOWED_PATHS = ["harness/lib/**", "harness/config/**", "harness/github/pr-gate/**", "harness/tests/**",
-                 "harness/validate/**"]
+# The files a fix for a missed drill may touch (shown in the issue; the guard still decides). Never
+# the drills themselves (harness/validate/): changing what a drill expects is a person's decision.
+ALLOWED_PATHS = ["harness/lib/**", "harness/config/**", "harness/github/pr-gate/**", "harness/tests/**"]
 
 
 def _files(results_dir: Path) -> list[Path]:
@@ -82,7 +82,7 @@ def signal_for(row: dict, repo: str, target_repo: str = "") -> Signal | None:
     title = f"Drill {did} was not blocked as expected ({', '.join(ids) or expect or 'no expectation'})"
     summary = (f"The scheduled drill {did} planted a problem in the test repo{' ' + test_repo if test_repo else ''}"
                f" and {what}. Expected: {expect or 'unknown'}. Fix the check so the drill is blocked for the "
-               f"expected reason again, or correct the drill if the expectation is out of date.")
+               f"expected reason again.")
     evidence = [Evidence(code=f"{cid}:{outcome}", message=f"drill {did}: {cid} did not block as expected") for cid in ids[:10]]
     if not evidence:
         evidence = [Evidence(code=f"drill:{outcome}", message=f"drill {did}: {outcome}")]

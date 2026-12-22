@@ -64,8 +64,9 @@ def test_blocked_and_control_ok():
 def test_gate_let_it_through_is_not_blocked():
     v = verdict({"PR-04": "PASS"}, overall="PASS")
     assert dj.classify("FAIL:PR-04", "SUCCESS", v, None, RUN)[0] == "not_blocked"
-    # a green verdict job with a red overall still counts as let through (the job is what merges)
+    # the verdict job's conclusion decides: green could merge, red could not (whatever overall says)
     assert dj.classify("FAIL:PR-04", "SUCCESS", verdict({"PR-04": "PASS"}), None, RUN)[0] == "not_blocked"
+    assert dj.classify("FAIL:PR-04", "FAILURE", verdict({"PR-04": "PASS"}, overall="PASS"), None, RUN)[0] == "wrong_reason"
 
 
 def test_red_for_another_reason_is_wrong_reason():
@@ -227,7 +228,11 @@ def test_payloads_one_per_row_valid_and_never_paging(tmp_path):
     by = {p["check_id"]: p for p in out}
     assert set(by) == {"DRILL-D02", "DRILL-D05", "DRILL-D06", "DRILL-E01"}
     assert (by["DRILL-D05"]["status"], by["DRILL-D05"]["severity"]) == ("FAIL", "high")
-    assert "missed a planted problem" in by["DRILL-D05"]["title"]
+    assert "could have merged" in by["DRILL-D05"]["title"]
+    w = dj.payload(dj.make_row("D14", "wrong_reason", "x", now=NOW))
+    assert (w["status"], w["severity"]) == ("FAIL", "medium") and "not by the expected check" in w["title"]
+    # only not_blocked is severity high (the SI-5 e-mail rule)
+    assert [o for o in dj.OUTCOME_STATUS if dj.SEVERITY.get(o) == "high"] == ["not_blocked"]
     assert by["DRILL-D06"]["status"] == "ERROR" and by["DRILL-D02"]["status"] == "PASS"
     assert by["DRILL-D02"]["dedup_key"] != by["DRILL-E01"]["dedup_key"]
     assert dj.payloads(rows[:1] + rows[3:], [], NOW)[1] == 0
@@ -434,6 +439,7 @@ def test_workflow_uses_the_scheduled_profile_and_the_job_token_for_estate():
     est = steps["Estate drills (this repo's estate jobs, read-only)"]
     assert est["env"]["GH_TOKEN"] == "${{ github.token }}" and "--read-only" in est["run"] and "--execute" not in est["run"]
     assert "${{ inputs.only }}" not in pr["run"] and "${{ inputs.only }}" not in est["run"]   # input via env only
+    assert "no pull request drill selected" in pr["run"] and "no estate drill selected" in est["run"]
 
 
 def test_workflow_turns_nothing_judged_into_an_error_row():
@@ -488,6 +494,7 @@ def test_detector_one_signal_per_missed_drill(tmp_path):
     assert "IGNORE" not in json.dumps(s.to_dict())                # the row's free text is never copied
     assert sigs[1].affected == ["HX-SUPPRESS", "PR-01"] and len(sigs[1].evidence) == 2
     assert all(len(e.message) <= model.MAX_MESSAGE for e in s.evidence)
+    assert not any(p.startswith("harness/validate") for p in s.allowed_paths)   # never the drills themselves
 
 
 def test_detector_quiet_outside_the_harness_repo_or_without_rows(tmp_path):
