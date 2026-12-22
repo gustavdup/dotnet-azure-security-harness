@@ -1,5 +1,5 @@
 # Harness runtime dependencies. Keep this list minimal. Regenerate requirements.txt with:
 #   pip-compile --generate-hashes --allow-unsafe -o requirements.txt requirements.in
 # (pip-tools; covers every platform wheel, so the same file works on macOS and the Linux runner)
-pyyaml==6.0.4
+pyyaml==6.0.5
 requests==2.34.2
