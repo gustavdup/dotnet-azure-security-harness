@@ -611,7 +611,7 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         files = parse_patch(raw, settings.never_send)
         out.files = [f.path for f in files]
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
-              tuple(w.get("kind") for w in settings.agent_editable_workflows if isinstance(w, dict) and w.get("kind")),
+              tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
               plan_paths(facts["issue"].get("body", "")))
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
