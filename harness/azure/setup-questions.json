@@ -37,8 +37,8 @@
       "template_files": [
         "harness/azure/core/results.bicep"
       ],
-      "revision": 1,
-      "template_hash": "c477ba4adb4e342a",
+      "revision": 2,
+      "template_hash": "e126a2d6db2419de",
       "commands": {
         "plan": "harness/azure/setup.sh plan core",
         "apply": "harness/azure/setup.sh core",
@@ -185,8 +185,8 @@
       "template_files": [
         "harness/azure/github/alerts.bicep"
       ],
-      "revision": 2,
-      "template_hash": "c47e17d27ac9dc36",
+      "revision": 3,
+      "template_hash": "e6ed1aa1b540f4fa",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -231,8 +231,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 4,
-      "template_hash": "e7cf0e000122285f",
+      "revision": 5,
+      "template_hash": "3adb244f539e096d",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -3864,7 +3864,13 @@
       "item-overdue",
       "exploited-vulnerability-overdue",
       "w4-monitoring-changed",
-      "estate-jobs-missed"
+      "estate-jobs-missed",
+      "si1-guard-violation",
+      "si2-misuse",
+      "si3-cap-reached",
+      "si3-stops-this-week",
+      "si4-weekly-run-missed",
+      "si5-drill-not-blocked"
     ],
     "estate": [
       "w1-privileged-role-added",

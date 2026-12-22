@@ -592,7 +592,7 @@ def test_core_template_holds_the_results_pipeline_only():
     assert "ruleNameStyle" not in text and "'dcr-harness-results'" not in text   # D5
     for out in ("dcrEndpoint", "dcrImmutableId", "dcrResourceId", "schemaVersion", "stepRevision"):
         assert re.search(rf"^output {out} ", text, re.M), out
-    assert "output schemaVersion int = 3" in text and "output stepRevision int = stepRevision" in text
+    assert "output schemaVersion int = 4" in text   # 4.0.0 (Z1): self-improvement columns and "output stepRevision int = stepRevision" in text
     assert "tags: tags" in text and "totalRetentionInDays: retentionDays" in text
 
 

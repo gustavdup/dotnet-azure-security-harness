@@ -1,6 +1,6 @@
 // The harness alert rules (3.4.0, part "github", step github-alerts): the rules on the harness's own
 // rows in HarnessResults_CL (missed runs, failed or missing verdicts on main, findings, overdue items,
-// W-6) and W-4 (monitoring changed). Harness-owned: every `setup.sh upgrade` redeploys this file, and
+// W-6, and 4.0.0 self-improvement SI-1 to SI-5) and W-4 (monitoring changed). Harness-owned: every `setup.sh upgrade` redeploys this file, and
 // a rule changed in the portal is reported as drift (lib/drift.sh) until `--overwrite-drift`.
 // Rule names: alert-<installStem>-<suffix>; the suffixes are setup-questions.json rules.github.
 //
@@ -125,6 +125,15 @@ var expectedList = string(expectedRepos)
 var dailyList = string(dailyWatchRepos)
 var estateRepoLower = toLower(estateRepo)
 var estateJobs = '["estate-github", "estate-azure", "estate-watch"]'
+
+// 4.0.0 self-improvement reason codes (harnesslib/selfimprove/model.py; tests keep them equal):
+// the guard reasons (HX-BOTPR and the engine's refusal), misuse seen by HX-SELFIMPROVE, the stop
+// reasons that are a limit, the wait reasons that are a global limit, and SI-4's days.
+var siGuardReasons = '"protected_path", "check_weakened", "patch_refused"'
+var siMisuseReasons = '"merge_by_harness", "activity_while_off"'
+var siCapStops = '"limit_attempts", "limit_budget", "limit_minutes", "limit_wall_time", "limit_review_rounds", "spend_day", "spend_month"'
+var siCapWaits = '"auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day", "spend_usd_per_month"'
+var siRunMaxDays = 8
 
 var rules = [
   {
@@ -312,6 +321,104 @@ AzureActivity
     dimension: 'workflow'
     enabled: missedRunRulesEnabled
     deploy: !empty(estateRepo)
+  }
+  // ---- 4.0.0 self-improvement (plan 4.7): SI-1 to SI-5 -----------------------------------------
+  // They read only the rows the self-improve workflow sends from the default branch
+  // (self_improve_event, self_improve_status, self_improve_drill; harnesslib/collect.py SI_COLUMNS),
+  // never pr_run or pr_check (untrusted archives). Their items are alert-routes.yml not_wake_up
+  // entries, so they notify (e-mail and Teams on ag-<stem>-notify); the team pages one by moving its
+  // item to wake_up (D8: SI-5 is the candidate). With self-improvement off no row matches and they
+  // stay quiet. A log alert sees 2 days at most, so the week and 8-day conditions read the nightly
+  // status row (stops_7d, last_run), not the event history.
+  {
+    // A guard refused an agent's change: HX-BOTPR protected_path or check_weakened (the controller's
+    // attempt and stop rows), or the engine refused a patch before it was pushed (patch_refused).
+    suffix: 'si1-guard-violation'
+    item: 'SI-1'
+    display: 'Security harness: self-improvement guard refused an agent change (protected path, weakened check, patch refused)'
+    severity: 1
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and reason in (${siGuardReasons}) | project TimeGenerated, repo, run_id, issue_number, pr_number, stage, outcome, reason, check_id, actor'
+    window: 'PT2H'
+    frequency: freq
+    stateful: false
+    dimension: ''
+    enabled: true
+    deploy: true
+  }
+  {
+    // Misuse: a go-ahead or raise label from someone not allowed, a snooze or dismissal by a bot, agent
+    // or non-writer (stage misuse), and HX-SELFIMPROVE's merge by a harness identity or activity while
+    // switched off (the health job's rows, reason merge_by_harness or activity_while_off).
+    suffix: 'si2-misuse'
+    item: 'SI-2'
+    display: 'Security harness: self-improvement misuse (go-ahead not allowed, merge by a harness identity, activity while off)'
+    severity: 1
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and (stage == "misuse" or reason in (${siMisuseReasons})) | project TimeGenerated, repo, run_id, issue_number, pr_number, stage, outcome, reason, actor'
+    window: 'PT2H'
+    frequency: freq
+    stateful: false
+    dimension: ''
+    enabled: true
+    deploy: true
+  }
+  {
+    // A cap reached: a task stopped on a per-issue limit or the spend limit, or an issue made to wait
+    // on a global limit (starts per day or week, open agent pull requests, spend per day or month).
+    suffix: 'si3-cap-reached'
+    item: 'SI-3'
+    display: 'Security harness: self-improvement limit reached (a task stopped or an issue waits)'
+    severity: 2
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and ((stage == "stop" and reason in (${siCapStops})) or (outcome == "waiting" and reason in (${siCapWaits}))) | project TimeGenerated, repo, run_id, issue_number, stage, outcome, reason'
+    window: 'PT2H'
+    frequency: freq
+    stateful: false
+    dimension: ''
+    enabled: true
+    deploy: true
+  }
+  {
+    // Three or more stopped tasks in 7 days (the newest status row's stops_7d), one alert per repo,
+    // resolved by itself when a later status row is under 3.
+    suffix: 'si3-stops-this-week'
+    item: 'SI-3'
+    display: 'Security harness: three or more self-improvement tasks stopped in 7 days'
+    severity: 2
+    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, stops_7d) by repo = tolower(repo) | where stops_7d >= 3 | project repo, stops_7d | extend TimeGenerated = now()'
+    window: 'P2D'
+    frequency: 'PT1H'
+    stateful: true
+    dimension: 'repo'
+    enabled: true
+    deploy: true
+  }
+  {
+    // Switch on and no completed weekly run for 8 days (the newest status row's last_run; empty is
+    // unknown and alerts). A repo with no status row at all is repo-nightly-missed's.
+    suffix: 'si4-weekly-run-missed'
+    item: 'SI-4'
+    display: 'Security harness: self-improvement is on and has not completed its weekly run for 8 days'
+    severity: 2
+    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, switch_state, last_run) by repo = tolower(repo) | where switch_state == "on" | extend last = todatetime(last_run) | where isnull(last) or last < now() - ${siRunMaxDays}d | project repo, last_run | extend TimeGenerated = now()'
+    window: 'P2D'
+    frequency: 'PT1H'
+    stateful: true
+    dimension: 'repo'
+    enabled: true
+    deploy: true
+  }
+  {
+    // A scheduled drill was not blocked by the gate (plan 3.11, D8: e-mail; page by moving SI-5 to wake_up).
+    suffix: 'si5-drill-not-blocked'
+    item: 'SI-5'
+    display: 'Security harness: a scheduled drill passed the gate (not blocked)'
+    severity: 1
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_drill" and outcome == "not_blocked" | project TimeGenerated, repo, run_id, drill, check_id, reason'
+    window: 'PT2H'
+    frequency: freq
+    stateful: false
+    dimension: ''
+    enabled: true
+    deploy: true
   }
 ]
 

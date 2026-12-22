@@ -129,7 +129,7 @@ def test_first_apply_writes_the_record_as_an_empty_deployment_not_tags(tmp_path)
     rec = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"] and "harness-github-alerts-drift" in c["argv"])
     tpl = json.loads(Path(rec["argv"][rec["argv"].index("-f") + 1]).read_text()) if Path(rec["argv"][rec["argv"].index("-f") + 1]).exists() else None
     base = json.loads(rec["param_files"][0]["text"])["parameters"]["baseline"]["value"]
-    assert base["step"] == "github-alerts" and len(base["resources"]) == 10   # round 2 B1: no ESTATE_REPO, no estate-jobs-missed
+    assert base["step"] == "github-alerts" and len(base["resources"]) == 16   # round 2 B1: no ESTATE_REPO, no estate-jobs-missed; 4.0.0: six SI rules
     assert not [c for c in calls if c["argv"][:1] == ["tag"] or "tags/write" in " ".join(c["argv"]) or c["argv"][:2] == ["resource", "tag"]]
     assert tpl is None or tpl["resources"] == []   # the template file is temporary; when still there, it has no resource
     assert "Drift: nothing to compare yet" in p.stdout
@@ -166,7 +166,7 @@ def test_overwrite_drift_proceeds_and_records_the_new_state(tmp_path):
     assert "--overwrite-drift: this run sets the 1 changed resource(s) back" in p.stdout
     assert deploys(calls) == ["harness-github-alerts", "harness-github-alerts-drift"]
     p, _ = sb.run(["plan", "github-alerts"])
-    assert p.returncode == 0 and "Drift: none (10 harness-owned resources" in p.stdout, p.stdout
+    assert p.returncode == 0 and "Drift: none (16 harness-owned resources" in p.stdout, p.stdout
 
 
 def test_a_deleted_rule_is_listed_and_not_refused(tmp_path):
