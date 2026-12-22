@@ -49,6 +49,7 @@ REPO = HERE.parent.parent
 PENDING_GUIDE: dict[str, str] = {
     "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
     "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
+    "licences.yml": "4.0.0 PR-11 licence policy (group N3); the guide section is written by group Q1 in wave 2",
     "flaky-tests.yml": "4.0.0 flaky test quarantine (HX-FLAKY, group D2); the guide section is written by group Q1 in wave 2",
 }
 # Files in harness/config that no team copies or edits: general facts the harness code reads from its
