@@ -187,7 +187,7 @@ them with yours.
    It writes every caller of `harness/templates/caller/` to `.github/workflows/`, each `uses:` pinned
    as `OWNER/HARNESS/.github/workflows/<name>.yml@<release commit> # vX.Y.Z`: the templates name the
    harness as the placeholder `OWNER/HARNESS`, and the command fills in the harness owner/repo from the
-   release's `harness/SOURCE`, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
+   release's `SOURCE` file, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
    harness or another organisation's copy needs no edit). `--self-improve` also copies
    `self-improve.yml`. For a beta release it also writes `harness_channel: beta` to
    `.harness/updates.yml`. It commits nothing: review and commit the files. It ends with the
