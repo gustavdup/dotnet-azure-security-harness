@@ -58,6 +58,21 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/guards.py",
     "harness/lib/harnesslib/selfimprove/**",
+    "harness/lib/harnesslib/aggregate.py",
+    "harness/lib/harnesslib/result.py",
+    "harness/lib/harnesslib/prcomment.py",
+    "harness/lib/harnesslib/gateproof.py",
+    "harness/lib/harnesslib/verdict_missing.py",
+    "harness/lib/harnesslib/paths.py",
+    "harness/validate/plants/run.py",
+    "harness/validate/release-suite.sh",
+    "**/conftest.py",
+    "harness/version",
+    "harness/dockerfile",
+    "harness/versions.yml",
+    "harness/images/**",
+    "harness/bin/setup-job.sh",
+    "harness/config/versions.product.yml",
     "harness/selfimprove/hooks/**",
     "harness/templates/agents/**",
     "harness/templates/caller/**",
@@ -151,8 +166,8 @@ def decide(event):
 def main():
     agent = sys.argv[sys.argv.index("--agent") + 1] if "--agent" in sys.argv else "copilot"
     try:
-        event = json.loads(sys.stdin.read() or "{}")
-        if not isinstance(event, dict):
+        event = json.loads(sys.stdin.read())
+        if not isinstance(event, dict) or not (event.get("toolName") or event.get("tool_name")):
             raise ValueError("not an object")
         reason = decide(event)
     except Exception as exc:  # noqa: BLE001 - cannot read the call: deny (fail closed)

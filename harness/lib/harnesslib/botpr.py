@@ -195,13 +195,18 @@ def _diff(b, h, path: tuple, zone: bool) -> list:
     return [f"{where}: changed"]
 
 
+WORKFLOW_CATEGORIES = ("new-gate", "harness-fix")
+
+
 def workflow_edit_problems(base_text: str | None, head_text: str | None, rel: str, go_ahead: bool,
-                           harness_repo: bool, editable_workflow_kinds: tuple) -> list:
+                           harness_repo: bool, editable_workflow_kinds: tuple, category: str = "") -> list:
     """Why this workflow change is not the narrow exception ([] when it is)."""
     if not harness_repo:
         return ["workflows are agent-locked in a product repo"]
     if EDITABLE_KIND_CODE_SCANNING not in tuple(editable_workflow_kinds or ()):
         return ["no workflow kind is agent-editable (agent_editable_workflows)"]
+    if str(category or "") not in WORKFLOW_CATEGORIES:
+        return [f"a {category or 'task with no provable category'} task never changes a workflow"]
     if not go_ahead:
         return ["a workflow change needs a person's go-ahead on the task"]
     if PurePosixPath(rel).stem.lower() in NEVER_EDITABLE_WORKFLOWS:
@@ -260,7 +265,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         lock = agentpaths.locked_by(rel)
         if lock:
             if agentpaths.is_workflow(rel):
-                why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds)
+                why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat)
                 if not why:
                     continue          # the narrow exception: allowed, and checked for weakening below
                 fails.append(("protected_path", f"{rel}: {'; '.join(why[:3])}"))
@@ -287,9 +292,16 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: {cat or 'a task with no provable category'} may add new files only"))
         elif cat == "repo-config" and (deleted or weaken._removed_lines(base_t, head_t)):   # noqa: SLF001
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
+        elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
+            fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     return fails
+
+
+def _doc_or_test(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return agentpaths.is_test_path(rel) or p.startswith("harness/docs/") or p.endswith((".md", ".txt"))
 
 
 def _verdict(fails: list) -> Verdict:
@@ -437,7 +449,7 @@ def task_from_pr(head_ref: str, body: str) -> tuple:
     return n, ("" if n is not None else "the branch and the body name no task issue")
 
 
-def gather(gh, repo: str, event: dict, changed: list, settings) -> PrFacts:
+def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=()) -> PrFacts:
     """PrFacts from the pull_request event payload and the API (read only)."""
     from .selfimprove import gh as ghmod
     from .selfimprove import goahead, model, names
@@ -484,6 +496,11 @@ def gather(gh, repo: str, event: dict, changed: list, settings) -> PrFacts:
         problems.append(f"issue #{n} was not opened by the harness")
     if issue.get("pull_request"):
         problems.append(f"#{n} is a pull request, not an issue")
+    # A task is an agent's: a person's pull request (on a reserved branch, or naming a task in its body)
+    # never borrows a task's category or go-ahead.
+    probe = PrFacts(repo, facts.pr_number, facts.author_login, facts.author_type, head_ref="", commit_authors=[])
+    if not applies(probe, list(agent_logins)):
+        problems.append(f"the author {facts.author_login} is not an agent, so issue #{n} is not this pull request's task")
     if facts.head_ref.startswith(names.COPILOT_BRANCH_PREFIX):
         assignees = _logins(a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict))
         if facts.author_login.lower() not in assignees:
@@ -584,7 +601,7 @@ def main(a) -> int:
             _base_tree(repo_root, base, [settings_rel] if agentpaths.norm(settings_rel) else [], d / "settings")
             settings = config.load(d / "settings" / settings_rel,
                                    allow_fake=bool(os.environ.get(ghmod.FAKE_ENV)))
-            facts = gather(gh, repo, event, changed, settings)
+            facts = gather(gh, repo, event, changed, settings, agent_logins)
             if not applies(facts, agent_logins):
                 r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
                                   detail=f"not an agent pull request (author {facts.author_login}): not judged")

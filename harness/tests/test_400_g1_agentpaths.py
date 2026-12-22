@@ -20,6 +20,10 @@ LOCKED = [
     "harness/lib/harnesslib/guards.py", "harness/lib/harnesslib/selfimprove/controller.py",
     "harness/selfimprove/hooks/harness-guard.py", "harness/templates/agents/x.md", "harness/templates/caller/pr-gate.yml",
     "harness/templates/githooks/pre-commit", "harness/github/repo-baseline/plan.py",
+    "harness/lib/harnesslib/aggregate.py", "harness/lib/harnesslib/result.py", "harness/lib/harnesslib/prcomment.py",
+    "harness/lib/harnesslib/gateproof.py", "harness/validate/plants/run.py", "harness/validate/release-suite.sh",
+    "harness/tests/conftest.py", "harness/VERSION", "harness/Dockerfile", "harness/versions.yml",
+    "harness/images/semgrep/Dockerfile", "harness/bin/setup-job.sh", "harness/config/versions.product.yml",
 ]
 OPEN = ["src/App/Program.cs", "src/App/App.csproj", "tests/App.Tests/AppTests.cs", "README.md", ".github/dependabot.yml",
         ".harness/app.yml", ".harness/updates.yml", "harness/lib/harnesslib/policy.py", "harness/lib/harnesslib/newcheck.py",

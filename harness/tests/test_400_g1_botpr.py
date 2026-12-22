@@ -157,6 +157,26 @@ def wf(tmp_path, after, before=SCAN, rel=".github/workflows/scan.yml", **kw):
     return B.judge(f, b, h, kw.pop("harness_repo", True), kw.pop("kinds", KINDS))
 
 
+@pytest.mark.parametrize("category", ["dependency-fix", "missing-test", "repo-config", ""])
+def test_workflow_exception_is_for_harness_categories_only(tmp_path, category):
+    rel = ".github/workflows/scan.yml"
+    b, h, ch = trees(tmp_path, {rel: SCAN}, {rel: WIDER})
+    v = B.judge(facts(changed_files=ch, category=category, go_ahead=True), b, h, True, KINDS)
+    assert v.reason == "protected_path" and "never changes a workflow" in v.details[0]
+    b, h, ch = trees(tmp_path / "hf", {rel: SCAN}, {rel: WIDER})
+    assert B.judge(facts(changed_files=ch, category="harness-fix", go_ahead=True, allowed_paths=[rel]), b, h, True, KINDS).ok
+
+
+def test_new_gate_only_adds_to_existing_harness_files(tmp_path):
+    rel = "harness/lib/harnesslib/scanners.py"
+    b, h, ch = trees(tmp_path, {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 2\nC = 3\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
+    b, h, ch = trees(tmp_path / "2", {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 3\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "outside_category"
+    b, h, ch = trees(tmp_path / "3", {"harness/docs/X.md": "a\nb\n"}, {"harness/docs/X.md": "a\nc\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
+
+
 def test_workflow_value_added_in_the_harness_repo_with_go_ahead(tmp_path):
     assert wf(tmp_path, WIDER).ok
     with_more = SCAN.replace("          languages: ${{ matrix.language }}\n",
@@ -341,6 +361,12 @@ def test_main_copilot_branch_needs_the_issue_assigned(tmp_path, goahead_from_tim
     s, r, d = run(tmp_path, base_files=G.DEP_BASE, author="Copilot", head_ref="copilot/fix-x", agent_logins="",
                   edits={"tests/App.Tests/NewTests.cs": "[Fact] a\n"})
     assert (s, r) == ("FAIL", "no_task") and "not assigned" in d
+
+
+def test_main_person_on_a_reserved_branch_never_borrows_the_task(tmp_path, goahead_from_timeline):
+    s, r, d = run(tmp_path, base_files=G.DEP_BASE, author="alice", author_type="User", head_ref="harness-si/1-planted",
+                  edits=G.DEP_FIX)
+    assert (s, r) == ("FAIL", "outside_category") and "not an agent" in d
 
 
 def test_main_errors_never_pass(tmp_path, monkeypatch):

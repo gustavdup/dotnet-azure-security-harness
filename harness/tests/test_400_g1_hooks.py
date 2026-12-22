@@ -81,13 +81,10 @@ def test_everything_else_is_allowed(payload):
     assert hook(payload, "claude") == (0, "")
 
 
-@pytest.mark.parametrize("raw", ["garbage", "[1, 2]", ""])
+@pytest.mark.parametrize("raw", ["garbage", "[1, 2]", "", "{}"])
 def test_unreadable_input_is_denied(raw):
     rc, out = hook(None, raw=raw)
-    if raw == "":
-        assert rc == 0            # an empty event names no tool and no path
-    else:
-        assert rc == 2 and json.loads(out)["permissionDecision"] == "deny"
+    assert rc == 2 and json.loads(out)["permissionDecision"] == "deny"
 
 
 def test_templates():

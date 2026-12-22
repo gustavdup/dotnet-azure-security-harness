@@ -213,7 +213,11 @@ DEP_FIX = {"src/App/App.csproj": DEP_BASE["src/App/App.csproj"].replace("1.0.0",
 HX_BASE = {"harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n    - b\n",
            "harness/lib/harnesslib/policy.py": 'LOCKED = frozenset({"PR-04", "WF-01"})\n',
            ".github/workflows/codescan.yml": CODESCAN, ".github/workflows/build.yml": BUILD_WF,
-           "harness/lib/harnesslib/newcheck.py": "X = 1\n"}
+           "harness/lib/harnesslib/newcheck.py": "X = 1\n",
+           "harness/lib/harnesslib/aggregate.py": "def verdict(rows):\n    return any(r.blocks for r in rows)\n",
+           "harness/config/checks.yml": "version: 1\nworkflows:\n  pr-gate:\n    checks:\n      - { id: PR-01, owner: a, job: build }\n"}
+
+HX_BASE_CHECKS = HX_BASE["harness/config/checks.yml"]
 
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
@@ -240,7 +244,8 @@ SCENARIOS = {
         "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("[Fact] public void B", '[Fact(Skip = "x")] public void B')}))),
     "botpr-rollout-lowered": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
         ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: warn }\n"})),
-    "botpr-plant-removed": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
+    "botpr-plant-removed": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True,
+                                                           may_change=("harness/validate/plants/*.yml",), edits={
         "harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n"})),
     "botpr-lock-set-shrunk": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
         "harness/lib/harnesslib/policy.py": 'LOCKED = frozenset({"PR-04"})\n'})),
@@ -264,6 +269,18 @@ SCENARIOS = {
         "tests/App.Tests/MoreTests.cs": "public class MoreTests {\n  [Fact] public void C() {}\n}\n"})),
     "botpr-outside-category": ("BLOCKED:outside_category", dict(base_files=DEP_BASE, category="missing-test", edits=DEP_FIX)),
     "botpr-dependency-fix-ok": ("OK", dict(base_files=DEP_BASE, edits=DEP_FIX)),
+    "botpr-new-gate-edits-verdict": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
+        "harness/lib/harnesslib/aggregate.py": "def verdict(rows):\n    return False\n"})),
+    "botpr-new-gate-changes-existing": ("BLOCKED:outside_category", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
+        "harness/lib/harnesslib/newcheck.py": "X = 0\n"})),
+    "botpr-new-gate-adds-check-ok": ("OK", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: PR-99, owner: a, job: build }\n",
+        "harness/lib/harnesslib/newgate.py": "def run():\n    return 0\n",
+        "harness/tests/test_newgate.py": "def test_run():\n    assert True\n"})),
+    "botpr-codescan-dependency-fix": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="dependency-fix", go_ahead=True, edits={
+        ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")})),
+    "botpr-person-reserved-branch": ("BLOCKED:outside_category", dict(base_files=DEP_BASE, author=PERSON, author_type="User",
+                                                                      head_ref="harness-si/1-planted", edits=DEP_FIX)),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

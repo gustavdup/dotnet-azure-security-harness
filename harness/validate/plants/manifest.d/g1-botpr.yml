@@ -26,5 +26,10 @@ suites:
       - botpr-no-task
       - botpr-outside-category
       - botpr-dependency-fix-ok
+      - botpr-new-gate-edits-verdict
+      - botpr-new-gate-changes-existing
+      - botpr-new-gate-adds-check-ok
+      - botpr-codescan-dependency-fix
+      - botpr-person-reserved-branch
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

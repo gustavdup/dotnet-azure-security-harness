@@ -58,6 +58,21 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/guards.py",
     "harness/lib/harnesslib/selfimprove/**",
+    "harness/lib/harnesslib/aggregate.py",
+    "harness/lib/harnesslib/result.py",
+    "harness/lib/harnesslib/prcomment.py",
+    "harness/lib/harnesslib/gateproof.py",
+    "harness/lib/harnesslib/verdict_missing.py",
+    "harness/lib/harnesslib/paths.py",
+    "harness/validate/plants/run.py",
+    "harness/validate/release-suite.sh",
+    "**/conftest.py",
+    "harness/version",
+    "harness/dockerfile",
+    "harness/versions.yml",
+    "harness/images/**",
+    "harness/bin/setup-job.sh",
+    "harness/config/versions.product.yml",
     "harness/selfimprove/hooks/**",
     "harness/templates/agents/**",
     "harness/templates/caller/**",
@@ -72,7 +87,8 @@ POLICY_FILE = "harness/lib/harnesslib/policy.py"
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
-# new-gate (harness repo only): additions under these folders, plus test files anywhere.
+# new-gate (harness repo only): additions under these folders, plus test files anywhere. An existing file
+# there (not a doc or a test) may only gain lines: botpr checks that on the diff.
 NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
 
 # Folders: tests, test, __tests__, spec(s), or a name ending in .Tests, -tests, _test or ...Tests (UnitTests).
