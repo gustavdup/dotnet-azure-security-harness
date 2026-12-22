@@ -118,3 +118,48 @@ def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path, capsys)
     assert R.main(["notes", "--git", str(root), "--version", VERSION, "--repo", REPO]) == 0
     out = capsys.readouterr().out
     assert "attestation=" in out and "### Upgrading from 3.4.x" in out
+
+
+# ------------------------------------------------------------------ WF-01's release lookup offline
+def _fake_state(tmp_path, tag="v4.0.0-beta.1", sha="1" * 40):
+    import sys
+    fg = ROOT / "harness" / "validate" / "plants" / "fakegh"
+    for d in (fg, fg / "handlers"):
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    import fakeapi
+    import rel_releases
+    f = fakeapi.FakeGitHub.empty("acme/app")
+    rel_releases.add_release(f, "acme/harness", tag, sha)
+    f.path = tmp_path / "gh.json"
+    f.save()
+    return f.path
+
+
+def test_release_pin_check_reads_the_fake_github_offline(tmp_path, monkeypatch):
+    from harnesslib import guards as G
+    from harnesslib.selfimprove import gh as ghmod
+    monkeypatch.setenv(ghmod.FAKE_ENV, str(_fake_state(tmp_path)))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    get = G._release_lookup()
+    code, body = get("/repos/acme/harness/git/ref/tags/v4.0.0-beta.1")
+    assert code == 200 and body["object"]["sha"] == "1" * 40
+    assert get("/repos/acme/harness/releases/tags/v4.0.0-beta.1")[1]["prerelease"] is True
+    assert get("/repos/acme/harness/releases/tags/v9.9.9")[0] == 404
+    caller = ("jobs:\n  harness:\n    uses: acme/harness/.github/workflows/pr-gate.yml@" + "1" * 40 + " # v4.0.0-beta.1\n")
+    assert G.release_pin_problems({".github/workflows/pr-gate.yml": caller}, "acme/harness", get) == []
+    other = caller.replace("1" * 40, "2" * 40)
+    assert G.release_pin_problems({".github/workflows/pr-gate.yml": other}, "acme/harness", get)
+
+
+def test_release_pin_check_never_uses_the_fake_inside_github_actions(tmp_path, monkeypatch):
+    import pytest
+    from harnesslib import guards as G
+    from harnesslib.selfimprove import gh as ghmod
+    monkeypatch.setenv(ghmod.FAKE_ENV, str(_fake_state(tmp_path)))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(ghmod.GitHubError):
+        G._release_lookup()
+    monkeypatch.delenv(ghmod.FAKE_ENV)
+    from harnesslib.releasecheck import live_gh_get
+    assert G._release_lookup() is live_gh_get

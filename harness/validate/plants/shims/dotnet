@@ -4,6 +4,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 real=${WFRUN_REAL_DOCKER:-$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -) command -v docker)}
 # 3.3.1 T1 meta-test: WFRUN_STUB_SCANNER=dotnet makes every dotnet call exit 2 (restore, build, NuGet Audit).
 [ "${WFRUN_STUB_SCANNER:-}" = dotnet ] && { echo "stub scanner (dotnet): exit 2" >&2; exit 2; }
-exec "$real" run --rm -i -v "$WFRUN_SCRATCH:$WFRUN_SCRATCH" -v harness-nuget:/root/.nuget/packages \
+# 4.0.0 REL: the NuGet packages folder is a host folder (WFRUN_NUGET_DIR, also NUGET_PACKAGES for the
+# job's own steps), as on a runner, so PR-11 reads the restored packages' licences outside the container.
+nuget=${WFRUN_NUGET_DIR:?wfrun.py sets WFRUN_NUGET_DIR}
+mkdir -p "$nuget"
+exec "$real" run --rm -i -v "$WFRUN_SCRATCH:$WFRUN_SCRATCH" -v "$nuget:/root/.nuget/packages" \
   -e CI -e DOTNET_NOLOGO -e DOTNET_CLI_TELEMETRY_OPTOUT -e GITHUB_ENV -e GITHUB_PATH -e RUNNER_TEMP -e GITHUB_WORKSPACE \
   -w "$PWD" mcr.microsoft.com/dotnet/sdk:10.0 dotnet "$@"

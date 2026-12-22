@@ -35,6 +35,8 @@ FIXTURES = HERE / "fixtures"
 PLACEHOLDER_SOURCE = "example-owner/dotnet-azure-security-harness"
 SOURCE = PLACEHOLDER_SOURCE   # set in main() by derive_source()
 SIM_SHA = "1" * 40
+PRODUCT_REPO = "OWNER/product"   # wfrun.py --repository default
+PR_AUTHOR = "dev-person"         # wfrun.py --pr-author default
 # The day the scenario dates below were written. Dates in a scenario's .harness files (base commit
 # and pull request alike) are moved by (today's UTC date - SNAPSHOT) days, so windows such as
 # warn-until (at most 90 days ahead) and suppression caps stay valid whenever the suite runs.
@@ -523,13 +525,15 @@ jobs:
 
 
 def plant_no_unit_tests(r):
-    """Only the security test project in the solution (no plain unit test project)."""
+    """Only the security test project in the solution (no plain unit test project). 4.0.0: the startup
+    smoke test project (PR-10's, also a test project) goes too."""
     import re as _re
     f = next(r.glob("*.sln"))   # the fixture-app solution
     t = f.read_text()
-    guid = "C3D68FD9-64F1-4AD0-A917-9B3176521B59"
-    t = _re.sub(r'Project\("\{FAE04EC0[^\n]*Fixture\.Tests\.csproj[^\n]*\nEndProject\n', "", t)
-    t = "\n".join(line for line in t.split("\n") if guid not in line) + ("" if t.endswith("\n") else "")
+    for proj, guid in (("Fixture\\.Tests", "C3D68FD9-64F1-4AD0-A917-9B3176521B59"),
+                       ("Fixture\\.StartupSmokeTests", "0B0C32BB-A63A-4557-B3BC-7CCE15B7C876")):
+        t = _re.sub(r'Project\("\{FAE04EC0[^\n]*' + proj + r'\.csproj[^\n]*\nEndProject\n', "", t)
+        t = "\n".join(line for line in t.split("\n") if guid not in line) + ("" if t.endswith("\n") else "")
     f.write_text(t)
 
 
@@ -1444,6 +1448,29 @@ def derive_source(tree: Path, override: str = "") -> str:
     return PLACEHOLDER_SOURCE
 
 
+def sim_version(tree: Path) -> str:
+    return (tree / "harness" / "VERSION").read_text().strip()
+
+
+def build_fakegh(tree: Path, path: Path) -> None:
+    """4.0.0 REL: the fake GitHub the simulated gate reads offline. The callers' pin (SIM_SHA with the
+    tree's version comment) is a published release of SOURCE (WF-01's release-pin check), and pull
+    request #1 of the simulated repo is a person's, with one commit (HX-BOTPR: not an agent's)."""
+    sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
+    sys.path.insert(0, str(tree / "harness" / "lib"))
+    import fakeapi  # noqa: PLC0415
+    sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh" / "handlers"))
+    import rel_releases  # noqa: PLC0415
+    f = fakeapi.FakeGitHub.empty(PRODUCT_REPO)
+    rel_releases.add_release(f, SOURCE, f"v{sim_version(tree)}", SIM_SHA)
+    pr = f.as_actor(PR_AUTHOR).request("POST", f"/repos/{PRODUCT_REPO}/pulls",
+                                       {"title": "Planted change", "head": "change", "base": "main", "body": ""})
+    f.repo(PRODUCT_REPO)["pulls"][str(pr["number"])]["commits"] = [
+        {"sha": "c" * 40, "author": {"login": PR_AUTHOR}, "committer": {"login": "web-flow"}}]
+    f.path = path
+    f.save()
+
+
 def build_sim(tree: Path, dest: Path) -> None:
     """The simulated product repo: the tree's fixture-app, its settings templates as .harness/, its
     caller templates pinned to a placeholder harness repo, and its Dependabot template. Built from
@@ -1453,8 +1480,15 @@ def build_sim(tree: Path, dest: Path) -> None:
     (dest / ".github/workflows").mkdir(parents=True)
     for f in sorted((tree / "harness/templates/caller").glob("*.yml")):
         (dest / ".github/workflows" / f.name).write_text(
-            f.read_text().replace("OWNER/HARNESS", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA))
+            f.read_text().replace("OWNER/HARNESS", SOURCE).replace("CHANGE-ME-40-char-commit-sha", SIM_SHA)
+            .replace("# vX.Y.Z", f"# v{sim_version(tree)}"))
     shutil.copy(tree / "harness/templates/dependabot/dependabot.yml", dest / ".github/dependabot.yml")
+    if "-beta." in sim_version(tree):
+        # A beta pin needs the beta channel (WF-01, WF-02, HX-VERSIONS), as install-callers sets it.
+        upd = dest / ".harness" / "updates.yml"
+        text = upd.read_text()
+        assert "harness_channel: stable" in text, "the updates.yml template no longer says harness_channel: stable"
+        upd.write_text(text.replace("harness_channel: stable", "harness_channel: beta", 1))
     sh("git init -q -b main", dest)
     commit(dest, "simulated product repo")
 
@@ -1499,7 +1533,7 @@ def prepare(repo: Path, plant, name: str, delta) -> str:
 
 def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     plant, jobs, want, *rest = SCENARIOS[name]
-    extra = ["--source", SOURCE, *(rest[0] if rest else [])]
+    extra = ["--source", SOURCE, "--fakegh", str(WORK / "fakegh.json"), *(rest[0] if rest else [])]
     base = WORK / "runs" / name
     if base.exists():
         shutil.rmtree(base)
@@ -1534,23 +1568,31 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
                                                            base=base, tree=tree, log=log, jobs=jobs, extra=extra))
 
 
+NEW_FULL_JOBS = ("js-audit", "startup-smoke")
+
+
 def with_mode(tree: Path, jobs: list[str], name: str) -> list[str]:
     """The job list with the Gate mode job first when the tree's pr-gate has one and a listed job
-    needs it (or the verdict runs, which reads its outputs). NO_MODE scenarios keep their list."""
+    needs it (or the verdict runs, which reads its outputs). NO_MODE scenarios keep their list.
+    4.0.0: a full-gate scenario (build-test and the verdict) also runs the jobs added since its list
+    was written (NEW_FULL_JOBS: PR-01-JS, PR-10), or the verdict blocks on their missing results."""
     import yaml
-    if name in NO_MODE or "mode" in jobs:
-        return list(jobs)
     wf = yaml.safe_load((tree / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"))
     all_jobs = wf.get("jobs") or {}
+    jobs = list(jobs)
+    if name in NO_MODE or "mode" in jobs:
+        return jobs
     if "mode" not in all_jobs:
-        return list(jobs)      # an older tree: no mode job to run
+        return jobs      # an older tree: no mode job to run
+    if "verdict" in jobs and "build-test" in jobs:
+        at = jobs.index("verdict")
+        jobs[at:at] = [j for j in NEW_FULL_JOBS if j in all_jobs and j not in jobs]
     def needs(j):
         n = (all_jobs.get(j) or {}).get("needs") or []
         return [n] if isinstance(n, str) else list(n)
     if "verdict" in jobs or any("mode" in needs(j) for j in jobs):
         return ["mode", *jobs]
-    return list(jobs)
-
+    return jobs
 
 def caller_name(c) -> str:
     """The name the caller's verdict job reports (the simulated repo's own copy of the caller
@@ -1893,6 +1935,7 @@ def main():
         shutil.rmtree(WORK / "sim")
     WORK.mkdir(parents=True, exist_ok=True)
     build_sim(TREE, WORK / "sim")
+    build_fakegh(TREE, WORK / "fakegh.json")
     for n in names:
         try:
             st, notes = run(TREE, n, a.keep)

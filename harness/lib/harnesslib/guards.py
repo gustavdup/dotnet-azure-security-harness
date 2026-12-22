@@ -401,6 +401,24 @@ class ReleaseLookupFailed(Exception):
     """A tag or release of the harness source could not be read: WF-01 ends ERROR, never PASS."""
 
 
+def _release_lookup():
+    """The GitHub lookup for WF-01's release-pin check: the live API, or offline (the plants'
+    simulated gate, HARNESS_SI_FAKEGH set) the fake GitHub, which gh.client() refuses inside GitHub
+    Actions, so a workflow can never be pointed at it."""
+    from .selfimprove import gh as ghmod
+    if not os.environ.get(ghmod.FAKE_ENV, "").strip():
+        from .releasecheck import live_gh_get
+        return live_gh_get
+    client = ghmod.client(read_only=True)
+
+    def get(path: str):
+        try:
+            return 200, client.request("GET", path)
+        except ghmod.GitHubError as exc:
+            return exc.status, None
+    return get
+
+
 def release_pin_problems(files: dict[str, str], source: str, gh_get) -> list[str]:
     """TODO row 2: every harness pin must be the commit of a published release of `source`: a
     '# vX.Y.Z' comment, a tag of that name on that exact commit, and a GitHub release for the tag
@@ -654,8 +672,7 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
                     problems.append(_P("wf-persist-credentials", path, f"{path}:{jname}: actions/checkout without persist-credentials: false"))
     if harness_source:
         if pin_lookup is None and os.environ.get(RELEASE_CHECK_ENV, "").strip() == "1":
-            from .releasecheck import live_gh_get
-            pin_lookup = live_gh_get
+            pin_lookup = _release_lookup()
         if pin_lookup is not None:
             problems += release_pin_problems(files, harness_source, pin_lookup)   # a failed lookup raises: ERROR
     n = max(1, len(files))

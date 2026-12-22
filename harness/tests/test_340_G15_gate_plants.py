@@ -48,6 +48,14 @@ def test_only_the_no_mode_scenarios_leave_it_out():
     assert G.with_mode(ROOT, G.FULL_JOBS, "mode-missing-fails-closed") == G.FULL_JOBS
 
 
+def test_a_full_gate_scenario_also_runs_the_4_0_jobs():
+    # 4.0.0 REL: PR-01-JS and PR-10 have their own jobs; without them the verdict blocks on missing results.
+    jobs = G.with_mode(ROOT, G.FULL_JOBS, "full-clean")
+    assert jobs[0] == "mode" and jobs[-1] == "verdict"
+    assert {"js-audit", "startup-smoke"} <= set(jobs) and jobs.index("startup-smoke") < jobs.index("verdict")
+    assert "js-audit" not in G.with_mode(ROOT, ["build-test", "policy"], "x")      # no verdict: as listed
+
+
 def test_an_older_tree_without_a_mode_job_runs_its_list(tmp_path):
     (tmp_path / ".github/workflows").mkdir(parents=True)
     wf = {k: v for k, v in WF.items()}
