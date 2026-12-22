@@ -155,7 +155,7 @@ read access to them under "Manage Actions access", as for the harness image. See
 
 A product repo does not copy the harness code. It keeps the short caller workflows (one per harness
 workflow it uses), a settings folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v3.4.1`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v4.0.0-beta.1`, the harness repo
 `OWNER/dotnet-azure-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
@@ -165,33 +165,35 @@ them with yours.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v3.4.1 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
-   git -c advice.detachedHead=false clone --branch v3.4.1 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.1 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.1 https://github.com/OWNER/dotnet-azure-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-azure-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
-   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.4.1 ... is
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v4.0.0-beta.1 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
-2. Copy the caller workflows into `.github/workflows/` and pin them. The templates name the
-   harness as the placeholder `OWNER/HARNESS`: the loop replaces it with the owner/repo of your
-   harness clone (its `origin` remote, so a renamed harness or another organisation's copy needs no
-   edit), `CHANGE-ME-40-char-commit-sha` with `$SHA`, and `vX.Y.Z` with the tag:
+2. Copy the caller workflows into `.github/workflows/` and pin them with `install-callers`. From
+   the app checkout (clean: commit or stash first), with the harness cloned at the release tag beside
+   it, see what it will write, then write it:
    ```sh
-   HARNESS=$(git -C dotnet-azure-security-harness remote get-url origin \
-     | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')   # owner/repo of the harness
-   T=dotnet-azure-security-harness/harness/templates
-   mkdir -p APP/.github/workflows
-   for f in "$T"/caller/*.yml; do
-     sed -e "s|OWNER/HARNESS|$HARNESS|" \
-         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.4.1|" \
-         "$f" > "APP/.github/workflows/$(basename "$f")"
-   done
+   cd APP
+   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve
+   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve --apply
+   cd .. && T=dotnet-azure-security-harness/harness/templates
    ```
-   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v3.4.1`,
-   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v3.4.1`.
+   It writes every caller of `harness/templates/caller/` to `.github/workflows/`, each `uses:` pinned
+   as `OWNER/HARNESS/.github/workflows/<name>.yml@<release commit> # vX.Y.Z`: the templates name the
+   harness as the placeholder `OWNER/HARNESS`, and the command fills in the harness owner/repo from the
+   release's `harness/SOURCE`, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
+   harness or another organisation's copy needs no edit). `--self-improve` also copies
+   `self-improve.yml`. For a beta release it also writes `harness_channel: beta` to
+   `.harness/updates.yml`. It commits nothing: review and commit the files. It ends with the
+   `repo-baseline init` command of 1.3 (allowed actions).
+   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.1`,
+   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.1`.
    Keep each caller's `packages: read` grant: the jobs pull the harness image with it. Keep the
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
@@ -245,7 +247,7 @@ them with yours.
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
 `codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml`, each with the
-40-character SHA and `# v3.4.1`;
+40-character SHA and `# v4.0.0-beta.1`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -1964,7 +1966,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.4.1` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v4.0.0-beta.1` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is

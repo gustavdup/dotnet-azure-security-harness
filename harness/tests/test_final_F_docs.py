@@ -64,13 +64,25 @@ def _code(text: str) -> list[str]:
     return fence + spans
 
 
+def _versions(snippet: str) -> list[str]:
+    """Release versions in a command, a beta (X.Y.Z-beta.N) whole."""
+    return re.findall(r"(?<![\w.])v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?![\w.-])", snippet)
+
+
+def test_versions_read_a_beta_whole():
+    assert _versions("git clone --branch v4.0.0-beta.1 x") == ["4.0.0-beta.1"]
+    assert _versions("pin-image.sh ghcr.io/o/h:4.0.0-beta.12@sha256:x") == ["4.0.0-beta.12"]
+    assert _versions("git tag -a v4.0.0 -m v4.0.0") == ["4.0.0", "4.0.0"]
+    assert _versions("releasecheck verify vX.Y.Z-beta.N") == []
+
+
 def test_install_and_release_commands_use_the_current_release():
     bad = []
     for p in INSTALL_DOCS:
         for snippet in _code(p.read_text(encoding="utf-8")):
             if not re.search(r"clone --branch|release view|@v\d|# v\d|releasecheck|pin-image|git tag|git push", snippet):
                 continue
-            for v in re.findall(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.])", snippet):
+            for v in _versions(snippet):
                 if v != VERSION:
                     bad.append(f"{p.relative_to(ROOT)}: {snippet.strip()[:100]}")
     assert not bad, f"commands name a release other than harness/VERSION ({VERSION}): {bad}"

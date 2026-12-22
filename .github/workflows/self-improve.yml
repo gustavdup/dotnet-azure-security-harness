@@ -1910,7 +1910,10 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
-      - name: HX-SELFIMPROVE (caps, misuse, stale agent instructions, credentials) and the status
+      - # Log only (4.0.0-beta.1): this job has no credentials and no nightly aggregation, so its
+        # health result is a preview, never a verdict. HX-SELFIMPROVE is judged by the repo nightly
+        # (`self-improve health --nightly`); a red step here would be a false alarm.
+        name: HX-SELFIMPROVE preview (log only) and the status
         env:
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
@@ -1919,7 +1922,8 @@ jobs:
           python -m harnesslib self-improve health
           rc=$?
           python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json >/dev/null
-          exit "$rc"
+          echo "::notice title=HX-SELFIMPROVE preview::self-improve health exit $rc (log only; the repo nightly judges HX-SELFIMPROVE)"
+          exit 0
       - name: Results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

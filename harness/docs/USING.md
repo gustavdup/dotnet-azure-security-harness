@@ -1450,7 +1450,7 @@ has run green for a few weeks.
 - **Callers pinned to a version.** Each caller calls the harness workflow at the release's full commit
   SHA with a `# vX.Y.Z` comment. HX-VERSIONS fails a pin that is not a release; WF-01 fails a call to a
   branch, a tag or another repo.
-- **Installing in a product repo**: copy the callers and settings, run `repo-baseline init`, set the
+- **Installing in a product repo**: copy the callers (`harness/bin/install-callers`) and settings, run `repo-baseline init`, set the
   secrets and variables, open the pull request, make "Final verdict" required ([SETUP-GUIDE part
   1](SETUP-GUIDE.md#1-github)).
 - **Azure**: `harness/azure/setup.sh` once per install, then `add-repo` per product repo (SETUP-GUIDE
@@ -1474,6 +1474,32 @@ is TODO row 9 in [TODO.md](TODO.md)):
 4. The estate tokens read every product repo they check: `ESTATE_GITHUB_TOKEN` (Contents: read on
    the repos in `.harness/estate.yml` `repos:`, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (Deployments:
    read, EST-05); see [Secrets](#secrets-names-only).
+
+### One harness per organisation
+
+The harness repo is a library that each organisation owns. Product repos call its reusable workflows
+pinned by commit SHA, and every gate runs in the product repo; the harness repo itself lists the
+product repos only in `.harness/estate.yml`, for its read-only estate jobs.
+
+- **One organisation, one harness repo** for all its product repos. A private harness repo needs
+  Settings, Actions, General, Access set to "Accessible from repositories in the organization"
+  (the private harness checklist above).
+- **Another organisation gets its own copy, never a shared one.** Self-improvement opens its
+  new-gate and harness-fix pull requests in the harness repo; the estate list, the Azure install,
+  the alert routes, the tokens and the GitHub App, the data approval and the release approvers all
+  belong to one organisation; and agents never get write access to another organisation's harness.
+- **Making the copy.** A fork of a public repo cannot be private, so use "Use this template" (the
+  original must be marked as a template repository) or import it as a new private repo. Then install
+  it as for a first install ([SETUP-GUIDE](SETUP-GUIDE.md)): the callers name your copy through
+  `install-callers`, and your copy's releases record its own name ([Which harness a product repo
+  calls](#10-how-the-harness-is-installed)).
+- **Taking updates from the original.** Add it as a remote (`git remote add upstream <original>`),
+  fetch its tags, merge a release tag into a branch, open a pull request, then cut your own release
+  ([Harness release process](#24-harness-release-process-and-versioning)). Follow that release's
+  CHANGELOG "Upgrading from" steps. Keep your own changes small and in your own files, so these
+  merges stay easy.
+- **Giving back.** A generic improvement goes to the original as a normal pull request. Nothing flows
+  automatically in either direction.
 
 ## 11. How the harness updates
 
@@ -1508,14 +1534,25 @@ is TODO row 9 in [TODO.md](TODO.md)):
 Updates in the harness repo (its own Dependabot pull requests, merged changes) do not change installed
 repos until a release is cut and each repo merges its bump.
 
+To move a repo to a new release by hand (instead of Dependabot's pull request), run
+`harness/bin/install-callers --repo-dir APP` from a harness clone at the new tag, then `--apply`.
+It re-pins the callers the repo has and keeps their other lines (the default branch, your edits),
+adds callers the new release brings (not `self-improve.yml` unless `--self-improve`), and lists
+each caller that differs from the new template so you can compare (new permissions or inputs).
+A caller that calls another harness repo is left alone; after the harness repo was renamed or
+moved, add `--replace-source OLD_OWNER/OLD_REPO`. For a beta it also writes `harness_channel: beta`
+in the same change. Running it again changes nothing.
+
 **After each upgrade** with self-improvement or agents in use, run `python -m harnesslib agents-md
 --write` again and merge the change ([Agent instructions](#agent-instructions-agents-md)).
 
 **Upgrading to 4.0.0** (breaking): the `pr-gate.yml` caller must grant `issues: read` and the
 `repo-nightly.yml` caller `issues: write` (the 4.0.0 templates do); a caller without them makes GitHub
 refuse the whole run. Run `setup.sh core` first (results table schema 4, `HARNESS_AZURE_SCHEMA` 4), then
-`github-alerts` and `github-dashboards` (`upgrade` does all three). Copy the new caller
-`self-improve.yml` (it stays skipped until switched on). Then `repo-baseline plan --apply` for the new
+`github-alerts` and `github-dashboards` (`upgrade` does all three). Move the callers with
+`install-callers` (above; it reports the callers whose grants differ from the template) and add
+`--self-improve` for the new caller `self-improve.yml` (it stays skipped until switched on); for the
+beta it sets `harness_channel: beta` in the same pull request. Then `repo-baseline plan --apply` for the new
 labels and the environment `harness-self-improve` (default branch only; planned even though a
 `baseline.toml` written before 4.0.0 has no `[environments.harness-self-improve]` block), before any
 self-improvement secret goes in it, and give `BASELINE_TOKEN` Secrets: read. The new checks

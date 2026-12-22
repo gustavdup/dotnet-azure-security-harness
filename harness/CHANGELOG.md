@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0 (not released yet)
+## 4.0.0-beta.1 (22 Dec 2026)
 
 **Self-improvement and the new checks: the harness finds its own gaps and breakages, and an AI
 fixes them under people's control.** It opens one issue per root cause, has an AI review the issue
@@ -22,6 +22,10 @@ requests (HX-BOTPR), find what nothing covers (HX-COVERAGE), flaky tests (HX-FLA
 check package licences (PR-11). Releases can be betas. A team must change its callers, so this is a
 major release. The full reference: `harness/docs/SELF-IMPROVEMENT.md`; every decision behind it,
 with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
+
+**This is the first beta of 4.0.0** (a GitHub pre-release, `v4.0.0-beta.1`): only a product repo with
+`harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
+stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
 
 ### What is new
 
@@ -117,6 +121,18 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
 - **Agent instructions:** `python -m harnesslib agents-md --write` keeps a harness block in
   `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`; agent hooks for Copilot and Claude
   Code refuse edits to locked paths early. The pull request template has a reviewer checklist.
+- **New command `harness/bin/install-callers`**: installs or upgrades the harness callers in a product
+  repo from `harness/templates/caller/`, pinned to the release commit with its `# vX.Y.Z` comment
+  (the harness owner/repo from the release's `harness/SOURCE` file, the clone's `origin` remote or
+  `--source`). Dry run by default, `--apply` writes; it refuses a checkout with uncommitted changes, a
+  version without a release tag and a clone not at that tag. Existing callers are only re-pinned
+  (team edits kept; a difference from the new template is reported); a beta also sets
+  `harness_channel: beta`; it prints the `repo-baseline` command for the allowed actions. It
+  replaces the hand edit of every caller (SETUP-GUIDE 1.1).
+- **A manual self-improvement request on an existing issue** (label `harness-improve`, or dispatch
+  with `issue`) now quotes that issue's title and body as evidence, capped and sanitised like the
+  dispatch text; an issue that cannot be read, or has no title or body, is refused with a reason and
+  no task is opened (SI-10).
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
 - **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`
@@ -193,9 +209,10 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   name check ids that exist: `advisory-watch` there is now a configuration error, never a silent
   loss of KEV paging, and a `rollout.yml` entry for it is refused as an unknown id.
 
-### Upgrading from 3.4.0
+### Upgrading from 3.4.x
 
-Do the steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
+From 3.4.0, do the 3.4.1 steps first (the harness repo rename: callers, allowlist, Azure
+credentials, images). Then do these steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
 Self-improvement stays off throughout: switching it on is a separate step (TO-CONFIGURE).
 
 **The harness repo**
@@ -224,17 +241,18 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 **In each product repo** (one reviewed pull request)
 
-5. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
-   (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
-   release. Copy `self-improve.yml` only when the repo will use self-improvement; it passes the five
-   `HARNESS_SI_*` secrets by name (a hand-written caller must too: GitHub gives the called job the
-   environment secret only when the caller passes the name, and an empty string otherwise).
-   A repo that takes the beta sets `harness_channel: beta` in the same pull request that moves the
-   pins: from `harness/lib` of a harness clone run
-   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta` (it
-   writes the key and moves every caller pin in one change; pass `--source OWNER/REPO` if the clone
-   has no github.com `origin`). A beta pin without the channel is refused by WF-01, WF-02 and
-   HX-VERSIONS.
+5. **Move the callers with `install-callers`.** From the product checkout (clean), with a harness
+   clone at the release tag beside it: `python3.12 ../HARNESS/harness/bin/install-callers --repo-dir .`
+   (read what it will write), then again with `--apply`. It re-pins every caller to the release,
+   keeps the team's other lines, adds the callers the release brings and lists each caller that
+   differs from the new template: `pr-gate.yml` needs `issues: read` and `repo-nightly.yml`
+   `issues: write` (compare and copy those lines). Add `--self-improve` only when the repo will use
+   self-improvement; that caller passes the five `HARNESS_SI_*` secrets by name (a hand-written
+   caller must too: GitHub gives the called job the environment secret only when the caller passes
+   the name). **For the beta** (`--version 4.0.0-beta.1`, the default in a clone at that tag) it also
+   writes `harness_channel: beta` to `.harness/updates.yml` in the same change: a beta pin without
+   the channel is refused by WF-01, WF-02 and HX-VERSIONS. (`harnesslib.channel set --channel beta`,
+   from `harness/lib` of a clone, does the same for a repo whose callers are already in place.)
 6. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
    PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
    `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.
