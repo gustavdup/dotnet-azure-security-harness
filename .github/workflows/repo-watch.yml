@@ -65,7 +65,7 @@ env:
   # The release replaces this line with the plain pinned image (harness/bin/pin-image.sh). On main the
   # harness-image input is only for this repo's integration test; WF-01 fails a product repo
   # that sets it.
-  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  HARNESS_IMAGE: 'ghcr.io/gustavdup/dotnet-azure-security-harness:4.0.0-beta.1@sha256:c886c3ebb2625ab70e75b0a03ebb105a6ab069c176c30241539c7436c561f963' # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
   # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
