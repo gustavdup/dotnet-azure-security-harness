@@ -51,7 +51,7 @@ class Role(str, Enum):
 
 
 TEXT_ROLES = (Role.CREATE_ISSUE, Role.REVIEW_ISSUE, Role.PLAN, Role.REVIEW)
-PROVIDERS = ("copilot", "claude", "foundry", "fake")    # "fake": tests and plants only; refused in a settings file
+PROVIDERS = ("copilot", "claude", "claude-subscription", "foundry", "fake")    # "fake": tests and plants only; refused in a settings file
 ENGINES = ("runner", "cloud-agent")                      # cloud-agent: provider copilot only
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 START_POLICIES = ("never", "low-risk", "always")

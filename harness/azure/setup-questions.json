@@ -2733,9 +2733,9 @@
       "id": "SI_PROVIDER",
       "step": "self-improve",
       "ask": "always",
-      "question": "AI provider for every role: copilot, claude or foundry",
-      "help": "copilot: Copilot CLI (and the Copilot cloud agent with engine cloud-agent). claude: Claude Code with an Anthropic API key in environment harness-self-improve. foundry: Claude in Microsoft Foundry on Azure, no stored key.",
-      "pattern": "^(copilot|claude|foundry)$",
+      "question": "AI provider for every role: copilot, claude, claude-subscription or foundry",
+      "help": "copilot: Copilot CLI (and the Copilot cloud agent with engine cloud-agent). claude: Claude Code with an Anthropic API key in environment harness-self-improve. claude-subscription: Claude Code with a Claude subscription token (claude setup-token, secret HARNESS_SI_CLAUDE_OAUTH_TOKEN): tied to the person who made it and their plan's limits, one year life, engine runner only; an API key is recommended for a secret shared across repos. foundry: Claude in Microsoft Foundry on Azure, no stored key.",
+      "pattern": "^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "copilot",
       "sensitive": "no",
@@ -2743,6 +2743,7 @@
       "valid": [
         "copilot",
         "claude",
+        "claude-subscription",
         "foundry"
       ],
       "invalid": [
@@ -2751,7 +2752,7 @@
       ],
       "example": "copilot",
       "comment": [
-        "# copilot | claude | foundry: the provider of every role (a role may name its own below)."
+        "# copilot | claude | claude-subscription | foundry: the provider of every role (a role may name its own below)."
       ],
       "targets": [
         {
@@ -2830,7 +2831,7 @@
       "ask": "advanced",
       "question": "Provider of the create_issue role (empty: SI_PROVIDER)",
       "help": "The create_issue role explains a signal in the issue. Empty: the provider above. Roles may mix providers.",
-      "pattern": "^$|^(copilot|claude|foundry)$",
+      "pattern": "^$|^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
@@ -2919,7 +2920,7 @@
       "ask": "advanced",
       "question": "Provider of the review_issue role (empty: SI_PROVIDER)",
       "help": "The review_issue role checks the issue is real and scoped. Empty: the provider above. Roles may mix providers.",
-      "pattern": "^$|^(copilot|claude|foundry)$",
+      "pattern": "^$|^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
@@ -3008,7 +3009,7 @@
       "ask": "advanced",
       "question": "Provider of the plan role (empty: SI_PROVIDER)",
       "help": "The plan role writes the plan a person approves. Empty: the provider above. Roles may mix providers.",
-      "pattern": "^$|^(copilot|claude|foundry)$",
+      "pattern": "^$|^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
@@ -3097,7 +3098,7 @@
       "ask": "advanced",
       "question": "Provider of the code role (empty: SI_PROVIDER)",
       "help": "The code role writes the change and its tests. Empty: the provider above. Roles may mix providers.",
-      "pattern": "^$|^(copilot|claude|foundry)$",
+      "pattern": "^$|^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
@@ -3186,7 +3187,7 @@
       "ask": "advanced",
       "question": "Provider of the review role (empty: SI_PROVIDER)",
       "help": "The review role reviews the green change. Empty: the provider above. Roles may mix providers.",
-      "pattern": "^$|^(copilot|claude|foundry)$",
+      "pattern": "^$|^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",

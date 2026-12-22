@@ -1,7 +1,8 @@
 """The AI provider interface (4.0.0; interface owned by group F0, implementations by group A1).
 
-One interface, three providers (plan 3.2): copilot (Copilot CLI), claude (Claude Code headless),
-foundry (Claude Code against Microsoft Foundry), plus fake for tests and plants. A role names its
+One interface, four providers (plan 3.2): copilot (Copilot CLI), claude (Claude Code headless),
+claude-subscription (Claude Code signed in with a Claude subscription token), foundry (Claude Code
+against Microsoft Foundry), plus fake for tests and plants. A role names its
 provider (config.Settings.role), so roles can mix.
 
 Rules every provider keeps (plan 4.1, 4.4):

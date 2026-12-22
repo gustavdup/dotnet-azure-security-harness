@@ -280,10 +280,12 @@ def load(repo_file: Path | None = None, central_file: Path | None = None, today:
         if missing:
             raise PolicyError(f"self-improve settings: {k} is missing {sorted(missing)}")
     if m.get("code_engine") == "cloud-agent" and m.get("provider") != "copilot" and not (m.get("roles", {}).get("code", {}).get("provider") == "copilot"):
-        raise PolicyError("self-improve settings: code_engine cloud-agent needs provider copilot for the code role")
+        raise PolicyError("self-improve settings: code_engine cloud-agent needs provider copilot for the code role"
+                          " (the Copilot cloud agent runs on GitHub with Copilot; claude, claude-subscription and foundry use code_engine runner)")
     code = m.get("roles", {}).get("code", {})
     if code.get("engine") == "cloud-agent" and (code.get("provider") or m.get("provider")) != "copilot":
-        raise PolicyError("self-improve settings: roles.code.engine cloud-agent needs provider copilot")
+        raise PolicyError("self-improve settings: roles.code.engine cloud-agent needs provider copilot"
+                          " (the Copilot cloud agent runs on GitHub with Copilot; claude, claude-subscription and foundry use code_engine runner)")
     return Settings(
         enabled=bool(m.get("enabled", False)), provider=m.get("provider", "copilot"), code_engine=m.get("code_engine", "runner"),
         start=m.get("start", "low-risk"), roles=m.get("roles") or {}, categories=m.get("categories") or {},

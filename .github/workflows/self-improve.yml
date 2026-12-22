@@ -90,6 +90,8 @@ on:
         required: false
       HARNESS_SI_APP_PRIVATE_KEY:
         required: false
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -451,7 +453,8 @@ jobs:
       copilot-requests: write   # provider copilot, an organization's repo (billed to the organization)
       id-token: write           # provider foundry: Azure sign-in, no stored key
     env:
-      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(needs.si-switch.outputs.text_providers, 'claude') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(format(' {0} ', needs.si-switch.outputs.text_providers), ' claude ') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ contains(format(' {0} ', needs.si-switch.outputs.text_providers), ' claude-subscription ') && secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN || '' }}
       HARNESS_SI_COPILOT_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && secrets.HARNESS_SI_COPILOT_TOKEN || '' }}
       HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
       GITHUB_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && github.token || '' }}
@@ -508,7 +511,7 @@ jobs:
           PROVIDERS: ${{ needs.si-switch.outputs.text_providers }}
         run: |
           set -euo pipefail
-          case " $PROVIDERS " in *" claude "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
+          case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
@@ -812,7 +815,8 @@ jobs:
       copilot-requests: write
       id-token: write
     env:
-      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(needs.si-switch.outputs.code_provider, 'claude') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(format(' {0} ', needs.si-switch.outputs.code_provider), ' claude ') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ contains(format(' {0} ', needs.si-switch.outputs.code_provider), ' claude-subscription ') && secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN || '' }}
       HARNESS_SI_COPILOT_TOKEN: ${{ contains(needs.si-switch.outputs.code_provider, 'copilot') && secrets.HARNESS_SI_COPILOT_TOKEN || '' }}
       HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.code_provider, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
       # Only provider copilot gets the job token (read-only here); the runner refuses any other
@@ -878,7 +882,7 @@ jobs:
           PROVIDERS: ${{ needs.si-switch.outputs.code_provider }}
         run: |
           set -euo pipefail
-          case " $PROVIDERS " in *" claude "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
+          case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
@@ -1364,7 +1368,8 @@ jobs:
       copilot-requests: write
       id-token: write
     env:
-      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(needs.si-switch.outputs.text_providers, 'claude') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ contains(format(' {0} ', needs.si-switch.outputs.text_providers), ' claude ') && secrets.HARNESS_SI_ANTHROPIC_API_KEY || '' }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ contains(format(' {0} ', needs.si-switch.outputs.text_providers), ' claude-subscription ') && secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN || '' }}
       HARNESS_SI_COPILOT_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && secrets.HARNESS_SI_COPILOT_TOKEN || '' }}
       HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
       GITHUB_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && github.token || '' }}
@@ -1421,7 +1426,7 @@ jobs:
           PROVIDERS: ${{ needs.si-switch.outputs.text_providers }}
         run: |
           set -euo pipefail
-          case " $PROVIDERS " in *" claude "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
+          case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
@@ -1815,6 +1820,7 @@ jobs:
       - name: HX-SELFIMPROVE (caps, misuse, stale agent instructions, credentials) and the status
         env:
           GH_API_TOKEN: ${{ github.token }}
+          HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: |
           set +e
           python -m harnesslib self-improve health

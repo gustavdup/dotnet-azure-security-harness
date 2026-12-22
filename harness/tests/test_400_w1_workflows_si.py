@@ -148,10 +148,14 @@ def test_ai_jobs_get_only_the_credentials_of_the_providers_in_use():
     for name in AI_JOBS:
         env = _jobs()[name]["env"]
         which = "code_provider" if name == "si-code" else "text_providers"
-        assert set(env) == {"HARNESS_SI_ANTHROPIC_API_KEY", "HARNESS_SI_COPILOT_TOKEN", "HARNESS_SI_FOUNDRY_RESOURCE",
-                            "GITHUB_TOKEN"}
+        assert set(env) == {"HARNESS_SI_ANTHROPIC_API_KEY", "HARNESS_SI_CLAUDE_OAUTH_TOKEN", "HARNESS_SI_COPILOT_TOKEN",
+                            "HARNESS_SI_FOUNDRY_RESOURCE", "GITHUB_TOKEN"}
         for k, v in env.items():
             assert f"needs.si-switch.outputs.{which}" in v and v.endswith("|| '' }}"), (name, k)
+        # Word match: provider claude-subscription never gets the API key, claude never gets the
+        # subscription token (contains() on a plain string is a substring test).
+        assert f"contains(format(' {{0}} ', needs.si-switch.outputs.{which}), ' claude ')" in env["HARNESS_SI_ANTHROPIC_API_KEY"]
+        assert f"' claude-subscription ') && secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN" in env["HARNESS_SI_CLAUDE_OAUTH_TOKEN"]
 
 
 def test_every_checkout_drops_its_credential_and_ai_checkouts_land_under_runner_temp():

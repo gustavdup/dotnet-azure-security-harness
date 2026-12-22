@@ -48,6 +48,8 @@ class ClaudeCode(Provider):
                    names.VAR_ANTHROPIC_ORGANIZATION_ID)   # the key, or the two federation variables
     binary = "claude"
     withholds_paths = True   # never_send globs become Read and Grep deny rules
+    extra_denied: tuple = ()   # deny rules a subclass adds for every tools setting (claude_subscription.py)
+    counts_usd = True          # the call's cost counts toward the USD limits (a subscription does not)
 
     def __init__(self, runner=None, which=None, env: dict | None = None, never_send: tuple = (), binary: str = ""):
         self.cli = _cli.Cli(binary or self.binary, runner, which)
@@ -66,6 +68,7 @@ class ClaudeCode(Provider):
             allowed = READ_TOOLS + ("Edit", "Write") + CODE_COMMANDS
             denied = WEB_TOOLS + ("Task", "NotebookEdit") + CODE_DENIED + tuple(
                 f"{t}({g})" for g in self.never_send for t in ("Read", "Grep", "Edit", "Write"))
+        denied += tuple(self.extra_denied)
         # One value per rule (the options take several values), so a glob with a comma stays whole.
         out = []
         if allowed:
@@ -75,14 +78,19 @@ class ClaudeCode(Provider):
             out += ["--permission-mode", "acceptEdits"]
         return out
 
+    def mode_args(self, call: RoleCall) -> list:
+        """What keeps the child from loading anything from the runner or the checkout: --bare (no
+        hooks, skills, plugins, MCP servers, auto memory or CLAUDE.md; API key or Foundry sign-in only)."""
+        return ["--bare"]
+
     def argv(self, spec: RoleSpec, call: RoleCall) -> list:
-        a = [self.cli.binary, "-p", "--bare", "--output-format", "json"]
+        a = [self.cli.binary, "-p", *self.mode_args(call), "--output-format", "json"]
         if spec.model and spec.model != "auto":
             a += ["--model", spec.model]
         if spec.effort:
             a += ["--effort", spec.effort]
         a += ["--max-turns", str(int(call.max_turns or _cli.DEFAULT_TURNS[call.tools]))]
-        if call.max_budget_usd:
+        if call.max_budget_usd and self.counts_usd:
             a += ["--max-budget-usd", f"{float(call.max_budget_usd):.2f}"]
         if call.output_schema is not None:
             a += ["--json-schema", json.dumps(call.output_schema, separators=(",", ":"), sort_keys=True)]
@@ -120,7 +128,7 @@ class ClaudeCode(Provider):
         if not isinstance(env, dict) or env.get("type", "result") != "result":
             raise ProviderError(f"{self.name}: no result in the answer")
         if env.get("is_error") or str(env.get("subtype", "success")) != "success":
-            raise ProviderError(f"{self.name}: the call ended with {str(env.get('subtype') or 'an error')[:60]}")
+            raise ProviderError(f"{self.name}: the call ended with {self.error_text(env)}")
         if env.get("structured_output") is not None:
             answer = json.dumps(env["structured_output"])
         else:
@@ -133,6 +141,19 @@ class ClaudeCode(Provider):
         else:
             usage = _cli.estimate(prompt, answer)
         return answer, usage
+
+    @staticmethod
+    def error_text(env: dict) -> str:
+        """The subtype, and for an API error (a failed sign-in, a usage or rate limit: is_error true
+        with subtype success) the first words of its message, so the reason is readable. A message
+        that holds anything like a secret is not shown."""
+        subtype = str(env.get("subtype") or "an error")[:60]
+        if subtype != "success":
+            return subtype
+        msg = str(env.get("result") or "")
+        if not msg.strip() or sanitize.secrets_in(msg):
+            return "an error (is_error)"
+        return "an error: " + sanitize.text(msg, 160)
 
     def notes(self, spec: RoleSpec, call: RoleCall) -> list:
         return []
