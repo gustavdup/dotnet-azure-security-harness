@@ -479,3 +479,14 @@ def test_the_run_archive_with_verdict_json_is_a_harness_artifact():
     up = _step("verdict", lambda s: s.get("name") == "Run archive")
     assert up["with"]["name"].startswith("harness-run-pr-gate-")
     assert "harness-out/archive/" in up["with"]["path"]
+
+
+def test_the_status_row_is_sent_to_azure_when_monitor_is_set_up():
+    est = _nightly()["estate"]
+    names = [x.get("name", "") for x in est["steps"]]
+    s = next(x for x in est["steps"] if "si-send" in str(x.get("run", "")))
+    assert s["run"] == "python -m harnesslib.collect si-send --rows harness-out/archive/self-improve-status.json"
+    assert "env.MONITOR_ON == 'true'" in s["if"] and s["continue-on-error"] is True
+    assert names.index("Logs Ingestion token") < names.index(s["name"])
+    status = next(x for x in est["steps"] if "self-improve status" in str(x.get("run", "")))
+    assert names.index(status["name"]) < names.index(s["name"])

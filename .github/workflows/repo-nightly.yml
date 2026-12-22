@@ -412,6 +412,14 @@ jobs:
           t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
           echo "::add-mask::$t"
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - name: Send the self-improvement status row (Azure, schema 4; also when self-improvement is off)
+        if: always() && env.MONITOR_ON == 'true' && hashFiles('harness-out/archive/self-improve-status.json') != ''
+        continue-on-error: true          # information for the Harness health dashboard, never a check result
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: python -m harnesslib.collect si-send --rows harness-out/archive/self-improve-status.json
       - id: notify
         if: always()
         env:
