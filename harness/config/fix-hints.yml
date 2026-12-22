@@ -231,7 +231,7 @@ checks:
   HX-COVERAGE: { what: "The repo holds code or files that no check looks at.", fix: "See the detail for what is uncovered; the self-improvement issue for it proposes the change." }
   HX-FLAKY: { what: "A test passed and failed on the same code, or a quarantine expired.", fix: "Fix the test, or quarantine it for at most 30 days in flaky-tests.yml with an owner." }
   EST-10: { what: "The app on the default branch did not start last night.", fix: "Open the {job} log for the first exception; the change that broke it merged since the last green night." }
-  HX-SELFIMPROVE: { what: "Self-improvement saw misuse, a cap reached, stale agent instructions, or credentials missing while switched on.", fix: "See the detail; switch it off with setup.sh self-improve off if anything is unexpected." }
+  HX-SELFIMPROVE: { what: "Self-improvement saw misuse, a cap reached, stale agent instructions, or credentials missing while switched on.", fix: "See the detail; set the repo variable HARNESS_SELF_IMPROVE to off if anything is unexpected." }
 
 dependabot:
   NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)." }

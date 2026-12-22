@@ -385,6 +385,8 @@ def check_names(path: Path = CHECKS_YML) -> dict[str, tuple[str, bool]]:
     out: dict[str, tuple[str, bool]] = {}
     for checks in reg.workflows.values():
         for c in checks:
+            if c.planned:   # 4.0.0: named on the dashboards once wired
+                continue
             found = reg.find(c.id)
             if found and c.id not in out:
                 out[c.id] = (found.title or found.id, bool(found.internal))

@@ -48,7 +48,8 @@ def test_backticked_paths_in_the_docs_exist():
 
 def _registry_ids() -> set[str]:
     reg = yaml.safe_load((HARNESS / "config" / "checks.yml").read_text(encoding="utf-8"))
-    return {c["id"] for w in reg["workflows"].values() for c in w["checks"]}
+    # 4.0.0: a planned check is documented when it is wired (group Q2).
+    return {c["id"] for w in reg["workflows"].values() for c in w["checks"] if not c.get("planned")}
 
 
 def test_readme_names_every_registry_check_and_no_unknown_one():
