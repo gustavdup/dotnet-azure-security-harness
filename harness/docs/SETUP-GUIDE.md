@@ -51,6 +51,8 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
 | Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
 | New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Vulnerable npm packages | Shipping an npm or yarn package with a known High or Critical vulnerability | Pull requests (optional) | <sub>npm audit, `PR-01-JS`</sub> |
+| Package licences | Shipping a package whose licence is denied, copyleft or unknown | Pull requests (optional) | <sub>SBOM licence scan, `PR-11`</sub> |
 | Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
 | .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
@@ -66,6 +68,9 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| The app starts | A dependency update or agent change that builds and passes the tests but stops the app from starting | Pull requests (optional) | <sub>Startup smoke test, `PR-10`</sub> |
+| The app starts (nightly) | A merged change that stops the app from starting, found the same night | Nightly (optional) | <sub>Startup smoke test, `EST-10`</sub> |
+| Flaky tests | Tests that pass and fail on the same code, and quarantined tests left quarantined past their date | Nightly (optional) | <sub>Test result history, `HX-FLAKY`</sub> |
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
@@ -77,14 +82,17 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
 | Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
 | Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Agent pull requests cannot weaken the gate | A bot or AI agent pull request that edits workflows or settings, or weakens a check, to get its change through | Pull requests | <sub>Harness agent guard, `HX-BOTPR`</sub> |
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
 | Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
 | Merges went through the real security gate | A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run | Nightly | <sub>GitHub Actions runs, `GH-GATEPROOF`</sub> |
+| Code and files no check covers | A new language, package ecosystem, infrastructure or pipeline file type arriving with no check that looks at it | Nightly | <sub>Coverage inventory, `HX-COVERAGE`</sub> |
 | Who can access the organisation | A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed | Nightly, harness repo (optional) | <sub>GitHub organisation inventory, `GH-ORG`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
 | Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+| Self-improvement is safe and healthy | Agent activity while switched off, a go-ahead from someone not allowed, a merge by a harness identity, or a cap reached unnoticed | Self-improvement runs | <sub>Self-improvement controller, `HX-SELFIMPROVE`</sub> |
 | Shared services all watched | A shared service a product repo depends on that no advisory watch covers | Nightly, harness repo | <sub>Stack manifests, `EST-09`</sub> |
 | Harness releases are genuine | A harness release tag that points at an unreviewed commit or an image the release workflow did not build | Nightly, harness repo | <sub>releasecheck verify, `HX-RELEASE`</sub> |
 | Estate advisory watch is running | New advisories for the shared services going unnoticed because the estate watch stopped | Nightly, harness repo | <sub>Heartbeat, `AW-HEARTBEAT-ESTATE`</sub> |
@@ -306,7 +314,7 @@ tokens > Generate. Resource owner: the org. Repository access: only this repo. E
 - `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, EST-07 and GH-ACCESS): Repository permissions, all
   **Read**: Administration, Metadata (collaborators with write access, for the single-maintainer
   check), Variables, Environments, Actions (OIDC subject template; GH-ACCESS reads the nightly's
-  run history), Issues (labels), Contents (CODEOWNERS and its errors, `codeowners.floor`), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  run history), Issues (labels), Contents (CODEOWNERS and its errors, `codeowners.floor`), Webhooks (GH-ACCESS), Secrets (names only: repo-baseline `secrets.self_improve` checks no self-improvement secret is a repo secret), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it ERROR, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
@@ -2141,7 +2149,7 @@ Part 5, Fire drill
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | repo watch | `https://heartbeat.uptimerobot.com/...` |
 | `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`, `ESTATE_WATCH_HEARTBEAT_URL` | Secrets | Harness repo | Optional | `estate-github`, `estate-azure`, `estate-watch` (one each, so one job's ping never keeps another's monitor green) | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |

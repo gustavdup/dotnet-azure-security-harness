@@ -107,7 +107,7 @@ components:
   # ---------------------------------------------------------------- app packages (not harness code)
   - { id: app-npm-packages, name: App JavaScript packages (every package.json and lock file), type: app-packages,
       pinned: yarn.lock, updated_by: npm, latest_from: none,
-      reason: "Dependabot npm job and Dependabot alerts (EST-07). No pr-gate check reads yarn.lock yet (queued)" }
+      reason: "Dependabot npm job, Dependabot alerts (EST-07) and PR-01-JS (pr-gate, npm and yarn audit from the lock files)" }
 
   # ---------------------------------------------------------------- rules and API versions
   - { id: semgrep-rule-packs, name: Semgrep rule packs (p/csharp, p/secrets), type: rules, pinned: live, updated_by: manual,

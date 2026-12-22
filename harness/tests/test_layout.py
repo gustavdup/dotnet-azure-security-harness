@@ -70,6 +70,13 @@ def test_every_codeowners_pattern_matches_a_tracked_file():
     patterns = [ln.split()[0] for ln in (ROOT / ".github/CODEOWNERS").read_text().splitlines()
                 if ln.strip() and not ln.startswith("#")]
     optional = {"/**/assign-roles-*.sh"}  # documented as "if present"
+    # 4.0.0: the agent-locked patterns (repo-baseline codeowners.floor) guard files an agent might add.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "rb_selfimprove", ROOT / "harness/github/repo-baseline/repobaseline/selfimprove.py")
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    optional |= {p for p, _ in rb.AGENT_LOCKED_PATTERNS}
     dead = [p for p in patterns if p not in optional and not _codeowners_matches(p, files)]
     assert not dead, f"CODEOWNERS patterns that match no file: {dead}"
 

@@ -10,11 +10,16 @@
 #                          most 90 days ahead too.
 #                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.4.0).
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
-#                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05.
+#                          PR-01-MED, PR-01-CA, PR-06, EST-04, EST-05, HX-COVERAGE and HX-FLAKY.
+#   enabled: false         (4.0.0, instead of a mode; owner and note required) switches one check off for
+#                          this repo: every run lists it under "Not running in this repo", never as a pass.
+#                          Never for the secrets, workflow hardening or build checks, a check the lock
+#                          table below makes block, or the harness's own HX-* checks (harness/README.md#rollout-dates).
 #
 # The lock table (harnesslib policy.py) decides what a gate may be set to:
 #   Always block (block only): PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY,
-#     HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF.
+#     HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF, HX-BOTPR,
+#     HX-SELFIMPROVE.
 #   New findings always block (block or block-new only): PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02,
 #     GH-ACCESS.
 #   default must be block.
@@ -59,6 +64,13 @@ gates:
   # written by python -m harnesslib wf-baseline).
   WF-02:     { mode: block-new, owner: "[Dev lead]", note: "Workflow hygiene" }
   HX-SUPPRESS: { mode: block, owner: "[Security owner]", note: "Suppression audit; always blocks" }
+  # 4.0.0. PR-01-JS and PR-11 warn first; before the date, change each to block-new (new findings
+  # block, build-only packages and unknown licences warn for ever). Left on warn-until, from the date
+  # they block everything, the backlog included. PR-10 blocks from its date.
+  PR-01-JS:  { mode: "warn-until:2027-01-21", owner: "[Dev lead]", note: "npm and yarn audit, High and Critical in runtime packages; then block-new" }
+  PR-10:     { mode: "warn-until:2027-01-21", owner: "[Dev lead]", note: "The app starts (startup smoke test); then block" }
+  PR-11:     { mode: "warn-until:2027-01-21", owner: "[Dev lead]", note: "Licences of NuGet and npm packages; then block-new" }
+  HX-BOTPR:  { mode: block, owner: "[Security owner]", note: "Agent pull request guard; always blocks" }
 
   # repo-nightly and repo-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
@@ -76,6 +88,13 @@ gates:
   # an update pull request open more than 14 days and a token expiring within 14 days are
   # reported as BACKLOG, so they only warn (block-new with no backlog_blocks_from).
   HX-VERSIONS: { mode: block-new, owner: "[Dev lead]", note: "Versions and updates" }
+  # 4.0.0: HX-COVERAGE and HX-FLAKY are reports for people (they open self-improvement issues when it
+  # is on), never a red nightly; EST-10 (the app starts on the default branch) and HX-SELFIMPROVE
+  # (the weekly self-improve run, only while it is on) fail.
+  HX-COVERAGE: { mode: warn, owner: "[Dev lead]", note: "Coverage drift: a report, never a reason to stop" }
+  HX-FLAKY:  { mode: warn, owner: "[Dev lead]", note: "Flaky tests and expired quarantine: a report" }
+  EST-10:    { mode: block }
+  HX-SELFIMPROVE: { mode: block }
 
 # Dated backlog baselines: a bulk exception with one shared expiry. An expired or missing
 # baseline fails HX-POLICY. A WF-02 baseline is optional: add

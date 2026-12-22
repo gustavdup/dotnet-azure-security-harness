@@ -10,6 +10,28 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0 (not released yet)
+
+Self-improvement and the new checks. This entry is being written; the full text comes with the
+release.
+
+### Breaking changes
+
+- **The pr-gate caller must grant `issues: read` to the `harness` job.** HX-BOTPR (the agent pull
+  request guard, in the policy job) reads the task issue, its labels and timeline; a called job
+  cannot have more than its caller grants, so without it GitHub refuses the whole gate run. Copy
+  the new caller template (`harness/templates/caller/pr-gate.yml`).
+- **New checks are switched on:** PR-01-JS (npm and yarn audit), PR-10 (the app starts), PR-11
+  (package licences), HX-BOTPR (agent pull requests), HX-COVERAGE, HX-FLAKY, EST-10 and
+  HX-SELFIMPROVE. A repo with nothing for an optional one (no package.json, no startup smoke host,
+  no packages, no test results) sees it as not configured, never blocked. A rollout.yml that does
+  not list them runs HX-COVERAGE and HX-FLAKY as `warn`, PR-01-JS and PR-11 as `block-new` and PR-10
+  as `block`: add the new entries from `harness/templates/settings/rollout.yml` (warn-until dates).
+- **The reader token (`BASELINE_TOKEN`) needs Secrets: read** (names only) for repo-baseline
+  `secrets.self_improve`.
+- **Azure schema 4:** setup sets `HARNESS_AZURE_SCHEMA` only once the core deployment is at schema 4
+  (redeploy step core).
+
 ## 3.4.0 (22 Dec 2026)
 
 **A setup and structure release: the first install and a harness upgrade are easy, and things are

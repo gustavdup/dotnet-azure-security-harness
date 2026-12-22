@@ -92,6 +92,13 @@ PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-0
                                # 4.0.0 (F0): reports for people, never a reason to stop a merge (plan 5).
                                "HX-COVERAGE", "HX-FLAKY"})
 MAX_WARN_DAYS = 90
+# 4.0.0: the mode of a new check a repo's rollout.yml does not list yet (Rollout.gate).
+UNLISTED_4_0 = {
+    "HX-COVERAGE": ("warn", "Coverage drift is a report for people (default when unlisted)"),
+    "HX-FLAKY": ("warn", "Flaky tests are a report for people (default when unlisted)"),
+    "PR-01-JS": ("block-new", "npm and yarn audit: runtime findings block, build-only ones warn (default when unlisted)"),
+    "PR-11": ("block-new", "Licences: denied and copyleft in shipped packages block, the rest warns (default when unlisted)"),
+}
 # 4.0.0 (N4, TODO row 8): the checks `enabled: false` may never switch off. The three locked classes
 # (secrets, workflow hardening, the build), plus every check that must always block or whose new
 # findings always block, and the harness's own HX-* checks (their health is the gate's health).
@@ -143,11 +150,13 @@ APPLIED = {
              "suppress_fingerprint in the PR-02 findings); never a locked rule's finding",
     # 4.0.0 (N1's request): npm and yarn advisories, by GHSA id; harnesslib js-audit applies them.
     "PR-01-JS": "npm and yarn audit advisories (finding: the GHSA id, harnesslib js-audit)",
+    # 4.0.0 (N3's request): one package's licence finding; harnesslib licences applies them.
+    "PR-11": "licence findings (finding: nuget:<id> or npm:<name>, optionally @<version>; harnesslib licences)",
 }
 # Checks whose exceptions need approved_by, someone other than the owner (as PR-02-HX, which checks it
 # with its fingerprint rules). A removed security test or test project (3.3.1, G6, F-NEW-5, owner
 # decision 3) blocks unless someone else approved its removal.
-NEEDS_APPROVER = {"PR-04-KEYS", "PR-06-SEC", "PR-06", "PR-02", "PR-01-JS"}
+NEEDS_APPROVER = {"PR-04-KEYS", "PR-06-SEC", "PR-06", "PR-02", "PR-01-JS", "PR-11"}
 # PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
 # edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
 # most 30 days (high) or 7 days (critical).
@@ -293,6 +302,12 @@ class Rollout:
             # New in 3.3.0, so no older rollout.yml lists it: block-new, so new high access entries
             # (NEW_FINDINGS) block and warn-level ones (BACKLOG_FINDINGS, a read collaborator) warn.
             own = Gate("GH-ACCESS", "block-new", owner="[Security owner]", note="Access drift")
+        if own is None and check_id in UNLISTED_4_0:
+            # New in 4.0.0, so no older rollout.yml lists them: the reports warn (plan 5), and the npm
+            # and licence checks block new findings only (block would also block build-only packages
+            # and unknown licences, which are backlog).
+            kind, note = UNLISTED_4_0[check_id]
+            own = Gate(check_id, kind, owner="[Dev lead]", note=note)
         if own is None:
             return Gate(check_id, "block")
         return own
@@ -620,9 +635,16 @@ def ghsa_finding_problem(finding: str) -> str:
     return jsaudit.finding_problem(finding)
 
 
+def package_finding_problem(finding: str) -> str:
+    """'' when a PR-11 suppression's finding is one package (licences.finding_problem, the rule harnesslib
+    licences applies; imported here, not at the top, as licences imports this module)."""
+    from . import licences
+    return licences.finding_problem(finding)
+
+
 # check -> finding validator ('' when the finding is well formed).
 FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem, "PR-04-KEYS": key_path_finding_problem,
-                 "PR-02": community_fingerprint_problem, "PR-01-JS": ghsa_finding_problem}
+                 "PR-02": community_fingerprint_problem, "PR-01-JS": ghsa_finding_problem, "PR-11": package_finding_problem}
 
 
 def key_files_allowed(active) -> dict[str, str]:

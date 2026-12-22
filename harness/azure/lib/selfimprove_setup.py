@@ -184,7 +184,7 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], list[str], bool]:
+def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> tuple[list[str], list[str], bool]:
     """(text lines, problems, counted): problems count only while the switch or enabled is on (or the file is invalid)."""
     config, health, names = _lib()
     text: list[str] = []
@@ -277,12 +277,23 @@ def report(d: Path, repo: str, wanted_channel: str = "") -> tuple[list[str], lis
         line += (f" (HARNESS_CHANNEL in setup.env is {wanted_channel}: in a clone of {repo}, run "
                  f"python -P -m harnesslib.channel set --channel {wanted_channel}, then open a pull request)")
     text.append(line)
+    if live:
+        # doctor --live: one tiny call per role, with the credentials in this shell (the repo's own secrets
+        # never leave GitHub; the names above are all setup can see of them).
+        live_env = dict(os.environ)
+        live_env[names.VAR_SWITCH] = switch_value
+        try:
+            live_found = health.problems(s, settings, live_env, live=True)
+        except Exception as exc:  # noqa: BLE001 - reported, never a crash of the report
+            live_found = [f"the live check could not run: {type(exc).__name__}: {str(exc)[:200]}"]
+        found += [f"live: {p}" for p in live_found if p not in found]
+        text.append("  live check: one call per role made with the credentials in this shell")
     counted = s["switch"] == "on" or bool(settings.enabled)
     return text, problems + found, counted
 
 
 def cmd_report(a) -> int:
-    text, problems, counted = report(Path(a.dir), a.repo, a.wanted_channel or "")
+    text, problems, counted = report(Path(a.dir), a.repo, a.wanted_channel or "", live=bool(a.live))
     print("\n".join(text))
     real = [p for p in problems if not p.endswith("(information)")]
     if problems:
@@ -304,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dir", required=True)
     p.add_argument("--repo", required=True)
     p.add_argument("--wanted-channel", default="")
+    p.add_argument("--live", action="store_true", help="doctor --live: one tiny call per role (credentials from this shell)")
     a = ap.parse_args(argv)
     return {"render": cmd_render, "gate": cmd_gate, "report": cmd_report}[a.cmd](a)
 

@@ -306,6 +306,11 @@ def test_a_switch_off_needs_an_owner_and_a_note(tmp_path, config_dir, entry, nee
 
 @pytest.mark.parametrize("cid,needle", [("PR-99", "no check has this id"), ("PR-10", "planned")])
 def test_an_unknown_or_planned_check_cannot_be_switched_off(tmp_path, config_dir, cid, needle):
+    if needle == "planned":   # 4.0.0 switched every planned check on: plan one again in this copy of checks.yml
+        reg = config_dir / "checks.yml"
+        text = reg.read_text()
+        assert "job: startup-smoke, optional: true," in text
+        reg.write_text(text.replace("job: startup-smoke, optional: true,", "job: startup-smoke, optional: true, planned: true,"))
     _rollout(config_dir, {cid: OFF})
     v = _verdict(tmp_path, config_dir)
     assert v.overall == "CONFIG_ERROR" and needle in " ".join(v.errors)

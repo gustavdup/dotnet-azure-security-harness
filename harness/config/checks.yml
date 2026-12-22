@@ -104,21 +104,22 @@ workflows:
       - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
           title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
           protects: "Broken workflow and caller template files in the harness" }
-      # 4.0.0 (planned until wired).
-      - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, job: policy, planned: true,
+      # 4.0.0.
+      - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, job: policy, events: [pull_request],
           title: "Agent pull requests cannot weaken the gate", group: "Pipeline and exceptions", tool: "Harness agent guard", internal: false,
           protects: "A bot or AI agent pull request that edits workflows or settings, or weakens a check, to get its change through" }
-      - { id: PR-01-JS, name: "npm and yarn package audit (High, Critical in runtime packages)", owner: "[Dev lead]", card: vulnerable-dependency, job: js-audit, optional: true, planned: true,
+      - { id: PR-01-JS, name: "npm and yarn package audit (High, Critical in runtime packages)", owner: "[Dev lead]", card: vulnerable-dependency, job: js-audit, optional: true,
           title: "Vulnerable npm packages", group: "Dependencies", tool: "npm audit", internal: false,
           protects: "Shipping an npm or yarn package with a known High or Critical vulnerability",
           turn_on: "Commit the lock file next to package.json (package-lock.json or yarn.lock); the audit reads the lock file" }
-      - { id: PR-10, name: "App starts (startup smoke test)", owner: "[Dev lead]", card: test-failure, job: startup-smoke, optional: true, planned: true,
+      - { id: PR-10, name: "App starts (startup smoke test)", owner: "[Dev lead]", card: test-failure, job: startup-smoke, optional: true,
           title: "The app starts", group: "Tests", tool: "Startup smoke test", internal: false,
           protects: "A dependency update or agent change that builds and passes the tests but stops the app from starting",
           turn_on: "List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template" }
-      - { id: PR-11, name: "Licences of NuGet and npm packages (from the build's SBOM)", owner: "[Dev lead]", card: vulnerable-dependency, job: build-test, planned: true,
+      - { id: PR-11, name: "Licences of NuGet and npm packages (from the build's SBOM)", owner: "[Dev lead]", card: vulnerable-dependency, job: build-test, optional: true,
           title: "Package licences", group: "Dependencies", tool: "SBOM licence scan", internal: false,
-          protects: "Shipping a package whose licence is denied, copyleft or unknown" }
+          protects: "Shipping a package whose licence is denied, copyleft or unknown",
+          turn_on: "Nothing to switch on: it runs once the app restores NuGet or npm packages (a repo with none has no licence to check)" }
 
   # Job 1, the repo nightly: checks of this one repo. No Azure read (EST-04 and EST-05 moved to
   # estate-azure); EST-01 sweeps the manifest's scope: repo components only.
@@ -155,14 +156,15 @@ workflows:
       - { id: HX-VERSIONS, name: "Versions and updates (harness/versions.yml, Dependabot jobs)", owner: "[Dev lead]", card: versions-behind,
           title: "Tool versions and updates", group: "Pipeline and exceptions", tool: "Versions check", internal: true,
           protects: "Scanners and actions falling behind, and dependency updates not running" }
-      # 4.0.0 (planned until wired).
-      - { id: HX-COVERAGE, name: "Coverage drift (what the repo holds against what the gates cover)", owner: "[Dev lead]", card: gate-drift, planned: true,
+      # 4.0.0.
+      - { id: HX-COVERAGE, name: "Coverage drift (what the repo holds against what the gates cover)", owner: "[Dev lead]", card: gate-drift,
           title: "Code and files no check covers", group: "Pipeline and exceptions", tool: "Coverage inventory", internal: false,
           protects: "A new language, package ecosystem, infrastructure or pipeline file type arriving with no check that looks at it" }
-      - { id: HX-FLAKY, name: "Flaky tests and expired quarantine", owner: "[Dev lead]", card: test-failure, planned: true,
+      - { id: HX-FLAKY, name: "Flaky tests and expired quarantine", owner: "[Dev lead]", card: test-failure, optional: true,
           title: "Flaky tests", group: "Tests", tool: "Test result history", internal: true,
-          protects: "Tests that pass and fail on the same code, and quarantined tests left quarantined past their date" }
-      - { id: EST-10, name: "App starts on the default branch (nightly startup smoke test)", owner: "[Dev lead]", card: test-failure, optional: true, planned: true,
+          protects: "Tests that pass and fail on the same code, and quarantined tests left quarantined past their date",
+          turn_on: "Add a unit test project; the nightly keeps its test results per run and reads them" }
+      - { id: EST-10, name: "App starts on the default branch (nightly startup smoke test)", owner: "[Dev lead]", card: test-failure, optional: true,
           title: "The app starts (nightly)", group: "Tests", tool: "Startup smoke test", internal: false,
           protects: "A merged change that stops the app from starting, found the same night",
           turn_on: "List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template" }
@@ -186,7 +188,7 @@ workflows:
     reusable: true
     azure_read: false
     checks:
-      - { id: HX-SELFIMPROVE, name: "Self-improvement health (caps, misuse, stale agent instructions, credentials)", owner: "[Security owner]", card: gate-drift, planned: true,
+      - { id: HX-SELFIMPROVE, name: "Self-improvement health (caps, misuse, stale agent instructions, credentials)", owner: "[Security owner]", card: gate-drift,
           title: "Self-improvement is safe and healthy", group: "Pipeline and exceptions", tool: "Self-improvement controller", internal: true,
           protects: "Agent activity while switched off, a go-ahead from someone not allowed, a merge by a harness identity, or a cap reached unnoticed" }
 

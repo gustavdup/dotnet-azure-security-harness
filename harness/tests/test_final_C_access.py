@@ -105,7 +105,7 @@ def test_harness_repo_has_its_own_marker_and_the_default_has_none():
 
 def test_reader_token_permission_list():
     for perm in ("Administration", "Metadata", "Contents", "Webhooks", "Variables", "Environments", "Actions",
-                 "Issues", "Code scanning alerts", "Secret scanning alerts", "Dependabot alerts"):
+                 "Issues", "Secrets", "Code scanning alerts", "Secret scanning alerts", "Dependabot alerts"):
         assert perm in tokens.READER_PERMISSIONS
         assert perm in AC.TOKEN_HELP
         assert perm in tokens.rejected_message("BASELINE_TOKEN")

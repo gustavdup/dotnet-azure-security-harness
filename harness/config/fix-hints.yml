@@ -218,6 +218,43 @@ reasons:
   "HX-FLAKY:quarantine_refused": { what: "A quarantine entry was refused: it names a security test project, or its expiry is more than 30 days after it was added.", fix: "Remove the entry. Security tests are never quarantined; fix the test. Otherwise set expires at most 30 days after added." }
   "HX-FLAKY:quarantine_invalid": { what: ".harness/flaky-tests.yml cannot be read (a missing field, a bot as owner, a bad date).", fix: "Fix the entry the detail names: test (class and method), project, owner (a person), reason, added and expires." }
   "HX-FLAKY:trx_unreadable": { what: "A test result file of this run could not be parsed.", fix: "Re-run the job; if it repeats, check the test step's output for a truncated or missing TRX file." }
+  # PR-01-JS (4.0.0, group N1).
+  "PR-01-JS:audit_switched_off": "Remove audit=false from .npmrc (or npmAuditIgnore*/npmAuditExclude* from .yarnrc.yml); record an accepted advisory as a dated PR-01-JS suppression."
+  "PR-01-JS:lock_file_missing": "Commit package-lock.json or yarn.lock next to package.json (npm install --package-lock-only)."
+  "PR-01-JS:npm_audit_build_only": "A build-only (devDependencies) package has a High or Critical advisory; it warns. Upgrade it when you can."
+  "PR-01-JS:audit_could_not_run": "The audit could not run (npm or yarn missing, the registry unreachable, or a lock file npm cannot read); re-run the job, then see its log."
+  # PR-10 and EST-10 (4.0.0, group N2).
+  "PR-10:startup_exception": "The app threw while starting. Run the smoke test locally (dotnet test on the *.StartupSmokeTests project) and read the exception in the job log."
+  "PR-10:missing_config_key": "The app needs a configuration key the test configuration does not give. Add a plain test value in SmokeSetup.cs TestConfiguration (never a real secret), or a default in appsettings.json."
+  "PR-10:unresolved_service": "A service cannot be built: a registration is missing or a dependency changed. Register it (or the package's AddXxx call), then re-run."
+  "PR-10:health_not_success": "The host started but health_path did not answer 2xx. Check the health endpoint is anonymous and its checks pass without outside services."
+  "PR-10:startup_timeout": "The host did not start (or answer) within timeout_seconds. Look for a blocking call at startup (a database or network call); raise timeout_seconds only if startup is slow by design."
+  "PR-10:smoke_project_missing": "Add a *.StartupSmokeTests project from harness/templates/tests/StartupSmokeTests that references the host."
+  "PR-10:smoke_template_changed": "Restore HarnessStartupSmoke.cs from the harness template unchanged; put your settings in SmokeSetup.cs."
+  "PR-10:build_failed": "The host or its smoke test project did not build. Open the {job} log for the first compile error and fix it."
+  "PR-10:smoke_tests_not_run": "The smoke test did not run or left no result (the_app_starts missing from the test results). Check the *.StartupSmokeTests project builds and its test was not filtered out or skipped."
+  "PR-10:smoke_could_not_run": "The smoke test could not start (dotnet missing on the runner, or the harness template unreadable). Re-run the job; if it repeats, see the {job} log."
+  "EST-10:startup_exception": "The app threw while starting. Run the smoke test locally (dotnet test on the *.StartupSmokeTests project) and read the exception in the job log."
+  "EST-10:missing_config_key": "The app needs a configuration key the test configuration does not give. Add a plain test value in SmokeSetup.cs TestConfiguration (never a real secret), or a default in appsettings.json."
+  "EST-10:unresolved_service": "A service cannot be built: a registration is missing or a dependency changed. Register it (or the package's AddXxx call), then re-run."
+  "EST-10:health_not_success": "The host started but health_path did not answer 2xx. Check the health endpoint is anonymous and its checks pass without outside services."
+  "EST-10:startup_timeout": "The host did not start (or answer) within timeout_seconds. Look for a blocking call at startup (a database or network call); raise timeout_seconds only if startup is slow by design."
+  "EST-10:smoke_project_missing": "Add a *.StartupSmokeTests project from harness/templates/tests/StartupSmokeTests that references the host."
+  "EST-10:smoke_template_changed": "Restore HarnessStartupSmoke.cs from the harness template unchanged; put your settings in SmokeSetup.cs."
+  "EST-10:build_failed": "The host or its smoke test project did not build. Open the {job} log for the first compile error and fix it."
+  "EST-10:smoke_tests_not_run": "The smoke test did not run or left no result (the_app_starts missing from the test results). Check the *.StartupSmokeTests project builds and its test was not filtered out or skipped."
+  "EST-10:smoke_could_not_run": "The smoke test could not start (dotnet missing on the runner, or the harness template unreadable). Re-run the job; if it repeats, see the {job} log."
+  # PR-11 (4.0.0, group N3).
+  "PR-11:licence_denied": "Replace the package: its licence is on the denied list (network copyleft, source-available or non-commercial)."
+  "PR-11:licence_copyleft": "Replace the package, or record the team's decision as a dated PR-11 suppression (finding nuget:<id> or npm:<name>)."
+  "PR-11:licence_unknown": "The package names no licence the harness can read (a file, an unknown URL, free text). Check it and add a dated PR-11 suppression, or ask for its URL in harness/config/licences.yml."
+  "PR-11:packages_not_restored": "PR-11 reads licences from the restored packages; it runs after dotnet restore. Re-run the job; if the restore failed, see PR-01."
+  # HX-COVERAGE (4.0.0, group D1).
+  "HX-COVERAGE:coverage_gaps": "The repo holds files, packages or pipelines no check covers; see the findings and the self-improvement issue."
+  "HX-COVERAGE:inventory_failed": "tool-capabilities.yml or a workflow could not be read; see the detail, then re-run the nightly."
+  "HX-COVERAGE:inventory_incomplete": "A called harness workflow could not be read (HARNESS_WORKFLOWS_DIR checkout failed, or the harness repo is private to this job token); see the detail."
+  # Any check switched off in rollout.yml (4.0.0, group N4).
+  "*:switched_off": "Switched off in rollout.yml (enabled: false); remove that entry to run it again."
 
 checks:
   PR-01: { what: "A package has a known High or Critical vulnerability.", fix: "Upgrade the package to the version that fixes the advisory. If there is no fix yet, add a dated suppression (harness/README.md#suppressions)." }

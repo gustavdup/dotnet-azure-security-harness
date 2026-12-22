@@ -221,15 +221,15 @@ def test_core_deploys_the_core_template_in_order_with_its_tags(tmp_path):
     assert "Monitoring Metrics Publisher" in role["argv"] and "--scope" in role["argv"]
     # Variables after the deploy, HARNESS_AZURE_SCHEMA from its output.
     assert after["vars"][f"{REPO} AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
-    assert after["vars"][f"{REPO} HARNESS_AZURE_SCHEMA"] == "3"
+    assert after["vars"][f"{REPO} HARNESS_AZURE_SCHEMA"] == "4"
     assert index(calls, lambda c: c["tool"] == "gh" and c["argv"][:2] == ["variable", "set"]) > calls.index(dep)
-    assert "HARNESS_AZURE_SCHEMA=3 on o/app" in p.stdout
+    assert "HARNESS_AZURE_SCHEMA=4 on o/app" in p.stdout
 
 
-def test_core_plan_names_schema_3_and_the_table_retention(tmp_path):
+def test_core_plan_names_schema_4_and_the_table_retention(tmp_path):
     p, _, _, _ = run(tmp_path, ["plan", "core"])
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "table HarnessResults_CL (schema 3, kept 365 days)" in p.stdout and "harness rows kept 365 days" in p.stdout
+    assert "table HarnessResults_CL (schema 4, kept 365 days)" in p.stdout and "harness rows kept 365 days" in p.stdout
     assert "30 days default retention" in p.stdout
     assert "deployment harness-core" in p.stdout
     p, _, _, _ = run(tmp_path / "b", ["plan", "core"], cfg_over={"HARNESS_TABLE_RETENTION_DAYS": "90"})

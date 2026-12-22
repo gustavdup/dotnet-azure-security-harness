@@ -79,14 +79,17 @@ def test_checks_listed_are_the_gate_checks_a_product_repo_runs(tmp_path):
 
 
 def test_planned_check_is_left_out_until_it_runs(tmp_path):
+    # 4.0.0 (INT-B): no check is planned any more; plan one in the copy.
     home, root = _home(tmp_path), _repo(tmp_path)
-    reg = (home / "config" / "checks.yml").read_text()
-    assert "planned: true" in reg
+    reg = home / "config" / "checks.yml"
+    text = reg.read_text()
+    assert "- { id: PR-10, " in text
+    reg.write_text(text.replace("- { id: PR-10, ", "- { id: PR-10, planned: true, ", 1))
     from harnesslib.policy import load_registry
-    planned = [c.id for c in load_registry(home / "config" / "checks.yml").workflows["pr-gate"] if c.planned]
-    if not planned:
-        pytest.skip("no planned pr-gate check left")
-    assert f"- `{planned[0]}` " not in agentsmd.render(home, root)
+    planned = [c.id for c in load_registry(reg).workflows["pr-gate"] if c.planned]
+    assert planned == ["PR-10"]
+    assert "- `PR-10` " not in agentsmd.render(home, root)
+    assert "- `PR-10` " in agentsmd.render(HARNESS, root)
 
 
 def test_critical_paths_are_listed(tmp_path):

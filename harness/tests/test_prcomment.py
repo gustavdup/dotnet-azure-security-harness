@@ -150,7 +150,7 @@ def test_pass_verdict(tmp_path, config_dir):
     body = P.render(_verdict(tmp_path, config_dir, {}), _hints(), _ctx())
     top, collapsed = _sections(body)
     assert "PASS: nothing blocks this pull request" in top and "**Blocking**" not in top
-    assert "**All checks** (20 passed of 20)" in top and "<summary>Harness internals" in collapsed
+    assert "**All checks** (24 passed of 24)" in top and "<summary>Harness internals" in collapsed
 
 
 def test_no_verdict_is_not_a_pass():

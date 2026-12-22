@@ -122,6 +122,61 @@ def gate_branches(db: dict, tree: Path, cfg_text: str) -> None:
         "created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T00:00:00Z"})
 
 
+def config_envs(db: dict, cfg_text: str) -> None:
+    """Each [environments.<name>] of the config that the recording lacks, in the shape apply leaves it
+    (apply PUTs the environment and POSTs its branch and tag policies; the fake gh records writes but
+    does not change what it serves). 3.4.0: harness-estate came after the recording."""
+    import tomllib
+    envs = (tomllib.loads(cfg_text).get("environments") or {})
+    _, lst = split_(db[f"{B}/environments?per_page=100"])
+    have = {e["name"] for e in lst["environments"]}
+    for name, e in envs.items():
+        if name in have:
+            continue
+        rules, policy = [], None
+        users = list(e.get("required_reviewers") or [])
+        if users:
+            rules.append({"type": "required_reviewers", "prevent_self_review": bool(e.get("prevent_self_review")),
+                          "reviewers": [{"type": "User", "reviewer": {"login": u}} for u in users]})
+        if e.get("wait_timer"):
+            rules.append({"type": "wait_timer", "wait_timer": e["wait_timer"]})
+        if e.get("deploy_from", "default_branch") == "default_branch":
+            policy = {"protected_branches": False, "custom_branch_policies": True}
+            rules.append({"type": "branch_policy"})
+            db[f"{B}/environments/{name}/deployment-branch-policies?per_page=100"] = join("HTTP/2.0 200 OK", {
+                "branch_policies": [{"name": "main", "type": "branch"}] +
+                [{"name": t, "type": "tag"} for t in e.get("deploy_tag_patterns") or []]})
+        entry = {"name": name, "can_admins_bypass": not users, "protection_rules": rules,
+                 "deployment_branch_policy": policy}
+        edit(db, f"{B}/environments?per_page=100", lambda d, entry=entry: d["environments"].append(entry))
+
+
+def config_state(db: dict, tree: Path) -> None:
+    """4.0.0: what apply leaves for the rest of the config, read with the tree's own repo-baseline: every
+    required label (configured, self-improvement, Dependabot's) and each custom-policy environment's
+    branch and tag policies (deploy_branch_patterns too). The recording predates both."""
+    sys.path.insert(0, str(tree / "harness/github/repo-baseline"))
+    try:
+        from repobaseline import config as C, payloads as P
+        cfg = C.load_config(tree / ".harness" / "baseline.toml")
+    finally:
+        sys.path.pop(0)
+        for m in [m for m in sys.modules if m == "repobaseline" or m.startswith("repobaseline.")]:
+            del sys.modules[m]
+    want = cfg["labels"].get("required") or []
+
+    def labels(lst):
+        have = {str(x.get("name", "")).lower() for x in lst}
+        lst.extend({"name": x["name"], "color": x["color"], "description": x["description"]}
+                   for x in want if x["name"].lower() not in have)
+    edit(db, f"{B}/labels?per_page=100", labels)
+    for name, e in (cfg.get("environments") or {}).items():
+        if e.get("deploy_from", "default_branch") == "any":
+            continue
+        db[f"{B}/environments/{name}/deployment-branch-policies?per_page=100"] = join("HTTP/2.0 200 OK", {
+            "branch_policies": P.deployment_branch_policies(e, "main")})
+
+
 def branch(db, fn):
     edit(db, f"{B}/rulesets/29498719", fn)
 
@@ -172,6 +227,8 @@ def main():
     co_set(clean, co_text(tree))   # 3.3.0 fix G: the recording had no CODEOWNERS (codeowners.floor)
     cfg = (tree / ".harness" / "baseline.toml").read_text()
     gate_branches(clean, tree, cfg)
+    config_envs(clean, cfg)
+    config_state(clean, tree)
     results = []
 
     def rec(name, blocked, why):
