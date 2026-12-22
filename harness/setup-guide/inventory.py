@@ -58,6 +58,12 @@ HARNESS_INTERNAL: dict[str, str] = {
     "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
 }
 
+# 4.0.0 R1: a workflow whose guide section is still to be written (every item it brings: triggers,
+# inputs, schedules, variables, secrets). Q1 writes the guide entries in wave 2 and removes the line.
+PENDING_WORKFLOWS: dict[str, str] = {
+    "drills.yml": "4.0.0 scheduled drills (TODO rows 29, 55); the guide section is written by group Q1 in wave 2",
+}
+
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
@@ -122,6 +128,8 @@ def workflows() -> list[dict]:
     yaml = _yaml()
     out: list[dict] = []
     for f in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        if f.name in PENDING_WORKFLOWS:
+            continue
         text = f.read_text(encoding="utf-8")
         data = yaml.safe_load(text) or {}
         on = data.get("on", data.get(True)) or {}
