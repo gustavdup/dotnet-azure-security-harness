@@ -149,11 +149,11 @@ class _Run:
     def load_pr(self, number: int) -> bool:
         """True when it is an agent pull request on a harness task issue."""
         self.pr = self.reader.request("GET", f"/repos/{self.repo}/pulls/{int(number)}")
-        n = ghfacts.pr_issue_number(self.pr)
+        n = ghfacts.pr_issue_number(self.pr, self.repo, self.writers)
         if n is None:
             return False
         issue = self.reader.request("GET", f"/repos/{self.repo}/issues/{n}")
-        if not ghfacts.is_task_issue(issue, self.writers):
+        if not ghfacts.is_task_issue(issue, self.writers) or not ghfacts.agent_owns_issue(self.pr, issue):
             return False
         self.issue_number = n
         self.task = ghfacts.task(self.reader, self.repo, n, self.step.settings)
@@ -443,7 +443,7 @@ def gather(gh, repo: str, month: str, writers) -> dict:
         closed = str(pr.get("closed_at") or "")
         if not closed.startswith(month):
             continue
-        issue_n = ghfacts.pr_issue_number(pr)
+        issue_n = ghfacts.pr_issue_number(pr, repo, writers)
         if issue_n is None:
             continue
         issue = gh.request("GET", f"/repos/{repo}/issues/{issue_n}")

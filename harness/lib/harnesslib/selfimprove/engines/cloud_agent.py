@@ -29,14 +29,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .. import config, copilotapi, names
+from .. import config, copilotapi, ghfacts, names
 from .. import gh as ghmod
 from ..model import Usage
 from .base import Engine, EngineError, EngineRequest, EngineResult
 
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
-_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
-_MARK_PR = re.compile(r"<!-- harness-si:pr issue=(\d+) -->")
 
 RULES = """You are working on issue #{issue} in {repo} for the security harness.
 - Follow the plan in the issue. Change only what the issue's category allows ({category}).
@@ -162,40 +160,36 @@ def category_of(issue: dict) -> str:
 
 
 def linked_issue(pr: dict) -> int | None:
-    """The task issue a pull request names: the harness marker on its first line, else one closing
-    keyword ("Fixes #n"). None when it names none or several."""
-    body = str(pr.get("body") or "")
-    m = _MARK_PR.fullmatch(body.split("\n", 1)[0].strip())
-    if m:
-        return int(m.group(1))
-    found = {int(n) for n in _CLOSES.findall(body)}
-    return found.pop() if len(found) == 1 else None
+    """The task issue a pull request's text names (ghfacts.pr_task_claim: the harness marker on its
+    first line, or on a copilot/ branch one closing keyword). Who wrote it is checked by proven_task."""
+    return ghfacts.pr_task_claim(str((pr.get("head") or {}).get("ref", "")), str(pr.get("body") or ""))
 
 
 def task_pr(gh, repo: str, issue_number: int) -> dict | None:
-    """The open pull request working on this task: in the reserved branch spaces and naming the issue."""
+    """The open pull request working on this task (ghfacts.pr_issue_number: reserved branch of this
+    repo, written by the harness or the agent, naming the issue)."""
     for pr in gh.paginate(f"/repos/{repo}/pulls", params={"state": "open"}):
-        ref = str((pr.get("head") or {}).get("ref", ""))
-        if ref.startswith(names.RESERVED_BRANCH_PREFIXES) and linked_issue(pr) == int(issue_number):
+        if ghfacts.pr_issue_number(pr, repo) == int(issue_number):
             return pr
     return None
 
 
-def proven_task(gh, repo: str, pr: dict) -> tuple[int | None, str]:
-    """(issue, category) when the harness can prove the pull request belongs to a task: the issue it
-    names is open, a harness task (label harness-si) and has one category label. Else (None, ''):
-    HX-BOTPR then applies the strictest set."""
-    n = linked_issue(pr)
+def proven_task(gh, repo: str, pr: dict) -> tuple[int | None, str, dict]:
+    """(issue, category, issue dict) when the harness can prove the pull request belongs to a task
+    (SI-7): ghfacts.pr_issue_number (this repo's reserved branch, the harness or the agent as author),
+    the issue is open, written by the harness (label harness-si, marker) and, for copilot/, assigned
+    to the author. Else (None, '', {}): HX-BOTPR then refuses (no task)."""
+    n = ghfacts.pr_issue_number(pr, repo)
     if not n:
-        return None, ""
+        return None, "", {}
     try:
         issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
     except ghmod.GitHubError:
-        return None, ""
-    if issue.get("pull_request") or issue.get("state") != "open" or names.LABEL_TASK not in labels_of(issue):
-        return None, ""
-    cat = category_of(issue)
-    return (n, cat) if cat else (None, "")
+        return None, "", {}
+    if (issue.get("state") != "open" or not ghfacts.is_task_issue(issue, ghfacts.writer_logins())
+            or not ghfacts.agent_owns_issue(pr, issue)):
+        return None, "", {}
+    return n, category_of(issue), issue
 
 
 # ------------------------------------------------------------------ the commands
@@ -343,22 +337,17 @@ def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo:
     commits = list(gh.paginate(f"/repos/{repo}/pulls/{n}/commits"))
     authors = sorted({str((c.get("author") or {}).get("login") or (c.get("commit") or {}).get("author", {}).get("name", ""))
                       for c in commits} - {""})
-    task, category = proven_task(gh, repo, pr)
-    go_ahead = False
-    if task:
-        try:
-            from .. import goahead
-            go_ahead = bool(goahead.check(gh, repo, task, settings).valid)
-        except NotImplementedError:
-            go_ahead = False      # not built: the strictest reading (workflow edits need a go-ahead)
+    task, _category, issue = proven_task(gh, repo, pr)
     user = pr.get("user") or {}
     with tempfile.TemporaryDirectory(prefix="si-head-") as d:
         head_root = Path(d) / "head"
         changed = head_tree(gh, repo, base_root, files, head_root)
         facts = botpr.PrFacts(repo=repo, pr_number=n, author_login=str(user.get("login", "")),
                               author_type=str(user.get("type", "")), head_ref=str(pr["head"]["ref"]),
-                              commit_authors=authors, changed_files=changed, task_issue=task, category=category,
-                              go_ahead=go_ahead)
+                              commit_authors=authors, changed_files=changed)
+        if task:
+            # The same task facts HX-BOTPR reads (botpr.fill_task): category, scope, go-ahead, policy (SI-7).
+            botpr.fill_task(gh, repo, task, issue, settings, facts)
         return botpr.judge(facts, base_root, head_root, harness_repo,
                            editable_workflow_kinds=tuple(settings.agent_editable_workflows)), facts
 
@@ -373,6 +362,12 @@ def approve(reader, writer, repo: str, pr_number: int, head_sha: str, base_root:
     if not ref.startswith(names.RESERVED_BRANCH_PREFIXES):
         return {"approved": False, "reason": "not_agent_pr", "runs": [],
                 "notes": [f"#{pr_number} is on {ref!r}: not an agent pull request, nothing is approved"]}
+    if not ghfacts.same_repo_head(pr, repo):
+        return {"approved": False, "reason": "not_agent_pr", "runs": [],
+                "notes": [f"#{pr_number} comes from another repository: nothing is approved"]}
+    if str((pr.get("user") or {}).get("login", "")).lower() not in ghfacts.agent_logins():
+        return {"approved": False, "reason": "not_agent_pr", "runs": [],
+                "notes": [f"#{pr_number} was not opened by the agent: nothing is approved"]}
     if sha != head_sha:
         return {"approved": False, "reason": "stale_head", "runs": [],
                 "notes": [f"head is {sha[:12]}, not {head_sha[:12]}: runs are approved for the current head only"]}

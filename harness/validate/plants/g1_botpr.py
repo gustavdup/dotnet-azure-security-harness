@@ -128,7 +128,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
 
 def event(n: int, author: str, author_type: str, head_ref: str, base: str, head: str, body: str, commits: int = 1) -> dict:
     return {"pull_request": {"number": n, "user": {"login": author, "type": author_type}, "body": body,
-                             "head": {"ref": head_ref, "sha": head}, "base": {"ref": "main", "sha": base},
+                             "head": {"ref": head_ref, "sha": head, "repo": {"full_name": REPO}}, "base": {"ref": "main", "sha": base},
                              "commits": commits}, "repository": {"full_name": REPO}}
 
 

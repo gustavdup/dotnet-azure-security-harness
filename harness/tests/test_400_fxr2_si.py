@@ -237,3 +237,122 @@ def test_si11_the_issue_says_what_a_harness_repo_dependency_fix_may_change(monke
     monkeypatch.setattr(paths, "is_central", lambda: True)
     _t, body = issues.render(_signal(category="dependency-fix", kind="dependabot", identity="dependabot:x"), _settings())
     assert "package manifests, lock files and test files" in body
+
+
+# ---------------------------------------------------------------- SI-9: found here, fixed in the harness repo
+
+def test_si9_a_harness_repo_signal_found_in_a_product_repo_opens_an_issue_only_issue(monkeypatch):
+    import si_c1_world as C1
+    from harnesslib import paths
+    from harnesslib.selfimprove.model import Signal as Sig
+    monkeypatch.setattr(paths, "is_central", lambda: False)
+    w = C1.World()
+    sig = Sig(kind="coverage", category="new-gate", repo=C1.REPO, identity="coverage:language:go:none",
+              title="Go files no check covers", summary="Go was added.", target_repo="acme/harness")
+    out = controller.triage(w.step(), [sig])
+    assert out["opened"] == 1 and not out["skipped"], out
+    t = out["tasks"][0]
+    assert t["issue_only"] is True
+    body = w.r["issues"][str(t["issue_number"])]["body"]
+    assert "the fix lands in `acme/harness`" in body and "Issue only" in body
+    # a go-ahead does not start it here
+    w.r["issues"][str(t["issue_number"])]["body"] += "\n" + C1.PLAN
+    w.label(t["issue_number"], names.LABEL_GO_AHEAD, by="lead")
+    d = controller.decide(w.step(), t["issue_number"])
+    assert d["start"] == "no" and "changes the harness repo" in d["why"]
+
+
+def test_si9_a_signal_found_in_another_repo_is_still_skipped():
+    import si_c1_world as C1
+    from harnesslib.selfimprove.model import Signal as Sig
+    w = C1.World()
+    sig = Sig(kind="coverage", category="new-gate", repo="acme/other", identity="coverage:language:go:none",
+              title="Go files", target_repo="acme/harness")
+    out = controller.triage(w.step(), [sig])
+    assert out["opened"] == 0 and [x["why"] for x in out["skipped"]] == ["elsewhere"]
+
+
+# ---------------------------------------------------------------- SI-7, SI-12: which task a pull request is
+
+from harnesslib.selfimprove import ghfacts, limits  # noqa: E402
+from harnesslib.selfimprove.engines import cloud_agent as CA  # noqa: E402
+
+
+def _pr(ref, body, author, head_repo=REPO, number=5):
+    return {"number": number, "head": {"ref": ref, "sha": "e" * 40, "repo": {"full_name": head_repo} if head_repo else None},
+            "user": {"login": author, "type": "Bot"}, "body": body}
+
+
+def test_si7_si12_one_rule_for_which_task_a_pull_request_belongs_to():
+    w = frozenset({"github-actions[bot]", "acme-harness[bot]"})
+    mark = names.MARK_PR.format(issue=7) + "\nFixes #7"
+    assert ghfacts.pr_issue_number(_pr("harness-si/7-x", mark, "acme-harness[bot]"), REPO, w) == 7
+    assert ghfacts.pr_issue_number(_pr("copilot/fix", "Fixes #7", "Copilot"), REPO, w) == 7         # what Copilot writes
+    assert ghfacts.pr_issue_number(_pr("copilot/fix", "Fixes #7 and fixes #8", "Copilot"), REPO, w) is None
+    assert ghfacts.pr_issue_number(_pr("harness-si/7-x", "Fixes #7", "acme-harness[bot]"), REPO, w) is None   # no marker
+    assert ghfacts.pr_issue_number(_pr("harness-si/7-x", mark, "mallory"), REPO, w) is None          # not the harness
+    assert ghfacts.pr_issue_number(_pr("copilot/fix", "Fixes #7", "mallory"), REPO, w) is None       # not the agent
+    assert ghfacts.pr_issue_number(_pr("harness-si/7-x", mark, "acme-harness[bot]", "mallory/app"), REPO, w) is None  # a fork
+    assert ghfacts.pr_issue_number(_pr("harness-si/7-x", mark, "acme-harness[bot]", None), REPO, w) is None
+    assert botpr.task_from_pr("copilot/fix-parser", "Fixes #7") == (7, "")
+    issue = {"assignees": [{"login": "Copilot"}]}
+    assert ghfacts.agent_owns_issue(_pr("copilot/fix", "Fixes #7", "Copilot"), issue)
+    assert not ghfacts.agent_owns_issue(_pr("copilot/fix", "Fixes #7", "Copilot"), {"assignees": []})
+
+
+def test_si12_a_teams_own_copilot_pull_requests_do_not_fill_the_agent_limit():
+    g = fakeapi.FakeGitHub.empty(REPO)
+    for i in range(2):
+        g.as_actor("Copilot").request("POST", f"/repos/{REPO}/pulls", {"title": f"team {i}", "head": f"copilot/team-{i}",
+                                                                      "base": "main", "body": "Adds a feature"})
+    assert limits.counters(g, REPO, "2026-12-22T10:00:00Z").open_agent_prs == 0
+
+
+def test_si12_a_fork_on_a_reserved_branch_with_the_marker_is_not_the_task():
+    g = fakeapi.FakeGitHub.empty(REPO)
+    n = g.request("POST", f"/repos/{REPO}/issues", {"title": "t", "body": names.issue_marker("b" * 24)})["number"]
+    g.as_actor("github-actions[bot]").request("POST", f"/repos/{REPO}/pulls", {
+        "title": "x", "head": f"harness-si/{n}-x", "base": "main", "body": names.MARK_PR.format(issue=n),
+        "_head_repo": "mallory/app"})
+    assert ghfacts.find_pr(g, REPO, n) is None
+
+
+def _a3_world(tmp_path):
+    g = fakeapi.FakeGitHub.empty(REPO)
+    g.repo(REPO)["variables"][names.VAR_SWITCH] = "on"
+    n = g.request("POST", f"/repos/{REPO}/issues", {
+        "title": "Add tests", "body": names.issue_marker("c" * 24) + "\n## Category and risk\n\n" + names.MARK_SCOPE
+        + "\n- May change: `tests/**`\n", "assignees": ["copilot-swe-agent[bot]"]})["number"]
+    g.request("POST", f"/repos/{REPO}/issues/{n}/labels", {"labels": [names.LABEL_TASK, names.category_label("missing-test")]})
+    (tmp_path / "si.yml").write_text("enabled: true\nprovider: copilot\ncode_engine: cloud-agent\nstart: low-risk\n")
+    return g, n, config.load(tmp_path / "si.yml")
+
+
+def test_si7_guard_head_fills_the_same_task_facts_as_hx_botpr(tmp_path, monkeypatch):
+    g, n, s = _a3_world(tmp_path)
+    pr = g.as_actor("copilot-swe-agent[bot]").request("POST", f"/repos/{REPO}/pulls", {
+        "title": "x", "head": "copilot/fix", "base": "main", "body": f"Fixes #{n}", "_head_sha": "e" * 40})
+    seen = {}
+
+    def judge(facts, *a, **k):
+        seen["facts"] = facts
+        return botpr.Verdict(True)
+    monkeypatch.setattr(botpr, "judge", judge)
+    full = g.request("GET", f"/repos/{REPO}/pulls/{pr['number']}")
+    CA.guard_head(g, REPO, full, tmp_path, s, False)
+    fx = seen["facts"]
+    assert fx.task_issue == n and fx.category == "missing-test"
+    assert fx.started_by_policy is True and fx.allowed_paths == ["tests/**"]
+
+
+@pytest.mark.parametrize("actor,head_repo", [("mallory", ""), ("copilot-swe-agent[bot]", "mallory/app")])
+def test_si7_approve_runs_needs_the_agent_and_this_repo(tmp_path, monkeypatch, actor, head_repo):
+    g, n, s = _a3_world(tmp_path)
+    body = {"title": "x", "head": "copilot/fix", "base": "main", "body": f"Fixes #{n}", "_head_sha": "e" * 40}
+    if head_repo:
+        body["_head_repo"] = head_repo
+    pr = g.as_actor(actor).request("POST", f"/repos/{REPO}/pulls", body)
+    monkeypatch.setattr(botpr, "judge", lambda *a, **k: botpr.Verdict(True))
+    before = len(g.writes())
+    out = CA.approve(g, g, REPO, pr["number"], "e" * 40, tmp_path, s, False)
+    assert not out["approved"] and out["reason"] == "not_agent_pr" and len(g.writes()) == before

@@ -537,12 +537,13 @@ def plan_paths_from_body(body: str) -> list:
 
 
 def task_from_pr(head_ref: str, body: str) -> tuple:
-    """(issue number or None, note). From the reserved branch harness-si/<n>-... or the pull request
-    marker on the body's first line; both present and different: None."""
+    """(issue number or None, note). From the reserved branch harness-si/<n>-... or the body
+    (ghfacts.pr_task_claim: the marker on the first line, or on a copilot/ branch one closing keyword,
+    which is what the cloud agent writes; SI-7); both present and different: None. gather then checks
+    who wrote it and, for copilot/, that the issue is assigned to the author."""
+    from .selfimprove import ghfacts
     b = _TASK_BRANCH.match(str(head_ref or ""))
-    first = (body or "").split("\n", 1)[0].strip()
-    m = _MARK_PR.fullmatch(first)
-    nb, nm = (int(b.group(1)) if b else None), (int(m.group(1)) if m else None)
+    nb, nm = (int(b.group(1)) if b else None), ghfacts.pr_task_claim(head_ref, body)
     if nb is not None and nm is not None and nb != nm:
         return None, f"the branch names issue #{nb} and the body names #{nm}"
     n = nb if nb is not None else nm
@@ -578,6 +579,10 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     if n is None:
         facts.notes.append(note)
         return facts
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    if str(head_repo or "").lower() != repo.lower():
+        facts.notes.append(f"the head branch is in {head_repo or 'an unknown repository'}, not in {repo}: not a task's pull request")
+        return facts
     try:
         issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
     except ghmod.GitHubError as exc:
@@ -608,6 +613,16 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     if problems:
         facts.notes += problems
         return facts
+    fill_task(gh, repo, n, issue, settings, facts)
+    return facts
+
+
+def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> PrFacts:
+    """The task's facts on PrFacts once the pull request is proven to be the task's: the category,
+    the scope a harness-fix may change, the go-ahead and "started by the start policy". One function
+    for HX-BOTPR and the cloud agent's run approval (SI-7), so the two never judge differently."""
+    from .selfimprove import goahead, model, names
+    labels = [str((x or {}).get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
     facts.task_issue = n
     cats = [lbl[len(names.CATEGORY_LABEL_PREFIX):] for lbl in labels if lbl.startswith(names.CATEGORY_LABEL_PREFIX)]
     cats = [c for c in cats if c in {x.value for x in model.Category}]

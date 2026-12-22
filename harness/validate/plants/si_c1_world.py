@@ -46,7 +46,9 @@ class World:
         self.r["collaborators"].update({"lead": "admin", "dev": "write", "reader": "read"})
         self.r["collaborators"].update(people or {})
         # The harness App marks pull requests ready (controller.ready_client): offline, its login.
-        self.env = {names.VAR_SWITCH: "on", "GITHUB_REPOSITORY": REPO, controller.READY_TOKEN_ENV: APP}
+        # The App's login is in HARNESS_SI_WRITER_LOGINS, as TO-CONFIGURE says (it opens the pull requests).
+        self.env = {names.VAR_SWITCH: "on", "GITHUB_REPOSITORY": REPO, controller.READY_TOKEN_ENV: APP,
+                    names.VAR_WRITER_LOGINS: APP}
         self._sha = 0
 
     # -- clients and steps

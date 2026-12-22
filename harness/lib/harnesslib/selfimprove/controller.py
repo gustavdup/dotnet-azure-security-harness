@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,7 +40,7 @@ from .. import collect, paths, result
 from ..policy import load_yaml
 from . import config, dedupe, detect, detect_dependabot, flaky, ghfacts, goahead, limits, names
 from . import gh as ghmod
-from .model import (REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
+from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
                     check_schema)
 
 EXIT_OK, EXIT_NO, EXIT_ERROR = 0, 1, 2
@@ -357,9 +358,13 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
     for s in signals:
         try:
             target = s.target_repo or s.repo
-            if target != step.repo:
+            if target != step.repo and s.repo != step.repo:
                 skip(s, "elsewhere", f"belongs to {target}")
                 continue
+            if target != step.repo:
+                # Found here, fixed in another repo (the harness repo): this repo's token cannot write
+                # there, so the issue is opened here, issue only, and names the repo the fix lands in (SI-9).
+                s = dataclasses.replace(s, issue_only=True)
             if not step.settings.category_enabled(s.category):
                 skip(s, "category_off", "the category is switched off: reported, not acted on")
                 continue
@@ -496,6 +501,10 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     """An open task that has not started: data approval, the plan, the go-ahead, the policy, the limits."""
     from . import issues
     task, n = f.task, f.task.issue_number
+    if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central():
+        # A harness-repo category found in a product repo is issue only (SI-9): no go-ahead starts it here.
+        out["why"] = f"a {task.category} task changes the harness repo: a person fixes it there; nothing starts here"
+        return
     if not step.settings.category_enabled(task.category):
         out["why"] = "the category is switched off: reported, not acted on"
         return
@@ -762,7 +771,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
         out["why"] = "the run has not finished"
         return
     pr = _run_pr(step, run)
-    n = ghfacts.pr_issue_number(pr) if pr else None
+    n = ghfacts.pr_issue_number(pr, step.repo, step.writers) if pr else None
     if not n:
         out["why"] = "not a self-improvement pull request"
         return

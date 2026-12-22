@@ -276,7 +276,8 @@ def create_pull(f, p, body, q):
     n = issue["number"]
     r["issues"][str(n)]["pull_request"] = {"url": f"/repos/{p['owner']}/{p['repo']}/pulls/{n}"}
     r["pulls"][str(n)] = {"number": n, "draft": bool(body.get("draft", False)), "merged": False, "merged_at": None,
-                          "merged_by": None, "head": {"ref": body["head"], "sha": body.get("_head_sha", "0" * 40)},
+                          "merged_by": None, "head": {"ref": body["head"], "sha": body.get("_head_sha", "0" * 40),
+                                   "repo": {"full_name": body.get("_head_repo") or f"{p['owner']}/{p['repo']}"}},
                           "base": {"ref": body["base"]}, "requested_reviewers": [], "files": [], "commits": []}
     return 201, _pr_out(r, r["pulls"][str(n)])
 
