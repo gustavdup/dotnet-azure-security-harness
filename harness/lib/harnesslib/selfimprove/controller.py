@@ -242,13 +242,28 @@ def _people(logins) -> list:
 
 
 def request_reviewers(step: Step, f: ghfacts.Facts) -> list:
+    """Ask the owners.yml reviewers and teams (else handoff_to) to review. Returns what was asked, in
+    words ("" items never); a refusal (422: a reviewer without access) is said, not raised (SI-22)."""
     r = _route(step, f.task, f.pr)
-    reviewers = _people(list(getattr(r, "reviewers", []) or []) or list(step.settings.handoff_to))
+    reviewers = _people(list(getattr(r, "reviewers", []) or []))
+    teams = [str(t).split("/", 1)[-1] for t in (getattr(r, "teams", []) or []) if str(t).strip()]
+    if not reviewers and not teams:
+        reviewers = _people(list(step.settings.handoff_to))
     author = str(((f.pr or {}).get("user") or {}).get("login", ""))
     reviewers = [x for x in reviewers if x != author]
-    if reviewers:
-        step.gh.request("POST", f"/repos/{step.repo}/pulls/{f.pr['number']}/requested_reviewers", {"reviewers": reviewers})
-    return reviewers
+    if not reviewers and not teams:
+        return []
+    body = {"reviewers": reviewers}
+    if teams:
+        body["team_reviewers"] = teams
+    try:
+        step.gh.request("POST", f"/repos/{step.repo}/pulls/{f.pr['number']}/requested_reviewers", body)
+    except ghmod.GitHubError as exc:
+        if exc.status != 422:
+            raise
+        step.notes.append(f"GitHub refused the review request (422): {str(exc.message)[:200]}")
+        return []
+    return reviewers + [f"team {t}" for t in teams]
 
 
 # ---------------------------------------------------------------- stop and hand over (plan 3.8)
@@ -939,7 +954,8 @@ def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> N
                f"{' (estimated)' if task.usage.estimated else ''}. Actions minutes: {task.usage.minutes:.0f}.")
     step.gh.request("POST", f"/repos/{step.repo}/issues/{f.pr['number']}/comments", {"body": summary})
     ghfacts.record(step.gh, step.repo, task.issue_number, "done",
-                   f"Final verdict green on {sha[:7]}; reviewers asked: {', '.join(reviewers) or 'code owners'}.", sha=sha)
+                   f"Final verdict green on {sha[:7]}; reviewers asked: "
+                   f"{', '.join(reviewers) or 'none (no reviewer could be asked: a person asks for a review)'}.", sha=sha)
     task.state = TaskState.READY.value
     _status(step, task, [f"Ready for a person's review: final verdict green on {sha[:7]}"])
     step.row(Stage.HANDOFF.value, "ok", "ready_for_review", task)

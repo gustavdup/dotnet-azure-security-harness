@@ -637,3 +637,50 @@ def test_si14_push_refuses_a_facts_file_of_the_wrong_shape(tmp_path, monkeypatch
     a = argparse.Namespace(issue=4, patch=str(tmp_path / "change.patch"), workdir=str(tmp_path), task="", meta="",
                            rows="", branch="", dependabot_pr=0, handover="")
     assert runner.cmd_push(a) == 2
+
+
+# ---------------------------------------------------------------- SI-22: owner teams and a refused review request
+
+def _to_done(w, s):
+    import si_c1_world as C1  # noqa: F401
+    n = w.task_issue()
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    pr = w.agent_pr(n)
+    assert controller.judge(w.step(s), w.gate(pr, "success")["id"], None)["next"] == "review"
+    controller.apply_review(w.step(s), n, {"json": {"verdict": "pass", "findings": []}, "usage": {"usd": 0.1}})
+    o = controller.judge(w.step(s), w.gate(pr, "success")["id"], None)
+    return n, pr, o
+
+
+def test_si22_owner_teams_are_asked_to_review(monkeypatch):
+    import si_c1_world as C1
+    from harnesslib.selfimprove import routing
+    monkeypatch.setattr(routing, "route", lambda *a, **k: routing.Route(reviewers=[], teams=["acme/security"]))
+    seen = []
+    w = C1.World()
+    real = w.fake.request
+
+    def spy(method, path, body=None, *a, **k):
+        if path.endswith("/requested_reviewers"):
+            seen.append(body)
+        return real(method, path, body, *a, **k)
+    monkeypatch.setattr(w.fake, "request", spy)
+    n, pr, o = _to_done(w, C1.settings())
+    assert o["next"] == "done" and seen == [{"reviewers": [], "team_reviewers": ["security"]}]
+    assert any("reviewers asked: team security" in c for c in w.comments(n))
+
+
+def test_si22_a_refused_review_request_is_said_not_raised(monkeypatch):
+    import si_c1_world as C1
+    from harnesslib.selfimprove import gh as G
+    w = C1.World()
+    real = w.fake.request
+
+    def refuse(method, path, body=None, *a, **k):
+        if path.endswith("/requested_reviewers"):
+            raise G.GitHubError(422, "Reviews may only be requested from collaborators", path)
+        return real(method, path, body, *a, **k)
+    monkeypatch.setattr(w.fake, "request", refuse)
+    n, pr, o = _to_done(w, C1.settings(handoff_to=("outsider",)))
+    assert o["next"] == "done"
+    assert any("reviewers asked: none" in c for c in w.comments(n))
