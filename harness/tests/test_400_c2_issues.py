@@ -32,7 +32,7 @@ def signal(**kw):
     d = dict(kind="coverage", category="repo-config", repo=REPO, identity="coverage:language:go:code-scanning",
              title="Go code has no code scanning", summary="The repo holds Go files that no code scanning covers.",
              evidence=[Evidence("HX-COVERAGE:gap", "cmd/main.go", 1, "12 Go files, no analysis")],
-             affected=["cmd/", "internal/"], links=["https://github.com/acme/app/actions/runs/1"])
+             affected=["cmd/", "internal/"], links=["https://ci.example.test/runs/1"])
     d.update(kw)
     return Signal(**d)
 

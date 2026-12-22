@@ -14,7 +14,7 @@ repo-baseline init), so nothing here names a person:
 Optional `routes:` in owners.yml refines it by path (the first rule that matches wins):
 
     routes:
-      - paths: ["infra/**", "**/*.tf"]       # globs; any changed or affected path matching
+      - paths: ["ops/**", "**/*.tf"]         # globs; any changed or affected path matching
         category: repo-config                # optional: only this category
         assignee: "[Network owner]"          # a role from owners: or a login
         reviewers: ["[Network owner]", "[Security owner]"]
