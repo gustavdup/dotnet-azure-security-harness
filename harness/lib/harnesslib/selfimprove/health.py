@@ -1,23 +1,343 @@
-"""HX-SELFIMPROVE (the feature's own health: caps, misuse, stale instructions, credentials
-missing while on), and the status and doctor commands (setup.sh self-improve status and doctor,
-group Z2, call these).
+"""HX-SELFIMPROVE (the feature's own health: misuse, stale instructions, credentials missing while
+on, caps), and the status and doctor commands (setup.sh self-improve status and doctor, group Z2,
+call these). All three only read; they run whatever the switch says (cli.SWITCH_EXEMPT).
 
-Stub from group F0 (4.0.0 wave 0). Owner from now on: group C1. Keep the names and signatures
-below (other groups build against them; scratchpad naming-400.md); add anything else you need.
-Until built, each function raises NotImplementedError, which the CLI reports as exit 4 (never a pass).
+    status [--json] [--out F]   switch, provider, engine, start policy, roles (model, effort, honoured),
+                                credentials (names and present or not, never values), open tasks by
+                                state, snoozed and dismissed suggestions, the global counters and limits;
+                                plus the nightly self_improve_status row (collect.si_row)
+    doctor [--live]             everything status shows, plus the problems in plain words; exit 1 when any
+    health                      HX-SELFIMPROVE result file: FAIL on a merge by a harness or agent identity,
+                                harness activity while switched off, stale agent instructions or missing
+                                credentials while on; caps reached are reported in DETAIL
 """
 from __future__ import annotations
 
+import json
+import os
+import re
+from datetime import timedelta
+from pathlib import Path
+
+from .. import collect, paths, result
+from . import config, ghfacts, limits, names
+from . import gh as ghmod
+from .model import Role
+
 CHECK_ID = "HX-SELFIMPROVE"
+RESULTS = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
+ACTIVITY_WINDOW_HOURS = 24
+
+# Names (never values) each provider and engine needs, used when the adapter does not list its own.
+PROVIDER_CREDENTIALS = {
+    "copilot": (names.SECRET_COPILOT_TOKEN,),
+    "claude": (names.SECRET_ANTHROPIC_API_KEY,),
+    "foundry": (names.VAR_AZURE_CLIENT_ID, names.VAR_AZURE_TENANT_ID, names.VAR_AZURE_SUBSCRIPTION_ID,
+                names.VAR_FOUNDRY_RESOURCE),
+    "fake": (),
+}
+ENGINE_CREDENTIALS = {"runner": (names.VAR_APP_ID, names.SECRET_APP_PRIVATE_KEY),
+                      "cloud-agent": (names.SECRET_AGENT_TOKEN,)}
+
+
+def _settings(env):
+    return config.load(config.repo_settings_file(), allow_fake=bool(env.get(ghmod.FAKE_ENV)))
+
+
+def _provider(name: str):
+    try:
+        from . import providers
+        return providers.get(name)
+    except Exception:  # noqa: BLE001 - an adapter not built yet (A1) or failing to load is reported, not fatal
+        return None
+
+
+def credentials(settings, env: dict) -> dict:
+    """name -> present (bool). Names only; a value is never read beyond "is it set"."""
+    need: list = []
+    for role in Role:
+        spec = settings.role(role.value)
+        p = _provider(spec.provider)
+        creds = tuple(getattr(p, "credentials", ()) or ()) if p is not None else PROVIDER_CREDENTIALS.get(spec.provider, ())
+        need += [c for c in creds if c not in need]
+        if role is Role.CODE:
+            need += [c for c in ENGINE_CREDENTIALS.get(spec.engine, ()) if c not in need]
+    return {n: bool(str(env.get(n, "")).strip()) for n in need}
+
+
+def _roles(settings) -> dict:
+    out = {}
+    for role in Role:
+        spec = settings.role(role.value)
+        p = _provider(spec.provider)
+        try:
+            honoured = p.honours(spec) if p else None
+        except NotImplementedError:
+            honoured = None
+        out[role.value] = {"provider": spec.provider, "model": spec.model, "effort": spec.effort,
+                           "engine": spec.engine, "honoured": honoured if honoured is not None else "unknown"}
+    return out
+
+
+def _client(env):
+    try:
+        return ghmod.client(env, read_only=True)
+    except ghmod.GitHubError:
+        return None
+
+
+def gather(env: dict | None = None, settings=None, client=None, now=None) -> dict:
+    env = dict(os.environ if env is None else env)
+    settings = settings or _settings(env)
+    repo = str(env.get("GITHUB_REPOSITORY", "")).strip()
+    client = client if client is not None else (_client(env) if repo else None)
+    live, live_error = None, False
+    if client is not None and repo:
+        try:
+            live = ghmod.read_variable(client, repo, names.VAR_SWITCH) or ""
+        except ghmod.GitHubError:
+            live_error = True
+    sw = config.switch_state(env, settings, live_value=live, live_error=live_error)
+    if now is None:
+        clock = getattr(client, "now", None)
+        now = ghfacts.parse_time(clock()) if callable(clock) else ghfacts.utcnow()
+    ignores = config.load_ignores(paths.settings_dir() / names.IGNORES_FILE, now.date())
+    out = {"repo": repo, "switch": "on" if sw.on else "off", "switch_reason": sw.reason, "enabled": settings.enabled,
+           "provider": settings.provider, "code_engine": settings.code_engine, "start_policy": settings.start,
+           "roles": _roles(settings), "credentials": credentials(settings, env),
+           "data_approved": settings.data_approved, "go_ahead_by": list(settings.go_ahead_by),
+           "handoff_to": list(settings.handoff_to), "per_issue": dict(settings.per_issue), "limits": dict(settings.limits),
+           "categories": {c: settings.category_enabled(c) for c in names.CATEGORIES},
+           "dismissed": len(ignores.active), "dismissals_due": len(ignores.expired), "github": client is not None,
+           "tasks": {}, "counters": {}, "snoozed": 0, "last_run": "", "settings_source": settings.source}
+    if client is None or not repo:
+        return out
+    try:
+        writers = ghfacts.writer_logins(env)
+        counts = {"waiting": 0, "working": 0, "needs_human": 0, "open": 0}
+        last = ""
+        for issue in client.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK}):
+            if not ghfacts.is_task_issue(issue, writers):
+                continue
+            labels = ghfacts.labels_of(issue)
+            last = max(last, str(issue.get("updated_at") or ""))
+            if names.LABEL_SNOOZE in labels:
+                out["snoozed"] += 1
+            if issue.get("state") != "open":
+                continue
+            counts["open"] += 1
+            if names.LABEL_NEEDS_HUMAN in labels:
+                counts["needs_human"] += 1
+            elif names.LABEL_WORKING in labels:
+                counts["working"] += 1
+            else:
+                counts["waiting"] += 1
+        out["tasks"], out["last_run"] = counts, last
+        out["counters"] = limits.counters(client, repo, now, writers).__dict__
+        out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
+    except ghmod.GitHubError as exc:
+        out["github_error"] = str(exc)[:200]
+    return out
+
+
+def status_row(s: dict, env: dict | None = None) -> dict:
+    env = os.environ if env is None else env
+    c, t = s.get("counters") or {}, s.get("tasks") or {}
+    return collect.si_row(names.RECORD_STATUS, repo=s["repo"], workflow=env.get("GITHUB_WORKFLOW", ""),
+                          run_id=env.get("GITHUB_RUN_ID", ""), switch=s["switch"], switch_reason=s["switch_reason"],
+                          provider=s["provider"], code_engine=s["code_engine"], start_policy=s["start_policy"],
+                          open_tasks=int(t.get("open", 0)), waiting=int(t.get("waiting", 0)), working=int(t.get("working", 0)),
+                          needs_human=int(t.get("needs_human", 0)), snoozed=int(s.get("snoozed", 0)),
+                          dismissed=int(s.get("dismissed", 0)), auto_starts_today=int(c.get("auto_starts_today", 0)),
+                          open_agent_prs=int(c.get("open_agent_prs", 0)), spend_day_usd=float(c.get("spend_today_usd", 0)),
+                          spend_month_usd=float(c.get("spend_month_usd", 0)), last_run=s.get("last_run", ""),
+                          outcome="error" if s.get("github_error") else "ok")
+
+
+def _text(s: dict) -> str:
+    lines = [f"Self-improvement for {s['repo'] or '(no repo)'}: {s['switch'].upper()} ({s['switch_reason']})",
+             f"  provider {s['provider']}, code engine {s['code_engine']}, start policy {s['start_policy']}, "
+             f"data approved: {'yes' if s['data_approved'] else 'no'}"]
+    for role, r in s["roles"].items():
+        h = r["honoured"]
+        hon = "unknown" if h == "unknown" else ", ".join(f"{k} {'yes' if v else 'NOT honoured'}" for k, v in h.items())
+        lines.append(f"  role {role}: {r['provider']} model {r['model']} effort {r['effort']}"
+                     + (f" engine {r['engine']}" if r["engine"] else "") + f" ({hon})")
+    lines.append("  credentials: " + (", ".join(f"{k} {'set' if v else 'MISSING'}" for k, v in s["credentials"].items()) or "none needed"))
+    lim, c = s["limits"], s.get("counters") or {}
+    if c:
+        lines.append(f"  today: {c['auto_starts_today']} of {lim['auto_starts_per_day']} automatic starts, "
+                     f"week {c['auto_starts_week']} of {lim['auto_starts_per_week']}, open agent PRs "
+                     f"{c['open_agent_prs']} of {lim['open_agent_prs']}, spend USD {c['spend_today_usd']:.2f} of "
+                     f"{lim['spend_usd_per_day']} today and {c['spend_month_usd']:.2f} of {lim['spend_usd_per_month']} this month")
+    t = s.get("tasks") or {}
+    if t:
+        lines.append(f"  open tasks {t['open']}: waiting {t['waiting']}, working {t['working']}, needs a person {t['needs_human']}")
+    lines.append(f"  snoozed {s['snoozed']}, dismissed {s['dismissed']} ({s['dismissals_due']} due for review)")
+    if s.get("github_error"):
+        lines.append(f"  GitHub could not be read: {s['github_error']}")
+    elif not s.get("github"):
+        lines.append("  GitHub not read (no token or no GITHUB_REPOSITORY): tasks and counters not shown")
+    return "\n".join(lines)
+
+
+def _emit(a, data: dict) -> None:
+    if getattr(a, "out", ""):
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(data, indent=1, sort_keys=True, default=str))
 
 
 def cmd_status(a) -> int:
-    raise NotImplementedError("harnesslib.selfimprove.health: built by group C1")
+    s = gather()
+    s["row"] = status_row(s)
+    _emit(a, s)
+    print(json.dumps(s, indent=1, sort_keys=True, default=str) if getattr(a, "json", False) else _text(s))
+    return 0
+
+
+def problems(s: dict, settings, env: dict, live: bool = False) -> list:
+    out = []
+    on = s["switch"] == "on"
+    if s["enabled"] and s["switch_reason"] == "variable_not_on":
+        out.append(f"enabled: true in the settings, but the repo variable {names.VAR_SWITCH} is not exactly on")
+    if s["switch_reason"] == "switch_unreadable":
+        out.append(f"the repo variable {names.VAR_SWITCH} cannot be read (the token needs actions: read); it counts as off")
+    if (on or s["enabled"]) and not s["data_approved"]:
+        out.append("data.approved_by and data.approved_on are empty: no AI call is made until the team approves "
+                   "sending this repo's code to the provider")
+    missing = [k for k, v in s["credentials"].items() if not v]
+    if (on or s["enabled"]) and missing:
+        out.append("credentials not set for this run: " + ", ".join(missing)
+                   + f" (environment {names.ENVIRONMENT}; a repo-level secret is never used)")
+    for role in Role:
+        spec = settings.role(role.value)
+        p = _provider(spec.provider)
+        if p is None:
+            out.append(f"role {role.value}: provider {spec.provider} is not available in this harness")
+            continue
+        try:
+            out += [f"role {role.value}: {x}" for x in p.doctor(spec, env, live=live) if f": {x}" not in " ".join(out)]
+        except NotImplementedError:
+            out.append(f"role {role.value}: provider {spec.provider} adapter is not built yet")
+        h = s["roles"][role.value]["honoured"]
+        if isinstance(h, dict) and not h.get("effort", True):
+            out.append(f"role {role.value}: {spec.provider} cannot honour effort {spec.effort}")
+    if s.get("github_error"):
+        out.append(f"GitHub could not be read: {s['github_error']}")
+    if not settings.go_ahead_by:
+        out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
+    return list(dict.fromkeys(out))
 
 
 def cmd_doctor(a) -> int:
-    raise NotImplementedError("harnesslib.selfimprove.health: built by group C1")
+    env = dict(os.environ)
+    settings = _settings(env)
+    s = gather(env, settings)
+    found = problems(s, settings, env, live=bool(getattr(a, "live", False)))
+    print(_text(s))
+    print("\nProblems:" if found else "\nNo problems found.")
+    for p in found:
+        print(f"  - {p}")
+    real = [p for p in found if not p.endswith("(information)")]
+    return 1 if real else 0
+
+
+# ---------------------------------------------------------------- HX-SELFIMPROVE
+
+
+def _agent_logins(client, repo) -> set:
+    value = ghmod.read_variable(client, repo, names.VAR_AGENT_LOGINS) or ""
+    return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
+
+
+def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
+    """(reason, detail) pairs found from GitHub's own records."""
+    out = []
+    writers = ghfacts.writer_logins(env)
+    agents = _agent_logins(client, repo)
+    for pr in client.paginate(f"/repos/{repo}/pulls", {"state": "closed"}, max_pages=2):
+        if not str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES):
+            continue
+        full = client.request("GET", f"/repos/{repo}/pulls/{pr['number']}")
+        by = full.get("merged_by") or {}
+        login = str(by.get("login", "")) if isinstance(by, dict) else str(by)
+        if full.get("merged") and login and (ghfacts.is_bot(by if isinstance(by, dict) else {"login": login})
+                                             or login in writers or login.lower() in agents):
+            out.append(("merge_by_harness", f"pull request #{pr['number']} was merged by {login}"))
+    if not switch_on:
+        since = now - timedelta(hours=ACTIVITY_WINDOW_HOURS)
+        for issue in client.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK,
+                                                                  "since": ghfacts.iso(since)}, max_pages=2):
+            if not ghfacts.is_task_issue(issue, writers):
+                continue
+            recent = [r for r in ghfacts.records(client, repo, int(issue["number"]), writers)
+                      if r.at >= since and r.kind in ("start", "resume", "attempt", "ready", "done", "usage")]
+            if recent:
+                out.append(("activity_while_off", f"issue #{issue['number']}: {recent[-1].kind} recorded at "
+                                                  f"{ghfacts.iso(recent[-1].at)} while switched off"))
+    return out
+
+
+def stale_instructions(home: Path, root: Path) -> str | None:
+    """"" when AGENTS.md has the current block, a detail when not, None when it cannot be told (I1 not built)."""
+    try:
+        from .. import agentsmd
+        want = agentsmd.render(home, root)
+    except NotImplementedError:
+        return None
+    p = Path(root) / "AGENTS.md"
+    text = p.read_text(encoding="utf-8") if p.exists() else ""
+    if agentsmd.BEGIN not in text or agentsmd.END not in text:
+        return "AGENTS.md has no generated agent instructions block"
+    block = text.split(agentsmd.BEGIN, 1)[1].split(agentsmd.END, 1)[0]
+    return "" if block.strip() == str(want).strip() else "the agent instructions block in AGENTS.md is stale"
 
 
 def cmd_health(a) -> int:
-    raise NotImplementedError("harnesslib.selfimprove.health: built by group C1")
+    env = dict(os.environ)
+    results_dir = Path(env.get("HARNESS_RESULTS_DIR") or RESULTS)
+    result.start(results_dir, CHECK_ID)
+    settings = _settings(env)
+    repo = str(env.get("GITHUB_REPOSITORY", "")).strip()
+    client = _client(env) if repo else None
+    if client is None:
+        result.finish(results_dir, CHECK_ID, "ERROR", "github_unreadable",
+                      detail="no GitHub token or GITHUB_REPOSITORY: misuse cannot be checked")
+        print(f"{CHECK_ID}: ERROR github_unreadable")
+        return 2
+    s = gather(env, settings, client)
+    on = s["switch"] == "on"
+    fails, notes, total = [], [], 0
+    try:
+        total += 2
+        fails += misuse(client, repo, env, ghfacts.parse_time(client.now()) if callable(getattr(client, "now", None))
+                        else ghfacts.utcnow(), on)
+    except ghmod.GitHubError as exc:
+        result.finish(results_dir, CHECK_ID, "ERROR", "github_unreadable", detail=str(exc)[:200])
+        print(f"{CHECK_ID}: ERROR github_unreadable")
+        return 2
+    if on:
+        total += 1
+        missing = [k for k, v in s["credentials"].items() if not v]
+        if missing:
+            fails.append(("credentials_missing", "switched on without " + ", ".join(missing)))
+        stale = stale_instructions(paths.home(), paths.repo())
+        if stale is not None:
+            total += 1
+            if stale:
+                fails.append(("agent_instructions_stale", stale))
+    if s.get("waits_now"):
+        notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
+    if s.get("tasks", {}).get("needs_human"):
+        notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
+    detail = "; ".join([d for _r, d in fails] + notes)[:900]
+    if fails:
+        result.finish(results_dir, CHECK_ID, "FAIL", fails[0][0], passed=max(0, total - len(fails)), total=total,
+                      new_findings=len(fails), detail=detail)
+        print(f"{CHECK_ID}: FAIL {fails[0][0]}: {detail}")
+        return 1
+    else:
+        result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen")
+        print(f"{CHECK_ID}: PASS")
+    return 0
+

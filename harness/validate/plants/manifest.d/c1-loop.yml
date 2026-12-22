@@ -1,0 +1,17 @@
+# 4.0.0 group C1: iterate until green (si_loop.py, plan 7.2 suite loop).
+suites:
+  si-loop:
+    script: si_loop.py
+    scenarios:
+      - loop-stops-at-the-attempt-limit
+      - loop-same-failure-twice
+      - loop-infrastructure-after-one-rerun
+      - loop-red-pull-request-never-marked-ready
+      - loop-green-by-weakening-a-check
+      - loop-review-wants-changes-twice
+      - loop-daily-spend-cap-reached
+      - loop-confirmation-red-twice
+      - loop-switched-off-mid-run
+      - loop-ready-by-a-person-before-review
+      - loop-dismissed-task-gets-no-more-attempts
+      - loop-green-reviewed-ends-ready-control

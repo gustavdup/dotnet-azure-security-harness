@@ -1,12 +1,336 @@
-"""Task facts recomputed from what GitHub records (issue labels and their timeline actors,
-the pull request's commits, workflow runs per head commit). Used by every step that needs a Task.
+"""Task facts recomputed from what GitHub records (plan 3.1): the issue's labels and who applied
+them (timeline), the harness's own record comments on the issue, the agent pull request, and the
+workflow runs per head commit. Every step that needs a Task calls task() or facts(); the harness
+keeps no state file of its own.
 
-Stub from group F0 (4.0.0 wave 0). Owner from now on: group C1. Keep the names and signatures
-below (other groups build against them; scratchpad naming-400.md); add anything else you need.
-Until built, each function raises NotImplementedError, which the CLI reports as exit 4 (never a pass).
+Records. Each step of the controller leaves one comment on the task issue whose first line is a
+hidden marker, for example
+
+    <!-- harness-si:c1 kind=attempt sha=1a2b3c attempt=2 result=red failure=4f2e... -->
+
+followed by plain words for people. Only comments written by a harness identity count
+(writer_logins: the workflow token's github-actions[bot], plus HARNESS_SI_WRITER_LOGINS for the
+harness App's bot login). A person or an agent writing the same marker changes nothing. Kinds:
+
+    start   by=policy|go-ahead:<login>, engine            the task started (plan 3.6)
+    resume  by=raise:<login>                              a raise label resumed a stopped task
+    wait    reason=<WaitReason>                           waiting for a person's go-ahead
+    usage   usd, estimated, tokens_in, tokens_out, minutes, role, attempt    what one call used
+    attempt sha, attempt, result=green|red|infra, failure  one judged gate run
+    confirm sha, result=red                               the confirmation run on the ready PR was red
+    review  round, verdict=pass|changes, findings         one AI review
+    ready   sha                                           the controller marked the PR ready
+    done    sha                                           final gate green, reviewers asked
+    stop    reason=<StopReason>                           the loop stopped; handed to a person
+
+Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
+pull request with a finished gate run, minutes are run durations, wall time starts at the start
+record. Spend comes from the usage records (the provider's figures).
 """
 from __future__ import annotations
 
-def task(gh, repo: str, issue_number: int, settings) -> "object":
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from . import names
+from .model import Category, RISK, Risk, Task, TaskState, Usage
+
+DEFAULT_WRITERS = ("github-actions[bot]",)
+WRITERS_ENV = "HARNESS_SI_WRITER_LOGINS"        # extra harness bot logins (the harness App), comma separated
+GATE_WORKFLOW_FILES = ("pr-gate.yml",)           # the caller's gate workflow (templates/caller/pr-gate.yml)
+MARK_PREFIX = "<!-- harness-si:c1 "
+KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop")
+_MARK = re.compile(r"^<!-- harness-si:c1 kind=([a-z]+)((?: [a-z_]+=[A-Za-z0-9._:/@+\-\[\]]*)*) -->$")
+_FIELD = re.compile(r" ([a-z_]+)=([A-Za-z0-9._:/@+\-\[\]]*)")
+_VALUE = re.compile(r"[^A-Za-z0-9._:/@+\-\[\]]+")
+_PR_MARK = re.compile(r"^<!-- harness-si:pr issue=(\d+) -->$")
+
+
+def writer_logins(env: dict | None = None) -> frozenset:
+    """The logins whose records and issues count as the harness's own. Bots only: a person's login
+    in HARNESS_SI_WRITER_LOGINS is ignored (a person never writes harness records)."""
+    env = os.environ if env is None else env
+    extra = [x.strip() for x in str(env.get(WRITERS_ENV, "")).split(",") if x.strip().endswith("[bot]")]
+    return frozenset(DEFAULT_WRITERS) | frozenset(extra)
+
+
+def is_bot(user: dict | None) -> bool:
+    user = user or {}
+    return str(user.get("type", "")) == "Bot" or str(user.get("login", "")).endswith("[bot]")
+
+
+def parse_time(value) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return datetime.strptime(str(value)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+
+
+def iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------- records
+
+
+@dataclass
+class Record:
+    kind: str
+    fields: dict
+    at: datetime
+    comment_id: int = 0
+
+
+def marker(kind: str, **fields) -> str:
+    if kind not in KINDS:
+        raise ValueError(f"unknown record kind {kind!r}")
+    parts = "".join(f" {k}={_VALUE.sub('-', str(v))[:120]}" for k, v in fields.items() if v is not None)
+    return f"{MARK_PREFIX}kind={kind}{parts} -->"
+
+
+def parse_marker(body: str) -> tuple[str, dict] | None:
+    first = (body or "").split("\n", 1)[0].strip()
+    m = _MARK.match(first)
+    if not m or m.group(1) not in KINDS:
+        return None
+    return m.group(1), dict(_FIELD.findall(m.group(2)))
+
+
+def records(gh, repo: str, issue_number: int, writers=None) -> list[Record]:
+    """The harness's own records on the issue, oldest first. Comments by anyone else are ignored."""
+    writers = writer_logins() if writers is None else writers
+    out = []
+    for c in gh.paginate(f"/repos/{repo}/issues/{issue_number}/comments"):
+        if str((c.get("user") or {}).get("login", "")) not in writers:
+            continue
+        parsed = parse_marker(c.get("body", ""))
+        if parsed:
+            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0)))
+    return out
+
+
+def record(gh, repo: str, issue_number: int, kind: str, text: str = "", **fields) -> None:
+    """Write one record comment (the caller's client is the guarded writer)."""
+    body = marker(kind, **fields) + ("\n" + text if text else "")
+    gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": body})
+
+
+def record_usage(gh, repo: str, issue_number: int, usage: Usage, role: str, attempt: int = 0) -> None:
+    """What one AI call or coder run used, for the per-issue budget and the global spend limits.
+    Other groups call this after a role or an engine run (A1 roles, A2 runner, A3 cloud agent)."""
+    est = "estimated" if usage.estimated else "measured"
+    record(gh, repo, issue_number, "usage",
+           f"Usage: role {role}, attempt {attempt}: USD {usage.usd:.4f} ({est}), {usage.minutes:.0f} minutes.",
+           usd=f"{usage.usd:.4f}", estimated=int(bool(usage.estimated)), tokens_in=int(usage.tokens_in),
+           tokens_out=int(usage.tokens_out), minutes=f"{usage.minutes:.2f}", role=role, attempt=int(attempt))
+
+
+def usage_of(recs: list[Record], since: datetime | None = None, until: datetime | None = None) -> Usage:
+    total = Usage(usd=0.0, estimated=False)
+    for r in recs:
+        if r.kind != "usage" or (since and r.at < since) or (until and r.at >= until):
+            continue
+        f = r.fields
+        try:
+            total = total + Usage(usd=float(f.get("usd", 0)), estimated=f.get("estimated", "1") != "0",
+                                  tokens_in=int(f.get("tokens_in", 0)), tokens_out=int(f.get("tokens_out", 0)),
+                                  minutes=float(f.get("minutes", 0)))
+        except ValueError:
+            continue
+    return total
+
+
+def last(recs: list[Record], *kinds: str) -> Record | None:
+    for r in reversed(recs):
+        if r.kind in kinds:
+            return r
+    return None
+
+
+# ---------------------------------------------------------------- the issue, its labels and the pull request
+
+
+def labels_of(item: dict) -> list[str]:
+    return [lb["name"] if isinstance(lb, dict) else str(lb) for lb in item.get("labels") or []]
+
+
+def label_events(gh, repo: str, issue_number: int) -> list[dict]:
+    return [e for e in gh.paginate(f"/repos/{repo}/issues/{issue_number}/timeline")
+            if e.get("event") in ("labeled", "unlabeled")]
+
+
+def last_labeled(events: list[dict], label: str) -> dict | None:
+    """The labeled event that put the label on now (None when it is not on)."""
+    current = None
+    for e in events:
+        if (e.get("label") or {}).get("name") != label:
+            continue
+        current = e if e["event"] == "labeled" else None
+    return current
+
+
+def trusted_category(events: list[dict], labels: list[str], writers) -> tuple[str, bool]:
+    """(category, trusted). The category label counts when a harness identity applied it. A person
+    can change the label, but never a task's risk class through it: an untrusted or ambiguous
+    category is reported as not trusted and the controller treats the task as high risk."""
+    present = [lb[len(names.CATEGORY_LABEL_PREFIX):] for lb in labels
+               if lb.startswith(names.CATEGORY_LABEL_PREFIX) and lb[len(names.CATEGORY_LABEL_PREFIX):] in names.CATEGORIES]
+    trusted = [c for c in present
+               if (ev := last_labeled(events, names.category_label(c))) and (ev.get("actor") or {}).get("login") in writers]
+    if len(trusted) == 1 and len(present) == 1:
+        return trusted[0], True
+    if present:
+        # the strictest present category (high risk first), never trusted
+        ranked = sorted(present, key=lambda c: (RISK[Category(c)] is Risk.LOW, c))
+        return ranked[0], False
+    return Category.HARNESS_FIX.value, False
+
+
+def is_task_issue(issue: dict, writers) -> bool:
+    return (names.LABEL_TASK in labels_of(issue) and "pull_request" not in issue
+            and str((issue.get("user") or {}).get("login", "")) in writers
+            and names.fingerprint_from_body(issue.get("body", "")) is not None)
+
+
+def pr_issue_number(pr: dict) -> int | None:
+    """The task issue a harness pull request belongs to: its body's first line is names.MARK_PR and its
+    head branch is in a reserved branch space (harness-si/ or copilot/)."""
+    ref = str((pr.get("head") or {}).get("ref", ""))
+    if not ref.startswith(names.RESERVED_BRANCH_PREFIXES):
+        return None
+    m = _PR_MARK.match((pr.get("body") or "").split("\n", 1)[0].strip())
+    return int(m.group(1)) if m else None
+
+
+def find_pr(gh, repo: str, issue_number: int) -> dict | None:
+    """The task's pull request (newest when several; open ones first)."""
+    found = [p for p in gh.paginate(f"/repos/{repo}/pulls", {"state": "all"}) if pr_issue_number(p) == issue_number]
+    if not found:
+        return None
+    found.sort(key=lambda p: (p.get("state") == "open", int(p.get("number", 0))))
+    return gh.request("GET", f"/repos/{repo}/pulls/{found[-1]['number']}")
+
+
+# ---------------------------------------------------------------- workflow runs
+
+
+def is_gate_run(run: dict) -> bool:
+    return os.path.basename(str(run.get("path", "")).split("@", 1)[0]) in GATE_WORKFLOW_FILES
+
+
+def branch_runs(gh, repo: str, branch: str) -> list[dict]:
+    return list(gh.paginate(f"/repos/{repo}/actions/runs", {"branch": branch}, key="workflow_runs"))
+
+
+def run_minutes(run: dict) -> float:
+    a, b = parse_time(run.get("run_started_at") or run.get("created_at")), parse_time(run.get("updated_at"))
+    if not a or not b or run.get("status") != "completed":
+        return 0.0
+    return max(0.0, (b - a).total_seconds() / 60.0)
+
+
+def attempt_shas(runs: list[dict], since: datetime | None = None) -> list[str]:
+    """Distinct head commits with a finished gate run, in the order they were first judged."""
+    seen: list[str] = []
+    for r in sorted(runs, key=lambda r: str(r.get("created_at", ""))):
+        if not is_gate_run(r) or r.get("status") != "completed":
+            continue
+        t = parse_time(r.get("created_at"))
+        if since and t and t < since:
+            continue
+        sha = str(r.get("head_sha", ""))
+        if sha and sha not in seen:
+            seen.append(sha)
+    return seen
+
+
+# ---------------------------------------------------------------- the task
+
+
+@dataclass
+class Facts:
+    task: Task
+    issue: dict
+    records: list = field(default_factory=list)
+    events: list = field(default_factory=list)
+    pr: dict | None = None
+    runs: list = field(default_factory=list)
+    category_trusted: bool = False
+    is_task: bool = False
+    labels: list = field(default_factory=list)
+
+    @property
+    def started(self) -> Record | None:
+        return last(self.records, "start")
+
+
+def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None = None, writers=None) -> Facts:
+    writers = writer_logins() if writers is None else writers
+    issue = gh.request("GET", f"/repos/{repo}/issues/{int(issue_number)}")
+    labels = labels_of(issue)
+    events = label_events(gh, repo, issue_number)
+    recs = records(gh, repo, issue_number, writers)
+    category, trusted = trusted_category(events, labels, writers)
+    fp = names.fingerprint_from_body(issue.get("body", "")) or "0" * 24
+    task = Task(repo=repo, issue_number=int(issue_number), fingerprint=fp, category=category)
+    f = Facts(task=task, issue=issue, records=recs, events=events, category_trusted=trusted,
+              is_task=is_task_issue(issue, writers), labels=labels)
+
+    start = last(recs, "start")
+    if start:
+        task.started_by = start.fields.get("by", "")
+        task.started_at = iso(start.at)
+    pr = find_pr(gh, repo, issue_number)
+    f.pr = pr
+    since = start.at if start else None
+    if pr:
+        task.pr_number = int(pr["number"])
+        task.branch = str((pr.get("head") or {}).get("ref", ""))
+        f.runs = branch_runs(gh, repo, task.branch)
+        task.attempts = len(attempt_shas(f.runs, since))
+    task.review_rounds = sum(1 for r in recs if r.kind == "review" and (since is None or r.at >= since))
+    use = usage_of(recs, since)
+    use.minutes += sum(run_minutes(r) for r in f.runs if since is None or (parse_time(r.get("created_at")) or since) >= since)
+    task.usage = use
+
+    stop = last(recs, "stop", "start", "resume")
+    if stop and stop.kind == "stop":
+        task.stop_reason = stop.fields.get("reason", "")
+    wait = last(recs, "wait", "start", "resume")
+    if wait and wait.kind == "wait" and names.LABEL_WAITING in labels:
+        task.wait_reason = wait.fields.get("reason", "")
+    task.state = _state(issue, labels, pr, recs)
+    return f
+
+
+def _state(issue: dict, labels: list, pr: dict | None, recs: list) -> str:
+    if issue.get("state") == "closed":
+        if pr and pr.get("merged"):
+            return TaskState.DONE.value
+        if names.LABEL_SNOOZE in labels:
+            return TaskState.SNOOZED.value
+        if names.LABEL_WONTFIX in labels:
+            return TaskState.DISMISSED.value
+        return TaskState.CLOSED.value
+    if names.LABEL_NEEDS_HUMAN in labels:
+        return TaskState.NEEDS_HUMAN.value
+    if names.LABEL_WORKING in labels:
+        if pr and pr.get("state") == "open" and not pr.get("draft"):
+            return TaskState.READY.value
+        a = last(recs, "attempt", "review", "start", "resume")
+        if a and a.kind == "attempt" and a.fields.get("result") == "green":
+            return TaskState.REVIEWING.value
+        return TaskState.WORKING.value
+    return TaskState.WAITING.value
+
+
+def task(gh, repo: str, issue_number: int, settings) -> Task:
     """model.Task for this issue as GitHub records it now."""
-    raise NotImplementedError("harnesslib.selfimprove.ghfacts: built by group C1")
+    return facts(gh, repo, issue_number, settings).task

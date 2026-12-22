@@ -462,13 +462,13 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
     p = _run(["self-improve", "triage", "--signals", "x", "--out", "y"], cwd=repo)
     assert p.returncode == 0 and "self-improvement is off: variable_not_on" in p.stdout
     p = _run(["self-improve", "triage", "--signals", "x", "--out", "y"], {names.VAR_SWITCH: "on"}, cwd=repo)
-    assert p.returncode == cli.EXIT_NOT_BUILT and "never a pass" in p.stderr
+    assert p.returncode != 0    # C1 built triage: a missing signals file is "could not run" (2), never a pass
     p = _run(["self-improve", "detect", "--out", str(tmp_path / "s.json")], {names.VAR_SWITCH: "on"}, cwd=repo)
     assert p.returncode == cli.EXIT_NOT_BUILT and json.loads((tmp_path / "s.json").read_text())["not_run"]
     p = _run(["js-audit"], cwd=repo)
     assert p.returncode == cli.EXIT_NOT_BUILT
-    p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch
-    assert p.returncode == cli.EXIT_NOT_BUILT
+    p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch (built by C1)
+    assert p.returncode == 0 and "OFF (variable_not_on)" in p.stdout
 
 
 def test_switch_command_and_configuration_errors(tmp_path):
