@@ -1120,6 +1120,10 @@ renamed harness repo needs a new release, and every product repo changes its cal
    Releases from before the rename stay at the old package name. Run "Mirror scanner images to
    ghcr.io" once on `main`, and make each new package readable by the callers (public, or Actions
    access per product repo for a private harness repo).
+5. **HX-RELEASE.** A tag made before the rename pins the image under the old name, so it can never
+   match the new one. In the harness repo's `.harness/estate.yml` set `hx_release: min_version:` to
+   the first release built under the new name (`"3.4.1"` for this rename); older tags are listed as
+   not checked.
 
 ## 12. Dependabot
 

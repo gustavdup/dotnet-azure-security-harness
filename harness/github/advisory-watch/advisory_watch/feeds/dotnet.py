@@ -66,6 +66,7 @@ class DotnetAnnouncements(FeedAdapter):
 class DotnetReleases(FeedAdapter):
     feed_id = "dotnet_releases"
     description = ".NET release metadata security flag (releases.json per channel)"
+    match_field = "dotnet_channel"
 
     def fetch(self, ctx: FetchContext) -> FeedResult:
         channels = sorted({c.dotnet_channel for c in ctx.components if c.dotnet_channel})
