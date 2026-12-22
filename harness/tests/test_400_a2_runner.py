@@ -293,7 +293,7 @@ def test_the_copilot_provider_may_have_the_workflow_token(world):
 @pytest.mark.parametrize("key,value", [("http.https://github.com/.extraheader", "AUTHORIZATION: basic xyz"),
                                        ("credential.helper", "store"),
                                        ("includeIf.gitdir:/x/.path", "/tmp/creds.config"),
-                                       ("remote.origin.url", "https://x-access-token:abc@github.com/acme/app")])
+                                       ("remote.origin.url", "https://x-access-token:abc@" + "example.invalid/app.git")])
 def test_the_ai_job_refuses_a_checkout_that_keeps_credentials(world, key, value):
     d = world.checkout(world.base)
     W.git(d, "config", "--local", key, value)
@@ -470,15 +470,15 @@ def test_cli_code_then_push(world, tmp_path):
 # ---------------------------------------------------------------- with the real guard (group G1), when built
 
 
-@pytest.mark.skipif(not _guard_built(), reason="botpr.guard_patch (group G1) is not built on this branch")
 def test_real_guard_refuses_a_workflow_edit_and_passes_a_new_test(tmp_path):
+    """With G1's guard: protected_path for a workflow edit, a new test is pushed. Without it: refused."""
     w = W.World(tmp_path)
     eng, _, s = _engine(w, W.write(".github/workflows/ci.yml", "name: ci\non: [push]\njobs: {}\n"))
     r = eng.start(w.guarded(s), _req(w))
-    assert r.refused == "protected_path" and not _git_writes(w)
+    assert r.refused == ("protected_path" if _guard_built() else "patch_refused") and not _git_writes(w)
     w2 = W.World(tmp_path / "two")
     eng, _, s = _engine(w2, W.write("tests/test_more.py", TEST_FILE))
-    assert eng.start(w2.guarded(s), _req(w2)).started
+    assert eng.start(w2.guarded(s), _req(w2)).started is _guard_built()
 
 
 def test_runner_plants_block():
