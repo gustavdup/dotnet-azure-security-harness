@@ -30,9 +30,23 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   requests, checks in ERROR, deprecations, flaky tests, drills and manual requests; an issue engine
   with one issue per root cause; five AI roles (create issue, review issue, plan, code, review)
   with a provider, model and effort each; providers GitHub Copilot, Claude Code (an Anthropic API
-  key or key-less federation) and Claude in Microsoft Foundry; two code engines, `runner` (the
+  key or key-less federation), Claude Code on a Claude subscription (`claude-subscription`, below)
+  and Claude in Microsoft Foundry; two code engines, `runner` (the
   default: the AI job holds no write credential and hands over a patch that a second job checks and
   pushes with the harness GitHub App) and `cloud-agent` (the Copilot cloud agent).
+- **Provider `claude-subscription`** (opt-in). Claude Code signed in with a token from
+  `claude setup-token` (secret `HARNESS_SI_CLAUDE_OAUTH_TOKEN`, environment `harness-self-improve`),
+  passed as `CLAUDE_CODE_OAUTH_TOKEN` with no Anthropic API credential beside it. The token is tied
+  to the person who made it and their plan's limits; an API key or Foundry stays the recommendation
+  for shared production use. Runs without `--bare` (bare mode ignores the token) and keeps the
+  isolation by other means (`--safe-mode`, `--setting-sources user` with an empty config folder,
+  `--strict-mcp-config`, `--tools`, and variables that turn off `CLAUDE.md`, auto memory and
+  connectors); engine `runner` only. Usage counts USD 0: turns, attempts, minutes and wall time bound
+  it. The variable `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` lets `doctor`, `status` and HX-SELFIMPROVE
+  warn 30 days before the one-year expiry. Offered by `setup.sh self-improve settings`. Both Claude
+  providers now report an API error (`is_error` with subtype `success`, such as a failed sign-in or a
+  usage limit) with its message instead of "ended with success". The self-improvement jobs match the
+  provider name as a word, so `claude-subscription` never receives `HARNESS_SI_ANTHROPIC_API_KEY`.
 - **People stay in control.** A start policy (`never`, `low-risk`, `always`) and a person's
   go-ahead label (`harness-go-ahead`, from `go_ahead_by`); per-issue limits (attempts, AI budget,
   Actions minutes, wall time, review rounds) a person can raise once by label; global limits

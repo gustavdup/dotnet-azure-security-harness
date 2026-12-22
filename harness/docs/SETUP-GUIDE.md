@@ -118,7 +118,7 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | Entra ID (Free is enough) | Exporting Entra audit logs (W-1, W-2, N-4, N-8) | AuditLogs export works on Entra ID Free (tested). SignInLogs need P1 or P2; only the optional VPN kit's `entra-signin` source reads them. |
 | Azure subscription | Part 2 | Pay as you go is fine. About USD 9 a month at 15-minute alert rules, about USD 20 at 5 minutes, plus ingestion (2.1). |
 | UptimeRobot (optional) | Heartbeats, production-down SMS, exposure keyword monitors | Heartbeat monitors need a paid plan (VERIFY) |
-| An AI provider (optional, 4.0.0) | Self-improvement only (off by default, 1.15) | One of: a GitHub Copilot plan (the Copilot CLI, or the Copilot cloud agent), an Anthropic API workspace with a spend limit, or Claude in a Microsoft Foundry resource (pay as you go through the Azure Marketplace). Not needed for anything else |
+| An AI provider (optional, 4.0.0) | Self-improvement only (off by default, 1.15) | One of: a GitHub Copilot plan (the Copilot CLI, or the Copilot cloud agent), an Anthropic API workspace with a spend limit, a Claude plan (Pro, Max, Ultra, Team or Enterprise; one person's token, provider `claude-subscription`), or Claude in a Microsoft Foundry resource (pay as you go through the Azure Marketplace). Not needed for anything else |
 
 ### 0.4 Tools on your machine
 
@@ -838,8 +838,8 @@ the deep reference: [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md). It stays off unt
 variable `HARNESS_SELF_IMPROVE` is `on` and `.harness/self-improve.yml` says `enabled: true`. Do the
 steps in this order; each is safe on its own. Not yet proven end to end on a live repo (VERIFY).
 
-1. **Decide with the team** which provider may receive this repo's code (`copilot`, `claude` or
-   `foundry`) and record it: `data.approved_by` and `data.approved_on` in `self-improve.yml`. Without
+1. **Decide with the team** which provider may receive this repo's code (`copilot`, `claude`,
+   `claude-subscription` or `foundry`) and record it: `data.approved_by` and `data.approved_on` in `self-improve.yml`. Without
    it no AI call is made.
 2. **Write the settings.** From the harness clone, `harness/azure/setup.sh self-improve settings`
    asks the answers (provider, engine, start policy, models and effort; `--advanced` for each role
@@ -865,6 +865,11 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    - provider `claude`: `HARNESS_SI_ANTHROPIC_API_KEY` from a Console workspace of its own with a spend
      limit, or key-less federation (`HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`,
      `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID`);
+   - provider `claude-subscription`: the person whose Claude plan pays runs `claude setup-token`; the
+     token goes in the secret `HARNESS_SI_CLAUDE_OAUTH_TOKEN` and the day it was made in the variable
+     `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD). The token is tied to that person and their
+     plan's usage limits and lasts one year; Anthropic recommends an API key for a secret shared across
+     repos ([SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md#provider-claude-subscription));
    - provider `foundry`: `harness/azure/setup.sh plan self-improve-foundry` shows the what-if of the
      Microsoft Foundry account and model deployment (4.0.0 never deploys it; approve the cost and
      deploy it yourself), then the variables `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`,
@@ -2365,10 +2370,12 @@ Part 5, Fire drill
 | `HARNESS_SI_APP_ID`, `HARNESS_SI_WRITER_LOGINS` | Variables | Repo | Engine `runner` | self-improve | The harness GitHub App's id and its `<slug>[bot]` login |
 | `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID`, `HARNESS_SI_FOUNDRY_RESOURCE` | Variables | Repo | Provider `foundry` | self-improve AI jobs | The Azure sign-in (OIDC) and the Foundry resource name |
 | `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Variables | Repo | Provider `claude` without a key | self-improve AI jobs | Key-less sign-in to the Anthropic API |
+| `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` | Variable | Repo | Provider `claude-subscription` | self-improve health, doctor | The day the subscription token was made (YYYY-MM-DD), for the expiry warning |
 | `HARNESS_SI_APP_PRIVATE_KEY` | Secret | Environment `harness-self-improve` only | Engine `runner` | self-improve push job | The App's private key |
 | `HARNESS_SI_AGENT_TOKEN` | Secret | Environment `harness-self-improve` only | Engine `cloud-agent` | self-improve assign job | A person's fine-grained token: Metadata Read; Actions, Contents, Issues, Pull requests Read and write |
 | `HARNESS_SI_COPILOT_TOKEN` | Secret | Environment `harness-self-improve` only | Provider `copilot` outside an organisation | self-improve AI jobs | Fine-grained token with Copilot Requests |
 | `HARNESS_SI_ANTHROPIC_API_KEY` | Secret | Environment `harness-self-improve` only | Provider `claude` with a key | self-improve AI jobs | An Anthropic API key from a workspace with a spend limit |
+| `HARNESS_SI_CLAUDE_OAUTH_TOKEN` | Secret | Environment `harness-self-improve` only | Provider `claude-subscription` | self-improve AI jobs | A token from `claude setup-token`: one person's Claude plan, one year |
 | `HARNESS_DRILL_REPOS` | Variable | Harness repo | For the scheduled drills | drills | Disposable test repos, space separated (5.9) |
 | `HARNESS_DRILL_TOKEN` | Secret | Environment `harness-drills`, harness repo | For the scheduled drills | drills | Fine-grained, test repos only: Contents, Pull requests, Workflows Read and write; Actions, Metadata Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
