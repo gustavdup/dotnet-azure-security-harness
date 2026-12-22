@@ -162,6 +162,8 @@ changed since beta.1 (no redeploy) and no agent block text changed (no `agents-m
   `pull_request_target` beside other triggers is named with what to remove.
   `self-improve doctor` says when `self-improve-pr.yml` is missing while self-improvement is on or
   enabled (SI3-7).
+- **The GitHub App's private key** is made in the App's settings under Credentials > Key pairs > New
+  key (GitHub moved it from the General page); SETUP-GUIDE and the setup guide say so.
 
 ## 4.0.0-beta.1 (22 Dec 2026)
 

@@ -882,7 +882,9 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
      permissions Contents, Pull requests and Issues: Read and write, Actions and Metadata: Read
      (Workflows: Read and write for the harness repo only, whose push token always asks for it; never
      Administration), installed on this repo. Its id goes in the variable
-     `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY`, and its bot login
+     `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY` (make the key in the
+     App's settings, left sidebar **Credentials > Key pairs > New key**; GitHub moved it there from the
+     General page), and its bot login
      `<app-slug>[bot]` in `HARNESS_SI_WRITER_LOGINS` and in `HARNESS_AGENT_LOGINS`;
    - engine `cloud-agent`: `HARNESS_SI_AGENT_TOKEN`, a person's fine-grained token (a machine user
      with a Copilot seat is best): this repo only, Metadata: Read, Actions, Contents, Issues and Pull
