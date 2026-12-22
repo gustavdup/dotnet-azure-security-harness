@@ -310,7 +310,7 @@ def test_lessons_counts_reasons_and_proposals(w):
     assert "| missing-test | 2 | 1 | 1 | 0% | 1 | 1 |" in body
     for key in ("wrong-fix", "none", "rollback", "changes"):
         assert outcomes.PROPOSALS[key] in body
-    assert outcomes.PROPOSALS["style"] not in body and "—" not in body and "@" not in body
+    assert outcomes.PROPOSALS["style"] not in body and chr(0x2014) not in body and "@" not in body
 
 
 def test_lessons_issue_is_one_per_month_and_kept_current(w, capsys):
