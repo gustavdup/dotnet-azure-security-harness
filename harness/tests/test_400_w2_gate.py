@@ -466,3 +466,16 @@ def test_the_gate_callers_keep_their_push_trigger_on_the_default_branch():
     for path in (WF / "gate.yml", CALLER / "pr-gate.yml"):
         on = _wf(path).get("on", _wf(path).get(True))
         assert on["push"]["branches"] == ["main"], path
+
+
+def test_wf01_checks_the_release_pin_at_pull_request_time():
+    s = _step("policy", lambda s: "wf-guard" in str(s.get("run", "")))
+    assert s["env"]["HARNESS_WF_RELEASE_CHECK"] == "1"
+    assert s["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_the_run_archive_with_verdict_json_is_a_harness_artifact():
+    # The self-improvement workflow downloads every harness-* artifact of the gate run (verdict.json rows).
+    up = _step("verdict", lambda s: s.get("name") == "Run archive")
+    assert up["with"]["name"].startswith("harness-run-pr-gate-")
+    assert "harness-out/archive/" in up["with"]["path"]
