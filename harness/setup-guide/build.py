@@ -499,16 +499,17 @@ def journey_order(journey: dict, steps: list[dict]) -> list[dict]:
 FINISH_NUMBER = "2.12"   # after the Azure steps (2.1 to 2.9) and the journey's 2.10 and 2.11
 
 
-_SETUP_NUM = re.compile(r"^[12]\.\d+ ")
+_SETUP_NUM = re.compile(r"^\d+\.\d+[a-z]? ")
 
 
 def _anchor_title(anchor: str) -> str:
     """The heading text of a page anchor (filled by docs_html), else the anchor itself. Round 2 G3:
     SETUP-GUIDE part 1 numbers its sections in another order than the journey's GitHub steps, so a
     "Read more" label to part 1 leaves its number out. Round 3 R3-6: part 2 too (the page's Azure
-    steps 2.1 to 2.12 are another order than SETUP-GUIDE 2.1 to 2.20)."""
+    steps 2.1 to 2.12 are another order than SETUP-GUIDE 2.1 to 2.20). Round 4 N1: every part, since the
+    page's stages (3 "Prove it works", 5 "Upgrades") are not SETUP-GUIDE's parts 5 and 6."""
     title = _TITLES.get(anchor, anchor.split("-", 1)[1].replace("-", " "))
-    return _SETUP_NUM.sub("", title) if anchor.startswith(("setup-1", "setup-2")) else title
+    return _SETUP_NUM.sub("", title) if anchor.startswith("setup-") else title
 
 
 def command_html(cmd: dict, extra: dict | None = None) -> str:

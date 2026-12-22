@@ -224,12 +224,15 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    7. Optional steps (marked `optional`) run only when the person asks or their answers turn them on.
 6a. **Product repos and the estate jobs (`#repos`, `#estate-jobs` in `journey.json` `azure_more`).**
    For each product repo: `progress.py step repos explaining`, run `plan add-repo OWNER/APP`, show it,
-   and after the person's yes `add-repo OWNER/APP --yes`; the harness repo's daily watch goes in
-   `DAILY_WATCH_REPOS`. Then the estate jobs in the harness repo: the product repos under `repos:` in
-   `.harness/estate.yml` (a pull request after their yes), and the person sets `ESTATE_GITHUB_TOKEN` on
+   and after the person's yes `add-repo OWNER/APP --yes`; setup gives the harness repo's daily watch its
+   30-hour limit by itself (no `DAILY_WATCH_REPOS` entry, no second `github-alerts` run). Then the
+   estate jobs in the harness repo: the product repos under `repos:` in `.harness/estate.yml` (a pull
+   request after their yes). Check that `harness-main` and `harness-estate` exist limited to the default
+   branch before any secret goes in (the step's commands). The person sets `ESTATE_GITHUB_TOKEN` on
    environment `harness-main` and `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` themselves
-   (never repo secrets; you never see the values). After their yes, `gh workflow run estate-github.yml`
-   and compare with the step's `success`. Record with `progress.py step estate-jobs STATE`.
+   (never repo secrets; you never see the values). After their yes, run the workflows in the step's
+   order: `estate-watch.yml` twice (the first run is red by design), then `estate-github.yml`, then
+   `estate-azure.yml`, and compare with the step's `success`. Record with `progress.py step estate-jobs STATE`.
 7. **Optional: Entra read for the nightly check.** The nightly Azure and Entra check (EST-08)
    reads Entra's diagnostic settings, which needs Reader at `/providers/Microsoft.aadiam`. Only a
    Global Administrator can grant it, once, after raising their own access. You cannot do this:

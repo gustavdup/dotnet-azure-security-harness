@@ -192,6 +192,17 @@ reviewer_teams = []
 prevent_self_review = false
 wait_timer = 0
 
+[environments.harness-estate]
+# Harness repo only (3.4.0 round 4 S3): the estate-azure job's environment (the read-only estate
+# identity's OIDC subject, ESTATE_DEPLOYMENTS_TOKEN). Main only, no reviewers. Created here so it exists,
+# limited, before the first scheduled run: GitHub creates an environment a job names with no branch limit.
+deploy_from = "default_branch"
+deploy_tag_patterns = []
+required_reviewers = []
+reviewer_teams = []
+prevent_self_review = false
+wait_timer = 0
+
 [environments.harness-release]
 # Harness releases (release.yml): both release runs are on main, so no tag patterns. A person
 # approves each release run. Required reviewers on a PRIVATE repo need GitHub Enterprise; on a

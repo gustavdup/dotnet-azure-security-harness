@@ -56,12 +56,19 @@
 # diagnostic setting, a tenant-level resource set with az rest (no subscription involved).
 # Idempotent: running it again changes only what differs.
 #
-# Needs: az (2.60+) with Bicep (az bicep install), gh signed in as a repo admin, python3.12, bash.
+# Needs: az (2.60+) with Bicep (az bicep install) and the az extensions scheduled-query and
+# monitor-control-service (setup installs them on first use, without asking), gh signed in as a repo
+# admin, python3.12, bash.
 # Rights per step: setup-questions.json "roles" (harness/azure/setup.sh doctor shows them). The whole run
 # (all) needs Owner on the subscription (role assignments at subscription scope for the escalation Logic
 # App, the Activity Log export, and on the DCR), plus
 # Security Administrator or Global Administrator in Entra ID for the Entra export (step estate-logs).
 set -euo pipefail
+# 3.4.0 round 4 B1: scheduled-query (rules, drift) and monitor-control-service (data collection rules)
+# are az extensions, not core CLI. Without this, az asks on the terminal before installing one, and when
+# its output goes to a file the question is invisible (the run hangs, then the file holds the question).
+# Install messages go to stderr; doctor names both extensions.
+export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

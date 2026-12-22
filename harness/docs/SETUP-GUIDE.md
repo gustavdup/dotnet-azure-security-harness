@@ -119,6 +119,11 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
   when a newer Bicep CLI is out; raise the value in `versions.yml` when you move to it.
+- The az extensions `scheduled-query` (alert rules, drift, status) and `monitor-control-service` (data
+  collection rules: estate-vpn, teardown). `setup.sh` installs a missing one on first use without asking
+  (it sets `AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt`; the machine needs to reach the
+  extension index); `setup.sh doctor` lists both. To install them ahead:
+  `az extension add -n scheduled-query` and `az extension add -n monitor-control-service`.
 
 **Harness repo owner, once per release.** Check that "Mirror scanner images to ghcr.io" ran green on
 `main` (the merge starts it; if it did not run, Actions, Run workflow). The five `scanners/<tool>`
@@ -796,7 +801,8 @@ advisory watch, the configuration diff and the VPN alerts: 2.20.
 ### 2.1 Before you start
 
 **Tools:** Azure CLI 2.60 or later **with the Bicep CLI** (`az bicep install`, see 0.4; without it
-every deploy fails), `gh` signed in as a repo admin, Python 3.12, bash.
+every deploy fails) and the az extensions `scheduled-query` and `monitor-control-service` (setup
+installs them on first use, see 0.4), `gh` signed in as a repo admin, Python 3.12, bash.
 `harness/azure/setup.sh doctor` checks them, your sign-in, the providers and which steps your
 account can run, and changes nothing.
 
@@ -1184,7 +1190,7 @@ harness/azure/setup.sh github-alerts
 | Rule | Fires when | Route | Frequency |
 | --- | --- | --- | --- |
 | `w6-exploited-vulnerability` (W-6) | A KEV page row from the watch, the nightly or the estate jobs | page | chosen |
-| `repo-watch-missed` | A repo's `repo-watch` has no completed run in 10 hours (30 for a repo in `DAILY_WATCH_REPOS`) | notify | hourly |
+| `repo-watch-missed` | A repo's `repo-watch` has no completed run in 10 hours (30 for the harness repo and a repo in `DAILY_WATCH_REPOS`) | notify | hourly |
 | `repo-nightly-missed` | A repo's `repo-nightly` has no completed run in 26 hours (a run that ends in ERROR every time counts as late) | notify | hourly |
 | `collector-missed` | A nightly collector (Dependabot pull requests, Actions runs, gate runs) has no PASS or WARN marker for 26 hours, or an ERROR marker | notify | hourly |
 | `main-verdict-missing` | A push to main whose gate sent no check row | notify | hourly |
@@ -1384,7 +1390,17 @@ no `estate-jobs-missed` rule, and `core-reader` refuses. `github-alerts` creates
   Setup never assigns it under `--yes`. Until it exists, EST-08 reports its Entra half as
   NOT_CONFIGURED with this fix, never FAIL.
 - Set the secret `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` (EST-05) and the secret
-  `ESTATE_GITHUB_TOKEN` on environment `harness-main` (GH-ORG, EST-09): Appendix B.
+  `ESTATE_GITHUB_TOKEN` on environment `harness-main` (GH-ORG, EST-09): Appendix B. First check that
+  both environments are limited to the default branch
+  (`gh api repos/OWNER/HARNESS/environments/harness-estate --jq .deployment_branch_policy` shows
+  `custom_branch_policies` true; `null` means any branch). GitHub creates an environment that a
+  scheduled job names before setup does, with no branch limit; `repo-baseline plan --apply` on the
+  harness repo creates both limited (they are in its `.harness/baseline.toml`), and `core` and
+  `core-reader` refuse an unlimited one.
+- Then run the estate jobs once, in this order: `estate-watch` twice (its first run has no state and
+  ends ERROR `state_reset`, red by design, one post; the second is green once a channel exists), then
+  `estate-github` (it counts only successful watch runs: before the watch's second run,
+  AW-HEARTBEAT-ESTATE is FAIL `watch_never_succeeded`), then `estate-azure`.
 
 **Check:** the step ends with an access check: every role it added with its scope (OK or MISSING),
 roles it did not add (EXTRA), the Entra role (OK or WARN), and the temporary rights to remove.
@@ -1474,7 +1490,9 @@ the same values as the first repo, and then reruns `github-alerts`, so the misse
 new repo at once. It never redeploys core or notify. The credential and the rule writes page W-4
 once. Like `core`, it stops when the repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
 `AZURE_SUBSCRIPTION_ID` with another value. The harness repo itself runs its repo watch once a day:
-list it in `DAILY_WATCH_REPOS` (limit 30 hours, not 10), or its watch-missed alert fires every day.
+setup gives it the 30-hour limit by itself (it is `ESTATE_REPO`, or `GITHUB_REPO` holds
+`harness/VERSION`), so `github-alerts` runs once. List any other repo whose watch runs once a day in
+`DAILY_WATCH_REPOS`.
 Run 2.11 for the new repo with `| where repo == "your-org/second-repo"`.
 
 ### 2.18 Status, doctor and the access check

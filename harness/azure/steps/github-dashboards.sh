@@ -42,7 +42,7 @@ github_dashboards_params() {  # writes the parameters file for dashboards.bicep,
       --subscription "$SUB" --resource-group "$RG" --workspace "$WS" \
       --name "action-needed=$DASH_ACTION_NEEDED" --name "health=$DASH_HEALTH" \
       --name "prs-actions=$DASH_PRS_ACTIONS" --name "azure-entra=$DASH_AZURE_ENTRA" \
-      --daily-watch "$(get DAILY_WATCH_REPOS)" --estate-repo "$(estate_repo)" || exit 1
+      --daily-watch "$(daily_watch_repos)" --estate-repo "$(estate_repo)" || exit 1
     args="$args $param:file=$out"
   done
   # shellcheck disable=SC2086  # args: three NAME:file=PATH words, mktemp paths without spaces
@@ -55,6 +55,7 @@ github_dashboards_params() {  # writes the parameters file for dashboards.bicep,
 step_github_dashboards_apply() {
   gpart_lib
   register_dashboard_provider
+  daily_watch_repos >/dev/null   # read once in this shell (the params run in a subshell)
   local pf; pf="$(github_dashboards_params)"
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_dashboards" -f "$HERE/github/dashboards.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv

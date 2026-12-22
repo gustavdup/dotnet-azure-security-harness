@@ -195,6 +195,22 @@ connected_repos() {
 expected_repos() {  # GITHUB_REPO and every repo with a credential on the identity, one per line (missed-run rules)
   { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
 }
+# 3.4.0 round 4 S1: the harness repo runs its own repo watch once a day (.github/workflows/repo-watch.yml),
+# so its watch-missed limit is 30 hours, not 10. The daily list is DAILY_WATCH_REPOS plus ESTATE_REPO (the
+# harness repo by definition) plus GITHUB_REPO when it is a harness repo (it holds harness/VERSION; read
+# only, once per run; any error means "not a harness repo"). github-alerts and github-dashboards use it.
+is_harness_repo() {  # is_harness_repo OWNER/REPO: 0 when the repo holds harness/VERSION on its default branch
+  gh api "repos/$1/contents/harness/VERSION" --silent </dev/null >/dev/null 2>&1
+}
+daily_watch_repos() {  # the repos whose watch runs once a day, comma separated (no duplicates, any case)
+  if [ -z "${DAILY_WATCH_CACHE+x}" ]; then
+    local own=""
+    if [ -n "${REPO:-}" ] && is_harness_repo "$REPO"; then own="$REPO"; fi
+    DAILY_WATCH_CACHE="$({ printf '%s\n' "$(get DAILY_WATCH_REPOS)" | tr ',' '\n'; estate_repo; printf '\n%s\n' "$own"; } \
+      | awk 'NF && !seen[tolower($0)]++' | paste -sd, -)"
+  fi
+  printf '%s' "$DAILY_WATCH_CACHE"
+}
 other_repos_text() {
   local r out=""
   for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || out="$out $r"; done
