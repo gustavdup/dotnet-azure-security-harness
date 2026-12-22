@@ -58,7 +58,7 @@ LABELS: dict[str, tuple[str, str]] = {
     LABEL_ROLLBACK: ("b60205", "Revert this merged agent pull request"),
     LABEL_SNOOZE: ("ededed", "Suggestion snoozed until a date"),
     LABEL_WONTFIX: ("ededed", "Suggestion dismissed: acknowledged, will not fix"),
-    LABEL_FINDING: ("d93f0b", "A nightly finding to fix by its due date, or the weekly backlog report"),
+    LABEL_FINDING: ("d93f0b", "A harness finding that needs a person"),   # as in repo-baseline baseline.toml
 }
 
 # ------------------------------------------------------------------ repo variables (names only)

@@ -504,6 +504,7 @@ jobs:
     permissions:
       contents: read           # the settings (owners.yml) and, in the harness repo, its harness/ folder
       issues: write            # open, reopen and close the finding issues; the backlog report issue
+      actions: read            # the switch variable, read live before every write
       pull-requests: read      # the backlog report: open pull requests that change a dated suppression
       packages: read           # pull the harness image when its package is private
     env:

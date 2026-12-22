@@ -51,7 +51,8 @@ def _settings(tmp_path, text="", **load_kw):
 
 def test_labels_are_the_plan_set_and_each_has_a_colour_and_description():
     want = {"harness-si", "harness-waiting", "harness-go-ahead", "harness-working", "harness-needs-human",
-            "harness-raise:attempts", "harness-raise:budget", "harness-improve", "si-rollback", "si:snooze", "si:wontfix"}
+            "harness-raise:attempts", "harness-raise:budget", "harness-improve", "si-rollback", "si:snooze", "si:wontfix",
+            "harness-finding"}
     want |= {f"si:{c.value}" for c in Category} | {f"si-reject:{r}" for r in names.REJECT_REASONS}
     assert set(names.LABELS) == want
     assert all(len(c) == 6 and d for c, d in names.LABELS.values())

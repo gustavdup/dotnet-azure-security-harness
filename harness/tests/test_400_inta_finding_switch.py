@@ -111,7 +111,8 @@ def test_nightly_job_only_when_on_and_least_privilege():
     j = jobs["finding-issues"]
     assert "vars.HARNESS_FINDING_ISSUES == 'on'" in j["if"] and "always()" in j["if"]
     assert j["needs"] == ["estate"]
-    assert j["permissions"] == {"contents": "read", "issues": "write", "pull-requests": "read", "packages": "read"}
+    assert j["permissions"] == {"contents": "read", "issues": "write", "actions": "read", "pull-requests": "read",
+                                "packages": "read"}
     assert "environment" not in j and "secrets." not in yaml.safe_dump(j)
     run = yaml.safe_dump(j["steps"])
     assert "self-improve finding-issues --verdict" in run and "self-improve backlog-report" in run
@@ -125,3 +126,13 @@ def test_caller_grants_issues_write_and_self_improve_no_longer_runs_them():
     assert caller["jobs"]["harness"]["permissions"]["issues"] == "write"
     si = (ROOT / ".github" / "workflows" / "self-improve.yml").read_text()
     assert "self-improve backlog-report" not in si and "self-improve finding-issues" not in si
+
+
+def test_runs_in_a_repo_without_self_improvement_settings(tmp_path):
+    state = _world(tmp_path, "on")
+    (tmp_path / ".harness" / "self-improve.yml").unlink()      # self-improvement never set up
+    p = _cli(["self-improve", "finding-issues", "--verdict", str(tmp_path / "verdict.json")], state, tmp_path,
+             {names.VAR_FINDING_ISSUES: "on"})
+    assert p.returncode == 0 and "opened 1" in p.stdout, p.stdout + p.stderr
+    p = _cli(["self-improve", "backlog-report"], state, tmp_path, {names.VAR_FINDING_ISSUES: "on"})
+    assert p.returncode == 0, p.stdout + p.stderr
