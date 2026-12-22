@@ -17,6 +17,7 @@ from repobaseline import config as C  # noqa: E402
 from repobaseline import generate as G  # noqa: E402
 from repobaseline import payloads as P  # noqa: E402
 from repobaseline import planner as PL  # noqa: E402
+from repobaseline import selfimprove as SI  # noqa: E402
 from repobaseline import verify as V  # noqa: E402
 from repobaseline.gh import GhRunner, Response, WriteRefused, parse_include_output  # noqa: E402
 
@@ -338,7 +339,8 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(C.dependabot_labels(DEPENDABOT), ["dependencies", "nuget", "npm", "scanner-images"])
 
     def test_required_labels_merge_config_and_dependabot(self):
-        cfg = C.parse_config({"labels": {"label": [{"name": "nuget", "color": "#004880", "description": "NuGet"},
+        cfg = C.parse_config({"labels": {"self_improve": False,
+                                         "label": [{"name": "nuget", "color": "#004880", "description": "NuGet"},
                                                    {"name": "security", "color": "b60205"}]}}, DEPENDABOT)
         req = {x["name"]: x for x in cfg["labels"]["required"]}
         self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images"})
@@ -360,7 +362,7 @@ class LabelTests(unittest.TestCase):
         self.assertLessEqual(set(dep), configured)
 
     def test_plan_creates_only_missing_labels(self):
-        cfg = C.parse_config({}, DEPENDABOT)
+        cfg = C.parse_config({"labels": {"self_improve": False}}, DEPENDABOT)
         ex = PL.Existing(labels={"dependencies", "nuget"})
         steps = PL.build_plan(cfg, ctx(), ex)
         posts = [s.body["name"] for s in steps if s.kind == "write" and s.path.endswith("/labels")]
@@ -954,7 +956,8 @@ class GenerateTests(unittest.TestCase):
     def test_codeowners_no_duplicate_when_folder_covered(self):
         cfg = base_cfg(codeowners={"owners": ["@o/s"], "paths": ["/tools/repo-baseline/"]})
         rules = [ln for ln in G.codeowners(cfg).splitlines() if ln and not ln.startswith("#")]
-        self.assertEqual(rules, ["/.github/".ljust(40) + " @o/s", "/tools/repo-baseline/".ljust(40) + " @o/s"])
+        self.assertEqual(rules, ["/.github/".ljust(40) + " @o/s", "/tools/repo-baseline/".ljust(40) + " @o/s"]
+                         + [p.ljust(40) + " @o/s" for p, _ in SI.AGENT_LOCKED_PATTERNS])
 
 
 if __name__ == "__main__":
