@@ -29,6 +29,36 @@ estate_logs_resolve() {  # read only, once per run: the export names, sources an
   ESTATE_LOGS_RESOLVED=1
 }
 
+# 3.4.0 round 4 S4: Azure logs every PUT of the Activity Log export as diagnosticSettings/write, changed
+# or not, and W-4c (estate-alerts) pages at call level on it. So B1 is written only when this install's
+# setting is missing, sends elsewhere, or lacks a category of estate/activity-log.bicep; a rerun of
+# estate-logs (or of all) with the export as it should be writes nothing. Decided in the plan (read only).
+ACTIVITY_LOG_CATEGORIES="Administrative Security Policy Alert ServiceHealth Recommendation Autoscale ResourceHealth"
+estate_logs_b1_unchanged() {  # 0: $ACT_NAME already sends every category to $WS (read fails: 1, write as before)
+  local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
+  [ -n "$had" ] && [ "$(lc "$had")" = "$(lc "$WS_ID")" ] || return 1
+  az monitor diagnostic-settings subscription show $(S) --name "$ACT_NAME" -o json 2>/dev/null </dev/null \
+    | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+if not isinstance(d, dict):
+    sys.exit(1)
+logs = d.get("logs") or (d.get("properties") or {}).get("logs") or []
+ws = d.get("workspaceId") or (d.get("properties") or {}).get("workspaceId") or ""
+on = {l.get("category") for l in logs if l.get("enabled")}
+sys.exit(0 if ws.lower() == sys.argv[2].lower() and all(c in on for c in sys.argv[1].split()) else 1)' \
+      "$ACTIVITY_LOG_CATEGORIES" "$WS_ID"
+}
+estate_logs_b1_decide() {  # ESTATE_LOGS_B1: write, unchanged or skip (once per run)
+  [ -z "${ESTATE_LOGS_B1:-}" ] || return 0
+  if [ "$(get ACTIVITY_LOG_EXPORT)" != yes ] || [ -n "$ACT_FOREIGN" ]; then ESTATE_LOGS_B1=skip
+  elif estate_logs_b1_unchanged; then ESTATE_LOGS_B1=unchanged
+  else ESTATE_LOGS_B1=write; fi
+}
+
 estate_activity_days() {  # the AzureActivity retention now, or nothing when it cannot be read (new workspace)
   az monitor log-analytics workspace table show $(S) -g "$RG" --workspace-name "$WS" -n AzureActivity \
     --query retentionInDays -o tsv 2>/dev/null || true
@@ -36,7 +66,12 @@ estate_activity_days() {  # the AzureActivity retention now, or nothing when it 
 
 step_estate_logs_plan() {
   estate_logs_resolve
+  estate_logs_b1_decide
   say " B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(estate_logs_state "$ACT_FOREIGN" ACTIVITY_LOG_EXPORT "the Activity Log" "")"
+  case "$ESTATE_LOGS_B1" in
+    unchanged) say "    B1 unchanged: $ACT_NAME already sends every Activity Log category to $WS; not written again (W-4c does not page)" ;;
+    write) say "    B1 is written: when W-4c (estate-alerts, export changed) exists, this write pages at call level (voice, SMS, e-mail)" ;;
+  esac
   say " B2 Entra export, diagnostic setting $ENTRA_NAME: $(estate_logs_state "$ENTRA_FOREIGN" ENTRA_EXPORT AuditLogs " (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'); categories already on stay on)")"
   say "    Activity Log in $WS: $ACTIVITY_RULES$( [ -n "$ACTIVITY_SOURCE" ] && echo " (from setting $ACTIVITY_SOURCE)") (recorded as ACTIVITY_LOG_IN_WORKSPACE: github-alerts creates W-4 from it)"
   say "    AuditLogs in $WS: $ENTRA_RULES$( [ -n "$ENTRA_SOURCE" ] && echo " (from setting $ENTRA_SOURCE)") (the Entra rules W-1, W-2, N-4, N-8 read them)"
@@ -71,8 +106,11 @@ step_estate_logs_plan() {
 
 step_estate_logs_apply() {
   estate_logs_resolve
+  estate_logs_b1_decide
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] && [ -n "$ACT_FOREIGN" ]; then
     say "B1 skipped: setting $ACT_FOREIGN (not this install's) already sends the Activity Log to $WS"
+  elif [ "$ESTATE_LOGS_B1" = unchanged ]; then
+    say "B1 unchanged: $ACT_NAME already sends every Activity Log category to $WS (not written, so W-4c does not page)"
   elif [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     step "B1 Activity Log export"
     local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"

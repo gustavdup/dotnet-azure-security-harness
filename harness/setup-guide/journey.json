@@ -52,7 +52,9 @@
    "GitHub repo admin on the product repo (stage 1). An organisation owner only to buy Code Security or Secret Protection.",
    "The Teams channel owner, once, for the Workflows webhook (1.4).",
    "Azure Owner on the resource group (Contributor on the subscription if the group is new) for stage 2; Owner on the subscription for the Azure and Entra logs; an Entra Global or Security Administrator for the Entra export.",
-   "Tools: git, gh signed in as a repo admin, Python 3.12, Docker; for Azure the Azure CLI 2.60 or later with the Bicep CLI (az bicep install --version as pinned in harness/versions.yml).",
+   "Tools: git, gh signed in as a repo admin, Python 3.12, Docker; for Azure the Azure CLI 2.60 or later with the Bicep CLI (az bicep install --version as pinned in harness/versions.yml); setup installs the az extensions scheduled-query and monitor-control-service on first use, without asking (setup.sh doctor lists them).",
+   "In the harness repo, before its first scheduled run and before any secret is set: the environments harness-main and harness-estate exist with Selected branches = the default branch (repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS --apply creates both, or create them by hand). GitHub creates an environment a job names with no branch limit, and setup then refuses it.",
+   "The harness repo's scheduled jobs (repo watch, estate watch) are red on every run until a channel exists (stage 2, or the Teams secret on harness-main): their state is saved only after a delivery. GitHub mails each failed scheduled run to whoever last changed its schedule.",
    "Tell the person on call before stage 2: several Azure steps page them once (W-4, monitoring changed)."
   ],
   "success": "Every person above knows their part and has the right; gh auth status shows the repo admin account.",
@@ -82,11 +84,11 @@
      "text": "Harness repo owner, once per release: check that \"Mirror scanner images to ghcr.io\" ran green on main. When the harness repo is private, give the product repo read access to the harness image and each scanners/<tool> package (Package settings, Manage Actions access)."
     },
     {
-     "label": "Read the release notes (they name the image digest and any upgrade steps)",
+     "label": "Read the release notes (the image digest, then the version's breaking changes and upgrade steps from the CHANGELOG)",
      "cmd": "gh release view v3.4.0 -R OWNER/dotnet-security-harness"
     }
    ],
-   "success": "The release exists, its notes name the image digest, and the mirror run is green.",
+   "success": "The release exists, its notes name the image digest and carry the breaking changes and upgrade steps, and the mirror run is green.",
    "if_fails": "No release or a red mirror run: ask the harness repo owner; do not pin a commit without a released image (the gate refuses to run it).",
    "see": [
     "#setup-04-tools-on-your-machine",
@@ -384,7 +386,7 @@
  "azure": {
   "core": {
    "success": "setup.sh status shows core installed; the repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA.",
-   "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide, `AADSTS700213` or \"No matching federated identity record found\"](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found). A product repo is connected afterwards with add-repo (step \"Connect your product repos\"), not by running core again. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide, `AADSTS700213` or \"No matching federated identity record found\"](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found). A product repo is connected afterwards with add-repo (step \"Connect your product repos\"), not by running core again. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run). In the harness repo, harness-main or harness-estate exists with no deployment branch limit (a scheduled run created it before setup did): Settings > Environments, Selected branches = the default branch (or repo-baseline plan --apply on the harness repo), then run the step again."
   },
   "notify": {
    "success": "Four action groups exist; every new e-mail receiver entered the confirmation code within 30 minutes; the action group Test button reaches the on-call phone (3.2).",
@@ -416,7 +418,7 @@
   },
   "core-reader": {
    "success": "status lists the estate reader identity with its credential.",
-   "if_fails": "ESTATE_REPO is empty: set it to the harness repo (the plan refuses). The harness repo's estate environment is not limited to the default branch: fix it in the repo settings (the plan names it); setup creates it when it is missing. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "ESTATE_REPO is empty: set it to the harness repo (the plan refuses). The harness repo's estate environment is not limited to the default branch: fix it in the repo settings (the plan names it); setup creates it when it is missing. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run). In the harness repo, harness-main or harness-estate exists with no deployment branch limit (a scheduled run created it before setup did): Settings > Environments, Selected branches = the default branch (or repo-baseline plan --apply on the harness repo), then run the step again."
   }
  },
  "prove": [
@@ -558,9 +560,6 @@
      "cmd": "harness/azure/setup.sh plan add-repo OWNER/APP\nharness/azure/setup.sh add-repo OWNER/APP"
     },
     {
-     "text": "The harness repo runs its repo watch once a day: list it in DAILY_WATCH_REPOS in setup.env (limit 30 hours, not 10) and run github-alerts again, or its watch-missed alert fires every day."
-    },
-    {
      "label": "Check",
      "cmd": "harness/azure/setup.sh status\ngh variable list -R OWNER/APP"
     }
@@ -592,16 +591,20 @@
      "text": "Set the secrets yourself (names only here; you paste the values): ESTATE_GITHUB_TOKEN on environment harness-main (organisation Members and Administration read, Contents read on the harness repo and the listed repos), ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate (Deployments read on the listed repos). Never as repo secrets. Optional heartbeats: ESTATE_GITHUB_HEARTBEAT_URL, ESTATE_AZURE_HEARTBEAT_URL, ESTATE_WATCH_HEARTBEAT_URL."
     },
     {
+     "label": "Before any secret: both environments are limited to the default branch (custom_branch_policies true; null means any branch)",
+     "cmd": "gh api repos/OWNER/HARNESS/environments/harness-main --jq .deployment_branch_policy\ngh api repos/OWNER/HARNESS/environments/harness-estate --jq .deployment_branch_policy"
+    },
+    {
      "label": "Set and check (names only, never values)",
      "cmd": "gh secret set ESTATE_GITHUB_TOKEN --env harness-main -R OWNER/HARNESS\ngh secret set ESTATE_DEPLOYMENTS_TOKEN --env harness-estate -R OWNER/HARNESS\ngh secret list --env harness-main -R OWNER/HARNESS"
     },
     {
-     "label": "First runs, on the default branch",
-     "cmd": "gh workflow run estate-github.yml -R OWNER/HARNESS\ngh workflow run estate-azure.yml -R OWNER/HARNESS\ngh workflow run estate-watch.yml -R OWNER/HARNESS"
+     "label": "First runs, on the default branch, in this order: the estate watch twice (its first run has no state and is red by design, one post), then estate-github, then estate-azure",
+     "cmd": "gh workflow run estate-watch.yml -R OWNER/HARNESS\n# when it has finished, once more:\ngh workflow run estate-watch.yml -R OWNER/HARNESS\ngh workflow run estate-github.yml -R OWNER/HARNESS\ngh workflow run estate-azure.yml -R OWNER/HARNESS"
     }
    ],
-   "success": "The three runs finish green or with findings, never ERROR for a missing token; their rows arrive for the harness repo; estate-jobs-missed stays quiet.",
-   "if_fails": "GH-ORG or EST-09 ERROR: ESTATE_GITHUB_TOKEN is missing or lacks a permission (the row names it); set it again on environment harness-main, never as a repo secret. GH-ORG NOT_CONFIGURED on a personal account is expected. EST-05 ERROR: ESTATE_DEPLOYMENTS_TOKEN on harness-estate. estate-azure cannot log in: run core-reader (step core-reader).",
+   "success": "The estate watch's first run is red (state_reset, by design) and its second green; then estate-github and estate-azure finish green or with findings, never ERROR for a missing token, and AW-HEARTBEAT-ESTATE is not FAIL; their rows arrive for the harness repo; estate-jobs-missed stays quiet.",
+   "if_fails": "GH-ORG or EST-09 ERROR: ESTATE_GITHUB_TOKEN is missing or lacks a permission (the row names it); set it again on environment harness-main, never as a repo secret. GH-ORG NOT_CONFIGURED on a personal account is expected. EST-05 ERROR: ESTATE_DEPLOYMENTS_TOKEN on harness-estate. estate-azure cannot log in: run core-reader (step core-reader). AW-HEARTBEAT-ESTATE FAIL watch_never_succeeded: estate-github ran before the estate watch's second (first green) run; run the watch again, then estate-github. The watch stays red: no channel yet (Azure stage 2 or the Teams secret on harness-main).",
    "see": [
     "#setup-212-step-core-reader-optional-read-only-identity-for-the-estate-jobs",
     "#setup-appendix-b-every-variable-and-secret",
@@ -616,7 +619,7 @@
     "Read \"Breaking changes\" and \"Upgrading from\" in harness/CHANGELOG.md for the new version",
     "A clone of the harness at the new tag, with the install's setup.env copied in (mode 600)"
    ],
-   "success": "The plan lists the GitHub part (and core or notify only when their revision rose), then status shows every step installed at the new version, with no drift.",
+   "success": "The plan lists the GitHub part (and core or notify only when their revision rose), then status shows every step installed at the new version, with no drift. In each product repo, after its bump pull request merges, every clone runs harness/bin/install-hooks.sh again, so the local hook's rules (.githooks/gitleaks.toml) follow the release.",
    "if_fails": "DRIFT in the plan: someone changed a harness rule, dashboard or action group in the portal, or a drift record is missing; read [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal), then rerun with --overwrite-drift (it covers every step of the upgrade). A step refused for a missing right: ask for it, the plan names it. It pages W-4 once: tell the person on call."
   },
   "add-repo": {

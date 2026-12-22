@@ -24,12 +24,22 @@ drift_report_path() {  # drift_report_path STEP: the HTML report, next to the an
   printf '%s/drift-report-%s-%s.html' "$(cd "$(dirname "$CONFIG")" && pwd)" "$STEM" "$1"
 }
 
+DRIFT_EXT_HINT="if az printed a question or a warning instead of JSON, the az extension scheduled-query (rules) may be missing: az extension add -n scheduled-query (setup.sh doctor lists it)"
+
+drift_is_json() {  # drift_is_json FILE: 0 when FILE is one JSON document (empty counts: nothing deployed)
+  python3 -I -c 'import json,sys; t=open(sys.argv[1]).read().strip(); t and json.loads(t)' "$1" 2>/dev/null
+}
+
 drift_raw() {  # drift_raw KIND OUT NAME...: the deployed resources as az returns them; status 1 when unreadable
   local kind="$1" out="$2" n err f
   shift 2
   case "$kind" in
-    rule) az monitor scheduled-query list $(S) -g "$RG" -o json > "$out" 2>/dev/null || return 1 ;;
-    actiongroup) az monitor action-group list $(S) -g "$RG" -o json > "$out" 2>/dev/null || return 1 ;;
+    # stdin from /dev/null: az never asks (round 4 B1); the output must be JSON, else it is unreadable
+    # (a question or a warning printed into the file is never parsed as a resource list).
+    rule) az monitor scheduled-query list $(S) -g "$RG" -o json > "$out" 2>/dev/null </dev/null || return 1
+          drift_is_json "$out" || return 1 ;;
+    actiongroup) az monitor action-group list $(S) -g "$RG" -o json > "$out" 2>/dev/null </dev/null || return 1
+          drift_is_json "$out" || return 1 ;;
     dashboard)
       printf '{' > "$out"
       local first=1
@@ -37,13 +47,14 @@ drift_raw() {  # drift_raw KIND OUT NAME...: the deployed resources as az return
         f="$(drift_tmp)"
         if ! az resource show $(S) --api-version "$DRIFT_DASHBOARD_API" -o json \
             --ids "/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.Dashboard/dashboards/$n/dashboardDefinitions/default" \
-            > "$f" 2>"$f.err"; then
+            > "$f" 2>"$f.err" </dev/null; then
           err="$(cat "$f.err")"; rm -f "$f.err"
           case "$err" in *NotFound*|*"could not be found"*|*"was not found"*) continue ;; esac
           return 1
         fi
         rm -f "$f.err"
         [ -s "$f" ] || continue
+        drift_is_json "$f" || return 1
         [ "$first" = 1 ] || printf ',' >> "$out"
         first=0
         printf '"%s":' "$n" >> "$out"; cat "$f" >> "$out"
@@ -96,7 +107,7 @@ drift_no_record() {  # drift_no_record STEP: no baseline. First install: nothing
     say "   Drift: nothing to compare yet ($dep is $state; no record $(drift_record_name "$1") yet)"; return 0
   fi
   drift_unchecked "$1" "deployment $dep exists but its drift record $(drift_record_name "$1") is missing" \
-    "The record is missing (its write failed, or the step was deployed before records existed). Check the Harness health dashboard, 'Harness resources: last change'; if nobody changed them, run once with --overwrite-drift"
+    "The record is missing (its write failed, for example when az printed a question instead of the rule list, or the step was deployed before records existed). Check the Harness health dashboard, 'Harness resources: last change'; if nobody changed them, run once with --overwrite-drift"
 }
 
 drift_plan() {  # drift_plan STEP KIND: the drift part of a step's plan; refuses on drift unless --overwrite-drift
@@ -110,11 +121,13 @@ drift_plan() {  # drift_plan STEP KIND: the drift part of a step's plan; refuses
   esac
   names="$(python3 -I -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["resources"])))' "$base")"
   if ! drift_raw "$kind" "$raw" $names; then
-    drift_unchecked "$step" "could not read the deployed resources to check them for drift (Reader on $RG is needed)"
+    drift_unchecked "$step" "could not read the deployed resources to check them for drift (Reader on $RG is needed; or $DRIFT_EXT_HINT)"
     return 0
   fi
-  drift_py canon "$kind" "$raw" $names > "$now"
-  drift_py compare "$base" "$now" > "$found"
+  if ! drift_py canon "$kind" "$raw" $names > "$now" || ! drift_py compare "$base" "$now" > "$found"; then
+    drift_unchecked "$step" "could not read the deployed resources to check them for drift ($DRIFT_EXT_HINT)"
+    return 0
+  fi
   if [ "$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$found")" = 0 ]; then
     say "   Drift: none ($(printf '%s\n' $names | grep -c .) harness-owned resources as setup last deployed them)"
     return 0
@@ -143,11 +156,11 @@ drift_record() {  # drift_record STEP KIND NAME...: after apply, keep the deploy
   shift 2
   rec="$(drift_record_name "$step")"
   raw="$(drift_tmp)"; now="$(drift_tmp)"; tpl="$(drift_tmp)"; par="$(drift_tmp)"
-  if ! drift_raw "$kind" "$raw" "$@"; then
-    say "   WARNING: could not read the deployed resources back: no drift record, so the next plan of $step is refused until --overwrite-drift."
+  if ! drift_raw "$kind" "$raw" "$@" || ! drift_py canon "$kind" "$raw" "$@" > "$now"; then
+    say "   WARNING: could not read the deployed resources back ($DRIFT_EXT_HINT)."
+    say "   No drift record, so the next plan of $step is refused until --overwrite-drift (run it once with that flag; nothing changed outside setup)."
     return 0
   fi
-  drift_py canon "$kind" "$raw" "$@" > "$now"
   n="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$now")"
   cat > "$tpl" <<'JSON'
 {"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#", "contentVersion": "1.0.0.0",
