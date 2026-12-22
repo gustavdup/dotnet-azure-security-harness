@@ -178,6 +178,10 @@ def test_pr11_writes_results_only_once_switched_on_and_then_under_its_own_seal()
     planned = _step("build-test", lambda s: "PR-11" in s.get("name", "") and "planned" in s.get("name", ""))
     assert planned["if"] == "always() && steps.wired.outputs.wired != 'true'"
     assert "$RUNNER_TEMP/planned/results" in planned["run"] and "harness-out/results" not in planned["run"]
+    js = _step("build-test", lambda s: '--check PR-11' in str(s.get("run", "")) and "job-status" in str(s.get("run", "")))
+    assert js["if"] == "always() && steps.wired.outputs.wired == 'true'"
+    sbom = _step("build-test", lambda s: s.get("with", {}).get("name") == "harness-sbom-build-test")
+    assert sbom["with"]["path"] == "harness-out/sbom/"
     seal = _step("build-test", lambda s: s.get("id") == "seal-licences")
     assert seal["if"] == "always() && steps.wired.outputs.wired == 'true'"
     assert seal["shell"] == SEALED_SHELL
@@ -189,9 +193,10 @@ def test_pr11_writes_results_only_once_switched_on_and_then_under_its_own_seal()
     assert names.index("Record and seal PR-01, PR-01-MED (before the build runs any app code)") < i < names.index("Build with the security analysers")
 
 
-def test_an_empty_pr11_seal_token_is_accepted_while_planned():
+def test_an_empty_pr11_seal_token_is_accepted_while_planned_and_its_seal_once_on():
     from harnesslib import result
     assert result.digest_format_problems("build-test", ";".join(["PR-06:" + "a" * 64, ""])) == []
+    assert result.digest_format_problems("build-test", ";".join(["PR-06:" + "a" * 64, "PR-11:" + "b" * 64])) == []
 
 
 # --------------------------------------------------------------------------- jobs and the verdict

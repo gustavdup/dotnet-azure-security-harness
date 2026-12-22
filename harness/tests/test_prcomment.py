@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from harnesslib import aggregate as A
+from harnesslib import policy
 from harnesslib import prcomment as P
 from harnesslib import result as R
 from harnesslib import scanners as S
@@ -178,6 +179,9 @@ def test_check_job_map_matches_pr_gate():
             if "harnesslib job-status" in run:
                 for cid in re.findall(r"--check (\S+)", run):
                     seen[cid] = job["name"]
+    # 4.0.0: a planned check's job-status step runs only once switched on; its CHECK_JOB entry lands then.
+    planned = set(policy.load_registry(HARNESS / "config" / "checks.yml").planned())
+    seen = {cid: name for cid, name in seen.items() if cid not in planned}
     assert seen and all(P.CHECK_JOB[cid] == name for cid, name in seen.items()), seen
     assert {k for k in P.CHECK_JOB if k not in ("HX-POLICY", "HX-RESULTS")} == set(seen)
     comment = wf["jobs"]["comment"]

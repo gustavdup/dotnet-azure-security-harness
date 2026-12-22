@@ -140,7 +140,7 @@ def test_every_job_that_pulls_the_harness_image_can_read_packages(workflow):
     for name in pulling:
         assert (jobs[name].get("permissions") or {}).get("packages") == "read", f"{workflow} {name}"
     if workflow == "repo-nightly.yml":
-        assert set(pulling) == {"estate", "rescan", "collect-prs", "collect-runs", "collect-send"}
+        assert set(pulling) == {"estate", "rescan", "smoke", "collect-prs", "collect-runs", "collect-send"}
 
 
 # --------------------------------------------------------------------------- the I9 chain

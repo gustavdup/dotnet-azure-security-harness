@@ -419,7 +419,7 @@ jobs:
     outputs:
       # The seals of the Record steps, joined by the runner (no step of this job writes it). An empty
       # seal (its step did not run) leaves its checks unsealed, which the verdict refuses.
-      # 4.0.0: PR-11 adds a fourth seal once it is switched on (its step is skipped while planned: empty token).
+      # 4.0.0: PR-11's seal (its step is skipped while PR-11 is planned: an empty token).
       results-digest: ${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }};${{ steps.seal-licences.outputs.seal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -521,7 +521,7 @@ jobs:
             HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           mkdir -p "$HARNESS_RESULTS_DIR" "$HARNESS_FINDINGS_DIR"
-          "${{ steps.python.outputs.python-path }}" -m harnesslib licences --check PR-11 --sbom-out "$RUNNER_TEMP/planned/sbom.json"
+          "${{ steps.python.outputs.python-path }}" -m harnesslib licences --check PR-11 --sbom-out harness-out/sbom/sbom.cdx.json
       - name: Record and seal PR-11 licences (before the build runs any app code)
         id: seal-licences
         if: always() && steps.wired.outputs.wired == 'true'
@@ -535,7 +535,7 @@ jobs:
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib start PR-11
-          "$py" -m harnesslib licences --check PR-11 --sbom-out harness-out/sbom.json || true   # the result file decides
+          "$py" -m harnesslib licences --check PR-11 --sbom-out harness-out/sbom/sbom.cdx.json || true   # the result file decides
           echo "seal=$("$py" -m harnesslib results-digest --seal PR-11 harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Build with the security analysers
         id: build
@@ -661,6 +661,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           overwrite: true
+      - name: Upload the SBOM (CycloneDX, the app's NuGet and npm packages)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-sbom-build-test
+          path: harness-out/sbom/
+          if-no-files-found: ignore
+          retention-days: 90
+          overwrite: true
       - name: Job status (the verdict's rules for PR-01, PR-01-CA, PR-01-MED, PR-06)
         if: always()
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
@@ -678,6 +687,17 @@ jobs:
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib job-status --job "PR-01, PR-01-CA, PR-01-MED, PR-06" --check PR-01 --check PR-01-CA --check PR-01-MED --check PR-06
+      - name: Job status (the verdict's rules for PR-11, once switched on)
+        if: always() && steps.wired.outputs.wired == 'true'
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          "${{ steps.python.outputs.python-path }}" -m harnesslib job-status --job "PR-11" --check PR-11
 
   # ------------------------------------------------------------------ PR-06-SEC
   # Test projects named like app.yml `security_test_projects` (default *.SecurityTests and
