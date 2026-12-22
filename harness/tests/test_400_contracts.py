@@ -650,8 +650,9 @@ def test_foundation_plants_block():
 def test_pending_guide_files_exist_and_are_the_new_settings():
     sys.path.insert(0, str(HARNESS / "setup-guide"))
     import inventory
-    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE}
+    # N3 adds the central licence policy (harness/config/licences.yml, PR-11); Q1 writes its guide entry.
+    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE, "licences.yml"}
     for f in inventory.PENDING_GUIDE:
-        assert (HARNESS / "templates" / "settings" / f).is_file()
+        assert (HARNESS / "templates" / "settings" / f).is_file() or (HARNESS / "config" / f).is_file()
     assert not {it["id"] for it in inventory.checks() if it["kind"] == "check"} & NEW_IDS
 
