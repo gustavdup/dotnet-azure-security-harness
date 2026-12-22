@@ -135,7 +135,7 @@ def _event_request(event: dict) -> tuple:
     return "", sender, body, label
 
 
-def _refuse(gh, repo, n, label, why, stage, fp, category, misuse=False):
+def _refuse(gh, repo, n, label, why, stage, fp, category, misuse=False, actor=""):
     if label:
         try:
             gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{label}")
@@ -144,7 +144,7 @@ def _refuse(gh, repo, n, label, why, stage, fp, category, misuse=False):
                 raise
     set_status(gh, repo, n, None, [f"{stage} not applied: {why}"])
     audit(stage="misuse" if misuse else stage, outcome="refused", issue_number=n,
-          dedup_key=fp, category=category, repo=repo)
+          dedup_key=fp, category=category, repo=repo, actor=actor or None)
     print(f"issue #{n}: {stage} refused: {why}")
     return 1
 
@@ -179,7 +179,8 @@ def apply(gh, repo: str, issue_number: int, event: dict, env: dict | None = None
     stage = "snooze" if action == "snooze" else "dismiss"
     why = actor_problem(gh, repo, sender, env)
     if why:
-        return _refuse(gh, repo, n, label, why, stage, fp, cat, misuse=True)
+        return _refuse(gh, repo, n, label, why, stage, fp, cat, misuse=True,
+                       actor=one_line((sender or {}).get("login"), 60))
     login = sender["login"]
     m = _LOCKED_LINE.search(issue.get("body") or "")
     locked = m.group(1) if m else ""
@@ -228,6 +229,9 @@ def cmd_ignore(a) -> int:
         if not path or not Path(path).exists():
             raise ValueError("no event payload (--event or GITHUB_EVENT_PATH)")
         event = json.loads(Path(path).read_text(encoding="utf-8"))
+        number = (event.get("issue") or {}).get("number")
+        if number is not None and int(number) != int(a.issue):
+            raise ValueError(f"the event is about issue #{number}, not --issue {a.issue}")
         repo = _repo_env()
         return apply(writer(_settings(), repo), repo, a.issue, event)
     return run_command("ignore", go)

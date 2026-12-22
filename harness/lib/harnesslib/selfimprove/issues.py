@@ -44,7 +44,7 @@ MAX_AI_TEXT = 6000          # characters of one AI text (explanation, plan) show
 MAX_CONCERNS = 10
 MAX_NEW_FINDING_ISSUES = 10  # new finding issues per run (row 16); the rest wait for the next run
 DUE_DAYS = {"critical": 7, "high": 14, "medium": 30, "moderate": 30, "low": 90}
-NOT_RAN = frozenset({"ERROR", "MISSING", "NOT_RUN", "NOT_CONFIGURED", "BASELINE"})
+FINDINGS_CAP = 30            # = aggregate.MAX_REPORT_FINDINGS: a verdict row lists at most this many
 FINDING_OUTCOMES = frozenset({"BLOCK", "WARN"})
 _CHECK_ID = re.compile(r"^[A-Z][A-Z0-9-]{1,40}$")
 _MARK_FINDING_RE = re.compile(r"<!-- harness-si:finding check=([A-Z][A-Z0-9-]{1,40}) key=([0-9a-f]{16}) -->")
@@ -85,9 +85,15 @@ def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
     defused, length capped. Never trusted, never parsed for commands or markers."""
     s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", str(value or "")).replace("\r\n", "\n")
     s = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]*", "", s)
+    s = re.sub(r"(?m)^[ \t]*(?:~{3,}|`{3,})", "```", s)     # every fence plain, so an open one can be closed
     s = _defuse(s).strip()
+    if len(re.findall(r"(?m)^```", s)) % 2:
+        s += "\n```"
     if len(s) > limit:
-        s = s[:limit].rstrip() + "\n\n(cut at %d characters)" % limit
+        s = s[:limit].rstrip()
+        if len(re.findall(r"(?m)^```", s)) % 2:
+            s += "\n```"
+        s += "\n\n(cut at %d characters)" % limit
     return s
 
 
@@ -363,7 +369,19 @@ def split_sections(body: str) -> tuple[str, dict, str]:
     heads = {f"## {s}": s for s in SECTIONS}
     head, tail, cur = [], [], None
     parts: dict[str, list] = {}
+    fence_mark = ""
     for line in (body or "").split("\n"):
+        m = re.match(r"^(`{3,})", line)
+        if m and cur not in (None, "__tail__"):
+            if not fence_mark:
+                fence_mark = m.group(1)
+            elif line.strip() == fence_mark:
+                fence_mark = ""
+            parts[cur].append(line)
+            continue
+        if fence_mark:
+            parts[cur].append(line)
+            continue
         if line in heads:
             cur = heads[line]
             parts[cur] = []
@@ -410,6 +428,18 @@ def _route(signal: Signal):
         return routing.Route()
 
 
+def create_issue(gh, repo: str, payload: dict) -> dict:
+    """POST the issue; when GitHub refuses the assignees (422: a login it cannot assign), open it
+    without them rather than not at all."""
+    from .gh import GitHubError
+    try:
+        return gh.request("POST", f"/repos/{repo}/issues", payload)
+    except GitHubError as exc:
+        if exc.status != 422 or not payload.get("assignees"):
+            raise
+        return gh.request("POST", f"/repos/{repo}/issues", {k: v for k, v in payload.items() if k != "assignees"})
+
+
 def open_or_update(gh, repo: str, signal, settings) -> int:
     """The issue number: a new issue, or the open one with the same fingerprint updated (one line added).
     A closed one is reopened when its snooze or pending dismissal ended or it was closed as not
@@ -450,7 +480,7 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     payload = {"title": title, "body": body, "labels": labels}
     if route.assignees:
         payload["assignees"] = list(route.assignees)[:10]
-    issue = gh.request("POST", f"/repos/{repo}/issues", payload)
+    issue = create_issue(gh, repo, payload)
     n = int(issue["number"])
     line = f"opened on {today} by the {signal.kind} detector"
     if found:
@@ -710,8 +740,10 @@ def sync_findings(gh, repo: str, verdict: dict, owners_file=None, max_new: int =
             continue
         outcome = row.get("outcome")
         findings = [f for f in row.get("findings") or [] if isinstance(f, dict)]
-        if outcome not in NOT_RAN and len(findings) < 30:
-            ran.add(cid)     # a full list: what is missing from it is resolved
+        # Resolved = missing from a complete list: the check passed, or it warned or blocked with a
+        # findings list that is neither empty (sidecar missing or unreadable) nor cut at the cap.
+        if outcome == "PASS" or (outcome in FINDING_OUTCOMES and 0 < len(findings) < FINDINGS_CAP):
+            ran.add(cid)
         if outcome not in FINDING_OUTCOMES:
             continue
         for f in findings or [None]:
@@ -740,7 +772,7 @@ def sync_findings(gh, repo: str, verdict: dict, owners_file=None, max_new: int =
             who = []
         if who:
             payload["assignees"] = who[:10]
-        gh.request("POST", f"/repos/{repo}/issues", payload)
+        create_issue(gh, repo, payload)
         counts["opened"] += 1
     for (cid, key), issue in sorted(existing.items()):
         if issue["state"] == "open" and cid in ran and (cid, key) not in current:

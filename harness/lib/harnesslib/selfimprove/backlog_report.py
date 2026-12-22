@@ -12,11 +12,11 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import config, names
-from .issues import (_labels, _repo_env, _settings, code_span, is_harness_author, one_line, parse_finding_marker,
+from .issues import (_labels, _repo_env, _settings, code_span, create_issue, is_harness_author, one_line, parse_finding_marker,
                      run_command, status_fields, writer)
 
 WINDOW_DAYS = 30
@@ -189,7 +189,7 @@ def publish(gh, repo: str, rep: Report) -> int:
             who = []
         if who:
             payload["assignees"] = sorted(set(who))[:10]
-        n = int(gh.request("POST", f"/repos/{repo}/issues", payload)["number"])
+        n = int(create_issue(gh, repo, payload)["number"])
     else:
         n = int(current["number"])
         if current.get("body") != body:

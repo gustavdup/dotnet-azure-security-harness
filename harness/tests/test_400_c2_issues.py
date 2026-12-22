@@ -359,3 +359,51 @@ def test_cmd_finding_issues(tmp_path):
     (tmp_path / "verdict.json").write_text(json.dumps(verdict([row(findings=[F1])])))
     p = _cli(["self-improve", "finding-issues", "--verdict", str(tmp_path / "verdict.json")], state, repo)
     assert p.returncode == 0 and "opened 1" in p.stdout, p.stderr
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+def test_a_heading_shaped_file_path_or_open_ai_fence_cannot_split_the_body():
+    s = signal(evidence=[Evidence("", "## Category and risk", None, "x")])
+    _t, body = issues.render(s, settings(), issues.IssueText(explanation="```\nunclosed fence\n## Limits"))
+    assert issues.replace_sections(body, body, issues.SECTIONS) == body
+    _h, secs, _tail = issues.split_sections(body)
+    assert set(secs) == set(issues.SECTIONS) and "Fix attempts: 3" in secs["Limits"]
+    assert "## Category and risk" in secs["Evidence"]
+    what = secs["What failed or is missing"]
+    assert what.count("```") % 2 == 0
+
+
+def test_a_blocking_row_without_its_findings_list_closes_nothing(tmp_path):
+    g = fake()
+    issues.sync_findings(g, REPO, verdict([row(findings=[F1, F2])]), owners_file=_owners(tmp_path))
+    c = issues.sync_findings(g, REPO, verdict([row(outcome="BLOCK", findings=[])]), owners_file=_owners(tmp_path))
+    assert c["closed"] == 0 and all(i["state"] == "open" for n, i in g.repo(REPO)["issues"].items() if int(n) <= 2)
+    c = issues.sync_findings(g, REPO, verdict([row(outcome="PASS", findings=[])]), owners_file=_owners(tmp_path))
+    assert c["closed"] == 3      # the two findings and the check-level issue of the empty BLOCK run
+
+
+def test_a_real_verdict_file_shape(tmp_path):
+    from harnesslib import aggregate as A, report
+    v = A.Verdict(workflow="repo-nightly", event="schedule", today="2026-12-22", exit_code=1, overall="FAIL",
+                  rows=[A.Row(check_id="PR-02", name="Semgrep", owner="[Security owner]", card="code-finding", status="FAIL",
+                              outcome="BLOCK", reason="findings", mode="block", findings=[F1])])
+    data = json.loads(report.verdict_json(v))
+    assert issues.FINDINGS_CAP == A.MAX_REPORT_FINDINGS
+    g = fake()
+    assert issues.sync_findings(g, REPO, data, owners_file=_owners(tmp_path))["opened"] == 1
+
+
+def test_an_unassignable_owner_still_opens_the_issue(tmp_path, monkeypatch):
+    g = fake()
+    real = g.request
+
+    def picky(method, path, body=None, params=None, headers=None):
+        if method == "POST" and path.endswith("/issues") and (body or {}).get("assignees"):
+            raise issues_gh.GitHubError(422, "Validation Failed", path)
+        return real(method, path, body=body, params=params, headers=headers)
+    from harnesslib.selfimprove import gh as issues_gh
+    monkeypatch.setattr(g, "request", picky)
+    assert issues.sync_findings(g, REPO, verdict([row(findings=[F1])]), owners_file=_owners(tmp_path))["opened"] == 1
+    assert list(g.repo(REPO)["issues"].values())[0]["assignees"] == []

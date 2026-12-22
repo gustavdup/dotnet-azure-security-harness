@@ -187,3 +187,27 @@ def test_cmd_ignore_end_to_end(tmp_path):
                         str(tmp_path / "event.json")], env=env, capture_output=True, text=True, cwd=str(tmp_path))
     assert p.returncode == 0, p.stderr
     assert json.loads(state.read_text())["repos"][REPO]["issues"][str(n)]["state"] == "closed"
+
+
+def test_refused_rows_name_who_tried_and_the_event_must_match_the_issue(tmp_path, monkeypatch):
+    events = tmp_path / "e.jsonl"
+    monkeypatch.setenv("HARNESS_SI_EVENTS", str(events))
+    g, s, n = setup()
+    snooze.apply(g, REPO, n, labeled(g, "rita", n, names.LABEL_SNOOZE))
+    r = json.loads(events.read_text().splitlines()[-1])
+    assert r["stage"] == "misuse" and r["actor"] == "rita"
+    (tmp_path / ".harness").mkdir()
+    (tmp_path / ".harness" / "self-improve.yml").write_text("enabled: true\n")
+    g.repo(REPO)["variables"][names.VAR_SWITCH] = "on"
+    ev = comment(g, "alice", n, "/snooze 14d")
+    ev["issue"] = {"number": n + 7}
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps(g.state))
+    (tmp_path / "event.json").write_text(json.dumps(ev))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "GITHUB_"))}
+    env.update({"PYTHONPATH": str(LIB), "HARNESS_HOME": str(HARNESS), "HARNESS_SI_FAKEGH": str(state),
+                "GITHUB_REPOSITORY": REPO, names.VAR_SWITCH: "on"})
+    p = subprocess.run([sys.executable, "-m", "harnesslib", "self-improve", "ignore", "--issue", str(n), "--event",
+                        str(tmp_path / "event.json")], env=env, capture_output=True, text=True, cwd=str(tmp_path))
+    assert p.returncode == 2 and "not --issue" in p.stderr
+    assert json.loads(state.read_text())["repos"][REPO]["issues"][str(n)]["state"] == "open"
