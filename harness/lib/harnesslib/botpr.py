@@ -621,14 +621,16 @@ def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> P
     """The task's facts on PrFacts once the pull request is proven to be the task's: the category,
     the scope a harness-fix may change, the go-ahead and "started by the start policy". One function
     for HX-BOTPR and the cloud agent's run approval (SI-7), so the two never judge differently."""
-    from .selfimprove import goahead, model, names
+    from .selfimprove import ghfacts, goahead, model, names
     labels = [str((x or {}).get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
     facts.task_issue = n
-    cats = [lbl[len(names.CATEGORY_LABEL_PREFIX):] for lbl in labels if lbl.startswith(names.CATEGORY_LABEL_PREFIX)]
-    cats = [c for c in cats if c in {x.value for x in model.Category}]
-    facts.category = cats[0] if len(cats) == 1 else ""
-    if len(cats) != 1:
-        facts.notes.append(f"issue #{n}: {len(cats)} category labels, so the strictest set applies")
+    writers = ghfacts.writer_logins()
+    # The category counts only when the harness put the label on (SI-13): a person who swaps it
+    # gets the strictest set, as in the controller and the push guard (ghfacts.trusted_category).
+    cat, trusted = ghfacts.trusted_category(ghfacts.label_events(gh, repo, n), labels, writers)
+    facts.category = cat if trusted else ""
+    if not trusted:
+        facts.notes.append(f"issue #{n}: no single category label put on by the harness, so the strictest set applies")
     facts.allowed_paths = plan_paths_from_body(str(issue.get("body") or ""))
     ga = goahead.check(gh, repo, n, settings)          # NotImplementedError or an API error: ERROR, never PASS
     facts.go_ahead = bool(ga.valid)
@@ -636,7 +638,10 @@ def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> P
         low = model.RISK[model.Category(facts.category)] == model.Risk.LOW
         enabled = (settings.categories.get(facts.category) or {}).get("enabled", True)
         policy_ok = settings.start == "always" or (settings.start == "low-risk" and low)
-        facts.started_by_policy = bool(enabled and policy_ok and names.LABEL_WAITING not in labels)
+        # Started by the policy only when the harness recorded that start (SI-13), not derived from labels.
+        recorded = any(r.kind == "start" and r.fields.get("by") == "policy"
+                       for r in ghfacts.records(gh, repo, n, writers))
+        facts.started_by_policy = bool(enabled and policy_ok and recorded and names.LABEL_WAITING not in labels)
     return facts
 
 

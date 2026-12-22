@@ -324,6 +324,7 @@ def _a3_world(tmp_path):
         "title": "Add tests", "body": names.issue_marker("c" * 24) + "\n## Category and risk\n\n" + names.MARK_SCOPE
         + "\n- May change: `tests/**`\n", "assignees": ["copilot-swe-agent[bot]"]})["number"]
     g.request("POST", f"/repos/{REPO}/issues/{n}/labels", {"labels": [names.LABEL_TASK, names.category_label("missing-test")]})
+    g.request("POST", f"/repos/{REPO}/issues/{n}/comments", {"body": ghfacts.marker("start", by="policy")})
     (tmp_path / "si.yml").write_text("enabled: true\nprovider: copilot\ncode_engine: cloud-agent\nstart: low-risk\n")
     return g, n, config.load(tmp_path / "si.yml")
 
@@ -726,3 +727,35 @@ def test_si21_a_fix_after_the_ai_review_is_the_next_attempt(tmp_path):
     assert (d / "attempt").read_text() == "3" and (d / "kind").read_text() == "fix"
     d = _start_record(tmp_path, "start", {"issue_number": 5, "start": "yes", "branch": "harness-si/5-x"}, 5)
     assert (d / "attempt").read_text() == "1" and not (d / "pr").exists()
+
+
+
+# ---------------------------------------------------------------- SI-13: HX-BOTPR trusts only the harness's category and start
+
+def _filled(tmp_path, swap=None, start=True):
+    g = fakeapi.FakeGitHub.empty(REPO)
+    g.repo(REPO)["variables"][names.VAR_SWITCH] = "on"
+    n = g.request("POST", f"/repos/{REPO}/issues", {"title": "t", "body": names.issue_marker("d" * 24),
+                                                     "labels": [names.LABEL_TASK, names.category_label("harness-fix")]})["number"]
+    if start:
+        g.request("POST", f"/repos/{REPO}/issues/{n}/comments", {"body": ghfacts.marker("start", by="policy")})
+    if swap:
+        g.as_actor("triager").request("DELETE", f"/repos/{REPO}/issues/{n}/labels/{names.category_label('harness-fix')}")
+        g.as_actor("triager").request("POST", f"/repos/{REPO}/issues/{n}/labels", {"labels": [names.category_label(swap)]})
+    (tmp_path / "si.yml").write_text("enabled: true\nstart: always\n")
+    s = config.load(tmp_path / "si.yml")
+    issue = g.request("GET", f"/repos/{REPO}/issues/{n}")
+    return botpr.fill_task(g, REPO, n, issue, s, botpr.PrFacts(repo=REPO, pr_number=9, author_login="copilot-swe-agent[bot]",
+                                                                author_type="Bot", head_ref="copilot/x"))
+
+
+def test_si13_a_category_label_a_person_swapped_is_not_trusted(tmp_path):
+    assert _filled(tmp_path).category == "harness-fix"
+    fx = _filled(tmp_path, swap="dependency-fix")
+    assert fx.category == "" and not fx.started_by_policy        # the strictest set and no policy start
+    assert any("strictest" in x for x in fx.notes)
+
+
+def test_si13_started_by_policy_needs_the_harness_start_record(tmp_path):
+    assert _filled(tmp_path).started_by_policy is True
+    assert _filled(tmp_path, start=False).started_by_policy is False

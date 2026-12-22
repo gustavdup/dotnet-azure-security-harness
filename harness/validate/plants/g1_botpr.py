@@ -95,7 +95,7 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     """A fake GitHub with (optionally) a harness task issue and the pull request. (fake, pr number, issue number)."""
     sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
     import fakeapi  # noqa: PLC0415
-    from harnesslib.selfimprove import model, names  # noqa: PLC0415
+    from harnesslib.selfimprove import ghfacts, model, names  # noqa: PLC0415
     f = fakeapi.FakeGitHub.empty(REPO)
     r = f.repo(REPO)
     r["collaborators"][PERSON] = "admin"
@@ -113,6 +113,10 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
             r["issues"][str(issue)]["assignees"] = [author]
         if go_ahead:
             f.as_actor(PERSON).request("POST", f"/repos/{REPO}/issues/{issue}/labels", {"labels": [names.LABEL_GO_AHEAD]})
+        else:
+            # the harness's start record: the start policy began this task (HX-BOTPR reads it, SI-13)
+            f.as_actor(HARNESS_BOT).request("POST", f"/repos/{REPO}/issues/{issue}/comments",
+                                            {"body": ghfacts.marker("start", by="policy") + "\nWork starts (policy)."})
     pr_body = (names.MARK_PR.format(issue=issue) + "\nFixes #%s\n" % issue) if (issue and body_issue) else "a change\n"
     pr = f.as_actor(author).request("POST", f"/repos/{REPO}/pulls", {"title": "change", "head": head_ref, "base": "main",
                                                                      "body": pr_body})
