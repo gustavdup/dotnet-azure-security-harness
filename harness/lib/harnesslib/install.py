@@ -259,6 +259,14 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     # The harness workflows the optional (self-improvement) callers call: a renamed caller of one of them
     # means the repo has self-improvement, so it gets the pair.
     optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(t.read_text(encoding="utf-8"), workflows)}
+    # Harness workflows that more than one template calls (the self-improvement pair). Only there do the
+    # triggers decide which template a renamed caller stands in for; for every other template any caller
+    # of its workflow stands in, whatever its triggers (FIX4-8: a full scan kept on a schedule).
+    per_wf: dict = {}
+    for t in templates:
+        for wf in {m.group("wf") for m in _pins(t.read_text(encoding="utf-8"), workflows)}:
+            per_wf[wf] = per_wf.get(wf, 0) + 1
+    shared_wfs = {wf for wf, n in per_wf.items() if n > 1}
     has_si = any(o in existing for o in OPTIONAL) or bool(optional_wfs & set(called))
     branch = _branch_value(list(existing.values()) + list(renamed.values()))
     seen = {"own": 0, "other": 0, "foreign": set()}
@@ -291,7 +299,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         rendered, _ = pin(tpl, src, sha, version, workflows, set())
         if t.name not in existing:
             stands_in = sorted({n for m in _pins(tpl, workflows) for n in called.get(m.group("wf"), ())
-                                if _stands_in(tpl, renamed[n])})
+                                if m.group("wf") not in shared_wfs or _stands_in(tpl, renamed[n])})
             if stands_in:
                 out.lines.append(f"keep   {rel}: not added, {', '.join(stands_in)} already calls this harness workflow "
                                  "(re-pinned below)")

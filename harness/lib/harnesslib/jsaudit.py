@@ -18,8 +18,15 @@ installed.
 - Audit switched off or narrowed in the repo (`audit=false` in an .npmrc, advisories or packages
   ignored in a .yarnrc.yml) is a new finding: exceptions live in suppressions.yml only.
 - Yarn settings that make `yarn` run the repo's own code (`yarn-path` in a .yarnrc, `yarnPath` or
-  `plugins` in a .yarnrc.yml, a `packageManager` in package.json that names a URL or a file) are a new
-  finding too, and yarn is then not run at all: the audit must never run code from the pull request.
+  `plugins` in a .yarnrc.yml, a `packageManager` in package.json that names a URL or a file, a
+  .corepack.env beside a yarn lock) are a new finding too, and yarn is then not run at all: the audit must
+  never run code from the pull request. Corepack runs with COREPACK_ENV_FILE=0 and the public registry.
+- A .yarnrc is read as Yarn 1 reads it (its own reader, YAML when that fails); a proxy or certificate
+  setting there, or a `--` flag Yarn 1 would pass to `yarn audit` (`--audit.level`, `--summary`), is a
+  new finding. An audit summary that counts High or Critical advisories it does not list is ERROR.
+- npm runs in a clean copy: the lock file and the package.json of every folder it names outside
+  node_modules (each workspace, wherever it is). A lock entry marked `dev` that runtime dependencies reach
+  is audited as runtime.
 - Suppressions: suppressions.yml entries with `check: PR-01-JS` and `finding: GHSA-xxxx-xxxx-xxxx`,
   with owner, approved_by (someone else), reason, severity, created and expires, the same rules as
   the NuGet suppressions (life by severity; an entry whose severity is lower than the advisory's is
@@ -71,7 +78,7 @@ _NPMRC_AUDIT_OFF = re.compile(r"^\s*audit\s*=\s*(false|0|no|off)\s*(?:[#;].*)?$"
 _YARNRC_IGNORE_KEYS = ("npmAuditIgnoreAdvisories", "npmAuditExcludePackages")
 # Yarn settings that hand the run to a file in the repo: Yarn 1 `yarn-path` (.yarnrc), Yarn 2 and later
 # `yarnPath` and `plugins` (.yarnrc.yml). Yarn reads these files in the folder and every folder above.
-_YARNRC1_CODE_KEYS = ("yarn-path",)
+_YARNRC1_CODE_KEYS = ("yarn-path", "yarnpath")      # compared lower-cased; Yarn 1 reads both names
 _YARNRC_YML_CODE_KEYS = ("yarnPath", "plugins")
 # Settings that change how the audit request reaches the registry (GS3-2): a proxy, no certificate check,
 # another certificate authority. The npm audit runs in a clean copy of the lock file's folder, so the repo's
@@ -273,26 +280,275 @@ def _yarnrc_yml_keys(text: str) -> set | None:
     return {str(k) for k in data}
 
 
-_RC1_KEY = re.compile(r'^\s*("(?:[^"\\]|\\.)*"|'"'"r"[^']*'|[^\s\"']+)")
+class _Rc1Error(Exception):
+    """The Yarn 1 reader of .yarnrc gave up on the text (yarn then tries YAML)."""
 
 
-def _rc1_keys(text: str) -> set:
-    """The keys of a Yarn 1 .yarnrc or an .npmrc: the first word of each line, a quoted one read as JSON,
-    a leading -- dropped, and for .npmrc the part before '='. Lower-cased."""
+_RC1_ID = re.compile(r"[a-zA-Z/.-]")
+
+
+def _rc1_tokens(text: str):
+    """Yarn 1's lockfile tokenizer (the reader of .yarnrc), as in yarn 1.22 lib/cli.js `tokenise`."""
+    i, n, last_newline = 0, len(text), False
+    while i < n:
+        c, chop = text[i], 0
+        if c in "\n\r":
+            chop = 2 if text[i + 1:i + 2] == "\n" else 1      # yarn: "\n\n" and "\r\n" are one token
+            yield ("newline", None)
+        elif c == "#":
+            end = text.find("\n", i + 1)
+            chop = (n if end == -1 else end) - i
+            yield ("comment", text[i + 1:i + chop])
+        elif c == " ":
+            if last_newline:
+                size = len(text[i:]) - len(text[i:].lstrip(" "))
+                if size % 2:
+                    raise _Rc1Error("odd indent")
+                chop = size
+                yield ("indent", size // 2)
+            else:
+                chop = 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '"' and not (text[j - 1] == "\\" and text[j - 2:j - 1] != "\\"):
+                    j += 1
+                    break
+                j += 1
+            chop = j - i
+            try:
+                yield ("string", json.loads(text[i:j]))
+            except (json.JSONDecodeError, ValueError):
+                yield ("invalid", None)
+        elif c.isascii() and c.isdigit():
+            m = re.match(r"[0-9]+", text[i:])
+            chop = len(m.group(0))
+            yield ("number", int(m.group(0)))
+        elif text.startswith("true", i):
+            chop = 4
+            yield ("boolean", True)
+        elif text.startswith("false", i):
+            chop = 5
+            yield ("boolean", False)
+        elif c == ":":
+            chop = 1
+            yield ("colon", None)
+        elif c == ",":
+            chop = 1
+            yield ("comma", None)
+        elif _RC1_ID.match(c):
+            j = i
+            while j < n and text[j] not in ": \n\r,":
+                j += 1
+            chop = j - i
+            yield ("string", text[i:j])
+        else:
+            yield ("invalid", None)
+        if not chop:
+            yield ("invalid", None)
+            raise _Rc1Error("invalid token")       # yarn would loop on it; its parser stops at the token
+        last_newline = c == "\n" or (c == "\r" and text[i + 1:i + 2] == "\n")
+        i += chop
+    yield ("eof", None)
+
+
+def _rc1_parse(text: str) -> dict:
+    """Yarn 1's own reader of .yarnrc (lib/cli.js `Parser.parse`): `key value`, `key: value`, quoted keys
+    and values, `a, b value` (both keys), indented blocks under `key:`. Raises _Rc1Error where yarn's does."""
+    toks = _rc1_tokens(text)
+    cur = [None]
+
+    def nxt():
+        for t in toks:
+            if t[0] != "comment":
+                cur[0] = t
+                return t
+        raise _Rc1Error("no more tokens")
+
+    def parse(indent: int) -> dict:
+        obj: dict = {}
+        while True:
+            typ, val = cur[0]
+            if typ == "newline":
+                t = nxt()
+                if not indent:
+                    continue
+                if t[0] != "indent" or t[1] != indent:
+                    break
+                nxt()
+            elif typ == "indent":
+                if val != indent:
+                    break
+                nxt()
+            elif typ == "eof":
+                break
+            elif typ == "string":
+                if not val:
+                    raise _Rc1Error("empty key")
+                keys = [val]
+                nxt()
+                while cur[0][0] == "comma":
+                    t = nxt()
+                    if t[0] != "string" or not t[1]:
+                        raise _Rc1Error("expected a key")
+                    keys.append(t[1])
+                    nxt()
+                colon = cur[0][0] == "colon"
+                if colon:
+                    nxt()
+                if cur[0][0] in ("boolean", "string", "number"):
+                    for k in keys:
+                        obj[k] = cur[0][1]
+                    nxt()
+                elif colon:
+                    sub = parse(indent + 1)
+                    for k in keys:
+                        obj[k] = sub
+                    if indent and cur[0][0] != "indent":
+                        break
+                else:
+                    raise _Rc1Error("invalid value type")
+            else:
+                raise _Rc1Error(f"unknown token {typ}")
+        return obj
+
+    nxt()
+    return parse(0)
+
+
+def _rc1_conflict_variants(text: str) -> list[str]:
+    """The two sides of a file with merge conflict markers, as yarn reads it (extractConflictVariants)."""
+    a, b, lines, skip = [], [], re.split(r"\r?\n", text), False
+    while lines:
+        line = lines.pop(0)
+        if line.startswith("<<<<<<<"):
+            while lines:
+                c = lines.pop(0)
+                if c == "=======":
+                    skip = False
+                    break
+                if skip or c.startswith("|||||||"):
+                    skip = True
+                    continue
+                a.append(c)
+            while lines:
+                c = lines.pop(0)
+                if c.startswith(">>>>>>>"):
+                    break
+                b.append(c)
+        else:
+            a.append(line)
+            b.append(line)
+    return ["\n".join(a), "\n".join(b)]
+
+
+def _yarnrc1_load(text: str, yml: bool = False) -> dict | None:
+    """What Yarn 1 reads from a .yarnrc (yml False) or .yarnrc.yml (yml True): its own reader, and YAML (all
+    values strings) when that fails or for .yml. None when yarn could not read it either."""
+    import yaml
+
+    def one(t: str):
+        if not yml:
+            try:
+                return _rc1_parse(t)
+            except (_Rc1Error, RecursionError):
+                pass
+        try:
+            data = yaml.load(t, Loader=yaml.BaseLoader)  # noqa: S506 - BaseLoader builds no objects
+        except yaml.YAMLError:
+            return None
+        if data is None:
+            return {}
+        return data if isinstance(data, dict) else {}      # yarn then reads no key from it
+
+    if "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text:
+        parts = [one(v) for v in _rc1_conflict_variants(text)]
+        if any(p is None for p in parts):
+            return None
+        return {**parts[0], **parts[1]}
+    return one(text)
+
+
+_RC1_LINE_WORD = re.compile(r"""\s*("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"',:]+)\s*""")
+
+
+def _rc1_line_keys(text: str) -> set:
+    """The keys a line-by-line look at a .yarnrc finds: the first word of each line, or the words joined by
+    commas, cut at a colon, a quoted one read as JSON. Read beside yarn's own reader, so a line yarn would read
+    in another way is still seen."""
     out = set()
     for line in text.splitlines():
-        m = _RC1_KEY.match(line)
-        if not m or m.group(1).startswith(("#", ";")):
+        if line.lstrip().startswith(("#", ";")):
             continue
-        k = m.group(1)
-        if k.startswith('"'):
+        pos = 0
+        while True:
+            m = _RC1_LINE_WORD.match(line, pos)
+            if not m:
+                break
+            k = m.group(1)
+            if k.startswith('"'):
+                try:
+                    k = json.loads(k)
+                except json.JSONDecodeError:
+                    k = k.strip('"')
+            k = str(k).strip("'").strip()
+            if k:
+                out.add(k)
+            pos = m.end()
+            if not line.startswith(",", pos):
+                break
+            pos += 1
+    return out
+
+
+def yarnrc1_keys(text: str, yml: bool = False) -> set | None:
+    """The keys Yarn 1 could take from a .yarnrc (or .yarnrc.yml when yml): what its own reader gives, plus
+    for .yarnrc the first word of each line. None when yarn could not read the file at all."""
+    data = _yarnrc1_load(text, yml)
+    if data is None:
+        return None
+    keys = {str(k) for k in data}
+    return keys if yml else keys | _rc1_line_keys(text)
+
+
+# Yarn 1 reads a key `--name value` or `--command.name value` in .yarnrc (or .yarnrc.yml) as a command line
+# flag for every command or for that command (lib/cli.js buildRcArgs). For `audit` (or every command) any
+# flag can narrow or reroute what the audit reports (--level, --summary, --groups, --cwd, --production, ...),
+# so every one is a finding except these, which only tune the network or the output.
+_YARNRC1_HARMLESS_FLAGS = frozenset({
+    "network-timeout", "network-concurrency", "child-concurrency", "mutex", "frozen-lockfile", "pure-lockfile",
+    "prefer-offline", "ignore-engines", "ignore-platform", "ignore-scripts", "emoji", "no-emoji", "no-progress",
+    "progress", "non-interactive", "silent", "no-bin-links", "check-files", "link-duplicates"})
+_RC1_FLAG = re.compile(r"^--(?:([^.]+)\.)?(.*)$")
+
+
+def _yarnrc1_audit_flags(keys) -> list[str]:
+    """The `--` keys Yarn 1 would put on the `yarn audit` command line, minus the harmless ones."""
+    out = []
+    for k in keys:
+        m = _RC1_FLAG.match(str(k))
+        if not m:
+            continue
+        cmd, flag = (m.group(1) or "").lower(), m.group(2).lower()
+        if cmd in ("", "audit") and flag not in _YARNRC1_HARMLESS_FLAGS:
+            out.append(str(k))
+    return sorted(out)
+
+
+def _npmrc_keys(text: str) -> set:
+    """The keys of an .npmrc (ini: the part before '=', quotes dropped). Lower-cased."""
+    out = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", ";", "[")):
+            continue
+        k = line.split("=", 1)[0].strip()
+        if k.startswith('"') and k.endswith('"') and len(k) > 1:
             try:
                 k = json.loads(k)
             except json.JSONDecodeError:
                 k = k.strip('"')
-        elif k.startswith("'"):
-            k = k.strip("'")
-        k = str(k).split("=", 1)[0].strip().lstrip("-").lower()
+        k = str(k).strip().strip("'").removesuffix("[]").strip().lower()
         if k:
             out.add(k)
     return out
@@ -313,15 +569,24 @@ def _has_yarn_lock(root: Path) -> bool:
 
 def yarn_runs_repo_code(root: Path) -> list[Finding]:
     """Settings that would make `yarn` run a file from the repo (4.0.0 FXR2, GATE-5): each is a new
-    finding, and run() then does not start yarn at all. A .yarnrc.yml that does not read as YAML counts
-    too: nothing can be proven about it."""
+    finding, and run() then does not start yarn at all. A .yarnrc or .yarnrc.yml that yarn could not read
+    counts too: nothing can be proven about it."""
     root = Path(root).resolve()
     out: list[Finding] = []
+    yarn = _has_yarn_lock(root)
     fix = ("the audit never runs the repo's own code, so yarn was not run. Remove it and name the yarn version "
            "in package.json instead (\"packageManager\": \"yarn@4.5.0\")")
-    for low, p, relp in _rc_files(root, (".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "package.json")):
+    for low, p, relp in _rc_files(root, (".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", "package.json", ".corepack.env")):
         text = _read_text(p)
         if text is None:
+            continue
+        if low == ".corepack.env":
+            # Corepack reads COREPACK_* settings from this file beside package.json (where it fetches yarn
+            # from, whether it checks the signature). The audit sets COREPACK_ENV_FILE=0; where yarn would
+            # run, the file is a finding as well, so no run depends on the corepack on the runner (FIX4-3).
+            if yarn:
+                    out.append(Finding("audit-off", relp, f"{relp} sets corepack options (which yarn corepack fetches "
+                                   f"and runs); {fix}", blocks=True))
             continue
         if low == "package.json":
             try:
@@ -333,32 +598,42 @@ def yarn_runs_repo_code(root: Path) -> list[Finding]:
                                    "name@version, so corepack would fetch and run something else; write e.g. "
                                    "\"yarn@4.5.0\". yarn was not run", blocks=True))
             continue
-        if low == ".yarnrc":
-            keys = _rc1_keys(text)
-            hits = [k for k in _YARNRC1_CODE_KEYS if k in keys]
-        else:
+        hits: list[str] = []
+        rc1 = yarnrc1_keys(text, yml=low != ".yarnrc")
+        if rc1 is None:
+            out.append(Finding("audit-off", relp, f"{relp} cannot be read as yarn reads it, so the harness cannot "
+                               "tell whether it makes yarn run a file from the repo; yarn was not run. Fix the file",
+                               blocks=True))
+            continue
+        hits += [k for k in _YARNRC1_CODE_KEYS if k in {str(x).lower().lstrip("-") for x in rc1}]
+        if low != ".yarnrc":
             keys = _yarnrc_yml_keys(text)
             if keys is None:
                 out.append(Finding("audit-off", relp, f"{relp} cannot be read as a YAML mapping, so the harness cannot "
                                    "tell whether it makes yarn run a file from the repo; yarn was not run. Fix the file",
                                    blocks=True))
                 continue
-            hits = [k for k in _YARNRC_YML_CODE_KEYS if k in keys]
-        for k in hits:
+            hits = [k for k in _YARNRC_YML_CODE_KEYS if k in keys] + [h for h in hits if h != "yarnpath" or "yarnPath" not in keys]
+        for k in dict.fromkeys(hits):
             out.append(Finding("audit-off", relp, f"{relp} sets {k}, which makes yarn run a file from the repo; {fix}",
                                blocks=True))
     return out
 
 
 def audit_switched_off(root: Path) -> list[Finding]:
-    """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages, and (when yarn audits a lock
-    file) a yarn or .npmrc setting that sends the audit request another way (outside vendored folders)."""
+    """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages, a Yarn 1 `--` flag for the
+    audit (`--audit.level critical`, `--summary true`), and (when yarn audits a lock file) a yarn or .npmrc
+    setting that sends the audit request another way (outside vendored folders). A .yarnrc is read the way
+    Yarn 1 reads it (FIX4-2): `key value`, `key: value`, quoted keys, `a, b value`, and YAML when its own
+    reader fails (a flow or JSON line)."""
     root = Path(root).resolve()
     out: list[Finding] = []
     yarn = _has_yarn_lock(root)
     route = ("changes how the audit request reaches the public registry (a proxy, no certificate check or "
              "another certificate authority), so an answer could come from somewhere else; remove it from the "
              "repo (a runner that needs a proxy sets it in the runner's own config)")
+    narrow = ("is a Yarn 1 command line flag for `yarn audit`, which can hide advisories or change what is "
+              "audited; remove it. An advisory the team accepts is a dated PR-01-JS suppression in suppressions.yml")
     for low, p, relp in _rc_files(root, (".npmrc", ".yarnrc", ".yarnrc.yml", ".yarnrc.yaml")):
         text = _read_text(p)
         if text is None:
@@ -369,43 +644,186 @@ def audit_switched_off(root: Path) -> list[Finding]:
                                    "An advisory the team accepts is a dated PR-01-JS suppression in suppressions.yml",
                                    blocks=True))
             if yarn:
-                for k in sorted(_rc1_keys(text) & set(_YARNRC1_ROUTE_KEYS)):
+                for k in sorted(_npmrc_keys(text) & set(_YARNRC1_ROUTE_KEYS)):
                     out.append(Finding("audit-off", relp, f"{relp} sets {k}, which yarn reads too and which {route}",
                                        blocks=True))
-        elif low == ".yarnrc":
-            for k in sorted(_rc1_keys(text) & set(_YARNRC1_ROUTE_KEYS)):
+            continue
+        # Yarn 1 reads .yarnrc and .yarnrc.yml (the latter as YAML); later yarns read .yarnrc.yml only.
+        rc1 = yarnrc1_keys(text, yml=low != ".yarnrc")
+        if rc1 is None:
+            continue            # reported by yarn_runs_repo_code; yarn is not run
+        rc1_keys = {str(k).lower() for k in rc1}
+        for k in sorted(rc1_keys & set(_YARNRC1_ROUTE_KEYS)):
+            out.append(Finding("audit-off", relp, f"{relp} sets {k}, which {route}", blocks=True))
+        for k in _yarnrc1_audit_flags(rc1):
+            out.append(Finding("audit-off", relp, f"{relp} sets {k[:60]}, which {narrow}", blocks=True))
+        if low == ".yarnrc":
+            continue
+        keys = _yarnrc_yml_keys(text)
+        if keys is None:
+            continue            # reported by yarn_runs_repo_code; yarn is not run
+        for k in _YARNRC_IGNORE_KEYS:
+            if k in keys:
+                out.append(Finding("audit-off", relp, f"{relp} sets {k}, which hides advisories from the audit; "
+                                   "remove it and use a dated PR-01-JS suppression in suppressions.yml", blocks=True))
+        for k in _YARNRC_YML_ROUTE_KEYS:
+            if k in keys:
                 out.append(Finding("audit-off", relp, f"{relp} sets {k}, which {route}", blocks=True))
-        else:
-            keys = _yarnrc_yml_keys(text)
-            if keys is None:
-                continue        # reported by yarn_runs_repo_code; yarn is not run
-            for k in _YARNRC_IGNORE_KEYS:
-                if k in keys:
-                    out.append(Finding("audit-off", relp, f"{relp} sets {k}, which hides advisories from the audit; "
-                                       "remove it and use a dated PR-01-JS suppression in suppressions.yml", blocks=True))
-            for k in _YARNRC_YML_ROUTE_KEYS:
-                if k in keys:
-                    out.append(Finding("audit-off", relp, f"{relp} sets {k}, which {route}", blocks=True))
     return out
 
 
-def clean_copy(root: Path, t: LockTarget, dest: Path) -> Path:
-    """Copy the lock file and the manifests in its folder (and below, for workspaces) into dest, keeping
-    their places, and nothing else: no .npmrc, so a proxy, a certificate setting or any other repo setting
-    cannot change where the npm audit asks (GS3-2). Links are not followed. Returns the folder to run in."""
-    lock_dir = (root / t.lock).parent
-    for rel in [t.lock, *t.manifests]:
-        src = root / rel
+def _in_node_modules(key: str) -> bool:
+    return "node_modules" in key.split("/")
+
+
+def _lock_resolve(packages: dict, frm: str, name: str) -> str | None:
+    """The lock `packages` key node would load for dependency `name` of the package at key `frm`."""
+    base = frm
+    while True:
+        cand = f"{base}/node_modules/{name}" if base else f"node_modules/{name}"
+        if cand in packages:
+            return cand
+        if not base:
+            return None
+        i = base.rfind("node_modules/")
+        base = base[:i].rstrip("/") if i > 0 else ""
+
+
+_RUNTIME_FIELDS = ("dependencies", "optionalDependencies", "peerDependencies")
+
+
+def _manifest(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _globs(ws) -> list[str]:
+    if isinstance(ws, dict):
+        ws = ws.get("packages")
+    return [str(g).strip().rstrip("/").removeprefix("./") for g in ws if isinstance(g, str)] if isinstance(ws, list) else []
+
+
+def runtime_keys(packages: dict, manifests: dict | None = None) -> set:
+    """The lock `packages` keys reachable from the runtime dependencies (dependencies, optionalDependencies,
+    peerDependencies) of the root and of every workspace, following links (FIX4-7). manifests maps a lock key
+    outside node_modules ("" for the root) to its package.json: the start points and their edges come from
+    those files as well as from the lock, so editing the lock's own root entry changes nothing."""
+    manifests = manifests or {}
+    root = packages.get("") if isinstance(packages.get(""), dict) else {}
+    globs = _globs(root.get("workspaces")) + _globs(manifests.get("", {}).get("workspaces"))
+    start = [""] + [k for k in packages if k and not _in_node_modules(k)
+                    and any(fnmatch.fnmatchcase(k, g) or (g.endswith("/**") and k.startswith(g[:-3] + "/")) for g in globs)]
+    seen: set = set()
+    todo = list(start)
+    while todo:
+        k = todo.pop()
+        if k in seen or (not isinstance(packages.get(k), dict) and k not in manifests):
+            continue
+        seen.add(k)
+        e = packages[k] if isinstance(packages.get(k), dict) else {}
+        if e.get("link") and isinstance(e.get("resolved"), str):
+            target = os.path.normpath(e["resolved"]).replace(os.sep, "/")
+            todo.append("" if target == "." else target)
+            continue
+        for src in (e, manifests.get(k, {})):
+            for field_ in _RUNTIME_FIELDS:
+                deps = src.get(field_)
+                for name in deps if isinstance(deps, dict) else ():
+                    r = _lock_resolve(packages, k, str(name))
+                    if r:
+                        todo.append(r)
+    return seen
+
+
+def _fix_dev_flags(lock: dict, manifests: dict | None = None) -> list[str]:
+    """Clear `dev` (and `devOptional`) on lock entries that runtime dependencies reach, so npm's runtime run
+    sees them: one word in the lock file cannot turn a runtime advisory into a build-only one (FIX4-7).
+    Returns the package keys it changed."""
+    packages = lock.get("packages") if isinstance(lock, dict) else None
+    if not isinstance(packages, dict):
+        return []
+    changed = []
+    for k in sorted(runtime_keys(packages, manifests)):
+        e = packages.get(k)
+        if not k or not isinstance(e, dict):
+            continue
+        if e.get("dev") or e.get("devOptional"):
+            if e.pop("devOptional", None):
+                e["optional"] = True
+            e.pop("dev", None)
+            changed.append(k)
+    return changed
+
+
+def clean_copy(root: Path, t: LockTarget, dest: Path, notes: list | None = None) -> Path:
+    """Copy the lock file and the package.json files npm needs into dest, keeping their places in the repo,
+    and nothing else: no .npmrc, so a proxy, a certificate setting or any other repo setting cannot change
+    where the npm audit asks (GS3-2). The package.json files are the lock folder's own, every folder the
+    lock file names outside node_modules (each workspace and linked folder, wherever it is, FIX4-1), and the
+    ones the walk matched to this lock. A link is read through when it stays inside the repo. A folder the
+    lock names whose package.json is missing or outside the repo is an AuditError, never a result. Lock entries
+    reached from runtime dependencies lose a `dev` flag (FIX4-7); notes gets a line when that happens.
+    Returns the folder to run in."""
+    root = Path(root).resolve()
+    lock_rel = Path(t.lock)
+    lock_dir_rel = lock_rel.parent
+    lock_src = root / lock_rel
+    if lock_src.is_symlink() or not lock_src.is_file():
+        raise AuditError(f"{t.lock} is a link or not a file")
+    lock_bytes = lock_src.read_bytes()
+    required: dict = {(lock_dir_rel / "package.json").as_posix(): "the lock file's own folder"}
+    lock = None
+    try:
+        lock = json.loads(lock_bytes.decode("utf-8", errors="replace").lstrip("\ufeff"))
+    except json.JSONDecodeError:
+        lock = None
+    packages = lock.get("packages") if isinstance(lock, dict) else None
+    if isinstance(packages, dict):
+        for key in packages:
+            if not key or _in_node_modules(str(key)):
+                continue
+            rel = os.path.normpath((lock_dir_rel / str(key) / "package.json").as_posix()).replace(os.sep, "/")
+            required.setdefault(rel, f"{t.lock} names {key}")
+    wanted = dict(required)
+    for m in t.manifests:
+        wanted.setdefault(m, "")
+    for rel, why in wanted.items():
+        rel_n = os.path.normpath(rel).replace(os.sep, "/")
+        bad = rel_n.startswith("../") or rel_n == ".." or os.path.isabs(rel_n)
+        src = root / rel_n
         try:
-            inner = src.relative_to(lock_dir)
-        except ValueError:
+            real = src.resolve()
+            real.relative_to(root)
+            inside = not bad
+        except (OSError, ValueError, RuntimeError):
+            inside = False
+        if not inside or not real.is_file():
+            if why:
+                where = "is outside the repo" if not inside else "is missing"
+                raise AuditError(f"{rel_n} ({why}) {where}, so npm could not tell runtime packages from build-only "
+                                 "ones; commit the workspace's package.json or update the lock file")
             continue
-        if src.is_symlink() or not src.is_file():
-            continue
-        out = dest / inner
+        out = dest / rel_n
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(src.read_bytes())
-    return dest
+        out.write_bytes(real.read_bytes())
+    out_lock = dest / lock_rel
+    out_lock.parent.mkdir(parents=True, exist_ok=True)
+    mans = {}
+    if isinstance(packages, dict):
+        for key in packages:
+            if not _in_node_modules(str(key)):
+                rel = os.path.normpath((lock_dir_rel / str(key) / "package.json").as_posix()).replace(os.sep, "/")
+                mans[key] = _manifest(dest / rel)
+    changed = _fix_dev_flags(lock, mans) if isinstance(lock, dict) else []
+    out_lock.write_bytes(json.dumps(lock, indent=2).encode() if changed else lock_bytes)
+    if changed and notes is not None:
+        names = [k.rsplit("node_modules/", 1)[-1] for k in changed]
+        notes.append(f"{t.lock} marks {len(changed)} package(s) reached from runtime dependencies as build-only "
+                     f"({_short(names, 3)}); audited as runtime")
+    return dest / lock_dir_rel
 
 
 # --------------------------------------------------------------------------- running the audit
@@ -439,6 +857,12 @@ def audit_env(base: dict | None = None) -> dict:
                 "YARN_IGNORE_PATH": "1", "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
                 "npm_config_registry": NPM_REGISTRY, "YARN_REGISTRY": YARN_REGISTRY,
                 "YARN_NPM_REGISTRY_SERVER": YARN_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY.rstrip("/")})
+    # Corepack (the `yarn` shim): never read a .corepack.env from the repo, fetch yarn from the public registry
+    # only, and keep the signature check on (FIX4-3), so a pull request cannot change which yarn runs.
+    for k in [k for k in env if k.upper().startswith("COREPACK_") and k.upper() != "COREPACK_HOME"]:
+        env.pop(k, None)        # COREPACK_INTEGRITY_KEYS=0, COREPACK_ENABLE_UNSAFE_CUSTOM_URLS and the like
+    env.update({"COREPACK_ENV_FILE": "0", "COREPACK_NPM_REGISTRY": NPM_REGISTRY.rstrip("/"),
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0"})
     # The job's command files: the audit has no business writing to them.
     for k in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
         env.pop(k, None)
@@ -498,6 +922,7 @@ def parse_audit(text: str) -> list[Advisory]:
         raise AuditError("the audit printed no JSON")
     out: dict[tuple, Advisory] = {}
     seen_report = False
+    counts: list = []
 
     def add(pkg, sev, title, url, *ids):
         a = Advisory(_ghsa(*ids, url), str(pkg or ""), _severity(sev), str(title or "")[:200], str(url or ""))
@@ -530,14 +955,30 @@ def parse_audit(text: str) -> list[Advisory]:
             add(adv.get("module_name"), adv.get("severity"), adv.get("title"), adv.get("url"), adv.get("github_advisory_id"))
         if o.get("type") == "auditSummary":
             seen_report = True
+            counts.append((o.get("data") or {}).get("vulnerabilities") if isinstance(o.get("data"), dict) else None)
         if isinstance(o.get("children"), dict) and "value" in o:  # yarn berry 4
             seen_report = True
             c = o["children"]
             add(o.get("value"), c.get("Severity"), c.get("Issue"), c.get("URL"), c.get("ID"))
         if "metadata" in o and isinstance(o.get("metadata"), dict) and "vulnerabilities" in o["metadata"]:
             seen_report = True
+            counts.append(o["metadata"]["vulnerabilities"])
     if not seen_report:
         raise AuditError("the audit output is not an audit report")
+    # A summary that counts High or Critical advisories the output does not list (Yarn 1 `--summary`, or a
+    # `--level` above high) is never read as clean (FIX4-2).
+    listed = {a.severity for a in out.values()}
+    for c in counts:
+        if not isinstance(c, dict):
+            continue
+        for sev in BLOCKING:
+            try:
+                n = int(c.get(sev) or 0)
+            except (TypeError, ValueError):
+                n = 1
+            if n > 0 and sev not in listed:
+                raise AuditError(f"the audit summary counts {n} {sev} advisories but lists none of them (a setting "
+                                 "such as --summary or --level hides them)")
     return sorted(out.values(), key=lambda a: (-_RANK.get(a.severity, 0), a.package, a.key))
 
 
@@ -673,7 +1114,7 @@ def run(root: Path, suppressions_file: Path | None, today: date, runner=None) ->
             per_mode = {}
             with tempfile.TemporaryDirectory(prefix="harness-js-audit-") as tmp:
                 if t.manager == "npm":
-                    cwd = clean_copy(root, t, Path(tmp))
+                    cwd = clean_copy(root, t, Path(tmp), rep.notes)
                 for runtime_only in (True, False):
                     code, out, err = runner(commands(t.manager, runtime_only), cwd)
                     try:
