@@ -123,7 +123,7 @@ def quote(name: str, value, mark: str) -> str:
     """One block of quoted data for a prompt. mark is the per-call boundary (boundary())."""
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
         raise ValueError(f"data name {name!r}")
-    body = value if isinstance(value, str) else json.dumps(value, indent=1, sort_keys=True, default=str)
+    body = value if isinstance(value, str) else json.dumps(value, indent=1, sort_keys=True, default=str, ensure_ascii=False)
     body = _HIDDEN.sub("", body).replace(mark, "[removed]")
     return f"<<<BEGIN {mark} name={name}>>>\n{body}\n<<<END {mark} name={name}>>>"
 

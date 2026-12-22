@@ -51,7 +51,10 @@ class FakeProvider(Provider):
 
     def run(self, spec: RoleSpec, call: RoleCall) -> RoleOutput:
         self.calls.append((call.role, spec, call))
-        self.prompts.append(_cli.render(call, sanitize.boundary()))
+        try:   # recording never changes the answer (data a real provider would refuse is still answered)
+            self.prompts.append(_cli.render(call, sanitize.boundary()))
+        except (ValueError, TypeError):
+            self.prompts.append(None)
         answers = self.script.get(call.role)
         answer = (answers.pop(0) if len(answers) > 1 else answers[0]) if answers else DEFAULTS.get(call.role, "")
         usd = COST_USD

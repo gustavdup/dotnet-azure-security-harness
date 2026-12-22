@@ -259,3 +259,9 @@ def test_fake_records_the_prompt_it_would_send():
     fake.run(RoleSpec("plan", "fake"), _call("plan"))
     assert len(fake.prompts) == 1 and HOSTILE in fake.prompts[0] and "<<<BEGIN DATA-" in fake.prompts[0]
     assert fake.withholds_paths
+
+
+def test_fake_answers_even_when_the_prompt_cannot_be_rendered():
+    fake = providers.get("fake", script={"plan": "scripted"})
+    out = fake.run(RoleSpec("plan", "fake"), RoleCall("plan", "x", data={"Bad-Key": {1: "x", "a": "y"}}))
+    assert out.text == "scripted" and fake.prompts == [None]
