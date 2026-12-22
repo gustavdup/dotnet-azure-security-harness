@@ -227,7 +227,8 @@ def test_shape_refusals(tmp_path, edit, why):
     s = W.settings(tmp_path)
     with pytest.raises(runner.Refusal) as e:
         runner.parse_patch(raw, s.never_send)
-    assert e.value.stop_reason == "patch_refused" and why in " ".join(e.value.details)
+    # an empty patch is no guard refusal: its own retryable stop reason (L47-3)
+    assert e.value.stop_reason == ("no_change" if why == "empty" else "patch_refused") and why in " ".join(e.value.details)
 
 
 @pytest.mark.parametrize("text,why", [
@@ -461,9 +462,10 @@ def test_cli_code_then_push(world, tmp_path):
     rows = tmp_path / "rows.jsonl"
     p = _cli(["push", "--issue", str(world.issue), "--patch", str(patch), "--workdir", str(world.checkout(world.base)),
               "--rows", str(rows)], env, cwd)
-    assert p.returncode == 1 and "refused=patch_refused" in p.stdout, p.stdout + p.stderr
+    assert p.returncode == 1 and "refused=no_change" in p.stdout, p.stdout + p.stderr
     row = json.loads(rows.read_text().splitlines()[0])
     assert row["RecordType"] == names.RECORD_EVENT and row["outcome"] == "refused" and row["stage"] == "attempt"
+    assert row["reason"] == "no_change"          # not patch_refused: no SI-1 guard alert for an empty change
     state = json.loads(world.state.read_text())
     assert not [w for w in state["_writes"] if "/git/" in w[2]]
 

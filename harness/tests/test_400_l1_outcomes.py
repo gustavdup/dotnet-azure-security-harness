@@ -80,6 +80,25 @@ def test_merged_is_recorded_once_with_a_row(w, tmp_path, capsys):
     assert not _harness_comments(w, pr)                                   # no reason asked for a merge
 
 
+def test_a_merge_clears_stale_state_labels_on_the_task(w, capsys):
+    """L47 follow-up: a task stopped earlier (harness-needs-human) whose pull request a person then
+    merged keeps no state label; an unmerged close leaves them for a person."""
+    n, pr = _task_pr(w)
+    W_labels = [names.LABEL_NEEDS_HUMAN, names.LABEL_WAITING, names.LABEL_WORKING]
+    w.fake.request("POST", f"/repos/{REPO}/issues/{n}/labels", {"labels": W_labels})
+    _close(w, pr, merged=True)
+    assert outcomes.cmd_outcome(_args(pr=pr)) == 0
+    assert "unlabel:" + names.LABEL_NEEDS_HUMAN in capsys.readouterr().out
+    left = [lb["name"] for lb in w.fake.request("GET", f"/repos/{REPO}/issues/{n}")["labels"]]
+    assert not set(W_labels) & set(left) and names.LABEL_TASK in left
+    assert outcomes.cmd_outcome(_args(pr=pr)) == 0                       # idempotent
+    n2, pr2 = _task_pr(w)
+    w.fake.request("POST", f"/repos/{REPO}/issues/{n2}/labels", {"labels": [names.LABEL_NEEDS_HUMAN]})
+    _close(w, pr2, merged=False)
+    assert outcomes.cmd_outcome(_args(pr=pr2)) == 0
+    assert names.LABEL_NEEDS_HUMAN in [lb["name"] for lb in w.fake.request("GET", f"/repos/{REPO}/issues/{n2}")["labels"]]
+
+
 def test_closed_unmerged_asks_once_for_a_reason_then_records_it(w, tmp_path):
     n, pr = _task_pr(w)
     _close(w, pr, merged=False)

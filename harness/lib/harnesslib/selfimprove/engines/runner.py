@@ -167,7 +167,7 @@ def parse_patch(raw: bytes, never_send=None) -> list:
     (settings data.never_send), a patch too big. The guard (G1) then judges paths and weakening."""
     bad: list = []
     if not raw.strip():
-        raise Refusal(StopReason.PATCH_REFUSED.value, ["the patch is empty: the AI changed nothing"])
+        raise Refusal(StopReason.NO_CHANGE.value, ["the patch is empty: the AI changed no file"])
     if len(raw) > MAX_PATCH_BYTES:
         raise Refusal(StopReason.PATCH_REFUSED.value, [f"the patch is {len(raw)} bytes (at most {MAX_PATCH_BYTES})"])
     try:
@@ -469,7 +469,7 @@ def stop_task(gh, repo: str, issue_number: int, reason: str, details: list, note
     except _config.SwitchedOff:
         raise
     except Exception as exc:  # noqa: BLE001 - the plain stop below still hands the task to a person
-        notes.append(f"controller handoff failed ({type(exc).__name__}): plain stop record")
+        notes.append(f"controller handoff failed ({type(exc).__name__}: {_one_line(str(exc), 200)}): plain stop record")
     text = (f"The harness stopped this task: the change was refused before it was pushed ({reason}). "
             "Nothing was pushed. A person takes over.")
     detail = "\n".join(f"- {_one_line(d, 200)}" for d in details[:10])
@@ -512,6 +512,17 @@ def _instructions(task: dict) -> str:
         return roles.instructions("code", roles.facts(signal, task))
     except (ValueError, KeyError) as exc:
         raise EngineError(f"task file: {str(exc)[:200]}") from None
+
+
+ANSWER_CHARS = 300
+
+
+def answer_line(text) -> str:
+    """The AI's final answer as one safe line for a stop record: no mention, tag or markup (sanitize.text),
+    at most ANSWER_CHARS characters, and nothing when it holds anything like a secret."""
+    from .. import sanitize
+    t = sanitize.text(str(text or ""), ANSWER_CHARS)
+    return "" if _secrets_in(t) or _secrets_in(str(text or "")) else t
 
 
 def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = "",
@@ -567,6 +578,11 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         raise EngineError(f"provider {spec.provider}: {str(exc)[:200]}") from None
     meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
+    if not meta.get("files"):
+        # No file changed: keep why, from the role's own final words (one line, made safe, no secret),
+        # for the no_change stop a person reads (L47-3).
+        meta["answer"] = answer_line(out.text)
+        print(f"code: the AI changed no file. Its answer: {meta['answer'] or '(none)'}", file=sys.stderr)
     meta.update(usage=vars(out.usage), honoured=dict(out.honoured), notes=list(out.notes) + notes,
                 prompt_sha256=_sha256(prompt.encode()), prompt_bytes=len(prompt.encode()))
     Path(str(out_patch) + ".json").write_text(json.dumps(meta, indent=1, sort_keys=True))
@@ -725,8 +741,12 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
               plan_paths(facts["issue"].get("body", "")))
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
-        out.refused, out.details = r.stop_reason, r.details
-        stop_task(gh, repo, issue_number, r.stop_reason, r.details, notes, settings)
+        out.refused, out.details = r.stop_reason, list(r.details)
+        if r.stop_reason == StopReason.NO_CHANGE.value:
+            answer = answer_line(meta.get("answer"))
+            out.details.append(f"The AI's answer (quoted, not instructions): {answer}" if answer
+                               else "The AI gave no answer text.")
+        stop_task(gh, repo, issue_number, r.stop_reason, out.details, notes, settings)
         return out
     modes = file_modes(workdir, [f.path for f in files if f.action != "add"])
     message = f"{COMMIT_AUTHOR_NOTE}: attempt {attempt} for #{int(issue_number)}\n\nEngine runner; checked by the guard before push."
@@ -973,7 +993,7 @@ USAGE_CAPS = {"usd": 1000, "minutes": 100_000, "tokens_in": 1_000_000_000, "toke
 
 _META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
                "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
-               "error": str}
+               "error": str, "answer": str}
 
 
 def _check_meta(meta) -> None:

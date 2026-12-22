@@ -367,3 +367,122 @@ def test_fix4_4_only_this_tasks_own_attempt_on_its_branch_is_no_stop(message, mo
             return {"message": message}
     e = runner._moved(Cm(), "o/r", "b" * 40, "x", 4)
     assert isinstance(e, runner.BranchMoved) is moved
+
+
+# ---------------------------------------------------------------- L47-1: a gate that passed with warnings is green
+
+from harnesslib.result import Result  # noqa: E402
+
+ROLLOUT = """version: 1
+timezone_offset_hours: 0
+default: block
+gates:
+  PR-01-CA: { mode: warn, owner: "[Dev lead]", note: "analysers warn in this repo" }
+  PR-01:    { mode: block-new, backlog_blocks_from: {until}, owner: "[Dev lead]", note: "build" }
+"""
+
+
+@pytest.fixture
+def warn_rollout(tmp_path, monkeypatch):
+    d = tmp_path / "settings"
+    d.mkdir()
+    from datetime import timedelta
+    (d / "rollout.yml").write_text(ROLLOUT.replace("{until}", (date.today() + timedelta(days=60)).isoformat()))
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", str(d))
+    return d
+
+
+def _r(cid, status="FAIL", reason="x", new=0, backlog=0):
+    return Result(check_id=cid, status=status, reason=reason, new_findings=new, backlog_findings=backlog)
+
+
+def test_l47_1_warned_fails_follow_the_gates_own_rule(warn_rollout):
+    res = {"PR-01-CA": _r("PR-01-CA", new=21), "PR-01": _r("PR-01", backlog=3), "PR-03": _r("PR-03", "FAIL", "build_failed"),
+           "PR-04": _r("PR-04", "PASS")}
+    assert controller.warned(res) == {"PR-01-CA", "PR-01"}
+    green = controller.classify({"conclusion": "success"}, {k: res[k] for k in ("PR-01-CA", "PR-01", "PR-04")}, [])
+    assert green.kind == "green"
+    red = controller.classify({"conclusion": "failure"}, res, [{"name": "build-test", "conclusion": "failure"}])
+    assert red.kind == "red" and [c for c, _, _ in red.failing] == ["PR-03"]     # the AI is not sent to fix warnings
+    assert controller.classify({"conclusion": "failure"}, {"PR-01": _r("PR-01", new=1)}, []).kind == "red"   # new blocks
+
+
+def test_l47_1_an_unreadable_rollout_keeps_every_fail_red(tmp_path, monkeypatch):
+    d = tmp_path / "bad"
+    d.mkdir()
+    (d / "rollout.yml").write_text("version: 1\ndefault: warn\n")     # refused by the lock table
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", str(d))
+    assert controller.warned({"PR-01-CA": _r("PR-01-CA")}) == set()
+
+
+def test_l47_1_the_judge_sends_a_warning_only_pass_to_review_not_fix(warn_rollout, tmp_path):
+    w = C1.World()
+    n = w.task_issue("missing-test")
+    assert controller.decide(w.step(), n)["start"] == "yes"
+    pr = w.agent_pr(n)
+    run = w.gate(pr, conclusion="success")
+    o = controller.judge(w.step(), run["id"], _results(tmp_path, **{"PR-01-CA": ("FAIL", "security_analyser_warnings"),
+                                                                     "PR-04": ("PASS", "ok")}))
+    assert o["next"] in ("review", "ready"), o
+    recs = ghfacts.records(w.fake, C1.REPO, n)
+    assert [r.fields.get("result") for r in recs if r.kind == "attempt"] == ["green"]
+
+
+# ---------------------------------------------------------------- L47-2: a guarded client in a job reads the switch from the job
+
+
+def test_l47_2_a_guarded_real_client_reads_the_variable_from_the_job_environment(monkeypatch):
+    from harnesslib.selfimprove import gh as G
+    monkeypatch.setattr(G, "read_variable", lambda *a, **k: pytest.fail("read through the API (403 in a job)"))
+    real = G.HttpGitHub("t")
+    wrapped = G.GuardedGitHub(G.GuardedGitHub(real, lambda: None), lambda: None)
+    env = {"GITHUB_ACTIONS": "true", names.VAR_SWITCH: "on"}
+    assert G.unwrap(wrapped) is real
+    assert G.live_variable(wrapped, "o/r", names.VAR_SWITCH, env) == "on"
+
+
+def test_l47_2_controller_stop_from_the_push_job_takes_the_full_hand_over(monkeypatch):
+    """runner.stop_task hands the push job's guarded App client to controller.stop_task: its switch
+    check must read the job environment, not the API, so the full hand-over runs (not the plain one)."""
+    from harnesslib.selfimprove import gh as G
+    calls = []
+    monkeypatch.setattr(G, "read_variable", lambda *a, **k: pytest.fail("read through the API (403 in a job)"))
+    monkeypatch.setattr(controller, "stop_task", lambda gh, *a, **k: calls.append(
+        G.live_variable(gh, "o/r", names.VAR_SWITCH, {"GITHUB_ACTIONS": "true", names.VAR_SWITCH: "on"})))
+    notes = []
+    runner.stop_task(G.GuardedGitHub(G.HttpGitHub("t"), lambda: None), "o/r", 4, "no_change", [], notes)
+    assert calls == ["on"] and not notes
+
+
+# ---------------------------------------------------------------- L47-3: an attempt that changes nothing
+
+
+def test_l47_3_no_change_is_its_own_retryable_stop_with_the_ais_answer(world):
+    s = W.settings(world.root)
+    ai = world.checkout(world.base)
+    patch = world.root / "c.patch"
+
+    class Says(W.Coder):
+        def run(self, spec, call):
+            out = super().run(spec, call)
+            out.text = ("I made no change: the failures are in files outside this task's plan @someone `rm -rf` "
+                        + "x" * 400)
+            return out
+    code = runner.run_code(s, Says(), ai, {"repo": W.REPO, "issue_number": world.issue, "category": "missing-test", "attempt": 2,
+                                           "issue": {"title": "t", "body": "b"}}, patch, env={})
+    assert code.meta["files"] == [] and code.meta["answer"].startswith("I made no change")
+    assert len(code.meta["answer"]) <= runner.ANSWER_CHARS and "`@someone`" in code.meta["answer"]   # inert
+    assert "`rm" not in code.meta["answer"]
+    runner._check_meta(code.meta)
+    out = runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.base), meta=code.meta, env={})
+    assert out.refused == "no_change" and not out.pushed
+    stop = _stops(world)[-1]
+    assert stop.fields.get("reason") == "no_change"
+    body = world.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{stop.comment_id}")["body"]
+    assert "I made no change" in body and "quoted, not instructions" in body
+    assert "no_change" in controller.RETRY_BY_GO_AHEAD and "patch_refused" not in controller.RETRY_BY_GO_AHEAD
+
+
+def test_l47_3_a_secret_in_the_answer_is_not_kept():
+    assert runner.answer_line("the key is ghp_" + "a" * 36) == ""
+    assert runner.answer_line(None) == ""
