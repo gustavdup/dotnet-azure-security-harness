@@ -16,6 +16,10 @@ high risk, so they wait for a go-ahead under the low-risk start policy).
 A manual signal starts nothing by itself: triage opens the task issue and decide applies the start
 policy and the limits like for any other signal. The request text is a person's words: it is only
 ever shown as quoted evidence (capped; group C2 sanitises it), never put in a title or a command.
+For a request on an existing issue the words are that issue's title and body, read through the same
+client and quoted by the same code as the dispatch `text`. An issue that cannot be read, or has no
+words to quote, is refused (Refused: the detect step lists the reason and fails), never guessed from
+its number.
 """
 from __future__ import annotations
 
@@ -24,9 +28,26 @@ import re
 
 from . import names
 from .gh import GitHubError, job_variable, permission
-from .model import HARNESS_REPO_ONLY, Category, Evidence, Signal, SignalKind
+from .model import HARNESS_REPO_ONLY, MAX_MESSAGE, Category, Evidence, Signal, SignalKind
 
 WRITE = ("admin", "maintain", "write")
+MAX_REQUEST_LINES = 10      # evidence lines one request may fill (each capped at model.MAX_MESSAGE)
+
+
+class Refused(Exception):
+    """A request from an allowed person that cannot be taken (the reason is shown, no task is opened)."""
+
+
+def _quoted(text: str, prefix: str = "", lines: int = MAX_REQUEST_LINES) -> list:
+    """A person's words as quoted evidence: one or more lines of code `manual`, each capped by
+    model.Evidence and sanitised where it is shown (sanitize.evidence_line, issues._evidence_text).
+    Never used for a title, a label or a command."""
+    words = " ".join(str(text or "").split())
+    if not words:
+        return []
+    size = MAX_MESSAGE - len(prefix)
+    chunks = [words[i:i + size] for i in range(0, len(words), size)][:max(1, lines)]
+    return [Evidence(code="manual", message=prefix + c) for c in chunks]
 
 
 def _agent_logins(gh, repo: str) -> set:
@@ -68,17 +89,24 @@ def _from_dispatch(ctx, ev: dict) -> list:
     text = str(inputs.get("text") or "").strip()
     if issue:
         if not issue.isdigit():
-            return []
+            raise Refused("the dispatch input issue is not an issue number: not taken")
         return _from_issue_number(ctx, int(issue), category, str(sender.get("login")))
     if not text:
         return []
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
     return [_signal(ctx, category, f"manual:request:{digest}", f"Manual request ({category}) from a maintainer",
-                    [Evidence(code="manual", message=text)], [], {"requested_by": str(sender.get("login"))})]
+                    _quoted(text), [], {"requested_by": str(sender.get("login"))})]
 
 
 def _from_issue_number(ctx, number: int, category: str, requested_by: str) -> list:
-    issue = ctx.gh.request("GET", f"/repos/{ctx.repo}/issues/{number}")
+    if number <= 0:
+        raise Refused("the request names no issue number: not taken")
+    try:
+        issue = ctx.gh.request("GET", f"/repos/{ctx.repo}/issues/{number}")
+    except GitHubError as exc:
+        raise Refused(f"issue #{number} could not be read (GitHub {exc.status}): not taken, no task opened") from None
+    if not isinstance(issue, dict):
+        raise Refused(f"issue #{number} could not be read: not taken, no task opened")
     if "pull_request" in issue or names.LABEL_TASK in [lb.get("name") for lb in issue.get("labels") or []]:
         return []
     author = issue.get("user") or {}
@@ -87,8 +115,13 @@ def _from_issue_number(ctx, number: int, category: str, requested_by: str) -> li
         return []
     if permission(ctx.gh, ctx.repo, login) not in WRITE:
         return []
+    title = _quoted(issue.get("title"), "Issue title: ", 1)
+    body = _quoted(issue.get("body"), "Issue body: ", MAX_REQUEST_LINES - 2)
+    if not title and not body:
+        raise Refused(f"issue #{number} has no title or body to work from: not taken, no task opened")
+    evidence = [Evidence(code="manual", message=f"See issue #{number}. Its title and body follow as quoted data.")]
     return [_signal(ctx, category, f"manual:issue:{number}", f"Manual request ({category}) for issue #{number}",
-                    [Evidence(code="manual", message=f"See issue #{number}.")], [str(issue.get("html_url") or "")],
+                    evidence + title + body, [str(issue.get("html_url") or "")],
                     {"issue": number, "requested_by": requested_by})]
 
 

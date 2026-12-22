@@ -101,7 +101,7 @@ labels and `/snooze` or `/wontfix` comments, and `pull_request_target` on agent 
 | Deprecations | An action pin archived or two majors behind; runner deprecation notices by fixed pattern; `Deprecation` and `Sunset` API headers; a model id the provider no longer accepts | `harness-fix` |
 | Flaky tests (`HX-FLAKY`) | A test that passed and failed on the same commit, or flips on the default branch with no change | an issue only (a quarantine proposal), never an agent change |
 | Drills | A monthly drill that was not blocked, or blocked for the wrong reason (harness repo only) | `harness-fix` |
-| Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access | the chosen category |
+| Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access. For an issue, its title and body become the request, quoted as evidence and capped like the dispatch text; an issue that cannot be read, or has neither, is refused and no task is opened | the chosen category |
 
 The coverage detector knows no specific gap. It builds two inventories and compares them: what
 the repo holds (file types by extension and shebang, package manifests and lock files,
