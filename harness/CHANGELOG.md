@@ -12,8 +12,78 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ## 4.0.0 (not released yet)
 
-Self-improvement and the new checks. This entry is being written; the full text comes with the
-release.
+**Self-improvement and the new checks: the harness finds its own gaps and breakages, and an AI
+fixes them under people's control.** It opens one issue per root cause, has an AI review the issue
+and plan the fix, writes the code, runs the full gate until it is green, has an AI review the
+change and then asks people to review a ready pull request. People always approve and merge; no
+harness identity can. It is off by default and switched on per repo. New checks guard agent pull
+requests (HX-BOTPR), find what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY) and misuse
+(HX-SELFIMPROVE), audit npm and yarn packages (PR-01-JS), prove the app starts (PR-10, EST-10) and
+check package licences (PR-11). Releases can be betas. A team must change its callers, so this is a
+major release. The full reference: `harness/docs/SELF-IMPROVEMENT.md`; every decision behind it,
+with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
+
+### What is new
+
+- **Self-improvement** (`self-improve.yml`, a reusable workflow with a caller template;
+  `harness/docs/SELF-IMPROVEMENT.md`). Detectors for coverage gaps, failing Dependabot pull
+  requests, checks in ERROR, deprecations, flaky tests, drills and manual requests; an issue engine
+  with one issue per root cause; five AI roles (create issue, review issue, plan, code, review)
+  with a provider, model and effort each; providers GitHub Copilot, Claude Code (an Anthropic API
+  key or key-less federation) and Claude in Microsoft Foundry; two code engines, `runner` (the
+  default: the AI job holds no write credential and hands over a patch that a second job checks and
+  pushes with the harness GitHub App) and `cloud-agent` (the Copilot cloud agent).
+- **People stay in control.** A start policy (`never`, `low-risk`, `always`) and a person's
+  go-ahead label (`harness-go-ahead`, from `go_ahead_by`); per-issue limits (attempts, AI budget,
+  Actions minutes, wall time, review rounds) a person can raise once by label; global limits
+  (automatic starts per day and week, open agent pull requests, spend per day and month). A master
+  switch, the repo variable `HARNESS_SELF_IMPROVE`, read before every write; `setup.sh self-improve
+  settings|on|off|status|doctor`. A suggestion can be snoozed (`si:snooze`, `/snooze 30d`) or
+  dismissed with a reason recorded by reviewed pull request (`si:wontfix`, `/wontfix`,
+  `.harness/self-improve-ignores.yml`). A merged agent change can be rolled back by label
+  (`si-rollback`). Outcomes are recorded and a monthly lessons issue sums them up.
+- **HX-BOTPR** (locked, pull request policy job): an agent pull request may not touch an
+  agent-locked path, step outside its category, weaken a check, start without a go-ahead or exist
+  without a task issue. In the harness repo it judges with the base commit's code.
+- **HX-COVERAGE** (nightly, warn): what the repo holds against what its checks look at; a gap
+  becomes a self-improvement issue when switched on. **HX-FLAKY** (optional, warn): tests that pass
+  and fail on the same commit, with a quarantine file `.harness/flaky-tests.yml` (at most 30 days).
+  **HX-SELFIMPROVE** (locked): a merge by a harness identity, activity while switched off, missing
+  credentials, stale agent instructions.
+- **PR-01-JS** (optional): `npm audit` or `yarn npm audit` against the public registry; High and
+  Critical in runtime packages block, build-only packages warn; suppressions by GHSA id.
+- **PR-10** (optional) and **EST-10**: the app starts (`app.yml` `startup_smoke`; `run_on`
+  `dependency-and-agent` by default plus `also_when_changed`, or `all` or `off`), chosen from the
+  event payload only; a skip is "not run", never a pass. EST-10 runs it nightly on the default
+  branch. Template `harness/templates/tests/StartupSmokeTests/`; example integration tests for the
+  critical paths in `examples/integration-tests/` (tests marked `critical:<name>`).
+- **PR-11** (optional): package licences (copyleft, denied, unknown) from a CycloneDX SBOM of the
+  build (artefact `harness-sbom-build-test`, 90 days); policy `harness/config/licences.yml`;
+  suppressions by `nuget:<id>` or `npm:<name>`.
+- **Policy:** PR-04 matches known findings by a content fingerprint, not the line; PR-02 takes a
+  per-finding suppression by fingerprint (never a locked rule); a check can be switched off in
+  `rollout.yml` with `gates.<id>.enabled: false` (owner and note; never the secrets, workflow
+  hardening or build checks, a locked check or an HX-* check; counted from the base commit).
+- **Finding issues and the backlog report** under their own switch `HARNESS_FINDING_ISSUES`: one
+  issue per nightly finding with an owner and a due date, closed when fixed; a weekly backlog issue
+  on Mondays.
+- **Beta releases:** `X.Y.Z-beta.N`, tag `vX.Y.Z-beta.N`, a GitHub pre-release, cut from `main` or
+  a gate branch. A repo opts in with `harness_channel: beta` in `.harness/updates.yml`
+  (`python -P -m harnesslib.channel set --channel beta`); Dependabot never offers a beta to a
+  stable pin. 4.0.0 ships first as a beta to the test app.
+- **WF-01:** a caller's harness pin must be a published release whose channel matches the repo
+  (`wf-harness-release`, `wf-harness-channel`); rules for the self-improvement workflow
+  (`wf-si-*`). **CodeQL** analyses pull requests into the gate branches too.
+- **Scheduled drills** (`drills.yml`, harness repo): the live drills monthly on the test repos in
+  `HARNESS_DRILL_REPOS`, one Azure row per drill, the e-mail alert SI-5 when one is not blocked;
+  read-only estate drills E01 to E03.
+- **Azure:** results table schema 4 with the self-improvement columns, `collect si-send`, alert
+  rules SI-1 to SI-5, a "Self-improvement" row on "Harness health".
+- **Agent instructions:** `python -m harnesslib agents-md --write` keeps a harness block in
+  `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`; agent hooks for Copilot and Claude
+  Code refuse edits to locked paths early. The pull request template has a reviewer checklist.
+- **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
+  `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
 
 ### Breaking changes
 
@@ -21,16 +91,67 @@ release.
   request guard, in the policy job) reads the task issue, its labels and timeline; a called job
   cannot have more than its caller grants, so without it GitHub refuses the whole gate run. Copy
   the new caller template (`harness/templates/caller/pr-gate.yml`).
+- **The repo-nightly caller must grant `issues: write`.** The nightly's finding-issues job opens
+  and closes issues (it does nothing unless `HARNESS_FINDING_ISSUES` is `on`, but GitHub checks the
+  permission before the run). Copy `harness/templates/caller/repo-nightly.yml`.
 - **New checks are switched on:** PR-01-JS (npm and yarn audit), PR-10 (the app starts), PR-11
   (package licences), HX-BOTPR (agent pull requests), HX-COVERAGE, HX-FLAKY, EST-10 and
   HX-SELFIMPROVE. A repo with nothing for an optional one (no package.json, no startup smoke host,
   no packages, no test results) sees it as not configured, never blocked. A rollout.yml that does
   not list them runs HX-COVERAGE and HX-FLAKY as `warn`, PR-01-JS and PR-11 as `block-new` and PR-10
   as `block`: add the new entries from `harness/templates/settings/rollout.yml` (warn-until dates).
+- **CODEOWNERS must cover the agent-locked paths** (`AGENTS.md`, `CLAUDE.md`, `**/.claude/`,
+  `.gitattributes`, `.gitmodules`, `action.yml`, `action.yaml`, the scanner ignore files):
+  repo-baseline `codeowners.floor` FAILs a line that is missing. `repo-baseline init` writes them
+  for a new repo; add them by hand in an existing one.
+- **WF-01 refuses `pull_request_target`** in every workflow except the self-improvement caller
+  (rule `wf-pull-request-target`), **and a beta pin on the stable channel** (`wf-harness-channel`).
+- **HX-COVERAGE is ERROR in a product repo when the harness repo is private** (`inventory_incomplete`:
+  the job token cannot read the harness's workflows), until the product repo has a token with read
+  access to the harness repo (TO-CONFIGURE).
 - **The reader token (`BASELINE_TOKEN`) needs Secrets: read** (names only) for repo-baseline
   `secrets.self_improve`.
 - **Azure schema 4:** setup sets `HARNESS_AZURE_SCHEMA` only once the core deployment is at schema 4
   (redeploy step core).
+
+### Upgrading from 3.4.0
+
+Do the steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
+Self-improvement stays off throughout: switching it on is a separate step (TO-CONFIGURE).
+
+**The harness repo**
+
+1. **Move the harness repo to the release** and run `repo-baseline --config .harness/baseline.toml
+   plan --repo OWNER/HARNESS`, read the plan, then `--apply`: it creates the self-improvement
+   labels and the environments `harness-self-improve` and `harness-drills`, and lets the
+   `harness-release` environment deploy from `feature/**` (beta releases).
+2. **Give the reader token Secrets: read** (names only) wherever `BASELINE_TOKEN` is set.
+
+**Azure** (tell the on-call person first: each step pages W-4 once)
+
+3. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
+   **`github-dashboards`** (the "Self-improvement" row): `harness/azure/setup.sh core`, then
+   `setup.sh github-alerts` and `setup.sh github-dashboards` (or `setup.sh upgrade`, which includes
+   `core` when its revision rose).
+
+**Each product repo** (one reviewed pull request)
+
+4. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
+   (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
+   release. Copy `self-improve.yml` only when the repo will use self-improvement.
+5. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
+   PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
+   `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.
+6. **Add the agent-locked lines to CODEOWNERS** (Breaking changes above), then
+   `repo-baseline plan --apply` for the labels and the environment.
+7. **Regenerate the agent instructions** if the repo has `AGENTS.md`, `CLAUDE.md` or
+   `.github/copilot-instructions.md`: `python -m harnesslib agents-md --write`.
+
+**Before 21 January 2027**
+
+8. **Change PR-01-JS and PR-11 to `block-new`** in each `rollout.yml`. Left on `warn-until`, from
+   that date they block on everything, build-only packages and unknown licences included. PR-10 is
+   meant to block after the date.
 
 ## 3.4.0 (22 Dec 2026)
 
