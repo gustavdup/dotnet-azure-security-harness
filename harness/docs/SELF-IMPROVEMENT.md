@@ -303,9 +303,12 @@ as open agent work from its start, before its pull request exists.
 | One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in |
 | Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
 
-The variable is read at the start of every run and again before each AI call and each write, so
-switching off takes effect within the run in progress at the next step; an unreadable variable
-counts as off. A cloud agent session already running is not stopped by the variable (GitHub has no
+The variable is checked at the start of every run and again before each AI call and each write.
+A job reads it from the `vars` context as the job starts (GitHub answers 403 to a job token on the
+variables API, and an App token cannot ask for Variables), so switching off stops the next run, and
+a run in progress at the first job that starts with the new value (TO-TEST row 62). A live read
+happens only through a reader token with Variables: read (`HARNESS_SI_VARS_TOKEN`, not wired in
+4.0.0); one that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
 Draft pull requests stay as they are for a person to close.
 
@@ -371,11 +374,16 @@ quarantined test only.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to pull requests write only, the judge and publish jobs that mark
   a pull request ready; all in the environment `harness-self-improve`. The App has Contents, Pull
-  requests and Issues write, down-scoped per job; Workflows only in the harness repo while
-  `agent_editable_workflows` is not empty; never Administration.
+  requests and Issues write, Actions and Metadata read (the push and rollback jobs read runs) and,
+  in the harness repo only, Workflows write (its push token always asks for it), down-scoped per
+  job; never Administration.
 - **Every self-improvement secret is an environment secret** in `harness-self-improve`
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
+  A product repo's caller (`harness/templates/caller/self-improve.yml`) passes each secret by name
+  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other four):
+  GitHub gives a called job its environment's secret only when the caller passes the name, and a
+  name not passed is an empty string with no error. Never `secrets: inherit`.
 - **Agent-locked paths** (`harnesslib/agentpaths.py`, `LOCKED_PATTERNS`): workflows and local
   actions, CODEOWNERS, `.github/hooks`, `.github/agents`, the Copilot and agent instructions
   (`AGENTS.md`, `CLAUDE.md`, `.claude/`), `.gitattributes`, `.gitmodules`, the self-improvement

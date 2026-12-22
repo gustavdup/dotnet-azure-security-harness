@@ -443,11 +443,16 @@ def plan_paths_from_body(body: str) -> list:
     """The globs a task issue's "May change:" line names, in backticks: only the line in the
     harness-written section "Category and risk" (the detector's paths, or a person's edit of that
     line) counts. A "May change:" line anywhere else, such as in the AI plan's proposal or in quoted
-    evidence, never widens what a task may touch (the plan cannot write its own scope). The AI text
-    in the issue cannot forge the section: its headings are flattened when it is published, and a
-    fenced block is skipped."""
+    evidence, never widens what a task may touch (the plan cannot write its own scope). The section
+    is known by structure, not by its heading text (FX-R1a, SI-3): the heading must be followed by
+    the harness's scope marker (names.MARK_SCOPE), an HTML comment that AI text can never hold (its
+    HTML is defused when it is published). Headings in AI text are flattened too, and a fenced block
+    is skipped."""
+    from .selfimprove import names
+    if (body or "").count(names.MARK_SCOPE) != 1:
+        return []          # no marked section, or more than one: no scope at all (fail closed)
     out: list = []
-    inside, fence = False, ""
+    inside, pending, fence = False, False, ""
     for line in (body or "").split("\n"):
         m = re.match(r"^\s*(`{3,}|~{3,})", line)
         if m:
@@ -459,7 +464,12 @@ def plan_paths_from_body(body: str) -> list:
         if fence:
             continue
         if line.startswith("## "):
-            inside = line.strip() == PATHS_SECTION
+            inside, pending = False, line.strip() == PATHS_SECTION
+            continue
+        if pending:
+            if not line.strip():
+                continue
+            inside, pending = line.strip() == names.MARK_SCOPE, False
             continue
         if line.strip() == "---":
             inside = False
@@ -602,10 +612,35 @@ def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple
     sha = str(merged.get("merge_commit_sha") or "")
     if not merged.get("merged") or not re.fullmatch(r"[0-9a-f]{40}", sha):
         return None, f"#{n} is not a merged pull request"
-    mine, inverse = _patch_id(repo_root, base, "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
+    head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    mine, inverse = _patch_id(repo_root, _diff_base(repo_root, base, head_sha), "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
     if not mine or mine != inverse:
         return None, f"the change is not exactly the revert of #{n}"
     return (n, issue), ""
+
+
+def _diff_base(repo: Path, base: str, head_sha: str = "") -> str:
+    """The commit the pull request's change is measured from (FX-R1a, GATE-3). In a pull_request run
+    HEAD is GitHub's merge commit, built on the base branch as it is now; the event's base.sha is not
+    refreshed when the base branch moves, so diffing against it would count every later commit on
+    the base branch as the agent's. The merge commit's first parent is the base branch's current tip.
+    The first parent is trusted only when the second is the pull request's head (head_sha, from the
+    event): a head that is itself a merge commit, checked out directly, is not mistaken for GitHub's.
+    Otherwise, and for HEAD with one parent: the merge base of the event base and HEAD.
+    The settings are still read from the event base (older, trusted)."""
+    p = subprocess.run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", "HEAD"],
+                       capture_output=True, text=True, check=False)
+    ids = p.stdout.split()
+    if p.returncode == 0 and len(ids) == 3 and all(re.fullmatch(r"[0-9a-f]{40}", x) for x in ids) \
+            and (not head_sha or ids[2] == head_sha):
+        return ids[1]
+    if p.returncode == 0 and len(ids) > 3:
+        raise FactsError("HEAD is a merge of more than two commits: not a pull request merge commit")
+    mb = subprocess.run(["git", "-C", str(repo), "merge-base", base, "HEAD"], capture_output=True, text=True, check=False)
+    found = mb.stdout.strip()
+    if mb.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", found):
+        raise FactsError("the base of the change could not be found (the checkout needs fetch-depth: 0)")
+    return found
 
 
 def _diff_raw(repo: Path, base: str) -> list:
@@ -673,7 +708,9 @@ def main(a) -> int:
         repo = str(os.environ.get("GITHUB_REPOSITORY") or ((event.get("repository") or {}).get("full_name")) or "")
         if not repo:
             raise FactsError("the repository is not known (GITHUB_REPOSITORY)")
-        raw = _diff_raw(repo_root, base)
+        head_sha = str(((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
+        since = _diff_base(repo_root, base, head_sha)   # the merge commit's first parent, not the stale base.sha
+        raw = _diff_raw(repo_root, since)
         changed = [p for _, p in raw]
         agent_logins = parse_agent_logins(os.environ.get(names.VAR_AGENT_LOGINS, ""))
         gh = ghmod.client(read_only=True)
@@ -702,7 +739,7 @@ def main(a) -> int:
                 return 0
             if why:
                 facts.notes.append(why)
-            _base_tree(repo_root, base, changed, d / "base")
+            _base_tree(repo_root, since, changed, d / "base")
             v = judge(facts, d / "base", repo_root, paths.is_central(), settings.agent_editable_workflows)
         if v.ok:
             r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,

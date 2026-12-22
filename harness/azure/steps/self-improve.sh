@@ -12,8 +12,10 @@
 #   self-improve on        sets the repo variable HARNESS_SELF_IMPROVE to on, for each repo in SI_REPOS.
 #                          Refused (nothing set on any repo) when a repo's .harness/self-improve.yml on the
 #                          default branch is missing, says enabled: false, is not valid, or has no data
-#                          approval. Shows the plan and asks (--yes: no question; plan / --dry-run: plan only).
-#   self-improve off       sets it to off on each repo in SI_REPOS. Never refused. A hosted agent session
+#                          approval, or when its environment harness-self-improve does not exist or is not
+#                          limited to the default branch (env_check). Shows the plan and asks (--yes: no question; plan / --dry-run: plan only).
+#   self-improve off       sets it to off on each repo in SI_REPOS. Never refused: every repo is tried (an
+#                          unreadable variable is written anyway); the ones that failed are listed, exit 1. A hosted agent session
 #                          already running is not stopped by the variable: stop it in the repo's Agents tab.
 #   self-improve status    per repo: switch, provider, engine, start policy, roles (model, effort, honoured),
 #                          credentials present (names only), limits, startup smoke, harness channel.
@@ -86,26 +88,46 @@ si_settings() {
 }
 
 si_switch() {  # si_switch on|off
-  local want="$1" r rc cur why plan="" d n=0 repos
+  local want="$1"
   si_load
   [ -f "$CONFIG" ] || [ -n "$(si_repo_list)" ] || die "no answers: $CONFIG not found (run harness/azure/setup.sh self-improve settings first)"
-  if [ "$want" = on ]; then si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"; fi
+  if [ "$want" = off ]; then si_switch_off; return; fi
+  si_switch_on
+}
+
+si_env_ok() {  # si_env_ok OWNER/REPO: the environment harness-self-improve exists, limited to the default branch (env_check)
+  # shellcheck disable=SC2034  # REPO and ENVN are read by env_check (bash scope is dynamic)
+  local REPO="$1" ENVN="$SI_ENVIRONMENT"
+  env_check
+  case "$ENV_STATE" in
+    ok) return 0 ;;
+    new) SI_ENV_WHY="environment $SI_ENVIRONMENT does not exist (repo-baseline plan --apply creates it, limited to $ENV_BRANCH)" ;;
+    empty) SI_ENV_WHY="environment $SI_ENVIRONMENT allows selected branches but lists none: add $ENV_BRANCH only" ;;
+    *) SI_ENV_WHY="environment $SI_ENVIRONMENT: ${ENV_STATE#*: }" ;;
+  esac
+  return 1
+}
+
+si_switch_on() {  # all or nothing: refused for every repo when one is not ready
+  local r rc cur why plan="" d n=0 repos
+  si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"
   repos="$(si_repos)" || exit 1
   REFUSED=""
-  step "Self-improvement $want: repo variable $SI_SWITCH_VAR"
+  step "Self-improvement on: repo variable $SI_SWITCH_VAR"
   for r in $repos; do
     n=$((n + 1))
     rc=0; cur="$(si_switch_get "$r")" || rc=$?
     case "$rc" in 0) ;; 3) cur="(not set)" ;; *) refuse "$r: $SI_SWITCH_VAR could not be read (gh signed in as a repo admin?)"; continue ;; esac
-    if [ "$want" = on ]; then
-      d="$RUNTMP/si-gate-$n"; mkdir -p "$d"
-      rc=0; si_file_get "$r" .harness/self-improve.yml "$d/self-improve.yml" || rc=$?
-      if [ "$rc" = 1 ]; then refuse "$r: .harness/self-improve.yml could not be read from the default branch"; continue; fi
-      rc=0; why="$(si_py gate --settings "$d/self-improve.yml")" || rc=$?
-      if [ "$rc" != 0 ]; then refuse "$r: $why"; continue; fi
-    fi
-    if [ "$cur" = "$want" ]; then say "   $r: already $want"
-    else say "   $r: $cur -> $want"; plan="$plan $r"; fi
+    d="$RUNTMP/si-gate-$n"; mkdir -p "$d"
+    rc=0; si_file_get "$r" .harness/self-improve.yml "$d/self-improve.yml" || rc=$?
+    if [ "$rc" = 1 ]; then refuse "$r: .harness/self-improve.yml could not be read from the default branch"; continue; fi
+    rc=0; why="$(si_py gate --settings "$d/self-improve.yml")" || rc=$?
+    if [ "$rc" != 0 ]; then refuse "$r: $why"; continue; fi
+    # The environment holds every self-improvement secret: only the default branch may use it (FX-R1a, SETUP-4).
+    SI_ENV_WHY=""
+    if ! si_env_ok "$r"; then refuse "$r: $SI_ENV_WHY"; continue; fi
+    if [ "$cur" = on ]; then say "   $r: already on"
+    else say "   $r: $cur -> on"; plan="$plan $r"; fi
   done
   if [ -n "$REFUSED" ]; then say ""; say "REFUSED:$REFUSED"; fi
   if [ "$DRY" = 1 ]; then
@@ -114,25 +136,53 @@ si_switch() {  # si_switch on|off
     return 0
   fi
   [ -z "$REFUSED" ] || die "refused (see above); no switch was changed"
-  [ -n "$plan" ] || { say "Nothing to change."; si_off_note "$want"; return 0; }
+  [ -n "$plan" ] || { say "Nothing to change."; return 0; }
   if [ "$YES" = 0 ]; then
-    local a; printf '\nSet %s to %s on%s? (yes/no) [no]: ' "$SI_SWITCH_VAR" "$want" "$plan" > "$TTY"; IFS= read -r a < "$TTY" || a=""
+    local a; printf '\nSet %s to on on%s? (yes/no) [no]: ' "$SI_SWITCH_VAR" "$plan" > "$TTY"; IFS= read -r a < "$TTY" || a=""
     [ "$a" = yes ] || die "not applied"
   fi
   for r in $plan; do
-    if [ "$want" = off ]; then
-      si_switch_set "$r" off || die "could not set $SI_SWITCH_VAR on $r (repo admin needed): set it to off by hand (Settings > Secrets and variables > Actions > Variables)"
-    else
-      si_switch_set "$r" on || die "could not set $SI_SWITCH_VAR on $r (repo admin needed)"
-    fi
-    say "   $r: $SI_SWITCH_VAR=$want"
+    si_switch_set "$r" on || die "could not set $SI_SWITCH_VAR on $r (repo admin needed)"
+    say "   $r: $SI_SWITCH_VAR=on"
   done
-  si_off_note "$want"
+}
+
+si_switch_off() {  # never refused: every repo is tried, whatever its read or another repo's write did (FX-R1a, SETUP-2)
+  local r rc cur plan="" failed="" repos
+  repos="$(si_repos)" || exit 1
+  step "Self-improvement off: repo variable $SI_SWITCH_VAR"
+  for r in $repos; do
+    rc=0; cur="$(si_switch_get "$r")" || rc=$?
+    case "$rc" in
+      0) ;;
+      3) cur="(not set)" ;;
+      *) cur="(could not be read)" ;;
+    esac
+    if [ "$cur" = off ]; then say "   $r: already off"
+    else say "   $r: $cur -> off"; plan="$plan $r"; fi
+  done
+  if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing changed."; return 0; fi
+  [ -n "$plan" ] || { say "Nothing to change."; si_off_note off; return 0; }
+  if [ "$YES" = 0 ]; then
+    local a; printf '\nSet %s to off on%s? (yes/no) [no]: ' "$SI_SWITCH_VAR" "$plan" > "$TTY"; IFS= read -r a < "$TTY" || a=""
+    [ "$a" = yes ] || die "not applied"
+  fi
+  for r in $plan; do
+    if si_switch_set "$r" off; then say "   $r: $SI_SWITCH_VAR=off"
+    else say "   $r: could NOT set $SI_SWITCH_VAR=off"; failed="$failed $r"; fi
+  done
+  si_off_note off
+  if [ -n "$failed" ]; then
+    say ""
+    say "NOT switched off (may still be on):$failed"
+    say "Set $SI_SWITCH_VAR to off by hand on each (Settings > Secrets and variables > Actions > Variables; repo admin needed)."
+    exit 1
+  fi
 }
 
 si_off_note() {
   [ "$1" = off ] || return 0
-  say "Off takes effect at the next step of any run in progress. A Copilot cloud agent session that is already"
+  say "Off: the next run does nothing; a run in progress stops at its first job that starts with the new value. A Copilot cloud agent session that is already"
   say "running is not stopped by the variable: stop it in the repo's Agents tab; the harness ignores what it pushes."
 }
 

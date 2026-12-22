@@ -1617,7 +1617,7 @@ Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [READM
 | `BASELINE_TOKEN` / `ESTATE_READER_TOKEN` | GitHub secret | Fine-grained token, read only | The nightly's readers |
 | `ESTATE_GITHUB_TOKEN`, `ESTATE_DEPLOYMENTS_TOKEN` | GitHub secrets, harness repo | Read only | GH-ORG, EST-09, EST-05 |
 | The job token (`GITHUB_TOKEN`) | Every job | Least privilege per job; pull request jobs read only | Set by GitHub |
-| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Metadata read; Workflows only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready (a token scoped to pull requests only), so the final gate run starts; its jobs run no AI |
+| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Actions read, Metadata read; Workflows write only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready (a token scoped to pull requests only), so the final gate run starts; its jobs run no AI |
 | `HARNESS_SI_AGENT_TOKEN` (4.0.0, engine `cloud-agent`) | Environment `harness-self-improve` | A person's fine-grained token (a dedicated machine user with a Copilot seat is best): selected repos, Metadata read, Actions, Contents, Issues and Pull requests read and write | Starts the Copilot cloud agent (GitHub accepts no App token for that); never in a job that runs AI or pull request code |
 | The self-improvement AI credential | Environment `harness-self-improve` | Copilot: the job token (`copilot-requests: write`) or `HARNESS_SI_COPILOT_TOKEN`; Claude: `HARNESS_SI_ANTHROPIC_API_KEY`; Claude subscription: `HARNESS_SI_CLAUDE_OAUTH_TOKEN`; Foundry: OIDC, Cognitive Services User on one resource | The model calls; no GitHub write |
 | `HARNESS_DRILL_TOKEN` (4.0.0) | Environment `harness-drills`, harness repo | Fine-grained, the drill test repos only | The scheduled drills |
@@ -2050,8 +2050,10 @@ labels `harness-waiting`, `harness-working` and `harness-needs-human` show the s
 Either switch off means no AI call, no issue, no pull request and no comment.
 
 **Kill switch.** `harness/azure/setup.sh self-improve off` (or set `HARNESS_SELF_IMPROVE` to anything
-but `on` in the repo's variables). It is never refused and takes effect at the next job: every job
-re-reads the switch before it writes. A Copilot cloud agent session already running is not stopped by
+but `on` in the repo's variables). It is never refused: every repo is tried, and the ones that could not be
+switched are listed at the end (exit 1). It takes effect at the next run, and in a run in progress at
+the first job that starts with the new value: each job reads the switch as it starts (from `vars`;
+a job token cannot read the variables API) and checks it before it writes. A Copilot cloud agent session already running is not stopped by
 the variable: stop it in the repo's Agents tab; the harness ignores what it pushes from then on.
 Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 

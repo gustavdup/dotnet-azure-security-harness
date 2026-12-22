@@ -955,6 +955,16 @@ jobs:
           mkdir -p "$out/results" "$out/findings"
           git worktree add --detach "$base" "$BASE_SHA" >/dev/null
           home="$base/harness"
+          # A base commit that predates HX-BOTPR (no harnesslib/botpr.py, e.g. 3.4.x) cannot judge.
+          # Nothing it holds was under HX-BOTPR's control, so it is not a weaker gate than the base:
+          # the guard runs later with this pull request's harness, like the other checks here, and
+          # its result counts in the verdict as usual. A base that has the guard and fails is never
+          # this case (blocks stays true).
+          if [ ! -f "$home/lib/harnesslib/botpr.py" ]; then
+            { echo "predates=true"; echo "status=none"; echo "wired=false"; echo "blocks=false"; } >> "$GITHUB_OUTPUT"
+            echo "::notice title=HX-BOTPR::the base commit predates HX-BOTPR; judged by this pull request's harness after the harness step"
+            exit 0
+          fi
           # The harness's Python packages, from the base commit's hash-pinned list (setup-job.sh does
           # the same later, from the tree under test).
           "$PY" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
@@ -1003,6 +1013,30 @@ jobs:
             HARNESS_BASE_REF="$BASE_SHA"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           echo "HX-BOTPR judged by the harness at $home"
+          "$PY" -m harnesslib botpr --base-ref "$BASE_SHA"
+      # Harness repo, base commit older than HX-BOTPR (botpr-base said predates): the guard from this
+      # pull request's harness, as every other check of the harness repo's own gate runs.
+      - name: Agent pull request guard, harness repo (base predates HX-BOTPR; this pull request's harness)
+        id: botpr-predates
+        if: github.event_name == 'pull_request' && steps.botpr-base.outputs.predates == 'true'
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_HOME: ${{ steps.harness.outputs.home }}
+          SETTINGS: ${{ steps.harness.outputs.settings }}
+          PY: ${{ steps.python.outputs.python-path }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=HX-BOTPR::no base commit in the event"; exit 3; }
+          home="$HEAD_HOME"
+          export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL=1 \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="$BASE_SHA"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          echo "HX-BOTPR judged by this pull request's harness at $home (the base commit predates HX-BOTPR)"
           "$PY" -m harnesslib botpr --base-ref "$BASE_SHA"
       - name: Did this change touch the app's global.json?
         env:

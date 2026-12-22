@@ -229,12 +229,8 @@ def _clients(env, repo: str, settings):
     raw = ghmod.client(env, token_env=names.SECRET_AGENT_TOKEN)
 
     def check() -> None:
-        try:
-            live = ghmod.read_variable(reader, repo, names.VAR_SWITCH)
-        except ghmod.GitHubError:
-            config.require_on(env, settings, live_error=True)
-            return
-        config.require_on(env, settings, live_value="" if live is None else live)   # a deleted variable is off
+        # A deleted variable is off; an unreadable one is gh.SwitchUnreadable, exit 2 (FX-R1a, SI-2).
+        config.require_live(reader, repo, env, settings)
     return reader, ghmod.GuardedGitHub(raw, check)
 
 

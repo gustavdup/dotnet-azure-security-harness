@@ -349,10 +349,38 @@ def switch_state(env: dict | None = None, settings: Settings | None = None, live
     return SwitchState(True, "on")
 
 
+def _unreadable(var: str, detail: str = ""):
+    from .gh import SwitchUnreadable
+    return SwitchUnreadable(0, f"{var} could not be read live{(' (' + detail + ')') if detail else ''}: nothing was "
+                               "written; give the reader token (HARNESS_SI_VARS_TOKEN) Variables: read, or remove it so "
+                               "the job uses the value it started with", var)
+
+
 def require_on(env: dict | None = None, settings: Settings | None = None, live_value=None, live_error: bool = False) -> None:
+    """Raises SwitchedOff when off, and gh.SwitchUnreadable (a GitHubError: exit 2, red) when the live
+    read failed: an unreadable switch stops every write but is never reported as "off and green"."""
+    if live_error:
+        raise _unreadable(names.VAR_SWITCH)
     s = switch_state(env, settings, live_value, live_error)
     if not s.on:
         raise SwitchedOff(s.reason)
+
+
+def require_live(reader, repo: str, env: dict | None = None, settings: Settings | None = None,
+                 finding_issues: bool = False) -> None:
+    """Before a write: the switch as fresh as this job can read it (gh.live_variable), then the
+    settings. finding_issues: HARNESS_FINDING_ISSUES instead of the self-improvement switch."""
+    from . import gh as ghmod
+    env = os.environ if env is None else env
+    var = names.VAR_FINDING_ISSUES if finding_issues else names.VAR_SWITCH
+    try:
+        live = ghmod.live_variable(reader, repo, var, env)
+    except ghmod.GitHubError as exc:
+        raise _unreadable(var, f"GitHub {exc.status}") from exc
+    if finding_issues:
+        require_finding_issues_on(env, live_value="" if live is None else live)
+    else:
+        require_on(env, settings, live_value="" if live is None else live)
 
 
 class FindingIssuesOff(SwitchedOff):
@@ -371,6 +399,8 @@ def finding_issues_state(env: dict | None = None, live_value=None, live_error: b
 
 
 def require_finding_issues_on(env: dict | None = None, live_value=None, live_error: bool = False) -> None:
+    if live_error:
+        raise _unreadable(names.VAR_FINDING_ISSUES)
     s = finding_issues_state(env, live_value, live_error)
     if not s.on:
         raise FindingIssuesOff(s.reason)

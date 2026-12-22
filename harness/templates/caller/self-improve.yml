@@ -2,8 +2,9 @@
 # Copy to .github/workflows/self-improve.yml; same pin as pr-gate.yml.
 # OFF BY DEFAULT: nothing runs unless the repo variable HARNESS_SELF_IMPROVE is exactly `on` (the job
 # below is skipped otherwise) and .harness/self-improve.yml says enabled: true. The secrets live in
-# the environment harness-self-improve (deployment branch: the default branch only); this caller
-# passes none. WF-01 accepts pull_request_target here only while every job is this one pinned call
+# the environment harness-self-improve (deployment branch: the default branch only). This caller
+# passes each one by name: GitHub gives a called job in an environment that environment's secret only
+# when the caller passes the name too; a name not passed is an empty string, with no error. WF-01 accepts pull_request_target here only while every job is this one pinned call
 # (the harness checks out the default branch only, never the pull request).
 name: Self-improvement (harness)
 # The run title in the Actions list: the event only, never an issue or pull request title.
@@ -63,3 +64,11 @@ jobs:
     with:
       settings-dir: .harness
       task: ${{ inputs.task || 'scan' }}
+    # By name, never `secrets: inherit`. Each resolves to the environment harness-self-improve's
+    # value in the harness job that names that environment; none is a repo or organisation secret.
+    secrets:
+      HARNESS_SI_ANTHROPIC_API_KEY: ${{ secrets.HARNESS_SI_ANTHROPIC_API_KEY }}
+      HARNESS_SI_CLAUDE_OAUTH_TOKEN: ${{ secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN }}
+      HARNESS_SI_COPILOT_TOKEN: ${{ secrets.HARNESS_SI_COPILOT_TOKEN }}
+      HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
+      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}

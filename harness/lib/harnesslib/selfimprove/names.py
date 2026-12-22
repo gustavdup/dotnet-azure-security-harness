@@ -124,6 +124,9 @@ MARK_PR = "<!-- harness-si:pr issue={issue} -->"                        # first 
 MARK_FINDING = "<!-- harness-si:finding check={check} key={key} -->"    # nightly finding issues (row 16)
 MARK_BACKLOG = "<!-- harness-si:backlog-report -->"                     # the weekly backlog report issue (row 20)
 MARK_LESSONS = "<!-- harness-si:lessons -->"                            # the monthly lessons issue
+# First line of a task issue's "Category and risk" section (FX-R1a, SI-3): only a section that starts
+# with it is the harness's scope (`May change:`). AI text can never write it (its HTML is defused).
+MARK_SCOPE = "<!-- harness-si:scope -->"
 _MARK_ISSUE_RE = re.compile(r"<!-- harness-si:issue fingerprint=([0-9a-f]{24}) -->")
 
 

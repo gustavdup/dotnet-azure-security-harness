@@ -84,7 +84,7 @@ def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
     """AI output shown as markdown: control characters out, headings flattened, HTML and mentions
     defused, length capped. Never trusted, never parsed for commands or markers."""
     s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", str(value or "")).replace("\r\n", "\n")
-    s = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]*", "", s)
+    s = re.sub(r"(?m)^(?:[ \t]*#)+[ \t]*", "", s)      # every leading # run, however long or spaced (SI-3)
     s = re.sub(r"(?m)^[ \t]*(?:~{3,}|`{3,})", "```", s)     # every fence plain, so an open one can be closed
     s = _defuse(s).strip()
     if len(re.findall(r"(?m)^```", s)) % 2:
@@ -325,7 +325,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     paths = ", ".join(code_span(p, 120) for p in signal.allowed_paths[:30]) or DEFAULT_PATHS[cat.value]
     starts = settings.starts_on_its_own(cat.value)
-    cat_lines = [f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
+    cat_lines = [names.MARK_SCOPE, f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
                  f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else ""),
                  f"- May change: {paths}",
                  f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts and not signal.issue_only
@@ -527,26 +527,16 @@ def audit(**values) -> dict | None:
 
 def writer(settings, repo: str, env: dict | None = None, finding_issues: bool = False):
     """gh.client() wrapped so the switch is re-read from GitHub before every write (plan 3.9).
-    A variable that is gone or unreadable is off. finding_issues: the switch of rows 16 and 20
+    A variable that is gone is off; one that cannot be read stops the write and is red. finding_issues: the switch of rows 16 and 20
     (HARNESS_FINDING_ISSUES) instead of the self-improvement switch."""
     from . import config, gh
     env = os.environ if env is None else env
     inner = gh.client(env)
-    var = names.VAR_FINDING_ISSUES if finding_issues else names.VAR_SWITCH
-
-    def require(**kw):
-        if finding_issues:
-            config.require_finding_issues_on(env, **kw)
-        else:
-            config.require_on(env, settings, **kw)
 
     def check():
-        try:
-            live = gh.read_variable(inner, repo, var)
-        except gh.GitHubError:
-            require(live_error=True)
-            return
-        require(live_value="" if live is None else live)
+        # As fresh as this job can read it (gh.live_variable); unreadable raises gh.SwitchUnreadable,
+        # a GitHubError: exit 2, never "off and green" (FX-R1a, SI-2 and GATE-8).
+        config.require_live(inner, repo, env, settings, finding_issues=finding_issues)
     return gh.GuardedGitHub(inner, check)
 
 

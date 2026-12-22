@@ -104,7 +104,7 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   on Mondays.
 - **Beta releases:** `X.Y.Z-beta.N`, tag `vX.Y.Z-beta.N`, a GitHub pre-release, cut from `main` or
   a gate branch. A repo opts in with `harness_channel: beta` in `.harness/updates.yml`
-  (`python -P -m harnesslib.channel set --channel beta`); Dependabot never offers a beta to a
+  (from `harness/lib` of a harness clone: `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`); Dependabot never offers a beta to a
   stable pin. 4.0.0 ships first as a beta to the test app.
 - **WF-01:** a caller's harness pin must be a published release whose channel matches the repo
   (`wf-harness-release`, `wf-harness-channel`); rules for the self-improvement workflow
@@ -119,6 +119,32 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   Code refuse edits to locked paths early. The pull request template has a reviewer checklist.
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
+- **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`
+  secrets by name (GitHub gives a called job its environment secret only then; before, every
+  credential was empty in a product repo). Repo variables are read from the job's environment
+  (`vars`), never through the variables API with the job token, which GitHub answers with 403 (proven
+  live on a test repo); a live read that fails is a red step, never "off and green" (decision B24).
+  This fixes the go-ahead never counting at HX-BOTPR, HX-SELFIMPROVE failing every night and finding
+  issues silently doing nothing. The harness repo's own gate no longer blocks a pull request into a
+  base that predates HX-BOTPR (B25). HX-BOTPR measures a change from the merge commit's first parent,
+  so later commits on the base branch are no longer counted as the agent's. The task's scope comes
+  only from a "Category and risk" section that starts with the harness's marker (B26).
+  `setup.sh self-improve on` refuses a repo whose environment `harness-self-improve` is missing or
+  not limited to the default branch, and `doctor` reports it; `off` tries every repo and lists the
+  ones it could not switch (exit 1); `doctor` reads the Claude token date as a date. The documented
+  App permissions include Actions: Read.
+- **Release review fixes (FX-R1b setup).** `repo-baseline plan --apply` always plans the environment
+  `harness-self-improve` (default branch only, no reviewers, the 4.0.0 template's settings) when the
+  repo's `.harness/baseline.toml` does not list it, as one written by 3.4.0 does not; an explicit
+  `[environments.harness-self-improve]` block still wins. It reads the live branch policies first, so
+  a second apply adds nothing, and it sets the branch limit on an environment made by hand. verify is
+  unchanged (`env.harness-self-improve.floor` already checks it). The beta channel command works
+  from a harness clone (`cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set
+  --repo-dir /path/to/APP --channel beta`); `--source` defaults to the image's SOURCE file, else the
+  clone's github.com `origin`, and stops with a clear message (exit 3) with neither. The WF-02 and
+  HX-VERSIONS messages, the fix hint, the template comments, the setup question help and
+  `setup.sh self-improve status` show the working form. SETUP-GUIDE 1.15, the guide and the setup
+  skill run `plan --apply` (which makes the environment) before putting the secrets in it.
 
 ### Breaking changes
 
@@ -174,7 +200,8 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 **The harness repo**
 
-1. **Move the harness repo to the release** and run
+1. **Move the harness repo to the release** (the pull request into `main` is judged by HX-BOTPR
+   from its own harness, because the 3.4.x base has no guard to judge it with: decision B25) and run
    `repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS`, read the plan, then
    add `--apply`: it creates the self-improvement
    labels and the environments `harness-self-improve` and `harness-drills`, and lets the
@@ -199,12 +226,24 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 
 5. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
    (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
-   release. Copy `self-improve.yml` only when the repo will use self-improvement.
+   release. Copy `self-improve.yml` only when the repo will use self-improvement; it passes the five
+   `HARNESS_SI_*` secrets by name (a hand-written caller must too: GitHub gives the called job the
+   environment secret only when the caller passes the name, and an empty string otherwise).
+   A repo that takes the beta sets `harness_channel: beta` in the same pull request that moves the
+   pins: from `harness/lib` of a harness clone run
+   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta` (it
+   writes the key and moves every caller pin in one change; pass `--source OWNER/REPO` if the clone
+   has no github.com `origin`). A beta pin without the channel is refused by WF-01, WF-02 and
+   HX-VERSIONS.
 6. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
    PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
    `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.
 7. **Add the agent-locked lines to CODEOWNERS** (Breaking changes above), then
-   `repo-baseline plan --apply` for the labels and the environment.
+   `repo-baseline plan --apply` for the labels and the environment: it creates the environment
+   `harness-self-improve` (default branch only) even when the repo's `.harness/baseline.toml` was
+   written by 3.4.0 and has no `[environments.harness-self-improve]` block. Run it before you put any
+   self-improvement secret in the environment; never create the environment in Settings by hand (a
+   new one there has no branch limit).
 8. **Regenerate the agent instructions** if the repo has `AGENTS.md`, `CLAUDE.md` or
    `.github/copilot-instructions.md`: `python -m harnesslib agents-md --write`.
 9. **Rename `advisory-watch` to `repo-watch`** in the repo's settings: `alert-routes.yml`
