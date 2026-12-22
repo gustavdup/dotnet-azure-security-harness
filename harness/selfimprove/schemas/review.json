@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "findings": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "line": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "maxItems": 50,
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "changes"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict",
+    "findings"
+  ],
+  "type": "object"
+}

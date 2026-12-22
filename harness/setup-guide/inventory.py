@@ -55,6 +55,7 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
     ("script", "archive-digest.sh"): "job-internal: pr-gate and full-scan seal the results archive with it",
+    ("script", "ai-role.sh"): "job-internal: the self-improve workflow runs one AI text role with it",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
