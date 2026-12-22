@@ -179,6 +179,7 @@ built):
 | `fx1_si_off.py` | si-off-watch | 11 | HX-SELFIMPROVE in the nightly while self-improvement is off: an agent pull request opened or pushed to, a task issue opened or worked, a label added by the harness App (plants); a repo with no settings, a person's snooze, a finding issue, a team's own Copilot pull request (controls) |
 | `fx1_coverage_image.py` | coverage-image | 3 | HX-COVERAGE in a product repo reads the harness workflows the image ships; an image without them is ERROR `harness_workflows_unreadable` |
 | `rb_release_beta.py` | release-beta | 15 | beta releases: the tag form, the branch it is cut from, a beta pin on the stable channel |
+| `sf1_flow.py` | sf1-flow | 8 | the self-improvement flow: the pull request marked ready by the App (not the workflow token), a failed code call that must hand the task to a person, no plan no start, a second start before any pull request, an AI plan line that widens a `harness-fix` scope, secret files sent or readable by the Claude tools. One scenario runs the real commands (`sf1_world.py`: a local git origin, the fake GitHub, the fake provider scripted from a file) |
 
 The simulated product repo is built from this tree every run: `fixture-app/`, the settings
 templates as `.harness/`, the caller templates pinned to a placeholder, the Dependabot template.

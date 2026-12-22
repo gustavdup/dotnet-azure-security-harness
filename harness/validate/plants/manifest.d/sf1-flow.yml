@@ -1,0 +1,14 @@
+# 4.0.0 group SF1: the self-improvement flow fixes (sf1_flow.py): the ready identity, hand-over on a
+# failed call, no plan no start, open agent work, harness-fix scope, secret files.
+suites:
+  sf1-flow:
+    script: sf1_flow.py
+    scenarios:
+      - sf1-ready-by-the-workflow-token
+      - sf1-no-plan-starts
+      - sf1-failed-code-call-no-stop
+      - sf1-second-start-before-any-pr
+      - sf1-plan-line-widens-scope
+      - sf1-secret-file-sent
+      - sf1-claude-reads-secret-file
+      - sf1-ordinary-file-still-sent
