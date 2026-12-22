@@ -25,7 +25,7 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
 
 **This is the first beta of 4.0.0** (a GitHub pre-release, `v4.0.0-beta.1`): only a product repo with
 `harness_channel: beta` in `.harness/updates.yml` takes it, and Dependabot never offers it to a
-stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
+stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) too.
 
 ### What is new
 
@@ -261,7 +261,9 @@ safe while everything still runs 3.4.x.
    (read what it will write), then again with `--apply`. It re-pins every caller to the release,
    keeps the team's other lines, adds the callers the release brings and lists each caller that
    differs from the new template: `pr-gate.yml` needs `issues: read` and `repo-nightly.yml`
-   `issues: write` (compare and copy those lines). Add `--self-improve` only when the repo will use
+   `issues: write` (compare and copy those lines). `codeql.yml` is listed too, because 4.0.0 dropped
+   `branches:` from its pull request trigger; keeping `branches: [main]` there only means no CodeQL
+   on pull requests into other gate branches, so no change is needed. Add `--self-improve` only when the repo will use
    self-improvement; that caller passes the five `HARNESS_SI_*` secrets by name (a hand-written
    caller must too: GitHub gives the called job the environment secret only when the caller passes
    the name). **For the beta** (`--version 4.0.0-beta.1`, the default in a clone at that tag) it also

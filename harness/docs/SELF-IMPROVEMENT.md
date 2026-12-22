@@ -225,7 +225,7 @@ stops with the reason.
 | `provider` | `copilot` | the default provider for every role |
 | `code_engine` | `runner` | `runner` or `cloud-agent` (Copilot only) |
 | `start` | `low-risk` (the template ships `never`) | who may begin work without a person (below) |
-| `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`, `adaptive`) for `review` |
+| `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`) for `review` |
 | `categories.<name>.enabled` | `true` | a switched-off category is reported, not acted on; `per_issue` may be overridden per category |
 | `per_issue` | 3 attempts, USD 5, 90 Actions minutes, 24 hours, 2 review rounds | the issue's limits (below) |
 | `limits` | 3 automatic starts a day, 8 a week, 2 open agent pull requests, USD 10 a day, USD 50 a month, 3 issues per run, 30 days reopen cooldown | the global limits (below) |

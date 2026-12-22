@@ -17,15 +17,19 @@ in harness/templates/caller/ it writes `<repo-dir>/.github/workflows/<name>.yml`
   --self-improve); its `branches: [...] # your default branch` lines take the branch the repo's
   other callers already name. A caller the repo has is only re-pinned: the rest of the file is the
   team's, and the command says when it differs from the new template so you can compare.
-- A `uses:` line that names another harness repo is left alone and reported, unless that repo is
-  given with --replace-source (for example after the harness repo was renamed or moved).
+- A `uses:` line that names another harness repo is left alone and reported (`other`), unless that
+  repo is given with --replace-source (for example after the harness repo was renamed or moved). When
+  no caller calls this harness and at least one calls another, nothing is written and the run is
+  refused with that hint: the repo would not have moved.
+- A workflow file with another name that calls a harness workflow (a caller the team renamed) is
+  re-pinned where it is, and the template it stands for is not added beside it.
 - A beta version (vX.Y.Z-beta.N) also writes `harness_channel: beta` into .harness/updates.yml.
 - Then it prints the repo-baseline command that adds the harness to the repo's allowed actions
   (`repo-baseline init` for a new repo; for a repo that has .harness/baseline.toml, what to add).
 
 Dry run by default: it prints what it would change and writes nothing. --apply writes the files;
-nothing is committed or pushed (open a pull request with the change). Running it again changes
-nothing. Refused: a target folder that is not a git checkout or has uncommitted changes, an unknown
+nothing is committed or pushed (open a pull request with the change). Once that change is committed,
+running it again changes nothing (before the commit it is refused for uncommitted changes). Refused: a target folder that is not a git checkout or has uncommitted changes, an unknown
 version, a clone not at that version. Exit codes: 0 done (or nothing to do), 1 refused, 2 could not
 read the release from GitHub, 3 configuration problem.
 """
@@ -201,12 +205,52 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     workflows = {m.group("wf") for t in templates for m in _USES.finditer(t.read_text(encoding="utf-8"))}
     wf_dir = repo / ".github" / "workflows"
     existing = {t.name: (wf_dir / t.name).read_text(encoding="utf-8") for t in templates if (wf_dir / t.name).is_file()}
-    branch = _branch_value(list(existing.values()))
+    # Callers the team renamed: other workflow files that call a harness workflow (SETUPREL2-4).
+    names = {t.name for t in templates}
+    renamed = {}
+    for f in (sorted(wf_dir.iterdir()) if wf_dir.is_dir() else []):
+        if f.is_file() and f.suffix in (".yml", ".yaml") and f.name not in names:
+            text = f.read_text(encoding="utf-8")
+            if _pins(text, workflows):
+                renamed[f.name] = text
+    ours = {src.lower()} | movable
+    called = {m.group("wf"): name for name, text in renamed.items() for m in _pins(text, workflows)
+              if m.group("src").lower() in ours}
+    branch = _branch_value(list(existing.values()) + list(renamed.values()))
+    seen = {"own": 0, "other": 0, "foreign": set()}
+
+    def repin(target: Path, old: str) -> str:
+        """Re-pin one existing caller; the new text."""
+        rel = _rel(target, repo)
+        new, foreign = pin(old, src, sha, version, workflows, movable)
+        for f in sorted(set(foreign)):
+            out.notes.append(f"{rel} calls {f}, not {src}: not changed. If the harness moved there from that repo, "
+                             f"run again with --replace-source {f}")
+        seen["foreign"] |= set(foreign)
+        own = [m for m in _pins(new, workflows) if m.group("src").lower() == src.lower()]
+        seen["own" if own else "other"] += 1
+        if new != old:
+            was = sorted({(m.group("tail") or "").strip().lstrip("#").strip() or m.group("ref")[:12]
+                          for m in _pins(old, workflows)})
+            out.writes[target] = new
+            out.lines.append(f"repin  {rel} ({', '.join(was)} -> v{version})")
+        elif own:
+            out.lines.append(f"ok     {rel} (already v{version})")
+        else:
+            out.lines.append(f"other  {rel}: calls {', '.join(sorted(set(foreign)))} (not changed)")
+        return new
+
     for t in templates:
         target = wf_dir / t.name
         rel = _rel(target, repo)
-        rendered, _ = pin(t.read_text(encoding="utf-8"), src, sha, version, workflows, set())
+        tpl = t.read_text(encoding="utf-8")
+        rendered, _ = pin(tpl, src, sha, version, workflows, set())
         if t.name not in existing:
+            stands_in = sorted({called[m.group("wf")] for m in _pins(tpl, workflows) if m.group("wf") in called})
+            if stands_in:
+                out.lines.append(f"keep   {rel}: not added, {', '.join(stands_in)} already calls this harness workflow "
+                                 "(re-pinned below)")
+                continue
             if t.name in OPTIONAL and not self_improve:
                 out.lines.append(f"skip   {rel}: optional (add --self-improve to install it)")
                 continue
@@ -219,20 +263,17 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if not _pins(old, workflows):
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
-        new, foreign = pin(old, src, sha, version, workflows, movable)
-        for f in sorted(set(foreign)):
-            out.notes.append(f"{rel} calls {f}, not {src}: not changed. If the harness moved there from that repo, "
-                             f"run again with --replace-source {f}")
-        if new != old:
-            was = sorted({(m.group("tail") or "").strip().lstrip("#").strip() or m.group("ref")[:12]
-                          for m in _pins(old, workflows)})
-            out.writes[target] = new
-            out.lines.append(f"repin  {rel} ({', '.join(was)} -> v{version})")
-        else:
-            out.lines.append(f"ok     {rel} (already v{version})")
+        new = repin(target, old)
         if _shape(new) != _shape(rendered):
             out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
+    for name, old in renamed.items():
+        repin(wf_dir / name, old)
+    if seen["other"] and not seen["own"]:
+        foreign = sorted(seen["foreign"])
+        raise Refused(f"no caller calls {src}; they call {', '.join(foreign) or 'another harness repo'}. Nothing was "
+                      f"written. If the harness moved, run again with --replace-source "
+                      f"{foreign[0] if foreign else 'OLD_OWNER/OLD_REPO'}")
 
     if V.is_beta(version):
         updates = repo / ".harness" / "updates.yml"
