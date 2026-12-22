@@ -442,7 +442,7 @@ def test_collector_job_is_least_privilege(name):
 def test_collectors_are_independent_of_the_estate_job_and_the_sender_waits():
     assert "needs" not in WF["jobs"]["collect-prs"] and "needs" not in WF["jobs"]["collect-runs"]
     send = WF["jobs"]["collect-send"]
-    assert send["needs"] == ["collect-prs", "collect-runs"] and send["if"].startswith("${{ always() && vars.AZURE_CLIENT_ID")
+    assert send["needs"] == ["collect-prs", "collect-runs"] and send["if"].startswith("${{ always() && vars.HARNESS_AZURE_CLIENT_ID")
     assert WF["permissions"] == {}
 
 

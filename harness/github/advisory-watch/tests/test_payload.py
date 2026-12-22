@@ -9,9 +9,9 @@ from .conftest import ROOT
 
 def good(**over):
     p = dict(
-        check_id="advisory-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
+        check_id="repo-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
         title="fortigate-vpn: CVE-1", summary="s", component_id="fortigate-vpn", advisory_id="CVE-1",
-        url="https://nvd.nist.gov/vuln/detail/CVE-1", run_url=None, dedup_key="advisory-watch:cisa_kev:CVE-1:fortigate-vpn",
+        url="https://nvd.nist.gov/vuln/detail/CVE-1", run_url=None, dedup_key="repo-watch:cisa_kev:CVE-1:fortigate-vpn",
         page=True, timestamp="2026-12-14T12:00:00Z",
     )
     p.update(over)

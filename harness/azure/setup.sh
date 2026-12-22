@@ -47,10 +47,10 @@
 # Removed in 3.4.0 (refused, with the replacement named): --only dashboard, --only missed-run-rules,
 # --teardown, --add-repo, --adopt.
 #
-# GitHub variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are the usual names for
-# azure/login, so a repo may already use them for its own deploys. Setup never overwrites one that
-# holds another value (it stops and names it), and teardown deletes a variable only when it still
-# holds this install's value.
+# GitHub variables (4.0.0): the harness writes only its own names (HARNESS_AZURE_CLIENT_ID,
+# HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_*, HARNESS_AZURE_SCHEMA),
+# never a repo's own AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID (the usual names for
+# azure/login). Teardown deletes a variable only when it still holds this install's value.
 #
 # The steps, keys, questions and rule lists are defined once in harness/azure/setup-questions.json
 # (read through harness/azure/lib/questions.py). Shared code is in harness/azure/lib/, one file per

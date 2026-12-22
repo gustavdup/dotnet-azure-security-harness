@@ -13,7 +13,7 @@ T = NOW - timedelta(hours=2)
 
 
 def _state(seen):
-    return {"schema_version": 2, "feeds": {"cisa_kev": {"seen": dict(seen), "seen_baseline": {}}}}
+    return {"schema_version": 3, "feeds": {"cisa_kev": {"seen": dict(seen), "seen_baseline": {}}}}
 
 
 def test_manifest_without_any_kev_canary_is_error(tmp_path):

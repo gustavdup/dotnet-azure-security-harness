@@ -201,8 +201,8 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
     else say "    federated credentials: with their identities; table HarnessResults_CL$( [ -n "$(teardown_rows hold)" ] && echo " in $WS (its rows are lost)")"; fi
     if [ "$KEEP_GITHUB" = 1 ]; then say "    GitHub variables: kept (--keep-github)"
     else
-      say "    GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): each only where it holds this install's value"
-      say "    GitHub variables AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID of environment $(teardown_estate_env) on $(teardown_estate_repo): the same rule"
+      say "    GitHub variables HARNESS_AZURE_*, AZURE_MONITOR_DCR_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): each only where it holds this install's value"
+      say "    GitHub variables AZURE_ESTATE_CLIENT_ID, HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID of environment $(teardown_estate_env) on $(teardown_estate_repo): the same rule"
     fi
     say "    By hand: a Global Administrator removes the estate reader's Reader role at /providers/Microsoft.aadiam (command printed after the run)."
   fi
@@ -272,7 +272,7 @@ teardown_vars() {  # the GitHub variables on every connected repo, only where th
   local r v cur want ours
   for r in $TD_REPOS; do
     ours=no
-    for v in $GENERIC_VARS $HARNESS_VARS; do
+    for v in $HARNESS_VARS; do
       cur="$(var_get "$r" "$v")" || continue
       eval "want=\${VAL_$v:-}"
       if [ -n "$want" ] && [ "$cur" = "$want" ]; then
@@ -287,8 +287,8 @@ teardown_vars() {  # the GitHub variables on every connected repo, only where th
   local er ee
   er="$(teardown_estate_repo)"; ee="$(teardown_estate_env)"
   [ -n "$TD_READER_CLIENT" ] || return 0
-  for v in AZURE_ESTATE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-    case "$v" in AZURE_ESTATE_CLIENT_ID) want="$TD_READER_CLIENT" ;; AZURE_TENANT_ID) want="$(get TENANT_ID)" ;; *) want="$SUB" ;; esac
+  for v in AZURE_ESTATE_CLIENT_ID HARNESS_AZURE_TENANT_ID HARNESS_AZURE_SUBSCRIPTION_ID; do
+    case "$v" in AZURE_ESTATE_CLIENT_ID) want="$TD_READER_CLIENT" ;; HARNESS_AZURE_TENANT_ID) want="$(get TENANT_ID)" ;; *) want="$SUB" ;; esac
     cur="$(gh variable get "$v" --env "$ee" --repo "$er" 2>/dev/null)" || continue
     if [ "$cur" = "$want" ]; then
       if gh variable delete "$v" --env "$ee" --repo "$er" 2>/dev/null; then say "deleted $v on environment $ee of $er"; fi

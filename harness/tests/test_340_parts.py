@@ -108,7 +108,7 @@ def test_status_snapshot_is_private_and_holds_no_contact(tmp_path):
     assert T.S.MAIL not in text and T.S.SMS not in text and "value-dcrEndpoint" not in text
     snap = json.loads(text)
     assert {"id-harness-github", "id-harness-estate-reader"} <= set(snap["identities"])
-    assert snap["variables"]["o/app AZURE_CLIENT_ID"] != "unset"
+    assert snap["variables"]["o/app HARNESS_AZURE_CLIENT_ID"] != "unset"
 
 
 # ------------------------------------------------------------------------------------------- doctor
@@ -166,7 +166,7 @@ def test_snapshot_compare_reports_tags_and_new_resources_and_fails_on_a_changed_
     base = {"resources": {"/x/dcr": {"name": "dcr-harness-results", "type": "dcr", "createdAt": "2026-01-01", "tags": {}}},
             "dcr": {"id": "/x/dcr", "immutableId": "dcr-1", "endpoint": "https://e"},
             "identities": {"id-harness-github": {"id": "/x/id", "clientId": "c1", "principalId": "p1", "credentials": ["s"]}},
-            "actionGroups": {}, "rules": {}, "exports": {"subscription": [], "entra": []}, "variables": {"o/app AZURE_CLIENT_ID": "h1"}}
+            "actionGroups": {}, "rules": {}, "exports": {"subscription": [], "entra": []}, "variables": {"o/app HARNESS_AZURE_CLIENT_ID": "h1"}}
 
     def cmp(tmp, b):
         (tmp / "a.json").write_text(json.dumps(base))
@@ -181,7 +181,7 @@ def test_snapshot_compare_reports_tags_and_new_resources_and_fails_on_a_changed_
         same["resources"]["/x/h"] = {"name": "security-harness-health", "type": "dashboard", "createdAt": "2026-12-21", "tags": {}}
         p = cmp(tmp, same)
         assert p.returncode == 0 and "NEW" in p.stdout and "TAGS" in p.stdout
-        for key, sub, val in (("dcr", "immutableId", "dcr-2"), ("variables", "o/app AZURE_CLIENT_ID", "h2")):
+        for key, sub, val in (("dcr", "immutableId", "dcr-2"), ("variables", "o/app HARNESS_AZURE_CLIENT_ID", "h2")):
             bad = json.loads(json.dumps(base))
             bad[key][sub] = val
             assert cmp(tmp, bad).returncode == 1

@@ -74,11 +74,11 @@ def test_configuration_error_still_writes_a_result_file(tmp_path):
     """F4-9: a configuration error used to end before any result file, so the reason was lost."""
     bad = tmp_path / "m.yml"
     bad.write_text("components: []\n", encoding="utf-8")
-    rf = tmp_path / "advisory-watch.result"
+    rf = tmp_path / "repo-watch.result"
     code = cli.main(["--manifest", str(bad), "--state-dir", str(tmp_path / "s"), "--result-file", str(rf), "--sink", "stdout"])
     assert code == 3
     text = rf.read_text(encoding="utf-8")
-    assert "STATUS=ERROR" in text and "REASON=configuration_error" in text and "CHECK_ID=advisory-watch" in text
+    assert "STATUS=ERROR" in text and "REASON=configuration_error" in text and "CHECK_ID=repo-watch" in text
     assert "DETAIL=" in text and "\n" not in text.split("DETAIL=", 1)[1].rstrip("\n")
 
 

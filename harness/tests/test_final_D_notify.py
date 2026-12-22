@@ -19,9 +19,9 @@ def routes(config_dir, monkeypatch):
 
 
 def kev(**kw):
-    base = dict(check_id="advisory-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
+    base = dict(check_id="repo-watch", source="cisa_kev", severity="critical", status="FAIL", confidence="high",
                 title="fw: KEV", summary="KEV match on the firewall.", component_id="fortigate-vpn", advisory_id="CVE-2025-1",
-                url=None, run_url=None, dedup_key="advisory-watch:cisa_kev:CVE-2025-1:fortigate-vpn", page=True,
+                url=None, run_url=None, dedup_key="repo-watch:cisa_kev:CVE-2025-1:fortigate-vpn", page=True,
                 timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
@@ -111,7 +111,7 @@ def test_teams_failing_max_attempts_then_recovering_posts_the_card(tmp_path, rou
 def test_watch_match_pending_in_teams_is_retried_without_the_watch(tmp_path, routes):
     """The watch saves its state while a Teams post is only pending; notify keeps it until posted."""
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
-    p = kev(page=False, source="msrc", severity="high", dedup_key="advisory-watch:msrc:CVE-1:fw")
+    p = kev(page=False, source="msrc", severity="high", dedup_key="repo-watch:msrc:CVE-1:fw")
     go(tmp_path, routes, [p], 1, env=env, teams=Poster(500))
     for n in (2, 3, 4):
         go(tmp_path, routes, [], n, env=env, teams=Poster(500))
@@ -233,7 +233,7 @@ def test_shipped_routes_load(config_dir):
 
 
 def test_status_records_are_result_rows_and_never_open(tmp_path, routes):
-    st_p = kev(page=False, status="ERROR", severity="medium", source="msrc", dedup_key="advisory-watch:msrc:status:123")
+    st_p = kev(page=False, status="ERROR", severity="medium", source="msrc", dedup_key="repo-watch:msrc:status:123")
     a = Poster(204)
     r = go(tmp_path, routes, [st_p], 1, env=AZ, azure=a)
     assert [e["RecordType"] for e in r.envelopes] == ["result"] and r.envelopes[0]["state"] == ""
@@ -242,12 +242,12 @@ def test_status_records_are_result_rows_and_never_open(tmp_path, routes):
 
 def test_open_alerts_not_sent_for_long_are_pruned_by_last_seen(tmp_path, routes):
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    go(tmp_path, routes, [kev(dedup_key="advisory-watch:cisa_kev:CVE-OLD:fw")], 1, env={"TEAMS_WEBHOOK_URL": TEAMS}, now=t0)
+    go(tmp_path, routes, [kev(dedup_key="repo-watch:cisa_kev:CVE-OLD:fw")], 1, env={"TEAMS_WEBHOOK_URL": TEAMS}, now=t0)
     # The nightly alert is sent every run, so it stays however old it is.
     for n, days in enumerate((30, 60, 89, 120), start=2):
         go(tmp_path, routes, [fail()], n, env={"TEAMS_WEBHOOK_URL": TEAMS}, workflow="repo-nightly", now=t0 + timedelta(days=days))
     left = N.NotifyState(tmp_path / "state.json").data["open"]
-    assert "repo-nightly:EST-02" in left and "advisory-watch:cisa_kev:CVE-OLD:fw" not in left
+    assert "repo-nightly:EST-02" in left and "repo-watch:cisa_kev:CVE-OLD:fw" not in left
     assert left["repo-nightly:EST-02"]["since"] == "2026-12-14T00:00:00Z"
 
 
@@ -277,7 +277,7 @@ def test_teams_and_azure_exclude_the_same_events(tmp_path, routes):
 def test_watch_notices_go_to_teams_but_never_stay_open(tmp_path, routes):
     """R3-13: the error-streak, state-reset and baseline notices hold the run id; nothing resolves them."""
     notice = kev(page=False, status="ERROR", severity="high", source="msrc",
-                 dedup_key="advisory-watch:msrc:notice:error-streak-never:77")
+                 dedup_key="repo-watch:msrc:notice:error-streak-never:77")
     t = Poster(200)
     r = go(tmp_path, routes, [notice], 1, env={"TEAMS_WEBHOOK_URL": TEAMS}, teams=t)
     assert len(t.got) == 1 and r.envelopes[0]["RecordType"] == "alert" and r.envelopes[0]["state"] == ""

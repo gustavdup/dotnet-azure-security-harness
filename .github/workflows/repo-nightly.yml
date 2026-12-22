@@ -108,8 +108,8 @@ jobs:
       HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
       HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
-      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
-      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+      AZURE_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.HARNESS_AZURE_TENANT_ID != '' && vars.HARNESS_AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
       # The schedule always runs main. A manual run checks out the ref it was started on, so a
       # harness change can be tried on its branch before merge. The workflow file itself comes
@@ -199,9 +199,9 @@ jobs:
         if: env.AZURE_ON == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
           # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
           allow-no-subscriptions: true
 
@@ -774,7 +774,7 @@ jobs:
   collect-send:
     needs: [collect-prs, collect-runs]
     # Only with Azure Monitor set up; the rows stay in the two artifacts otherwise.
-    if: ${{ always() && vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    if: ${{ always() && vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: harness-main  # the federated credential is bound to this environment
@@ -794,9 +794,9 @@ jobs:
       - name: Azure login (OIDC)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
       - name: Send collector rows to Azure Monitor
         env:

@@ -48,7 +48,7 @@ cmd_add_repo() {
     *) refuse "GitHub environment $ENVN on $REPO: ${ENV_STATE#*: }. Nothing is created. Fix: repo Settings > Environments >
    $ENVN > Deployment branches and tags: Selected branches and tags, with ${ENV_BRANCH:-the default branch} only, then run add-repo again." ;;
   esac
-  [ -z "$VAR_PROBLEMS" ] || refuse "GitHub variables that are not this install's:$VAR_PROBLEMS"
+  [ -z "$VAR_PROBLEMS" ] || refuse "GitHub variables that could not be read:$VAR_PROBLEMS"
   if [ -n "$REFUSED" ]; then say ""; say "REFUSED:$REFUSED"; fi
   if [ "$DRY" = 1 ]; then
     say ""; say "Dry run: nothing changed."

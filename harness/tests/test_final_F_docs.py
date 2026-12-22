@@ -148,7 +148,7 @@ def test_a_workflow_input_the_docs_tell_you_to_tick_exists():
     bad = []
     for rel, text in _docs_text().items():
         for line in text.splitlines():
-            if not re.search(r"advisory-watch|Run workflow|by hand", line):
+            if not re.search(r"advisory-watch|repo-watch|Run workflow|by hand", line):
                 continue
             for m in re.finditer(r'tick(?:ed)? "([^"]+)"|"([^"]+)" ticked|tick(?:ed)? \*\*([^*]+)\*\*', line):
                 label = next(g for g in m.groups() if g)

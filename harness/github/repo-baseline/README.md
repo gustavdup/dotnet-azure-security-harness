@@ -60,7 +60,7 @@ Actions with OIDC.
   runs), Dependabot alerts and security updates, secret scanning and push protection (where the
   tier or visibility makes them available), and `[environments.harness-main]` (default branch only).
   `verify` checks the live `harness-main` environment whatever the config lists
-  (`env.harness-main.floor`), and fails when `AZURE_CLIENT_ID` is set but the environment does not
+  (`env.harness-main.floor`), and fails when `HARNESS_AZURE_CLIENT_ID` is set but the environment does not
   exist (the first workflow that names it would create it with no branch limit). An environment
   with required reviewers is sent `can_admins_bypass: false`, so a repo admin cannot deploy past
   the reviewers, and `verify` FAILs `env.<name>.admin_bypass` when the live value is true (3.3.1;

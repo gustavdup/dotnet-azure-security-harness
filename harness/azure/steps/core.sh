@@ -7,7 +7,8 @@
 # Guards ported from the 3.3.1 full run (none may be lost):
 #   env_guard       the GitHub environment is limited to the default branch before any credential
 #                   (plan: REFUSED; apply: checked again just before the identity, lib/github.sh)
-#   vars_check      a GitHub variable that holds another value is never overwritten (REFUSED)
+#   vars_check      every GitHub variable is read before it is written (UNREADABLE: REFUSED); 4.0.0: the
+#                   harness's own names only (HARNESS_AZURE_*), so a repo's own AZURE_* is never touched
 #   retention_guard retention is never lowered without --lower-retention (below)
 #   placement       subscription, tenant and resource group from setup.env only with --yes (lib/common.sh)
 #   names           a group that cannot be listed stops before anything is saved (lib/names.sh derive)
@@ -84,7 +85,7 @@ step_core_plan() {
    Environments > $ENVN > Deployment branches and tags: Selected branches and tags, with ${ENV_BRANCH:-the default branch} only
    (or repo-baseline apply, harness/docs/SETUP-GUIDE.md 1.3), then run setup.sh again." ;;
   esac
-  [ -z "$VAR_PROBLEMS" ] || refuse "GitHub variables that are not this install's:$VAR_PROBLEMS"
+  [ -z "$VAR_PROBLEMS" ] || refuse "GitHub variables that could not be read:$VAR_PROBLEMS"
 }
 
 core_group_workspace() {  # 3.3.1 stage A: every call retried once (a transient "Not Found" on a re-run, item 18)

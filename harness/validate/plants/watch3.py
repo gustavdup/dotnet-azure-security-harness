@@ -368,7 +368,7 @@ def s3_estate_kev_once():
     comps = load_manifest(AW / "stack-manifest.yml")
     with tempfile.TemporaryDirectory() as d:
         sent = []
-        for name, scope, check in (("app1", "repo", "advisory-watch"), ("app2", "repo", "advisory-watch"),
+        for name, scope, check in (("app1", "repo", "repo-watch"), ("app2", "repo", "repo-watch"),
                                    ("estate", "estate", "estate-watch")):
             alerts, _ = _s3_run(comps, scope, check, Path(d) / name)
             sent += [(name, a["check_id"]) for a in alerts if a["component_id"] == "fortigate-vpn" and a["advisory_id"] == "CVE-2025-68686"]
@@ -380,7 +380,7 @@ def control_s3_repo_kev_still_alerts():
     from advisory_watch.manifest import load_manifest
     comps = load_manifest(AW / "stack-manifest.yml")
     with tempfile.TemporaryDirectory() as d:
-        alerts, _ = _s3_run(comps, "repo", "advisory-watch", d)
+        alerts, _ = _s3_run(comps, "repo", "repo-watch", d)
     got = [(a["component_id"], a["page"]) for a in alerts if a["advisory_id"] == "CVE-2023-38180"]
     return got == [("dotnet-runtime", True)], f"alerts: {got}"
 
@@ -389,16 +389,17 @@ def s3_estate_item_retired():
     """3.4.0 S3 (plan 8.6 step 4): a product repo's watch tracked a KEV FortiGate item in 3.3.1 (K2
     kept KEV items). With --scope repo it must be sent once as Resolved and dropped, so the estate
     watch alone tracks it (no double tracking, no overdue escalation from the product repo)."""
+    from advisory_watch import tracking as T
     from advisory_watch.manifest import load_manifest
     comps = load_manifest(AW / "stack-manifest.yml")
-    key = "advisory-watch:cisa_kev:CVE-2018-13379:fortigate-vpn"
-    tracked = {"schema": 1, "items": {key: {
-        "check_id": "advisory-watch", "feed": "cisa_kev", "advisory_id": "CVE-2018-13379", "component_id": "fortigate-vpn",
+    key = "repo-watch:cisa_kev:CVE-2018-13379:fortigate-vpn"
+    tracked = {"schema": T.TRACKED_SCHEMA, "items": {key: {
+        "check_id": "repo-watch", "feed": "cisa_kev", "advisory_id": "CVE-2018-13379", "component_id": "fortigate-vpn",
         "severity": "critical", "title": "FortiOS SSL VPN", "kev": True, "url": None, "rule": "kev", "customer_action": None,
         "first_seen": "2026-12-10T12:00:00Z", "due": "2026-12-11T12:00:00Z"}}}
     with tempfile.TemporaryDirectory() as d:
-        _, first = _s3_run(comps, "repo", "advisory-watch", d, tracked)
-        _, second = _s3_run(comps, "repo", "advisory-watch", d)
+        _, first = _s3_run(comps, "repo", "repo-watch", d, tracked)
+        _, second = _s3_run(comps, "repo", "repo-watch", d)
     a = [(i["dedup_key"], i["state"]) for i in first if i["component_id"] == "fortigate-vpn"]
     b = [i["dedup_key"] for i in second if i["component_id"] == "fortigate-vpn"]
     return a == [(key, "Resolved")] and b == [], f"first run: {a}; second run: {b}"

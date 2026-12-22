@@ -102,7 +102,7 @@ def i11_spelling():
 
 def i11_zero_matches():
     from harnesslib import estate as E
-    o = E.kev_sweep(_pad_kev([]), AW / "stack-manifest.yml", {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
+    o = E.kev_sweep(_pad_kev([]), AW / "stack-manifest.yml", {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
     # Exactly the canary branch (3.3.1 T1): no other reason exists for "no KEV match at all".
     return (o.status, o.reason) == ("ERROR", "kev_canary_not_matched"), f"EST-01 on a catalogue with no match for the manifest={o.status}:{o.reason} {o.passed}/{o.total}"
 

@@ -313,7 +313,7 @@ def records_deleted(calls):
 
 
 def install_vars(repo):
-    v = {"AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001", "AZURE_TENANT_ID": S.TENANT, "AZURE_SUBSCRIPTION_ID": S.SUB,
+    v = {"HARNESS_AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001", "HARNESS_AZURE_TENANT_ID": S.TENANT, "HARNESS_AZURE_SUBSCRIPTION_ID": S.SUB,
          "AZURE_MONITOR_DCR_ENDPOINT": "value-dcrEndpoint",
          "AZURE_MONITOR_DCR_ID": "/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x", "HARNESS_AZURE_SCHEMA": "3"}
     return {f"{repo} {k}": x for k, x in v.items()}
@@ -452,7 +452,7 @@ def test_teardown_harness_keeps_the_estate_part_and_what_it_pages_through(tmp_pa
     assert not {"harness-core", "harness-notify"} & records_deleted(calls)     # round 3 N4: held, so kept
     assert "harness-estate-alerts" not in records_deleted(calls)
     gone = {k for k in vars_ if k not in g.gh["vars"]}
-    assert f"{S.REPO} AZURE_CLIENT_ID" in gone and f"{S.REPO} HARNESS_AZURE_SCHEMA" in gone
+    assert f"{S.REPO} HARNESS_AZURE_CLIENT_ID" in gone and f"{S.REPO} HARNESS_AZURE_SCHEMA" in gone
     assert "o/harness AZURE_ESTATE_CLIENT_ID" in gone
     assert g.state["group"] is not None
 
@@ -563,16 +563,20 @@ def test_variables_that_are_not_this_installs_are_kept(tmp_path):
     foreign = "99999999-8888-7777-6666-555555555555"
     st = install_state()
     st["identities"]["id-harness-github"]["fics"].append(["github-o-svc", "repo:o/svc:environment:harness-main"])
-    vars_ = {**install_vars(S.REPO), f"{S.REPO} AZURE_CLIENT_ID": foreign,
-             **install_vars("o/svc"), "o/svc AZURE_MONITOR_DCR_ID": "dcr-of-another-install"}
+    vars_ = {**install_vars(S.REPO), f"{S.REPO} HARNESS_AZURE_CLIENT_ID": foreign,
+             **install_vars("o/svc"), "o/svc AZURE_MONITOR_DCR_ID": "dcr-of-another-install",
+             # 4.0.0: a repo's own azure/login name, even with this install's value, is never the harness's.
+             "o/svc AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001"}
     g = Group(tmp_path, st, repo_vars=vars_)
     p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
     after = g.gh["vars"]
-    assert after[f"{S.REPO} AZURE_CLIENT_ID"] == foreign and "AZURE_CLIENT_ID on o/app: kept" in p.stdout
+    assert after[f"{S.REPO} HARNESS_AZURE_CLIENT_ID"] == foreign and "HARNESS_AZURE_CLIENT_ID on o/app: kept" in p.stdout
     assert f"{S.REPO} AZURE_MONITOR_DCR_ID" not in after and f"{S.REPO} HARNESS_AZURE_SCHEMA" not in after
     assert "o/svc AZURE_MONITOR_DCR_ID" in after and "o/svc HARNESS_AZURE_SCHEMA" in after    # another install's DCR
-    assert "o/svc AZURE_CLIENT_ID" not in after                                               # every connected repo
+    assert "o/svc HARNESS_AZURE_CLIENT_ID" not in after                                               # every connected repo
+    assert after["o/svc AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
+    assert not [c for c in calls if c["tool"] == "gh" and c["argv"][:1] == ["variable"] and c["argv"][2:3] == ["AZURE_CLIENT_ID"]]
 
 
 def test_keep_github_keeps_every_variable(tmp_path):

@@ -334,9 +334,9 @@ def test_a_pull_request_cannot_switch_off_a_check_for_itself(tmp_path, config_di
 
 
 def test_an_optional_check_in_another_workflow_can_be_switched_off(tmp_path, config_dir):
-    _rollout(config_dir, {"advisory-watch": OFF})
+    _rollout(config_dir, {"repo-watch": OFF})
     v = A.aggregate(tmp_path / "res", config_dir, "repo-watch", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
-    assert next(r for r in v.rows if r.check_id == "advisory-watch").reason == A.SWITCHED_OFF
+    assert next(r for r in v.rows if r.check_id == "repo-watch").reason == A.SWITCHED_OFF
 
 
 @pytest.mark.parametrize("cid", ["PR-02", "EST-02"])

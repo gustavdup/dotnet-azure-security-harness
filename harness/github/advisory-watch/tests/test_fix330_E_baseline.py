@@ -9,7 +9,7 @@ from advisory_watch.state import STATE_SCHEMA_VERSION
 from .conftest import NOW, FakeHttp
 from .test_runner import Collect, default_feeds, go
 
-KEV_KEY = "advisory-watch:cisa_kev:CVE-2025-68686:fortigate-vpn"
+KEV_KEY = "repo-watch:cisa_kev:CVE-2025-68686:fortigate-vpn"
 
 
 def _state(tmp_path):
@@ -31,7 +31,7 @@ def test_manual_baseline_alerts_kev_names_the_rest_and_is_error(tmp_path, compon
     assert absorbed
     for item in absorbed:
         feed, adv, comp = item.split(" ")
-        key = f"advisory-watch:{feed}:{adv}:{comp}"
+        key = f"repo-watch:{feed}:{adv}:{comp}"
         assert key in st["feeds"][feed]["seen_baseline"] and key not in st["feeds"][feed]["seen"]
     posts = [a for a in sink.alerts() if a["source"] == "state"]
     assert len(posts) == 1 and posts[0]["title"] == "Advisory watch baseline run (manual)"
@@ -84,7 +84,7 @@ def test_schema_1_state_is_reseeded(tmp_path, components, rules):
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
     assert code == EXIT_ERROR and summary["state_reset"]
     assert any(a["advisory_id"] == "CVE-2025-68686" for a in sink.alerts())
-    assert _state(tmp_path)["schema_version"] == STATE_SCHEMA_VERSION == 2
+    assert _state(tmp_path)["schema_version"] == STATE_SCHEMA_VERSION == 3
 
 
 def test_new_feed_baseline_is_named_and_not_a_pass(tmp_path, components, rules):

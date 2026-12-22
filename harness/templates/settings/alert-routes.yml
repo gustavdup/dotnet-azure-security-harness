@@ -19,7 +19,7 @@ version: 1
 # Every not_wake_up item below is level notify: Teams and e-mail on ag-<stem>-notify, working hours.
 # Moving an item between the lists changes its rule's action group too. With the optional escalation
 # Logic App, a call or text page not Acknowledged or Closed within 15 minutes pages the backup.
-# GitHub-side pages (notify step route page: advisory-watch KEV, EST-01, EST-07, the estate watch)
+# GitHub-side pages (notify step route page: repo-watch KEV, EST-01, EST-07, the estate watch)
 # reach a phone only through the W-6 rule, so W-6's level is their level; the overdue KEV rule
 # (exploited-vulnerability-overdue) follows W-6 too. Read by harness/azure/lib/paging_levels.py at
 # deploy (setup.sh github-alerts, estate-alerts, estate-vpn) and checked by the notify step.
@@ -63,7 +63,7 @@ wake_up:
   - id: W-6
     level: text
     name: "KEV match on a component we run or ship (for example the FortiGate, or an app package with a Dependabot alert) (P-6)"
-    source: "advisory-watch and nightly EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
+    source: "repo-watch and nightly EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
     owner: "[Network owner] for Fortinet, else [Security owner]"
     first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
   - id: V-3b
@@ -122,7 +122,7 @@ github:
   # and EST-01-ESTATE (3.4.0) are the harness repo's estate watch and estate KEV sweep: the only place
   # a KEV match on a shared service (FortiGate, Entra, App Service) is reported, so they page there.
   # The harness repo's repo workflows (repo-watch, repo-nightly) still never page.
-  page_allowed_checks: [advisory-watch, EST-01, EST-07, estate-watch, EST-01-ESTATE]
+  page_allowed_checks: [repo-watch, EST-01, EST-07, estate-watch, EST-01-ESTATE]
   # A page is only valid for these sources, all KEV (exploited in the wild): cisa_kev (advisory
   # watch), EST-01 and EST-01-ESTATE (nightly KEV sweeps) and dependabot-kev (an app Dependabot alert whose CVE is in
   # KEV; sent by EST-07 the first night it sees the alert in KEV, not when it is overdue).

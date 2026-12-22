@@ -43,7 +43,7 @@ def test_an_estate_kev_match_pages_in_the_harness_repo(path, workflow, check, so
 @pytest.mark.parametrize("path", COPIES, ids=["config", "template"])
 @pytest.mark.parametrize("workflow, check, source, kw, want", [
     # The harness repo's own repo workflows still never page (one advisory, one page: the product repo's).
-    ("repo-watch", "advisory-watch", "cisa_kev", {}, "teams"),
+    ("repo-watch", "repo-watch", "cisa_kev", {}, "teams"),
     ("repo-nightly", "EST-01", "EST-01", {}, "teams"),
     # The producer must ask for the page; a non-KEV estate advisory is Teams (N-7).
     ("estate-watch", "estate-watch", "cisa_kev", {"page": False}, "teams"),
@@ -65,7 +65,7 @@ def test_controls_nothing_else_pages(path, workflow, check, source, kw, want, mo
 def test_a_product_repo_kev_match_still_pages(path, monkeypatch):
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
     routes = N.load_routes(path)
-    assert N.route_for(kev("advisory-watch", "cisa_kev"), routes, "repo-watch", "schedule") == "page"
+    assert N.route_for(kev("repo-watch", "cisa_kev"), routes, "repo-watch", "schedule") == "page"
     assert N.route_for(kev("EST-01", "EST-01"), routes, "repo-nightly", "schedule") == "page"
 
 

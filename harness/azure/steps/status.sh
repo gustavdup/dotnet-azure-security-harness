@@ -191,7 +191,7 @@ status_snapshot() {  # status_snapshot FILE: read only; the raw answers go to a 
   entra_exports > "$d/entra-exports.tsv" || true
   : > "$d/vars.tsv"
   for r in $(teardown_repos); do
-    for v in $GENERIC_VARS $HARNESS_VARS HARNESS_AZURE_SCHEMA; do
+    for v in $HARNESS_VARS HARNESS_AZURE_SCHEMA; do
       if val="$(var_get "$r" "$v")"; then printf '%s\t%s\t%s\n' "$r" "$v" "$val" >> "$d/vars.tsv"
       else printf '%s\t%s\t\000unset\n' "$r" "$v" >> "$d/vars.tsv"; fi
     done

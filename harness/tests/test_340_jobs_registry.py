@@ -31,7 +31,7 @@ EXPECTED = {
                        "HX-COVERAGE", "HX-FLAKY", "EST-10",    # 4.0.0 (F0)
                        "HX-SELFIMPROVE"},                     # 4.0.0 (FX1: every night, also when switched off)
     "self-improve": set(),                                        # 4.0.0: its health check runs in the nightly
-    "repo-watch": {"advisory-watch"},
+    "repo-watch": {"repo-watch"},                                  # 4.0.0: was advisory-watch
     "estate-github": {"EST-01-ESTATE", "EST-09", "GH-ORG", "HX-RELEASE", "AW-HEARTBEAT-ESTATE"},
     "estate-azure": {"EST-04", "EST-05", "EST-08"},
     "estate-watch": {"estate-watch"},
@@ -177,7 +177,7 @@ def _kev():
 
 
 def _state(seen=()):
-    return {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {k: "x" for k in seen}}}}
+    return {"schema_version": 3, "feeds": {"cisa_kev": {"seen": {k: "x" for k in seen}}}}
 
 
 def _comp_ids(detail: str) -> set[str]:
@@ -583,7 +583,7 @@ def test_the_estate_watch_is_a_watch_for_notify_and_may_record_a_first_run_basel
     assert result.BASELINE_ALLOWED["GH-ORG"] == ("baseline_recorded",)
 
 
-@pytest.mark.parametrize("cid", ["estate-watch", "advisory-watch"])
+@pytest.mark.parametrize("cid", ["estate-watch", "repo-watch"])
 def test_a_watch_with_no_component_in_its_scope_may_report_not_configured(reg, cid):
     # S3: no component in scope -> NOT_RUN not_configured (a repo whose manifest lists only estate
     # components; a harness repo with no estate component, where EST-01-ESTATE also reports it).
