@@ -353,8 +353,8 @@
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 4,
-      "template_hash": "b98f167a761d35f4",
+      "revision": 5,
+      "template_hash": "dd3c7361989ca9a7",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -1998,7 +1998,7 @@
       ],
       "example": "",
       "comment": [
-        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO (recorded here after the first run)."
+        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: no estate-jobs-missed rule, and core-reader refuses. Never a product repo."
       ],
       "targets": [
         {

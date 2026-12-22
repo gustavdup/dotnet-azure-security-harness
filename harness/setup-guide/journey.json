@@ -64,7 +64,7 @@
    "#use-15-identities-and-permissions"
   ],
   "choice_note": "GitHub only: the pull request gate and the scheduled jobs, alerts to Teams. GitHub plus Azure: also pages by SMS and voice, and the dashboards. Full: also the Azure and Entra starter kit and FortiGate. Which one fits: [recommended setups](#use-9-recommended-setups). The page uses your choice for \"you are here\".",
-  "if_fails": "A person or a right is missing: do the stages that do not need it first (GitHub before Azure), and ask the admin for the right before that stage; setup.sh doctor (2.0) names what is missing."
+  "if_fails": "A person or a right is missing: do the stages that do not need it first (GitHub before Azure), and ask the admin for the right before that stage; setup.sh doctor names what is missing."
  },
  "github": [
   {
@@ -269,7 +269,7 @@
     }
    ],
    "success": "\"Final verdict\" is green on the pull request; after the merge the push to the default branch runs pr-gate again and its notify job runs.",
-   "if_fails": "Final verdict fails with a missing result: see [Setup guide 7.7](#setup-77-final-verdict-fails-with-missing-result). PR-06-SEC no_security_tests_found: add a security test project (models in the harness repo, examples/security-tests/).",
+   "if_fails": "Final verdict fails with a missing result: see [Setup guide, \"Final verdict\" fails with \"missing result\"](#setup-77-final-verdict-fails-with-missing-result). PR-06-SEC no_security_tests_found: add a security test project (models in the harness repo, examples/security-tests/).",
    "see": [
     "#setup-19-open-the-pull-request",
     "#setup-113-work-in-drafts-mark-ready-to-merge",
@@ -384,39 +384,39 @@
  "azure": {
   "core": {
    "success": "setup.sh status shows core installed; the repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA.",
-   "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide 7.1](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found). A product repo is connected afterwards with add-repo (2.10), not by running core again. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide, `AADSTS700213` or \"No matching federated identity record found\"](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found). A product repo is connected afterwards with add-repo (step \"Connect your product repos\"), not by running core again. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "notify": {
    "success": "Four action groups exist; every new e-mail receiver entered the confirmation code within 30 minutes; the action group Test button reaches the on-call phone (3.2).",
-   "if_fails": "A number or address refused by the page or the plan: fix it in setup.env and plan again. No SMS on the test: check the country code and the receiver's opt-out. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "A number or address refused by the page or the plan: fix it in setup.env and plan again. No SMS on the test: check the country code and the receiver's opt-out. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "estate-logs": {
    "success": "status shows estate-logs installed and setup.env records ACTIVITY_LOG_IN_WORKSPACE.",
-   "if_fails": "Entra export refused: it needs a Global or Security Administrator; the Activity Log part still installs. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "Entra export refused: it needs a Global or Security Administrator; the Activity Log part still installs. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "github-alerts": {
    "success": "The harness alert rules are listed in the group and enabled (11 with ESTATE_REPO set, which adds estate-jobs-missed; the plan names the repo it watches).",
-   "if_fails": "Run core and notify first (the plan says REFUSED with the missing step). ESTATE_REPO is the harness repo, never a product repo: a wrong one makes estate-jobs-missed fire for jobs that never run there. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "Run core and notify first (the plan says REFUSED with the missing step). ESTATE_REPO is the harness repo, never a product repo: a wrong one makes estate-jobs-missed fire for jobs that never run there. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "github-dashboards": {
    "success": "The three dashboards open from the finish card links.",
-   "if_fails": "Microsoft.Dashboard not registered: the plan names the az provider register command. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "Microsoft.Dashboard not registered: the plan names the az provider register command. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "estate-alerts": {
    "success": "The starter rules and W-4c are listed in the group.",
-   "if_fails": "Run estate-logs first: the rules read its tables. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "Run estate-logs first: the rules read its tables. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "estate-dashboard": {
    "success": "The Azure and Entra dashboard opens from the finish card.",
-   "if_fails": "Empty panels on day one are normal until the exports deliver rows (up to an hour). DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "Empty panels on day one are normal until the exports deliver rows (up to an hour). DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "estate-vpn": {
    "success": "The VPN rules for your VPN_LOG_SOURCE are listed.",
-   "if_fails": "VPN_LOG_SOURCE none: nothing is deployed, by design. Entra source without P1 or P2: use a FortiGate source. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "VPN_LOG_SOURCE none: nothing is deployed, by design. Entra source without P1 or P2: use a FortiGate source. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   },
   "core-reader": {
    "success": "status lists the estate reader identity with its credential.",
-   "if_fails": "ESTATE_REPO is empty: set it to the harness repo (the plan refuses). The harness repo's estate environment is not limited to the default branch: fix it in the repo settings (the plan names it); setup creates it when it is missing. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
+   "if_fails": "ESTATE_REPO is empty: set it to the harness repo (the plan refuses). The harness repo's estate environment is not limited to the default branch: fix it in the repo settings (the plan names it); setup creates it when it is missing. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run)."
   }
  },
  "prove": [
@@ -436,7 +436,7 @@
      "cmd": "git switch -c drill/pr-04\n# add a made-up SQL connection string with a 12+ character password to appsettings.Development.json\ngit commit -am \"drill: PR-04\" && git push -u origin drill/pr-04 && gh pr create --fill"
     },
     {
-     "text": "Repeat for the plants in [Setup guide 5.1](#setup-51-plant-findings-in-a-pull-request) (key file, vulnerable package, SQL concatenation, failing and skipped tests, Bicep, SDK pin, harness pin)."
+     "text": "Repeat for the plants in [Setup guide, Plant findings in a pull request](#setup-51-plant-findings-in-a-pull-request) (key file, vulnerable package, SQL concatenation, failing and skipped tests, Bicep, SDK pin, harness pin)."
     }
    ],
    "success": "Each plant blocks with its check (PR-04 for the secret), the job that owns it is red, and \"Final verdict\" fails. A gate in warn mode shows WARN with its date.",
@@ -462,14 +462,14 @@
      "cmd": "gh workflow run repo-nightly.yml -R OWNER/APP\ngh workflow run repo-watch.yml -R OWNER/APP"
     },
     {
-     "text": "Full setup: the estate jobs in the harness repo ran in 2.11; run them again here if their first run was before stage 2 finished (gh workflow run estate-github.yml -R OWNER/HARNESS)."
+     "text": "Full setup: the estate jobs in the harness repo ran in the step \"Estate jobs in the harness repo\"; run them again here if their first run was before stage 2 finished (gh workflow run estate-github.yml -R OWNER/HARNESS)."
     },
     {
      "text": "With Azure: in the portal, Monitor > Alerts > Action groups > the page group > Test, and acknowledge it as the runbook says."
     }
    ],
-   "success": "Both finish in under 15 minutes; the Teams card arrives ([Setup guide 5.5](#setup-55-test-teams-card)); the test SMS or call reaches the on-call phone.",
-   "if_fails": "EST-07 or GH-BASELINE ERROR: the token lacks a permission (the row names it). No Teams post: [Setup guide 7.5](#setup-75-teams-returns-429-too-many-requests).",
+   "success": "Both finish in under 15 minutes; the Teams card arrives ([Setup guide, Test Teams card](#setup-55-test-teams-card)); the test SMS or call reaches the on-call phone.",
+   "if_fails": "EST-07 or GH-BASELINE ERROR: the token lacks a permission (the row names it). No Teams post: [Setup guide, Teams returns 429 (too many requests)](#setup-75-teams-returns-429-too-many-requests).",
    "see": [
     "#setup-52-run-the-nightly-and-the-watch-by-hand",
     "#setup-55-test-teams-card",
@@ -498,7 +498,7 @@
     }
    ],
    "success": "Rows with RecordType check and result for repo-nightly; the dashboard panels fill.",
-   "if_fails": "Nothing after 30 minutes: [Setup guide 7.1](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found) and [7.2](#setup-72-rows-do-not-arrive-in-harnessresults_cl). A product repo with no rows at all: it was never connected, run add-repo for it (2.10).",
+   "if_fails": "Nothing after 30 minutes: [Setup guide, `AADSTS700213` or \"No matching federated identity record found\"](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found) and [Rows do not arrive](#setup-72-rows-do-not-arrive-in-harnessresults_cl). A product repo with no rows at all: it was never connected, run add-repo for it (step \"Connect your product repos\").",
    "see": [
     "#setup-211-confirm-rows-arrive",
     "#setup-31-the-grafana-dashboards",
@@ -566,7 +566,7 @@
     }
    ],
    "success": "status lists a federated credential per repo; each product repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA; the github-alerts plan lists it under \"repos expected to report\".",
-   "if_fails": "REFUSED because the repo already holds AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID with another value (its own deploys): see [Setup guide 2.17](#setup-217-connect-one-more-repo). A row later says not_configured: that repo was never connected, run add-repo for it. The credential and the rule writes page W-4 once. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run).",
+   "if_fails": "REFUSED because the repo already holds AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID with another value (its own deploys): see [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). A row later says not_configured: that repo was never connected, run add-repo for it. The credential and the rule writes page W-4 once. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run).",
    "see": [
     "#setup-217-connect-one-more-repo",
     "#use-19-onboarding-a-new-product-repo"
@@ -601,7 +601,7 @@
     }
    ],
    "success": "The three runs finish green or with findings, never ERROR for a missing token; their rows arrive for the harness repo; estate-jobs-missed stays quiet.",
-   "if_fails": "GH-ORG or EST-09 ERROR: ESTATE_GITHUB_TOKEN is missing or lacks a permission (the row names it); set it again on environment harness-main, never as a repo secret. GH-ORG NOT_CONFIGURED on a personal account is expected. EST-05 ERROR: ESTATE_DEPLOYMENTS_TOKEN on harness-estate. estate-azure cannot log in: run core-reader (2.9).",
+   "if_fails": "GH-ORG or EST-09 ERROR: ESTATE_GITHUB_TOKEN is missing or lacks a permission (the row names it); set it again on environment harness-main, never as a repo secret. GH-ORG NOT_CONFIGURED on a personal account is expected. EST-05 ERROR: ESTATE_DEPLOYMENTS_TOKEN on harness-estate. estate-azure cannot log in: run core-reader (step core-reader).",
    "see": [
     "#setup-212-step-core-reader-optional-read-only-identity-for-the-estate-jobs",
     "#setup-appendix-b-every-variable-and-secret",
@@ -617,7 +617,7 @@
     "A clone of the harness at the new tag, with the install's setup.env copied in (mode 600)"
    ],
    "success": "The plan lists the GitHub part (and core or notify only when their revision rose), then status shows every step installed at the new version, with no drift.",
-   "if_fails": "DRIFT in the plan: someone changed a harness rule, dashboard or action group in the portal, or a drift record is missing; read [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal), then rerun with --overwrite-drift (it covers every step of the upgrade). A step refused for a missing right: ask for it, the plan names it. It pages W-4 once: tell the person on call."
+   "if_fails": "DRIFT in the plan: someone changed a harness rule, dashboard or action group in the portal, or a drift record is missing; read [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal), then rerun with --overwrite-drift (it covers every step of the upgrade). A step refused for a missing right: ask for it, the plan names it. It pages W-4 once: tell the person on call."
   },
   "add-repo": {
    "why": "Each product repo sends its rows with its own federated credential and variables; add-repo adds both without redeploying core or notify.",
@@ -626,16 +626,17 @@
     "The install's setup.env in this clone"
    ],
    "success": "status lists the new repo's credential; the repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA; its next nightly sends rows.",
-   "if_fails": "REFUSED for a variable the repo already uses for its own deploys: [Setup guide 2.17](#setup-217-connect-one-more-repo). DRIFT on the rerun of github-alerts: [Setup guide 2.16](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal)."
+   "if_fails": "REFUSED for a variable the repo already uses for its own deploys: [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). DRIFT on the rerun of github-alerts: [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal)."
   },
   "teardown": {
    "why": "Removes one part (github, harness or all) by tags and exact names; what other teams' rules or exports still use is kept.",
    "needs": [
     "The install's setup.env",
-    "Contributor (Owner for role assignments) on the resource group"
+    "Contributor (Owner for role assignments) on the resource group",
+    "To remove the workspace and the group (teardown harness or all): Reader on the subscription, and Security Administrator in Entra (or Reader at /providers/Microsoft.aadiam) to read the diagnostic settings; to delete this install's exports (all): Monitoring Contributor on the subscription and Security Administrator"
    ],
    "success": "The plan's Delete list is what you expected; after the run status no longer lists the removed part; the group goes only when nothing else is left in it.",
-   "if_fails": "A listing that fails stops with nothing deleted, or keeps the workspace and the group (exports could not be read); the plan prints the by-hand commands. It pages W-4 once unless W-4 itself goes."
+   "if_fails": "A listing that fails stops with nothing deleted. Exports that could not be read keep the workspace and the group: the run ends \"not complete\" (exit 3); run it again with the read rights above. An export this install created that could not be deleted stops the run before anything else is deleted (exit 3), with the command to delete it by hand. It pages W-4 once unless W-4 itself goes."
   }
  }
 }

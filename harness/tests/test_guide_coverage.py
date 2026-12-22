@@ -381,3 +381,29 @@ def test_every_azure_card_says_what_to_do_about_drift():
         assert ("type the resource group name" in card) == (sid == "teardown"), sid
     teardown = page.split('id="step-teardown"', 1)[1].split("</section>", 1)[0]
     assert "github|harness|all" not in teardown and "TARGET is <code>github</code>" in teardown
+
+
+# ---- 3.4.0 round 3 review (G17): no number clash between the page and SETUP-GUIDE, estate-jobs kind ----
+
+def test_read_more_labels_to_setup_guide_parts_1_and_2_leave_the_number_out():
+    """round 3 R3-6: the page numbers its Azure steps 2.1 to 2.12 in another order than SETUP-GUIDE part 2."""
+    labels = re.findall(r"Setup guide: ([^<]+)</a>", _visible_html())
+    assert labels
+    assert not [x for x in labels if re.match(r"[12]\.\d+ ", x)], labels
+    assert "Setup guide: Remove a part" in _visible_html()
+
+
+def test_the_journeys_inline_links_name_the_section_not_a_number():
+    text = json.dumps(JOURNEY)
+    assert not re.findall(r"\[Setup guide \d+\.\d+\]", text)
+    assert not re.findall(r"\[\d+\.\d+\]\(#setup-", text)
+    assert "[Setup guide, Drift](#setup-216-drift" in text
+    assert "ran in 2.11" not in text and "(2.10)" not in text and "(2.9)" not in text
+
+
+def test_estate_jobs_stays_listed_for_github_plus_azure():
+    """round 3 N6, verified and kept: the estate jobs need github-alerts (estate-jobs-missed) and
+    core-reader (part core), both in "GitHub plus Azure", not the Azure and Entra kit; hiding the step
+    there would leave estate-jobs-missed firing with no step that sets up its jobs."""
+    items = {i["id"]: i for i in build.journey_order(JOURNEY, [])}
+    assert items["estate-jobs"]["estate"] is False and items["estate-jobs"]["optional"] is True
