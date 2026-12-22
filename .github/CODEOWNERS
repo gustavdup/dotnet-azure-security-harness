@@ -27,7 +27,18 @@
 /harness/azure/notify/                   @gustavdup  # TEST REPO
 /harness/azure/estate/                   @gustavdup  # TEST REPO
 /harness/setup-guide/                    @gustavdup  # TEST REPO
-/.claude/                                @gustavdup  # TEST REPO
+# Agent-locked paths (4.0.0): agent instructions, Claude Code settings, git attributes, local actions
+# and scanner ignore files (an ignore file is a suppression). Unanchored: they match in every folder.
+AGENTS.md                                @gustavdup  # TEST REPO
+CLAUDE.md                                @gustavdup  # TEST REPO
+**/.claude/                              @gustavdup  # TEST REPO
+.gitattributes                           @gustavdup  # TEST REPO
+.gitmodules                              @gustavdup  # TEST REPO
+action.yml                               @gustavdup  # TEST REPO
+action.yaml                              @gustavdup  # TEST REPO
+.gitleaksignore                          @gustavdup  # TEST REPO
+.semgrepignore                           @gustavdup  # TEST REPO
+.trivyignore                             @gustavdup  # TEST REPO
 # The team's own Azure alert rules (the team's owner at hand-over)
 /team-azure-alerts/                      @gustavdup  # TEST REPO
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)

@@ -314,7 +314,7 @@ tokens > Generate. Resource owner: the org. Repository access: only this repo. E
 - `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, EST-07 and GH-ACCESS): Repository permissions, all
   **Read**: Administration, Metadata (collaborators with write access, for the single-maintainer
   check), Variables, Environments, Actions (OIDC subject template; GH-ACCESS reads the nightly's
-  run history), Issues (labels), Contents (CODEOWNERS and its errors, `codeowners.floor`), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  run history), Issues (labels), Contents (CODEOWNERS and its errors, `codeowners.floor`), Webhooks (GH-ACCESS), Secrets (names only: repo-baseline `secrets.self_improve` checks no self-improvement secret is a repo secret), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it ERROR, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
@@ -2149,7 +2149,7 @@ Part 5, Fire drill
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | repo watch | `https://heartbeat.uptimerobot.com/...` |
 | `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`, `ESTATE_WATCH_HEARTBEAT_URL` | Secrets | Harness repo | Optional | `estate-github`, `estate-azure`, `estate-watch` (one each, so one job's ping never keeps another's monitor green) | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |

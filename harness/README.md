@@ -1264,7 +1264,7 @@ applies: with one required approval, someone must still approve each pull reques
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
 access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
-Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret
+Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
 the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
 secret works too); `ESTATE_READER_TOKEN` is only needed if

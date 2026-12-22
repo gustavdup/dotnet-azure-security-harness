@@ -172,12 +172,13 @@ stage_e2() {
 # install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
 # only from the deployed template's output, after the core deployment deployed successfully, so a repo
 # never sends 3.2.0 rows to a 3.1.x table.
-SCHEMA_TARGET=3
+# 4.0.0: schema 4 adds the self-improvement columns (collect.SI_SCHEMA).
+SCHEMA_TARGET=4
 deployed_schema() {  # schemaVersion output of the core deployment; 1 for a template from before 3.2.0
   local v; v="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
   case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
 }
-set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (3.3.0: 3) or more
+set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (4.0.0: 4) or more
   if [ "${SCHEMA_LEVEL:-1}" -ge "$SCHEMA_TARGET" ]; then
     if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
     else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi

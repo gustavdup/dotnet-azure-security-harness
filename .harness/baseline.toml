@@ -211,10 +211,32 @@ wait_timer = 0
 # env.harness-release.admin_bypass), so the owner, an admin, also approves each release run.
 deploy_from = "default_branch"
 deploy_tag_patterns = []
+# 4.0.0 (beta releases): release runs also from the gate branches (HARNESS_GATE_BRANCHES, minus main).
+deploy_branch_patterns = ["feature/**"]
 required_reviewers = ["gustavdup"]  # TEST REPO
 reviewer_teams = []
 # TEST REPO: single maintainer, who also starts the release run; with prevent_self_review the
 # only reviewer could never approve it. A team sets true and lists two people.
+prevent_self_review = false
+wait_timer = 0
+
+[environments.harness-self-improve]
+# 4.0.0 self-improvement: holds every self-improvement secret (the owner enters them, never this
+# tool). Default branch only, no reviewers (the weekly run cannot wait for a person).
+deploy_from = "default_branch"
+deploy_tag_patterns = []
+required_reviewers = []
+reviewer_teams = []
+prevent_self_review = false
+wait_timer = 0
+
+[environments.harness-drills]
+# 4.0.0 scheduled drills (drills.yml): holds HARNESS_DRILL_TOKEN (the marked test repos only).
+# Default branch only, no reviewers (a scheduled run cannot wait for a person).
+deploy_from = "default_branch"
+deploy_tag_patterns = []
+required_reviewers = []
+reviewer_teams = []
 prevent_self_review = false
 wait_timer = 0
 
@@ -258,6 +280,8 @@ expect_default_subject_template = true
 # access to the repo for its review to count.
 owners = ["@gustavdup"]  # TEST REPO
 # The paths .github/CODEOWNERS gives an owner in this repo (repo-baseline generate writes them).
+# The agent-locked patterns (AGENTS.md, CLAUDE.md, **/.claude/, scanner ignore files, ...) are added by
+# generate and probed by verify (codeowners.floor) whatever this list says; .github/CODEOWNERS has them.
 paths = [
   "/.github/",
   "/harness/",

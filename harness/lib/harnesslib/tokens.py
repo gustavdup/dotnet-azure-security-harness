@@ -62,6 +62,7 @@ def pick(env, check: str, job_token_var: str = "GH_API_TOKEN") -> tuple[str, str
 # Contents for CODEOWNERS (codeowners.floor), Webhooks for GH-ACCESS. On an organisation repo also
 # the organisation permission Administration: read (two-factor row, GH-ACCESS apps).
 READER_PERMISSIONS = ("Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, "
+                      "Secrets (names only, repo-baseline secrets.self_improve), "
                       "Code scanning alerts, Secret scanning alerts and Dependabot alerts")
 
 
