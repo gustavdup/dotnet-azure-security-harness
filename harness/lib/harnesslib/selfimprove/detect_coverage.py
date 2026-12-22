@@ -16,6 +16,10 @@ from pathlib import Path
 from .. import coverage
 from .model import Category, Evidence, LockedClass, Signal, SignalKind
 
+class IncompleteInventory(RuntimeError):
+    """A workflow the repo calls (its own or the harness's) could not be read."""
+
+
 _TEST_PATHS = ["**/test/**", "**/tests/**", "**/*Tests/**", "**/*.Tests/**"]
 
 
@@ -124,7 +128,11 @@ def detect(ctx) -> list:
     """detect.DetectContext -> list[model.Signal] of kind coverage."""
     repo_root = Path(ctx.repo_root)
     app = _app_of(repo_root)
-    gaps = coverage.find_gaps(repo_root, Path(ctx.harness_home), app,
-                              default_setup=default_setup_languages(ctx.gh, ctx.repo),
-                              harness_repo="" if ctx.is_harness_repo else ctx.harness_repo)
-    return [to_signal(g, ctx.repo, ctx.is_harness_repo, ctx.harness_repo) for g in gaps]
+    rep = coverage.inventory(repo_root, Path(ctx.harness_home), app,
+                             default_setup=default_setup_languages(ctx.gh, ctx.repo),
+                             harness_repo=ctx.repo if ctx.is_harness_repo else ctx.harness_repo)
+    if rep.coverage is not None and rep.coverage.incomplete:
+        # What the called workflows run is not known: no signal rather than a partial list (the
+        # detect step lists this detector as failed; HX-COVERAGE reports ERROR inventory_incomplete).
+        raise IncompleteInventory("; ".join(rep.coverage.incomplete)[:300])
+    return [to_signal(g, ctx.repo, ctx.is_harness_repo, ctx.harness_repo) for g in rep.gaps]

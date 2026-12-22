@@ -37,6 +37,9 @@ jobs:
     steps:
       - name: scan
         run: |
+          mkdir -p "$RUNNER_TEMP/semgrep" "$RUNNER_TEMP/checkov" "$RUNNER_TEMP/zizmor" "$RUNNER_TEMP/gitleaks"
+          echo "zizmor and checkov run elsewhere" > "$RUNNER_TEMP/zizmor/zizmor.json"
+          python -m tool parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json"
           docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -w /src "$SEMGREP_IMAGE" sh -c \\
             'semgrep scan --config p/csharp --config p/secrets --config /harness/rules --metrics=off --json'
   iac:
@@ -46,8 +49,10 @@ jobs:
           CANARY: /harness/canary/a.bicep
         run: |
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep
-          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep -o json
-          python -m tool parse-checkov --dir "$APP_INFRA_DIR"
+          mkdir -p "$RUNNER_TEMP/checkov"
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
+            -o json > "$RUNNER_TEMP/checkov/checkov.json"
+          python -m tool parse-checkov --dir "$APP_INFRA_DIR" --report "$RUNNER_TEMP/checkov/checkov.json"
   deps:
     runs-on: ubuntu-24.04
     steps:
@@ -115,6 +120,12 @@ def product(tmp_path: Path, caller: bool = True, dependabot: str | None = "nuget
            f"version: 2\nupdates:\n  - package-ecosystem: {dependabot}\n    directory: /\n"
            "  - package-ecosystem: github-actions\n    directory: /\n")
     return repo
+
+
+def _git(repo: Path) -> None:
+    git = ["git", "-C", str(repo)]
+    subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
 
 
 def gaps(repo: Path, home: Path, **kw):
@@ -233,8 +244,26 @@ def test_threshold_vendored_generated_and_excluded_paths(tmp_path, hx):
 def test_interpreter_line_names_the_language(tmp_path, hx):
     repo = product(tmp_path)
     for i in range(3):
-        _w(repo, f"scripts/run{i}", "#!/usr/bin/env ruby\nputs 1\n")
+        _w(repo, f"bin/run{i}", "#!/usr/bin/env ruby\nputs 1\n")
+    _git(repo)                                 # tracked: a bin/ folder in the index is source
     assert ids(gaps(repo, hx)) == ["coverage:language:ruby:code-scanning"]
+
+
+def test_build_output_counts_only_without_a_git_index(tmp_path, hx):
+    repo = product(tmp_path)
+    lang_files(repo, ".rb", 3, folder="out/gen")
+    assert gaps(repo, hx).gaps == []           # no git index: a build folder is left out
+    _git(repo)
+    assert ids(gaps(repo, hx)) == ["coverage:language:ruby:code-scanning"]   # tracked on purpose
+
+
+def test_a_tool_name_outside_a_command_is_not_a_run():
+    run = ("docker", "podman")
+    heads = cov._heads('mkdir -p "$RUNNER_TEMP/checkov" && docker run --rm -v "$PWD":/r -w /r "$CHECKOV_IMAGE" -d infra', run)
+    assert heads[0].startswith("mkdir") and heads[-1] == "checkov -d infra"
+    assert cov._heads("python -m x parse-checkov --report a/checkov.json", run) == ["python -m x parse-checkov --report a/checkov.json"]
+    assert cov._heads("docker run --rm bridgecrew/checkov:3.2 -f a.tf", run)[-1] == "checkov -f a.tf"
+    assert any(h.startswith("semgrep scan") for h in cov._heads("docker run img sh -c 'git x && semgrep scan --config p/go'", run))
 
 
 def test_markup_and_data_are_not_source(tmp_path, hx):
@@ -424,6 +453,8 @@ def test_unreadable_harness_workflow_invents_no_tool_gaps(tmp_path, hx):
     _w(repo, "mix.exs")
     rep = gaps(repo, hx)
     assert rep.coverage.incomplete and ids(rep) == ["coverage:ecosystem:mix:dependabot"]
+    out = detect.run(_ctx(repo, hx), ["coverage"])
+    assert out.signals == [] and out.failed and "IncompleteInventory" in out.failed[0]
 
 
 def test_reusable_workflow_of_another_owner_is_not_the_harness(tmp_path, hx):

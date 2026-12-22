@@ -33,7 +33,10 @@ jobs:
   iac:
     runs-on: ubuntu-24.04
     steps:
-      - run: docker run --rm -v "$PWD":/repo -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep
+      - run: |
+          mkdir -p "$RUNNER_TEMP/checkov"
+          docker run --rm -v "$PWD":/repo -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep > "$RUNNER_TEMP/checkov/checkov.json"
+          python -m tool parse-checkov --report "$RUNNER_TEMP/checkov/checkov.json"
   deps:
     runs-on: ubuntu-24.04
     steps:

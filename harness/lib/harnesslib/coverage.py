@@ -12,6 +12,7 @@ language, ecosystem or framework the tool supports. Only general facts live in t
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -94,6 +95,8 @@ class Capabilities:
     tools: dict
     skip_paths: list
     cloud_logins: list
+    build_output: list = field(default_factory=list)
+    container_runners: list = field(default_factory=list)
 
 
 def load_capabilities(harness_home: Path) -> Capabilities:
@@ -146,12 +149,15 @@ def load_capabilities(harness_home: Path) -> Capabilities:
                     raise PolicyError(f"{path}: {k}.{name}.contains: {exc}") from None
     return Capabilities(languages=data["languages"], ecosystems=data["ecosystems"],
                         infrastructure=data["infrastructure"], pipelines=data["pipelines"], tools=tools,
-                        skip_paths=list(data.get("skip_paths") or []), cloud_logins=list(data.get("cloud_logins") or []))
+                        skip_paths=list(data.get("skip_paths") or []), cloud_logins=list(data.get("cloud_logins") or []),
+                        build_output=list(data.get("build_output") or []),
+                        container_runners=list(data.get("container_runners") or []))
 
 
 # ---------------------------------------------------------------------------------- path helpers
 
 
+@functools.lru_cache(maxsize=1024)
 def _glob_rx(pattern: str) -> re.Pattern:
     """A glob on a repo path: `**` any number of folders, `*` and `?` within one name."""
     p = pattern.strip().lstrip("/")
@@ -209,13 +215,18 @@ def clean_item(value: str) -> str:
 
 def tracked_files(repo_root: Path) -> list[str]:
     """Repo-relative paths: `git ls-files` in a git checkout, else a walk without .git."""
+    return _files(repo_root)[0]
+
+
+def _files(repo_root: Path) -> tuple[list[str], bool]:
+    """(paths, from the git index)."""
     repo_root = Path(repo_root)
     if (repo_root / ".git").exists():
         try:
             out = subprocess.run(["git", "-C", str(repo_root), "ls-files", "-z"], capture_output=True, check=True,
                                  timeout=120).stdout
             files = [f for f in out.decode("utf-8", "replace").split("\0") if f]
-            return [f for f in files if (repo_root / f).is_file()][:MAX_FILES]
+            return [f for f in files if (repo_root / f).is_file()][:MAX_FILES], True
         except (OSError, subprocess.SubprocessError):
             pass
     files = []
@@ -224,8 +235,8 @@ def tracked_files(repo_root: Path) -> list[str]:
         for n in sorted(filenames):
             files.append(Path(dirpath, n).relative_to(repo_root).as_posix())
             if len(files) >= MAX_FILES:
-                return files
-    return files
+                return files, False
+    return files, False
 
 
 def _gitattributes_skips(repo_root: Path) -> list[str]:
@@ -295,7 +306,10 @@ def _interpreter(head: str) -> str:
 
 def holdings(repo_root: Path, caps: Capabilities, exclude=()) -> Holdings:
     repo_root = Path(repo_root)
+    files, from_git = _files(repo_root)
     skips = list(caps.skip_paths) + list(exclude or ()) + _gitattributes_skips(repo_root)
+    if not from_git:
+        skips += list(caps.build_output)
     h = Holdings()
     by_ext, by_name, by_interp = {}, {}, {}
     for lang, e in caps.languages.items():
@@ -305,7 +319,7 @@ def holdings(repo_root: Path, caps: Capabilities, exclude=()) -> Holdings:
             by_name.setdefault(str(n), lang)
         for i in e["interpreters"] or []:
             by_interp.setdefault(str(i).lower(), lang)
-    for path in tracked_files(repo_root):
+    for path in files:
         if any(glob_match(path, s) for s in skips):
             h.skipped += 1
             continue
@@ -486,6 +500,41 @@ def _tokens(cmd: str) -> list[str]:
     for t in toks:
         out += _tokens(t) if re.search(r"\s", t) and t != cmd else [t]
     return out
+
+
+# Container runner options that take a value (the image is the first word after the options).
+_RUN_VALUE_OPTS = frozenset({"-v", "--volume", "-w", "--workdir", "-e", "--env", "--env-file", "--name", "--entrypoint",
+                             "-u", "--user", "--network", "--net", "--platform", "--mount", "-p", "--publish", "-l",
+                             "--label", "--add-host", "--cpus", "-m", "--memory", "--pull", "-h", "--hostname",
+                             "--security-opt", "--cap-add", "--cap-drop", "--tmpfs", "--ulimit", "--cidfile", "--device"})
+_SPLIT_COMMANDS = re.compile(r"&&|\|\||;|\||\(|\b(?:ba)?sh\s+-c\s+")
+
+
+def _image_name(token: str) -> str:
+    """A container image as the tool it runs: $TOOL_IMAGE, ${TOOL_IMAGE}, registry/tool:tag -> tool."""
+    t = token.strip("${}\"'")
+    t = t.split("@")[0].rsplit("/", 1)[-1].split(":")[0].lower()
+    return re.sub(r"[_-]image$", "", t).replace("_", "-")
+
+
+def _heads(cmd: str, runners=()) -> list[str]:
+    """Where a program starts in one command line: its start, after && || ; | ( and sh -c, and for
+    a container run (`<runner> run ... <image>`) its image, read as the tool's name followed by the tool's arguments.
+    A tool's name anywhere else (a folder, an output file, a report parser) is not a run of it."""
+    heads = []
+    for part in _SPLIT_COMMANDS.split(cmd):
+        part = part.strip().lstrip("'\"").strip()
+        if not part:
+            continue
+        heads.append(part)
+        toks = _tokens(part)
+        if len(toks) > 2 and PurePosixPath(toks[0]).name in runners and toks[1] == "run":
+            i = 2
+            while i < len(toks) and toks[i].startswith("-"):
+                i += 2 if toks[i] in _RUN_VALUE_OPTS else 1
+            if i < len(toks):
+                heads.append(" ".join([_image_name(toks[i])] + toks[i + 1:]))
+    return heads
 
 
 def _flag_values(tokens: list[str], flags) -> list[str]:
@@ -692,49 +741,51 @@ class _Reader:
 
     def _step_run(self, run: str, ctx: _Ctx, owner: str, where: str) -> None:
         for cmd in _commands(run):
+            heads = _heads(cmd, self.caps.container_runners)
             for name, tool in self.caps.tools.items():
                 rx = (tool["match"] or {}).get("run")
-                if not rx or not re.search(rx, cmd):
-                    continue
-                toks = _tokens(cmd)
-                mounts = _mounts(toks, ctx)
-                flag = (tool["setting"] or {}).get("flag")
-                values = _flag_values(toks, (flag,)) if flag else []
-                cov = _empty_cover()
-                if not values:
-                    if tool["default"] == "all":
-                        cov = _all_cover(tool)
-                for v in values:
-                    vv = ctx.shell(v)
-                    if vv is None:
-                        self.cov.unresolved.append(f"{where}: {name} {flag} {v!r} cannot be read")
-                        continue
-                    if str(vv).lower() in (tool["values"] or {}):
-                        _add_cover(cov, tool["values"][str(vv).lower()])
-                    elif tool["rule_files"] and not re.match(r"^[a-z]/", vv):
-                        kind, p = _resolve_path(v, ctx, mounts, self.repo_root, self.harness_home)
-                        if kind == "repo":
-                            _add_cover(cov, _rule_file_cover([self.repo_root / p], tool, self.caps))
-                        elif kind == "home":
-                            _add_cover(cov, _rule_file_cover([p], tool, self.caps))
-                        else:
-                            self.cov.unresolved.append(f"{where}: {name} {flag} {v!r}: {p}")
-                    else:
-                        self.cov.unresolved.append(f"{where}: {name} {flag} {v!r}: not in the capability table")
-                scope = None
-                if tool["scope_flags"]:
-                    targets = _flag_values(toks, tool["scope_flags"])
-                    if targets:
-                        scope = []
-                        for t in targets:
-                            kind, p = _resolve_path(t, ctx, mounts, self.repo_root, self.harness_home)
-                            if kind == "repo":
-                                scope.append(p)
-                            elif kind is None and "unknown variable" in str(p):
-                                self.cov.unresolved.append(f"{where}: {name} scope {t!r} cannot be read")
-                if scope == []:
-                    continue            # pointed only outside the repo (a canary file, the harness tree)
-                self.cov.uses.append(Use(name, tool["kind"], cov, scope, owner, where))
+                for head in [h for h in heads if rx and re.match(rx, h)]:
+                    self._tool_run(name, tool, head, _mounts(_tokens(cmd), ctx), ctx, owner, where)
+
+    def _tool_run(self, name: str, tool: dict, head: str, mounts: dict, ctx: _Ctx, owner: str, where: str) -> None:
+        toks = _tokens(head)
+        flag = (tool["setting"] or {}).get("flag")
+        values = _flag_values(toks, (flag,)) if flag else []
+        cov = _empty_cover()
+        if not values:
+            if tool["default"] == "all":
+                cov = _all_cover(tool)
+        for v in values:
+            vv = ctx.shell(v)
+            if vv is None:
+                self.cov.unresolved.append(f"{where}: {name} {flag} {v!r} cannot be read")
+                continue
+            if str(vv).lower() in (tool["values"] or {}):
+                _add_cover(cov, tool["values"][str(vv).lower()])
+            elif tool["rule_files"] and not re.match(r"^[a-z]/", vv):
+                kind, p = _resolve_path(v, ctx, mounts, self.repo_root, self.harness_home)
+                if kind == "repo":
+                    _add_cover(cov, _rule_file_cover([self.repo_root / p], tool, self.caps))
+                elif kind == "home":
+                    _add_cover(cov, _rule_file_cover([p], tool, self.caps))
+                else:
+                    self.cov.unresolved.append(f"{where}: {name} {flag} {v!r}: {p}")
+            else:
+                self.cov.unresolved.append(f"{where}: {name} {flag} {v!r}: not in the capability table")
+        scope = None
+        if tool["scope_flags"]:
+            targets = _flag_values(toks, tool["scope_flags"])
+            if targets:
+                scope = []
+                for t in targets:
+                    kind, p = _resolve_path(t, ctx, mounts, self.repo_root, self.harness_home)
+                    if kind == "repo":
+                        scope.append(p)
+                    elif kind is None and "unknown variable" in str(p):
+                        self.cov.unresolved.append(f"{where}: {name} scope {t!r} cannot be read")
+        if scope == []:
+            return              # pointed only outside the repo (a canary file, the harness tree)
+        self.cov.uses.append(Use(name, tool["kind"], cov, scope, owner, where))
 
     def dependabot(self) -> None:
         for n in ("dependabot.yml", "dependabot.yaml"):

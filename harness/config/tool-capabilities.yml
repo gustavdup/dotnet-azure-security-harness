@@ -116,19 +116,32 @@ pipelines:
   gitlab-ci:           { paths: [.gitlab-ci.yml], contains: [] }
   jenkins:             { paths: [Jenkinsfile, "**/Jenkinsfile"], contains: [] }
 
+# Programs that run a tool from a container image (`<runner> run [options] <image> [args]`): the
+# image is read as the tool's name.
+container_runners: [docker, podman]
+
 cloud_logins:
   - azure/login
   - aws-actions/configure-aws-credentials
   - google-github-actions/auth
   - hashicorp/vault-action
 
-# Paths no inventory counts: vendored, generated or build output (globs on the repo path; a repo
-# adds its own in app.yml coverage.exclude, and .gitattributes linguist-vendored /
-# linguist-generated is honoured too).
+# Paths no inventory counts: vendored or generated code (globs on the repo path; a repo adds its own
+# in app.yml coverage.exclude, and .gitattributes linguist-vendored / linguist-generated is honoured
+# too). build_output: folders a build writes, left out only when the checkout has no git index (with
+# one, only tracked files count, and a tracked file in such a folder is there on purpose).
 skip_paths:
   - "**/node_modules/**"
   - "**/vendor/**"
   - "**/third_party/**"
+  - "**/wwwroot/lib/**"
+  - "**/*.min.js"
+  - "**/*.min.css"
+  - "**/*.generated.*"
+  - "**/*.g.cs"
+  - "**/*.designer.cs"
+  - "**/Migrations/*.Designer.cs"
+build_output:
   - "**/bin/**"
   - "**/obj/**"
   - "**/dist/**"
@@ -138,13 +151,6 @@ skip_paths:
   - "**/.venv/**"
   - "**/venv/**"
   - "**/__pycache__/**"
-  - "**/wwwroot/lib/**"
-  - "**/*.min.js"
-  - "**/*.min.css"
-  - "**/*.generated.*"
-  - "**/*.g.cs"
-  - "**/*.designer.cs"
-  - "**/Migrations/*.Designer.cs"
 
 # ----------------------------------------------------------------------------------------------
 # What a tool covers.
@@ -152,7 +158,8 @@ skip_paths:
 # tools: <name>:
 #   kind: code-scanning | infrastructure | dependency-gate | secrets | pipeline
 #   match: how a workflow runs it: `uses` (prefix of an action reference) or `run` (a regular
-#     expression on one shell command, continuation lines joined).
+#     expression matched at the start of a command: a line, the part after `&&`, `||`, `;`, `|` or
+#     `sh -c`, or a `docker run` whose image is named after the tool, read as the tool's name).
 #   setting: where its scope is set: `input` (a `with:` key of the action) or `flag` (a command-line
 #     option, repeatable). `scope_flags`: options that point it at a folder or a file.
 #   default: what it covers when the setting is absent: `all` (everything in `values`) or `none`.
@@ -188,7 +195,7 @@ tools:
 
   semgrep:
     kind: code-scanning
-    match: { run: '(^|[\s/"''])semgrep\s+(scan|ci)\b' }
+    match: { run: '(?:\S*/)?semgrep\s+(?:scan|ci)\b' }
     setting: { flag: --config }
     scope_flags: []
     default: none
@@ -270,7 +277,7 @@ tools:
 
   checkov:
     kind: infrastructure
-    match: { run: '(?i)(?<![\w-])checkov(?:_image\b|(?![\w-]))' }
+    match: { run: '(?:\S*/)?checkov(?:\s|$)' }
     setting: { flag: --framework }
     scope_flags: [-d, --directory, -f, --file]
     default: all
@@ -292,7 +299,7 @@ tools:
 
   trivy-config:
     kind: infrastructure
-    match: { run: '(^|[\s/"''])trivy\s+(config|fs|repo)\b' }
+    match: { run: '(?:\S*/)?trivy\s+(?:config|fs|repo)\b' }
     setting: { flag: --scanners }
     scope_flags: []
     default: all
@@ -315,7 +322,7 @@ tools:
 
   dotnet-restore:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])dotnet\s+(restore|build)\b' }
+    match: { run: '(?:\S*/)?dotnet\s+(?:restore|build)\b' }
     setting: {}
     scope_flags: []
     default: all
@@ -326,7 +333,7 @@ tools:
 
   package-audit:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])(npm|yarn|pnpm|bun)\s+(audit|npm\s+audit)\b|harnesslib\s+js-audit\b' }
+    match: { run: '(?:\S*/)?(?:npm|yarn|pnpm|bun)\s+audit\b|(?:\S*/)?python3?\s+(?:-\S+\s+)*-m\s+harnesslib\s+js-audit\b' }
     setting: {}
     scope_flags: []
     default: all
@@ -337,7 +344,7 @@ tools:
 
   pip-audit:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])pip-audit\b' }
+    match: { run: '(?:\S*/)?pip-audit\b|(?:\S*/)?python3?\s+(?:-\S+\s+)*-m\s+pip_audit\b' }
     setting: {}
     scope_flags: []
     default: all
@@ -348,7 +355,7 @@ tools:
 
   govulncheck:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])govulncheck\b' }
+    match: { run: '(?:\S*/)?govulncheck(?:\s|$)' }
     setting: {}
     scope_flags: []
     default: all
@@ -359,7 +366,7 @@ tools:
 
   cargo-audit:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])cargo\s+(audit|deny)\b' }
+    match: { run: '(?:\S*/)?cargo\s+(?:audit|deny)\b' }
     setting: {}
     scope_flags: []
     default: all
@@ -370,7 +377,7 @@ tools:
 
   bundler-audit:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])bundle(r-audit|\s+audit)\b' }
+    match: { run: '(?:\S*/)?bundle(?:r-audit\b|\s+audit\b)' }
     setting: {}
     scope_flags: []
     default: all
@@ -381,7 +388,7 @@ tools:
 
   osv-scanner:
     kind: dependency-gate
-    match: { run: '(^|[\s/"''])osv-scanner\b' }
+    match: { run: '(?:\S*/)?osv-scanner(?:\s|$)' }
     setting: {}
     scope_flags: []
     default: all
@@ -392,7 +399,7 @@ tools:
 
   gitleaks:
     kind: secrets
-    match: { run: '(?i)(?<![\w-])gitleaks(?:_image\b|(?![\w-]))' }
+    match: { run: '(?:\S*/)?gitleaks(?:\s|$)' }
     setting: {}
     scope_flags: []
     default: all
@@ -403,7 +410,7 @@ tools:
 
   zizmor:
     kind: pipeline
-    match: { run: '(^|[\s/"''])zizmor\b' }
+    match: { run: '(?:\S*/)?zizmor(?:\s|$)' }
     setting: {}
     scope_flags: []
     default: all
