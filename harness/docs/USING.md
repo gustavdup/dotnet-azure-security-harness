@@ -698,8 +698,8 @@ only trigger: `pull_request_target` (opened, synchronize, reopened, closed, labe
 (`harness-si/`, `copilot/`). It is a file of its own because GitHub blocks `pull_request_target` in
 public repositories by default and a blocked run fails to start as a whole (`startup_failure`): here
 that stops only these routes, never the scan or the judge. An owner allows the event with an Actions
-policy (**Settings > Actions > Policies**, a "restrict events" rule that includes
-`pull_request_target`); `self-improve doctor` reports a blocked run. Skipped while self-improvement is
+policy (**Settings > Actions > Policies**, a "restrict events" rule that allows `pull_request_target`,
+target the workflow `.github/workflows/self-improve-pr.yml` only (never the whole repository: a "restrict events" rule is an allowlist, and on the repository it would block every other event, the gate too); not yet tested live); `self-improve doctor` reports a blocked run. Skipped while self-improvement is
 off. Agent-locked.
 
 The AI jobs (`si-roles`, `si-code`, `si-review`) run in the environment `harness-self-improve` with

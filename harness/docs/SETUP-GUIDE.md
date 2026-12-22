@@ -203,8 +203,10 @@ them with yours.
    `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
    public repository GitHub blocks that event by default and its runs show `startup_failure`; the
    other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a
-   policy for this repository whose "restrict events" rule includes `pull_request_target`
-   (SELF-IMPROVEMENT.md; `self-improve doctor` reports a blocked run).
+   policy whose "restrict events" rule allows `pull_request_target`, with its target set to
+   the workflow `.github/workflows/self-improve-pr.yml` only, never the whole repository (the rule is
+   an allowlist: on the repository it would block every other event, the gate too). Not yet tested
+   live (TO-TEST); see SELF-IMPROVEMENT.md. `self-improve doctor` reports a blocked run.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
    requires exactly one such job, shaped like the template's.

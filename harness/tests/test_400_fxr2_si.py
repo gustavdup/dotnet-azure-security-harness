@@ -892,4 +892,7 @@ def test_prt_doctor_says_when_github_blocked_the_trigger():
           "claude_token": {}, "roles": {r.value: {"honoured": {}} for r in Role},
           "pr_trigger_blocked": "2026-12-22T01:00:00Z"}
     found = H.problems(st, s, {})
-    assert any("Actions policy" in p and "pull_request_target" in p for p in found)
+    hit = [p for p in found if "Actions policy" in p and "pull_request_target" in p]
+    assert hit and not hit[0].endswith("(information)") and "self-improve-pr.yml only" in hit[0]
+    off = H.problems(dict(st, switch="off", enabled=False), s, {})       # off: every pull request shows it
+    assert [p for p in off if "Actions policy" in p and p.endswith("(information)")]

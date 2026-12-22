@@ -99,8 +99,9 @@ refuses `pull_request_target` beside any other trigger (`wf-si-prt-split`). Whil
 cloud agent's held runs are not approved and closed agent pull requests are not recorded; the rest of
 self-improvement works. `self-improve doctor` says so when the newest `self-improve-pr.yml` run did
 not start. To allow it, an owner adds an Actions policy (repository or organisation **Settings >
-Actions > Policies**: a policy whose "restrict events" rule includes `pull_request_target`, aimed at
-this repository). A private repository is not blocked. Engine `runner` needs the event only for
+Actions > Policies**): a "restrict events" rule that allows `pull_request_target`, with the target
+the workflow `.github/workflows/self-improve-pr.yml` only (never the whole repository: a "restrict events" rule is an allowlist, and on the repository it would block every other event, the gate too). GitHub's documentation says a configured event policy takes the place of the default; that
+it unblocks these runs is not yet tested live (TO-TEST). A private repository is not blocked. Engine `runner` needs the event only for
 outcomes and rollback.
 
 ### What finds the work (detectors)

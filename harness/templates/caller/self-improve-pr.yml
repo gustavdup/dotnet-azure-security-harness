@@ -4,7 +4,8 @@
 # agent's held runs, the outcome of a closed agent pull request, a rollback). Apart on purpose:
 # GitHub blocks pull_request_target in public repositories by default, and a blocked run fails to
 # start as a whole (startup_failure); here that stops only these routes. To allow it, an owner adds
-# an Actions policy that allows the event (Settings > Actions > Policies; SELF-IMPROVEMENT.md).
+# an Actions policy that allows the event for this workflow file only, never the whole repository
+# (Settings > Actions > Policies; SELF-IMPROVEMENT.md).
 # `self-improve doctor` reports a blocked run. WF-01 accepts pull_request_target here only while every
 # job is this one pinned call (the harness checks out the default branch only, never the pull request).
 # OFF BY DEFAULT, as self-improve.yml.

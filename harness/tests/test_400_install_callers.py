@@ -101,6 +101,17 @@ def test_self_improve_only_on_request(tmp_path):
     app = _app(tmp_path)
     assert _run(app, home, "--apply", "--self-improve")[0] == 0
     assert f"@{sha} # v4.0.0" in _wf(app)["self-improve.yml"]
+    assert f"self-improve.yml@{sha} # v4.0.0" in _wf(app)["self-improve-pr.yml"]
+
+
+def test_a_repo_with_the_self_improve_caller_gets_the_pr_caller_too(tmp_path):
+    home, sha = _harness(tmp_path)
+    old = (HARNESS / "templates" / "caller" / "self-improve.yml").read_text().replace("OWNER/HARNESS", "acme/harness")
+    old = old.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", "a" * 40 + " # v4.0.0-beta.1")
+    app = _app(tmp_path, {".github/workflows/self-improve.yml": old})
+    code, text = _run(app, home, "--apply")
+    assert code == 0, text
+    assert f"self-improve.yml@{sha} # v4.0.0" in _wf(app)["self-improve-pr.yml"]
 
 
 def test_upgrade_repins_and_keeps_the_teams_branch_and_edits(tmp_path):

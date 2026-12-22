@@ -330,11 +330,15 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
     if s.get("github_error"):
         out.append(f"GitHub could not be read: {s['github_error']}")
     if s.get("pr_trigger_blocked"):
+        # Every pull request starts self-improve-pr.yml (its routes filter later), so a public repo
+        # shows the block with self-improvement off too: a problem only when it is on or enabled.
         out.append(f"{SI_PR_WORKFLOW} did not start (startup_failure, {s['pr_trigger_blocked']}): GitHub blocks "
                    "pull_request_target in public repositories by default, so the cloud agent's held runs are not "
                    "approved and closed agent pull requests are not recorded. An owner allows the event with an "
-                   "Actions policy (Settings > Actions > Policies, rule: restrict events, include "
-                   "pull_request_target), or keeps the repository private")
+                   "Actions policy (Settings > Actions > Policies: a restrict-events rule allowing "
+                   f"pull_request_target, target the workflow .github/workflows/{SI_PR_WORKFLOW} only, never the "
+                   "whole repository), or keeps the repository private"
+                   + ("" if (on or s["enabled"]) else " (information)"))
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))

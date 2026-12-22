@@ -207,7 +207,9 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         rel = _rel(target, repo)
         rendered, _ = pin(t.read_text(encoding="utf-8"), src, sha, version, workflows, set())
         if t.name not in existing:
-            if t.name in OPTIONAL and not self_improve:
+            # The self-improvement callers come as a pair: a repo that has one gets the other (the
+            # pull_request_target routes moved from self-improve.yml into self-improve-pr.yml).
+            if t.name in OPTIONAL and not self_improve and not any(o in existing for o in OPTIONAL):
                 out.lines.append(f"skip   {rel}: optional (add --self-improve to install it)")
                 continue
             if branch:
