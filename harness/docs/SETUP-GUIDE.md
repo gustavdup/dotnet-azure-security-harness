@@ -1192,7 +1192,7 @@ harness/azure/setup.sh github-alerts
 | `finding-opened` | A critical or high finding opened by the nightly or a watch (`SECURITY_ALERT_RULES`) | notify | chosen |
 | `item-overdue`, `exploited-vulnerability-overdue` | An item past its due date; a KEV item past its due date (page) | notify, page | hourly |
 | `w4-monitoring-changed` (W-4) | Diagnostic settings, alert rules, action groups, DCRs, tables, Logic Apps, web tests, alert processing rules or federated credentials written or deleted (tag writes ignored) | page | chosen |
-| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; in `ESTATE_REPO` (empty: `GITHUB_REPO`) | notify | hourly |
+| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; in `ESTATE_REPO` (empty: no such rule) | notify | hourly |
 
 The missed-run rules are per repo: a repo that has never sent a row is reported only when it is on
 the expected list, which setup fills from `GITHUB_REPO` and every repo with a credential on the
@@ -1373,8 +1373,9 @@ harness/azure/setup.sh plan core-reader
 harness/azure/setup.sh core-reader
 ```
 
-`ESTATE_REPO` is the repo that runs the estate jobs (empty: `GITHUB_REPO`, and setup records the value
-it used). `github-alerts` always creates the `estate-jobs-missed` rule for that repo.
+`ESTATE_REPO` is the repo that runs the estate jobs: the harness repo, never a product repo. Empty:
+no `estate-jobs-missed` rule, and `core-reader` refuses. `github-alerts` creates the
+`estate-jobs-missed` rule for that repo.
 
 **By hand afterwards:**
 - A Global Administrator elevates access once, runs the printed
@@ -1499,6 +1500,15 @@ with `--yes`). A bare `harness/azure/setup.sh teardown` names the three targets 
 
 A Global Administrator removes the estate reader's Reader at `/providers/Microsoft.aadiam` by hand
 (the plan prints the command).
+
+Rights: Contributor on the resource group (Owner for the role assignments). `teardown harness` and
+`teardown all` read the subscription and Entra diagnostic settings first, because an export that
+still sends to the workspace keeps the workspace and the group. Reading them needs Reader on the
+subscription, and Security Administrator in Entra (or Reader at `/providers/Microsoft.aadiam`).
+Without them the workspace and the group are kept and the run ends "not complete" (exit 3): run it
+again as someone who has them. Deleting this install's exports (`teardown all`) needs Monitoring
+Contributor on the subscription and Security Administrator in Entra; an export that cannot be
+deleted stops the run before anything else is deleted (exit 3), and the plan prints the command.
 
 ### 2.20 FortiGate onboarding
 

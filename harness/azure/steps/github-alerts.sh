@@ -41,11 +41,24 @@ github_alerts_names() {  # the rules this run deploys, one name per line (rules.
   done
 }
 
-github_alerts_stale() {  # GA_STALE_ID: the existing W-4 when ACTIVITY_LOG_IN_WORKSPACE=no (stale-rules guard, 3.3.1 AZ-4)
-  GA_STALE_ID=""
-  [ "$(get ACTIVITY_LOG_IN_WORKSPACE)" = no ] || return 0
-  GA_STALE_ID="$(printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "alert-$STEM-w4-monitoring-changed")" -v t="$(lc "$T_RULE")" \
-    'tolower($1) == n && tolower($2) == t {print $3; exit}')"
+github_alerts_stale() {  # GA_STALE: "name<TAB>id" of each existing rule this run no longer manages (stale-rules guard)
+  # W-4 when ACTIVITY_LOG_IN_WORKSPACE=no (3.3.1 AZ-4); estate-jobs-missed when ESTATE_REPO is empty
+  # (3.4.0 round 3 R3-4: left alone it would stay enabled, watching the old repo, outside the drift record).
+  local want=""
+  GA_STALE=""
+  [ "$(get ACTIVITY_LOG_IN_WORKSPACE)" != no ] || want="alert-$STEM-w4-monitoring-changed"
+  [ -n "$(estate_repo)" ] || want="$want alert-$STEM-estate-jobs-missed"
+  [ -n "$want" ] || return 0
+  GA_STALE="$(printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v w="$(lc "$want")" -v t="$(lc "$T_RULE")" \
+    'BEGIN {n = split(w, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1}
+     (tolower($1) in want) && tolower($2) == t && !seen[tolower($1)]++ {print $1 "\t" $3}')"
+}
+
+github_alerts_stale_why() {  # github_alerts_stale_why NAME: why that rule is stale, in words
+  case "$(lc "$1")" in
+    *-w4-monitoring-changed) printf 'it can never fire (no Activity Log reaches %s)' "$WS" ;;
+    *) printf 'ESTATE_REPO is empty, so no rule watches the estate jobs (this one still watches the repo it was deployed for)' ;;
+  esac
 }
 
 github_alerts_cost() {  # one line: the monthly cost of the rules this run deploys
@@ -79,13 +92,18 @@ step_github_alerts_plan() {
   if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of ESTATE_REPO $estate: estate-jobs-missed (expects their rows from $estate)"
   else say "   Estate jobs: no estate-jobs-missed rule (ESTATE_REPO is empty; set it to the harness repo to watch the estate jobs)"; fi
   say "   Security rules (finding opened, item overdue, exploited vulnerability overdue): $sec"
-  if [ -n "$GA_STALE_ID" ]; then
+  local sn sid
+  while IFS="$(printf '\t')" read -r sn sid; do
+    [ -n "$sn" ] || continue
     if [ "$REMOVE_STALE" = 1 ]; then
-      say "   DELETE alert-$STEM-w4-monitoring-changed: it can never fire (no Activity Log reaches $WS; --remove-stale-rules)"
+      say "   DELETE $sn: $(github_alerts_stale_why "$sn") (--remove-stale-rules)"
     else
-      refuse "github-alerts: W-4 (alert-$STEM-w4-monitoring-changed) exists, but the Activity Log no longer reaches $WS (ACTIVITY_LOG_IN_WORKSPACE=no): the condition W-4c reports. Setup does not delete it. Restore the export (harness/azure/setup.sh estate-logs), or run again with --remove-stale-rules to delete it"
+      case "$sn" in
+        *-w4-monitoring-changed) refuse "github-alerts: W-4 ($sn) exists, but the Activity Log no longer reaches $WS (ACTIVITY_LOG_IN_WORKSPACE=no): the condition W-4c reports. Setup does not delete it. Restore the export (harness/azure/setup.sh estate-logs), or run again with --remove-stale-rules to delete it" ;;
+        *) refuse "github-alerts: $sn exists, but ESTATE_REPO is empty in $CONFIG: the rule would stay enabled, watching the repo it was deployed for, outside setup's records. Set ESTATE_REPO to the harness repo (OWNER/REPO) to keep it, or run again with --remove-stale-rules to delete it" ;;
+      esac
     fi
-  fi
+  done <<< "$GA_STALE"
   say "   $(github_alerts_cost)"
   drift_plan github-alerts rule
 }
@@ -113,9 +131,13 @@ step_github_alerts_apply() {
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_alerts" -f "$HERE/github/alerts.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv
   github_alerts_stale
-  if [ -n "$GA_STALE_ID" ] && [ "$REMOVE_STALE" = 1 ]; then
-    say "   deleting alert-$STEM-w4-monitoring-changed (can never fire: no Activity Log reaches $WS)"
-    az resource delete $(S) --ids "$GA_STALE_ID" -o none
+  if [ "$REMOVE_STALE" = 1 ]; then
+    local sn sid
+    while IFS="$(printf '\t')" read -r sn sid; do
+      [ -n "$sid" ] || continue
+      say "   deleting $sn ($(github_alerts_stale_why "$sn"))"
+      az resource delete $(S) --ids "$sid" -o none </dev/null
+    done <<< "$GA_STALE"
   fi
   # shellcheck disable=SC2046
   drift_record github-alerts rule $(github_alerts_names)

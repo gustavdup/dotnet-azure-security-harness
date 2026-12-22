@@ -121,6 +121,23 @@ def test_v6b_keeps_a_public_address_with_no_country():
     assert "isempty(Country) or Country !in~" in q and 'iff(isempty(Country), "unknown", Country)' in q
 
 
+def test_v6b_treats_special_use_addresses_as_internal():
+    """3.4.0 round 3 N1: an address with no country that is special-use (this network, loopback,
+    link-local, CGNAT; IPv6 unspecified, loopback, link-local, unique local) is on the LAN side like
+    RFC 1918 and is not paged; a public IPv6 address with no country still is (planted in vpn_kql.py)."""
+    q = _rule_blocks()["v6b-firewall-admin-login-outside-countries"]
+    assert 'not(coalesce(ipv4_is_in_any_range(SrcIp, "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10"), false))' in q
+    assert 'not(coalesce(ipv6_is_in_any_range(SrcIp, "::/128", "::1/128", "fe80::/10", "fc00::/7"), false))' in q
+    assert q.index("ipv6_is_in_any_range") < q.index("isempty(Country) or")
+    K = _kql()
+    v6b = [p for p in K.rule_plants() if p[1] == "v6b-firewall-admin-login-outside-countries"]
+    special = {p[2][0]["SrcIp"]: p[3] for p in v6b if p[0].startswith("C-V6b-special")}
+    assert special == {ip: False for ip in K.SPECIAL_USE_IPS}               # one control per case, not paged
+    assert [p[3] for p in v6b if p[0].startswith("P-V6b-ipv6")] == [True]
+    for ip in K.SPECIAL_USE_IPS:
+        assert ipaddress.ip_address(ip).is_private or ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10"), ip
+
+
 def test_v0_hours_follow_the_source_and_stay_within_two_days():
     text = (ESTATE / "vpn.bicep").read_text()
     assert "var silentHours = source == 'fortigate-syslog' ? 2 : 48" in text
@@ -244,8 +261,11 @@ def test_plant_addresses_are_documentation_ranges_only():
     K = _kql()
     public = {K.ABROAD_PUBLIC_IP, K.ALLOWED_PUBLIC_IP}
     assert public == {"193.0.6.139", "8.8.8.8"}
+    # Round 3 N1: the special-use controls (no one's address: not routable on the internet).
+    special = {ip for ip in K.SPECIAL_USE_IPS if not ipaddress.ip_address(ip).is_global}
+    assert special == set(K.SPECIAL_USE_IPS)
     for ip in re.findall(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", text):
-        assert ip in public or any(ipaddress.ip_address(ip) in n for n in nets), ip
+        assert ip in public or ip in special or any(ipaddress.ip_address(ip) in n for n in nets), ip
     for ip in re.findall(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", (ESTATE / "VPN.md").read_text()):
         assert any(ipaddress.ip_address(ip) in n for n in nets), ip
 

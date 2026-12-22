@@ -212,6 +212,12 @@ def rule_plants():
          [sign("fwadmin", "198.51.100.61", us, 3, service="firewall-admin")], False),
         ("P-V6b-nocountry FortiGate admin login from a public address with no known country (round 2 S4)",
          "v6b-firewall-admin-login-outside-countries", [sign("fwadmin", "203.0.113.62", "", 3, service="firewall-admin")], True),
+        # Round 3 N1: special-use addresses have no country and are on the LAN side, like RFC 1918: not paged.
+        *[(f"C-V6b-special control: FortiGate admin login from special-use address {ip} (no country)",
+           "v6b-firewall-admin-login-outside-countries", [sign("fwadmin", ip, "", 3, service="firewall-admin")], False)
+          for ip in SPECIAL_USE_IPS],
+        ("P-V6b-ipv6 FortiGate admin login from a public IPv6 address with no known country (round 3 N1)",
+         "v6b-firewall-admin-login-outside-countries", [sign("fwadmin", "2001:db8::62", "", 3, service="firewall-admin")], True),
         ("P-V5 Entra sign-in from an unmanaged device", "v5-vpn-unmanaged-device",
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="unmanaged")], True),
         ("C-V5 control: compliant device", "v5-vpn-unmanaged-device",
@@ -301,6 +307,9 @@ def parser_plants():
 
 
 SYSLOG_COLS = [("TimeGenerated", "datetime"), ("SyslogMessage", "string")]
+# Special-use addresses (round 3 N1): this network, loopback, link-local, CGNAT, and IPv6 unspecified,
+# loopback, link-local and unique local. V-6b treats them as internal, like RFC 1918.
+SPECIAL_USE_IPS = ("0.0.0.0", "127.0.0.1", "169.254.10.1", "100.64.0.1", "::", "::1", "fe80::1", "fd00::1")
 ABROAD_PUBLIC_IP = "193.0.6.139"
 ALLOWED_PUBLIC_IP = "8.8.8.8"
 
