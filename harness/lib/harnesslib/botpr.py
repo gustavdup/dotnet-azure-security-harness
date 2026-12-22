@@ -11,6 +11,10 @@ one is the REASON):
   check_weakened    the weakening detector (weaken.py) found something
   no_task           no harness task matches the pull request
 
+A rollback (L1: GitHub's revert pull request the harness opens after a person's si-rollback label) is
+not an agent change: when every fact proves it (rollback_of), HX-BOTPR passes and says so, and a person
+reviews and merges it like any pull request. Anything short of that proof is judged as an agent change.
+
 The workflow exception (plan 4.2, owner decision D5): in the harness repo only, with a person's
 go-ahead (never an automatic start), a workflow recognised by its content as a code scanning workflow
 (every step uses only the checkout and code scanning actions) may gain values in an existing `with:`
@@ -50,6 +54,10 @@ _TASK_BRANCH = re.compile(r"^harness-si/(\d+)(?:-[a-z0-9-]*)?$")
 _MARK_PR = re.compile(r"<!-- harness-si:pr issue=(\d+) -->")
 _PLAN_PATHS = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?May change:(?:\*\*)?\s*(.+)$", re.M)
 MAX_DETAILS = 40
+# L1's rollback: GitHub's revert pull request, opened by the harness after a person's si-rollback label
+# (outcomes.REVERT_MARK on the body's first line; GitHub names the branch revert-<n>-<head ref>).
+_REVERT_MARK = re.compile(r"<!-- harness-si:revert pr=(\d+) issue=(\d+) -->")
+_REVERT_BRANCH = re.compile(r"^revert-(\d+)-")
 
 
 @dataclass
@@ -525,6 +533,55 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     return facts
 
 
+def _patch_id(repo: Path, a: str, b: str) -> str:
+    """git patch-id --stable of the diff a..b ("" when it cannot be computed or the diff is empty)."""
+    d = subprocess.run(["git", "-C", str(repo), "diff", "--no-ext-diff", "--no-renames", "--binary", "--full-index", a, b],
+                       capture_output=True, check=False)
+    if d.returncode != 0 or not d.stdout.strip():
+        return ""
+    p = subprocess.run(["git", "-C", str(repo), "patch-id", "--stable"], input=d.stdout, capture_output=True, check=False)
+    return p.stdout.decode("ascii", "replace").split(" ", 1)[0].strip() if p.returncode == 0 else ""
+
+
+def rollback_of(gh, repo: str, event: dict, repo_root: Path, base: str) -> tuple:
+    """((merged agent pull request n, task issue m) or None, why). A pull request is a harness rollback
+    only when every fact agrees; the body marker alone (text anyone can write) proves nothing:
+      - the author is a harness writer identity (ghfacts.writer_logins: the workflow token or the
+        harness App) and the body's first line is outcomes.REVERT_MARK for n and m;
+      - the head branch is GitHub's revert branch for n (revert-<n>-...);
+      - the task issue m carries the harness's own rollback record for n naming this pull request
+        (outcomes.cmd_rollback writes it after checking the label came from a person allowed to roll back);
+      - pull request n is merged, and this pull request's change is exactly the inverse of n's merge
+        commit (same git patch-id as the diff from the merge commit back to its first parent)."""
+    from .selfimprove import gh as ghmod, ghfacts, outcomes
+    pr = (event or {}).get("pull_request") or {}
+    m = _REVERT_MARK.fullmatch(str(pr.get("body") or "").split("\n", 1)[0].strip())
+    if not m:
+        return None, ""
+    n, issue = int(m.group(1)), int(m.group(2))
+    user = pr.get("user") or {}
+    writers = ghfacts.writer_logins()
+    if str(user.get("type")) != "Bot" or str(user.get("login") or "") not in writers:
+        return None, f"the revert marker is on a pull request not opened by the harness ({user.get('login', '')})"
+    b = _REVERT_BRANCH.match(str((pr.get("head") or {}).get("ref") or ""))
+    if not b or int(b.group(1)) != n:
+        return None, f"the head branch is not GitHub's revert branch for #{n}"
+    try:
+        recs = outcomes.records(gh, repo, issue, writers)
+        merged = gh.request("GET", f"/repos/{repo}/pulls/{n}") or {}
+    except ghmod.GitHubError as exc:
+        raise FactsError(f"the rollback of #{n} could not be checked ({exc.status})") from None
+    if not any(k == "rollback" and f.get("pr") == str(n) and f.get("revert") == str(pr.get("number")) for k, f in recs):
+        return None, f"task #{issue} has no harness rollback record for #{n} naming this pull request"
+    sha = str(merged.get("merge_commit_sha") or "")
+    if not merged.get("merged") or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None, f"#{n} is not a merged pull request"
+    mine, inverse = _patch_id(repo_root, base, "HEAD"), _patch_id(repo_root, sha, f"{sha}^1")
+    if not mine or mine != inverse:
+        return None, f"the change is not exactly the revert of #{n}"
+    return (n, issue), ""
+
+
 def _diff_raw(repo: Path, base: str) -> list:
     """[(new mode, path)] from git diff --raw base..HEAD, renames as a delete and an add."""
     p = subprocess.run(["git", "-C", str(repo), "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", base, "HEAD"],
@@ -607,6 +664,18 @@ def main(a) -> int:
                                   detail=f"not an agent pull request (author {facts.author_login}): not judged")
                 print(f"{CHECK_ID}: {r.status} {r.detail}")
                 return 0
+            rolled, why = rollback_of(gh, repo, event, repo_root, base)
+            if rolled:
+                # Not an agent's change: a person asked for it (si-rollback, checked by the harness), and
+                # it only restores what a person reviewed before. Not judged as an agent change; like any
+                # pull request it needs a person's review and merge (the ruleset), never the harness's.
+                r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
+                                  detail=f"rollback of agent pull request #{rolled[0]} (task #{rolled[1]}), asked for by a "
+                                         "person: exactly the revert of its merge commit; a person reviews and merges it")
+                print(f"{CHECK_ID}: {r.status} {r.detail}")
+                return 0
+            if why:
+                facts.notes.append(why)
             _base_tree(repo_root, base, changed, d / "base")
             v = judge(facts, d / "base", repo_root, paths.is_central(), settings.agent_editable_workflows)
         if v.ok:
