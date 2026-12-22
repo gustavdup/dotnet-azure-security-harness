@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 3.4.0 (21 Dec 2026)
+## 3.4.0 (22 Dec 2026)
 
 **A setup and structure release: the first install and a harness upgrade are easy, and things are
 split properly.** The Azure setup is split into three parts (core, the GitHub part and the
@@ -431,7 +431,11 @@ request), then these.
 1. **Move the harness repo to v3.4.0** (its `main` at the release). Set the gate branches: add
    `gate_branches = "main"` (or for example `"main, feature/**"`) under `[harness_variables]` in its
    `.harness/baseline.toml` and run `repo-baseline --config .harness/baseline.toml plan --repo
-   OWNER/HARNESS --apply --yes`; that writes the repo variable `HARNESS_GATE_BRANCHES`. If the harness
+   OWNER/HARNESS --apply --yes`; that writes the repo variable `HARNESS_GATE_BRANCHES` and creates the
+   environments `harness-main` and `harness-estate` limited to the default branch (both are in its
+   `.harness/baseline.toml`). Do this before any secret is set and before the first scheduled run:
+   GitHub creates an environment a job names with no branch limit, and `core` and `core-reader` then
+   refuse it. If the harness
    repo keeps its own copy of `alert-routes.yml`, add `estate-watch` and EST-01-ESTATE to
    `page_allowed_checks` and EST-01-ESTATE to `page_allowed_sources` (the shipped default has them).
 2. **Estate settings in the harness repo.** Put every shared component (Entra ID, App Service, Azure
@@ -441,7 +445,10 @@ request), then these.
    interface under Dashboard > Status, System Information, Firmware, or `get system status`). In its
    `.harness/estate.yml`, list the product repos under `repos:`, and move any `fortigate_diff` or
    `deployed_runtime` section from a product repo's `estate.yml` here (`log_exports.workspace` gets
-   the new workspace's resource id after step 3). Secrets, never in a file: `ESTATE_GITHUB_TOKEN`
+   the new workspace's resource id after step 3). Before setting a secret, check that both
+   environments are limited: `gh api repos/OWNER/HARNESS/environments/harness-estate --jq
+   .deployment_branch_policy` (and the same for `harness-main`) prints `custom_branch_policies` true,
+   never `null` (any branch). Secrets, never in a file: `ESTATE_GITHUB_TOKEN`
    (secret of environment `harness-main`, never a repo secret; read-only organisation Members and Administration, Contents on the listed repos) and
    `ESTATE_DEPLOYMENTS_TOKEN` (secret of environment `harness-estate`, Deployments read on the listed
    repos). Optional heartbeat secrets `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`,
@@ -479,11 +486,14 @@ request), then these.
    role assignments in the group go with it; a role assignment at subscription scope, such as the
    escalation's, stays: `az role assignment list --assignee <old principal id> --all`). Deleting the
    group pages W-4 once.
-5. **Run the estate jobs once,** in this order: Actions, "estate-watch", Run workflow; then
-   "estate-github"; then "estate-azure". The first estate watch run is a baseline, except that every
-   KEV match on an estate component pages once (with the FortiOS version unknown: every FortiOS KEV
-   entry). If estate-github runs before the estate watch saved its state, EST-01-ESTATE is ERROR
-   `advisory_watch_state_missing` once.
+5. **Run the estate jobs once,** in this order: Actions, "estate-watch", Run workflow, **twice**;
+   then "estate-github"; then "estate-azure". The first estate watch run has no state: it ends ERROR
+   `state_reset` (red, by design, one post), and every KEV match on an estate component pages once
+   (with the FortiOS version unknown: every FortiOS KEV entry). The second run is green once a channel
+   exists (Azure set up in step 3, or the Teams secret): the state is saved only after a delivery.
+   estate-github counts only successful watch runs: run before the second, AW-HEARTBEAT-ESTATE is FAIL
+   `watch_never_succeeded` and alerts "the estate advisory watch stopped running"; run before the
+   first, EST-01-ESTATE is ERROR `advisory_watch_state_missing` once.
 
 **Each product repo**
 
@@ -586,6 +596,33 @@ request), then these.
     before that step.
 
 ### Other changes
+
+- **Fourth review of 3.4.0 (setup on a new machine, quiet reruns, release notes).**
+  - `setup.sh` installs the az extensions it needs (`scheduled-query`, `monitor-control-service`)
+    without asking (`AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt`). Before, a first install
+    on a machine without them waited for an answer to a question it never showed, in step
+    github-alerts. `doctor` lists both extensions. When az prints anything but JSON where setup reads
+    the deployed rules, setup names the extension and `--overwrite-drift` instead of stopping with a
+    Python traceback.
+  - The harness repo's own repo watch runs once a day. Setup now gives it the 30-hour limit by
+    itself (`ESTATE_REPO`, or `GITHUB_REPO` when it holds `harness/VERSION`). `repo-watch-missed` no
+    longer fires every day on a default install, and the second `github-alerts` run is gone from the
+    guide. `DAILY_WATCH_REPOS` is now for other repos only.
+  - A rerun of `estate-logs` (or of `all`) writes the Activity Log export only when it differs:
+    missing, sending to another workspace, or with a category off. Before, every rerun wrote the
+    export again, and W-4c paged at call level each time. The plan says whether the export is
+    written and that W-4c then pages.
+  - The GitHub release notes now hold the version's lead, its "Breaking changes" and its "Upgrading
+    from" from the CHANGELOG at the tag (`releasecheck notes`). A product repo's Dependabot bump pull
+    request shows these notes.
+  - This repo's `.harness/baseline.toml` now holds the environment `harness-estate` (main only), so
+    `repo-baseline plan --apply` creates both harness environments before the first scheduled run.
+    The guide's estate-jobs step runs the estate watch twice before estate-github (upgrade step 5),
+    and it checks the branch limit before any secret is set.
+  - Docs: Dependabot needs access to a private harness repo, or no bump pull request arrives
+    (README "Private harness repo", the hand-over checklist, TO-CONFIGURE). The upgrade card runs
+    `install-hooks.sh` again. The prep card says the harness repo's scheduled jobs are red until a
+    channel exists. The guide's "Read more" labels drop SETUP-GUIDE's numbers for every part.
 
 - **The GitHub dashboards deploy whatever their size.** Azure refuses a string over 131072
   characters made by a template function, and Harness health is longer. `setup.sh` now fills in the

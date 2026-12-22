@@ -158,7 +158,8 @@
       ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
-        "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there)."
+        "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there).",
+        "A rerun writes the Activity Log export only when it differs (missing, another workspace, a category off); the plan says which. When it is written and W-4c (estate-alerts, export changed) exists, W-4c pages at call level (voice, SMS and e-mail)."
       ],
       "pages_w4": true,
       "tools": [
@@ -1341,7 +1342,7 @@
       "step": "core",
       "ask": "advanced",
       "question": "Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)",
-      "help": "",
+      "help": "Other repos only: the harness repo (ESTATE_REPO, or GITHUB_REPO when it holds harness/VERSION) is added by itself.",
       "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
       "check_on_load": true,
       "default": "",
