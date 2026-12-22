@@ -64,7 +64,7 @@ APP_REASONS = ("startup_exception", "missing_config_key", "unresolved_service", 
 ERROR_REASON = "smoke_could_not_run"   # dotnet missing, or the harness could not read what it needs
 
 SKIP_HUMAN = "not run: human pull request, no startup files changed"
-SKIP_DRAFT = "not run: draft"
+SKIP_DRAFT = "not run: a person's draft (it runs once the pull request is ready for review)"
 SKIP_LIGHT = "not run: light run (a draft, or a base branch outside the gate branches)"
 EST_ALWAYS = "nightly on the default branch (EST-10 runs whatever startup_smoke.run_on says)"
 
@@ -144,19 +144,22 @@ def selected(event: dict, smoke, changed_files: list, agent_logins: list, root: 
     pr = _pr(event)
     if pr is None:
         return True, "not a pull request event: run"
+    # The author first (4.0.0 FXR2, GATE-6): an agent's whole fix loop runs on a draft, so a bot or a
+    # listed agent runs PR-10 on a draft too and sees a failure before the pull request is marked ready.
+    user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+    login = str(user.get("login") or "")
+    kind = str(user.get("type") or "")
+    if login and kind == "Bot":
+        return True, f"author {login} is a bot account"
+    if login and kind and login.lower() in _norm_logins(agent_logins):
+        return True, f"author {login} is listed in {names.VAR_AGENT_LOGINS}"
+    # A person's draft waits until it is ready for review.
     if pr.get("draft") is True:
         return False, SKIP_DRAFT
     if smoke.run_on == "all":
         return True, "startup_smoke.run_on: all"
-    user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
-    login = str(user.get("login") or "")
-    kind = str(user.get("type") or "")
     if not login or not kind:
         return True, "the pull request's author is not in the event: run"
-    if kind == "Bot":
-        return True, f"author {login} is a bot account"
-    if login.lower() in _norm_logins(agent_logins):
-        return True, f"author {login} is listed in {names.VAR_AGENT_LOGINS}"
     if smoke.also_when_changed:
         if changed_files is None:
             return True, "the changed files could not be listed: run"

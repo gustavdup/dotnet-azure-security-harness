@@ -32,4 +32,9 @@ suites:
       - botpr-codescan-dependency-fix
       - botpr-person-reserved-branch
       - botpr-dependabot-not-judged
+      - botpr-dependency-fix-harness-parser
+      - botpr-new-gate-gitleaks-allowlist
+      - botpr-new-gate-parser-redefined
+      - botpr-new-gate-duplicate-skip-allowlist
+      - botpr-dependency-fix-harness-requirements-ok
       - botpr-runner-patch-workflow

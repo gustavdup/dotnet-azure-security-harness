@@ -12,6 +12,7 @@ suites:
       - startup-process-hangs
       - startup-dependabot-pr
       - startup-agent-login-pr
+      - startup-agent-draft-pr
       - startup-human-program-cs
       - startup-human-skipped
       - startup-spoofed-label-branch

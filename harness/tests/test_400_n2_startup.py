@@ -85,8 +85,11 @@ def test_login_that_only_looks_like_a_bot_is_a_person():
     assert startup.selected(pr("copilot-bot-fan", "User"), SMOKE, [], [])[0] is False
 
 
-def test_draft_is_not_run_even_for_a_bot():
-    assert startup.selected(pr("dependabot[bot]", "Bot", draft=True), SMOKE, [], []) == (False, startup.SKIP_DRAFT)
+def test_draft_runs_for_a_bot_or_agent_but_not_for_a_person():
+    # 4.0.0 FXR2, GATE-6: the agent's fix loop runs on a draft; a person's draft waits for ready for review.
+    assert startup.selected(pr("dependabot[bot]", "Bot", draft=True), SMOKE, [], [])[0] is True
+    assert startup.selected(pr("agent-user", "User", draft=True), SMOKE, [], ["agent-user"])[0] is True
+    assert startup.selected(pr("someone", "User", draft=True), SMOKE, ["src/Program.cs"], []) == (False, startup.SKIP_DRAFT)
 
 
 def test_run_on_all_and_off_and_also_when_changed_false():
@@ -484,7 +487,7 @@ def test_cli_light_and_draft(tmp_path):
     repo = _repo(tmp_path)
     p, r, _ = _cli(repo, ["--check", "PR-10", "--light"], {}, pr("dependabot[bot]", "Bot"))
     assert (r.status, r.reason, r.detail) == ("NOT_RUN", result.NOT_SELECTED, startup.SKIP_LIGHT)
-    p, r, _ = _cli(repo, ["--check", "PR-10"], {}, pr("dependabot[bot]", "Bot", draft=True))
+    p, r, _ = _cli(repo, ["--check", "PR-10"], {}, pr("someone", "User", draft=True))
     assert (r.status, r.detail) == ("NOT_RUN", startup.SKIP_DRAFT)
 
 

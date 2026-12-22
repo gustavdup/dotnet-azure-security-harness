@@ -1208,8 +1208,10 @@ jobs:
         run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT" --check HX-SELFTEST --check HX-ACTIONLINT
 
   # ------------------------------------------------------------------ PR-01-JS (4.0.0)
-  # npm and yarn audit from the lock files only: nothing installed, no install scripts, no app code
-  # runs. Optional: a repo with no package.json shows it as not configured.
+  # npm and yarn audit from the lock files only: nothing installed, no install scripts. Yarn settings
+  # that would run a file from the repo (yarn-path, yarnPath, plugins, a packageManager URL) are a
+  # finding and yarn is then not run; the steps after the audit still run in the clean shell, as in
+  # the jobs that run app code. Optional: a repo with no package.json shows it as not configured.
   js-audit:
     name: npm and yarn audit (PR-01-JS)
     # Light mode (the mode job: a draft, or a base branch outside HARNESS_GATE_BRANCHES): skipped;
@@ -1240,7 +1242,17 @@ jobs:
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()
-        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # yarn ran in this job: take nothing it could have set through $GITHUB_ENV or $GITHUB_PATH
+          # (harness/README.md#trust-boundaries).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          echo "sha=$("${{ steps.python.outputs.python-path }}" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1260,7 +1272,17 @@ jobs:
           overwrite: true
       - name: Job status (the verdict's rules for PR-01-JS)
         if: always() && steps.wired.outputs.wired == 'true'
-        run: python -m harnesslib job-status --job "PR-01-JS" --check PR-01-JS
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # yarn ran in this job: take nothing it could have set through $GITHUB_ENV or $GITHUB_PATH
+          # (harness/README.md#trust-boundaries).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          "${{ steps.python.outputs.python-path }}" -m harnesslib job-status --job "PR-01-JS" --check PR-01-JS
 
   # ------------------------------------------------------------------ PR-10 (4.0.0)
   # The app starts. Who gets it: app.yml startup_smoke.run_on (off | all | dependency-and-agent,

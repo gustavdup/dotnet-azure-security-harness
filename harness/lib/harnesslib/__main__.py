@@ -191,6 +191,26 @@ def _base_switched_off(explicit_base: str = "") -> tuple[set[str] | None, str]:
     return {str(cid) for cid, g in gates.items() if isinstance(g, dict) and g.get("enabled") is False}, ""
 
 
+def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
+    """The base commit's rollout modes (4.0.0 FXR2, GATE-7): a check this pull request switches off is
+    judged with the mode it had there, not with block. None on a push, when the settings are not in the
+    repo, when the base had no settings folder, or when the base file cannot be read (then block)."""
+    try:
+        ref = _base(explicit_base)
+        if not ref:
+            return None
+        state, raw = _base_settings_raw("rollout.yml", ref)
+        if state not in ("file", "default") or not isinstance(raw, dict):
+            return None
+        gates_raw = raw.get("gates") or {}
+        if not isinstance(gates_raw, dict):
+            return None
+        gates = {str(cid): policy.parse_mode(str(cid), g) for cid, g in gates_raw.items()}
+        return policy.Rollout(0.0, gates, policy.parse_mode("default", raw.get("default", "block")))
+    except (policy.PolicyError, TypeError, ValueError):
+        return None
+
+
 def _policy_now(explicit_base: str = "") -> tuple[datetime, str]:
     """The clock for a verdict: now, moved so that "today" under the pull request's rollout.yml offset
     is "today" under the base commit's (G11). With the same offset, or on a push, plain now."""
@@ -1607,7 +1627,7 @@ def cmd_aggregate(a):
         print(f"::warning title=rollout.yml::{note}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light,
-                    base_switched_off=base_off)
+                    base_switched_off=base_off, base_rollout=_base_rollout(getattr(a, "base_ref", "") or "") if base_off is not None else None)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import tomllib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -45,7 +46,7 @@ RULES = (
     "workflow_continue_on_error", "workflow_if_added", "workflow_permissions_wider", "workflow_job_removed",
     "workflow_step_removed", "workflow_trigger_narrowed",
     "dependabot_entry_removed", "dependabot_ignore_added", "updates_turned_off",
-    "scope_narrowed",
+    "scope_narrowed", "name_redefined",
 )
 
 # ---------------------------------------------------------------- reading
@@ -65,11 +66,37 @@ def _text(root: Path, rel: str) -> str | None:
         raise _Unreadable(f"{type(exc).__name__}") from None
 
 
+class _NoDuplicateKeys(yaml.SafeLoader):
+    """A YAML loader that refuses a key written twice in one mapping. PyYAML keeps the last one, so a
+    second `skip_allowlist:` (or any key) at the end of a file would silently replace the first."""
+
+
+def _no_duplicates(loader, node, deep=False):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            dup = key in seen
+            seen.add(key)
+        except TypeError:
+            continue
+        if dup:
+            raise yaml.constructor.ConstructorError(None, None, f"the key {key!r} is written twice", key_node.start_mark)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
+
+
 def _yaml(text: str | None):
     if text is None:
         return None
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    except yaml.constructor.ConstructorError as exc:
+        if "written twice" in str(exc.problem or ""):
+            raise _Unreadable(f"not valid YAML: {exc.problem}") from None
+        raise _Unreadable(f"not valid YAML ({type(exc).__name__})") from None
     except yaml.YAMLError as exc:
         raise _Unreadable(f"not valid YAML ({type(exc).__name__})") from None
 
@@ -165,10 +192,23 @@ def _checks(doc) -> dict:
     return out
 
 
+def _skip_allowlist(doc) -> dict:
+    out = {}
+    for e in (doc.get("skip_allowlist") or []) if isinstance(doc, dict) else []:
+        if isinstance(e, dict):
+            out[str(e.get("check"))] = str(e.get("expires"))
+    return out
+
+
 def _rule_registry(rel, base, head, out):
     if _name(rel) != "checks.yml" or base is None:
         return
-    b, h = _checks(_yaml(base)), _checks(_yaml(head) if head is not None else {})
+    bd, hd = _yaml(base), (_yaml(head) if head is not None else {})
+    bs, hs = _skip_allowlist(bd), _skip_allowlist(hd)
+    for cid, exp in hs.items():
+        if cid not in bs or exp > bs[cid]:
+            out.append(Weakening("allowlist_added", rel, f"skip_allowlist: {cid} (expires {exp})"))
+    b, h = _checks(bd), _checks(hd)
     for cid, (wf, c) in b.items():
         if cid not in h:
             out.append(Weakening("registry_check_removed", rel, cid))
@@ -265,6 +305,132 @@ def _rule_locked_rules(rel, base, head, out):
     gone = _removed_lines(base, head)
     if gone:
         out.append(Weakening("lock_set_smaller", rel, f"{len(gone)} line(s) removed or changed"))
+
+
+# ---------------------------------------------------------------- scanner settings: Gitleaks and Semgrep rules
+
+
+def _allowlist_items(node, rule: str = "", inside: bool = False) -> set:
+    """Every value under an allowlist table of a Gitleaks config, as (rule id, key, value) strings."""
+    out = set()
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            here = inside or "allowlist" in str(k).lower()
+            if here and not isinstance(v, (dict, list)):
+                out.add(json.dumps([rid, str(k), v], sort_keys=True, default=str))
+            else:
+                out |= _allowlist_items(v, rid, here)
+    elif isinstance(node, list):
+        for x in node:
+            if inside and not isinstance(x, (dict, list)):
+                out.add(json.dumps([rule, "", x], sort_keys=True, default=str))
+            else:
+                out |= _allowlist_items(x, rule, inside)
+    return out
+
+
+def _toml(text: str | None, rel: str):
+    if text is None:
+        return None
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise _Unreadable(f"not valid TOML ({exc})"[:120]) from None
+
+
+def _rule_gitleaks(rel, base, head, out):
+    """A Gitleaks config (gitleaks.toml): an allowlist grows, a rule goes, the default rules go."""
+    n = _name(rel)
+    if not (n == "gitleaks.toml" or n.endswith(".gitleaks.toml") or n == ".gitleaks.toml") or head is None:
+        return
+    b, h = _toml(base, rel) or {}, _toml(head, rel) or {}
+    new = _allowlist_items(h) - _allowlist_items(b)
+    if new:
+        out.append(Weakening("allowlist_added", rel, f"{len(new)} allowlist value(s) added"))
+    ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}   # noqa: E731
+    gone = ids(b) - ids(h)
+    if gone:
+        out.append(Weakening("scope_narrowed", rel, f"rules removed: {', '.join(sorted(gone))[:120]}"))
+    be, he = b.get("extend") or {}, h.get("extend") or {}
+    if be.get("useDefault") and not he.get("useDefault"):
+        out.append(Weakening("scope_narrowed", rel, "extend.useDefault turned off"))
+    dis = set(map(str, he.get("disabledRules") or [])) - set(map(str, be.get("disabledRules") or []))
+    if dis:
+        out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))
+
+
+def _is_rule_file(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return p.endswith((".yml", ".yaml")) and ("/rules/" in f"/{p}" or "semgrep" in p)
+
+
+def _rule_scanner_rules(rel, base, head, out):
+    """A Semgrep-style rule file (a `rules:` list of rules with ids): a rule goes, or a rule's
+    `paths.exclude` grows."""
+    if not _is_rule_file(rel) or base is None:
+        return
+    b = _yaml(base)
+    h = _yaml(head) if head is not None else {}
+
+    def rules(doc):
+        if not isinstance(doc, dict) or not isinstance(doc.get("rules"), list):
+            return None
+        return {str(r.get("id")): r for r in doc["rules"] if isinstance(r, dict) and r.get("id")}
+    br, hr = rules(b), rules(h)
+    if br is None:
+        return
+    hr = hr or {}
+    gone = set(br) - set(hr)
+    if gone:
+        out.append(Weakening("scope_narrowed", rel, f"rules removed: {', '.join(sorted(gone))[:120]}"))
+    for rid, r in hr.items():
+        bp = (br.get(rid) or {}).get("paths") or {}
+        hp = r.get("paths") or {}
+        if not isinstance(hp, dict):
+            continue
+        new = [x for x in _items(hp.get("exclude")) if x not in _items(bp.get("exclude") if isinstance(bp, dict) else None)]
+        if new:
+            out.append(Weakening("allowlist_added", rel, f"{rid}: paths.exclude: {len(new)} added"))
+        if "include" in hp and hp.get("include") != (bp.get("include") if isinstance(bp, dict) else None):
+            out.append(Weakening("scope_narrowed", rel, f"{rid}: paths.include changed"))
+
+
+# ---------------------------------------------------------------- Python: a name defined twice
+
+
+def _top_level_defs(text: str | None, rel: str) -> Counter:
+    """How often each top-level function or class name is bound at the top of a Python module (a
+    def, a class, or a plain assignment to the same name)."""
+    if text is None:
+        return Counter()
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return Counter()     # a file that does not parse fails its own tests; nothing to compare here
+    defs = Counter()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defs[node.name] += 1
+            names.add(node.name)
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else ([node.target] if isinstance(node, ast.AnnAssign) else [])
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in names:
+                defs[t.id] += 1
+    return defs
+
+
+def _rule_python_redefined(rel, base, head, out):
+    """A function or class bound twice at the top of a module: the second one silently replaces the
+    first, so an appended `def parse_x(...)` that always passes would take over the real parser."""
+    if head is None or not _name(rel).endswith(".py"):
+        return
+    b, h = _top_level_defs(base, rel), _top_level_defs(head, rel)
+    more = sorted(n for n, c in h.items() if c > 1 and c > b.get(n, 0))
+    if more:
+        out.append(Weakening("name_redefined", rel, f"defined more than once: {', '.join(more)[:120]}"))
 
 
 # ---------------------------------------------------------------- rollout
@@ -674,7 +840,8 @@ def _rule_app(rel, base, head, out):
 # ---------------------------------------------------------------- the detector
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
-          _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app)
+          _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
+          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:

@@ -93,6 +93,16 @@ POLICY_FILE = "harness/lib/harnesslib/policy.py"
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
+# dependency-fix in the harness repo: the dependency files only. The rest of the harness repo is the
+# gate itself (result parsers, the verdict's helpers, scanner settings such as gitleaks.toml), so a
+# low-risk task that starts on its own must not reach it; a code change there is harness-fix or
+# new-gate, which need a person's go-ahead.
+DEPENDENCY_FILES = re.compile(
+    r"^(requirements[\w.-]*\.(txt|in)|package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|"
+    r"pnpm-lock\.yaml|[^/]+\.(csproj|fsproj|vbproj)|directory\.packages\.props|packages\.lock\.json|go\.mod|go\.sum)$")
+# Inside the harness repo these folders hold the gate's own test inputs and scanner settings, never a
+# dependency a task fixes.
+DEPENDENCY_FIX_NEVER_HARNESS = ("harness/github/pr-gate/", "harness/validate/")
 # new-gate (harness repo only): additions under these folders, plus test files anywhere. An existing file
 # there (not a doc or a test) may only gain lines: botpr checks that on the diff.
 NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
@@ -177,7 +187,11 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         return False
     cat = str(category or "")
     if cat == "dependency-fix":
-        return not p.startswith(DEPENDENCY_FIX_NEVER)
+        if p.startswith(DEPENDENCY_FIX_NEVER):
+            return False
+        if harness_repo:
+            return bool(DEPENDENCY_FILES.match(p.rsplit("/", 1)[-1])) and not p.startswith(DEPENDENCY_FIX_NEVER_HARNESS)
+        return True
     if cat == "repo-config":
         return p in REPO_CONFIG_PATHS
     if cat == "new-gate":

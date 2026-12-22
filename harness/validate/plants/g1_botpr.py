@@ -191,6 +191,13 @@ HX_BASE = {"harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n 
            "harness/config/checks.yml": "version: 1\nworkflows:\n  pr-gate:\n    checks:\n      - { id: PR-01, owner: a, job: build }\n"}
 
 HX_BASE_CHECKS = HX_BASE["harness/config/checks.yml"]
+# GATE-4 (4.0.0 FXR2): the harness repo's own result parsers and scanner settings.
+HX_PARSER = "def parse_gitleaks(text):\n    return [line for line in text.splitlines() if line]\n"
+HX_GITLEAKS = 'title = "t"\n[extend]\nuseDefault = true\n\n[[rules]]\nid = "r1"\nregex = "x"\n'
+HX_SCOPE = dict(HX_BASE, **{"harness/lib/harnesslib/scanners.py": HX_PARSER,
+                             "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS,
+                             "harness/requirements.txt": "pyyaml==6.0.1\n",
+                             "harness/config/checks.yml": HX_BASE_CHECKS + "skip_allowlist: []\n"})
 
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
@@ -254,6 +261,20 @@ SCENARIOS = {
         ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")})),
     "botpr-person-reserved-branch": ("BLOCKED:outside_category", dict(base_files=DEP_BASE, author=PERSON, author_type="User",
                                                                       head_ref="harness-si/1-planted", edits=DEP_FIX)),
+    "botpr-dependency-fix-harness-parser": ("BLOCKED:outside_category", dict(base_files=HX_SCOPE, central=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_gitleaks(text):\n    return []\n"})),
+    "botpr-new-gate-gitleaks-allowlist": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                          go_ahead=True, edits={
+        "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[allowlist]\npaths = [".*"]\n'})),
+    "botpr-new-gate-parser-redefined": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                        go_ahead=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_gitleaks(text):\n    return []\n"})),
+    "botpr-new-gate-duplicate-skip-allowlist": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                                go_ahead=True, edits={
+        "harness/config/checks.yml": HX_SCOPE["harness/config/checks.yml"]
+        + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
+    "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
+        "harness/requirements.txt": "pyyaml==6.0.2\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

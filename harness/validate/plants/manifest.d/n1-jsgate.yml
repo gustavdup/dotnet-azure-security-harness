@@ -21,3 +21,8 @@ suites:
       - jsgate-control-clean
       - jsgate-control-suppressed
       - jsgate-control-vendored
+      - jsgate-yarnrc-yarn-path
+      - jsgate-yarnrc-yml-yarn-path
+      - jsgate-yarnrc-yml-plugin
+      - jsgate-package-manager-url
+      - jsgate-control-package-manager-version
