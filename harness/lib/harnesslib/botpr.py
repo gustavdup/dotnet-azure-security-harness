@@ -454,7 +454,7 @@ def plan_paths_from_body(body: str) -> list:
     out: list = []
     inside, pending, fence = False, False, ""
     for line in (body or "").split("\n"):
-        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        m = re.match(r"^[ \t]*(`{3,}|~{3,})", line)      # the fence rule of issues.ai_text (SIGATE2-7)
         if m:
             if not fence:
                 fence = m.group(1)[0] * 3

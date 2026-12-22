@@ -83,7 +83,8 @@ def fence(lines: list[str]) -> str:
 def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
     """AI output shown as markdown: control characters out, headings flattened, HTML and mentions
     defused, length capped. Never trusted, never parsed for commands or markers."""
-    s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", str(value or "")).replace("\r\n", "\n")
+    s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", str(value or "")).replace("\r\n", "\n").strip()
+    # stripped first, so a first line that starts with other white space loses its heading too (SIGATE2-7)
     s = re.sub(r"(?m)^(?:[ \t]*#)+[ \t]*", "", s)      # every leading # run, however long or spaced (SI-3)
     s = re.sub(r"(?m)^[ \t]*(?:~{3,}|`{3,})", "```", s)     # every fence plain, so an open one can be closed
     s = _defuse(s).strip()
@@ -365,13 +366,20 @@ def assemble(head: str, secs: dict, tail: str) -> str:
     return "\n".join(parts)[:MAX_BODY]
 
 
+def _lines(body: str) -> list:
+    """The body's lines. A body saved from GitHub's web page has Windows line ends (SIGATE2-1)."""
+    return (body or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def split_sections(body: str) -> tuple[str, dict, str]:
-    """(head, {section: text}, tail) of a body render() wrote. Only the fixed headings split it."""
+    """(head, {section: text}, tail) of a body render() wrote. Only the fixed headings split it.
+    Line ends are read the same whichever form the body has (a person's edit in the browser
+    saves Windows line ends)."""
     heads = {f"## {s}": s for s in SECTIONS}
     head, tail, cur = [], [], None
     parts: dict[str, list] = {}
     fence_mark = ""
-    for line in (body or "").split("\n"):
+    for line in _lines(body):
         m = re.match(r"^(`{3,})", line)
         if m and cur not in (None, "__tail__"):
             if not fence_mark:
@@ -399,12 +407,19 @@ def split_sections(body: str) -> tuple[str, dict, str]:
     return "\n".join(head).strip(), {k: "\n".join(v).strip() for k, v in parts.items()}, "\n".join(tail).strip()
 
 
+def splits(body: str) -> bool:
+    """True when the body still has every fixed section (a person may have removed a heading)."""
+    return set(split_sections(body)[1]) == set(SECTIONS)
+
+
 def replace_sections(body: str, new_body: str, which: tuple) -> str:
-    """body with the named sections taken from new_body (the rest, AI text included, kept)."""
+    """body with the named sections taken from new_body (the rest, AI text and a person's edits
+    included, kept). A body that no longer splits into the fixed sections is returned unchanged:
+    a fresh render would drop what a person wrote (SIGATE2-1); callers say so (splits())."""
     head, old, tail = split_sections(body)
     _h, new, _t = split_sections(new_body)
     if set(old) != set(SECTIONS):
-        return new_body
+        return body
     merged = {s: (new.get(s, "") if s in which else old[s]) for s in SECTIONS}
     return assemble(head, merged, tail)
 
@@ -466,7 +481,10 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     if found and found.get("state") == "open":
         n = found["number"]
         new_body = replace_sections(found.get("body") or "", body, (SECTIONS[1], SECTIONS[2]))
-        if new_body != (found.get("body") or ""):
+        if not splits(found.get("body") or ""):
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
+                                           "because the issue no longer has the harness's section headings"])
+        elif new_body != (found.get("body") or ""):
             gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
             set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"])
         else:
@@ -643,7 +661,13 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
     if "plan" in outputs:
         text.plan = outputs["plan"][0]
         used.append("plan")
-    _title, body = render(signal, settings, text)
+    _title, fresh = render(signal, settings, text)
+    old = issue.get("body") or ""
+    rewritten = not splits(old)
+    # The AI text and the detector's facts are written again; "Acceptance criteria", "Category and
+    # risk" (a person's `May change:` line), "Limits" and "Who does what" stay as they are on GitHub
+    # (SIGATE2-3). A body that lost its headings is written again from the render.
+    body = fresh if rewritten else replace_sections(old, fresh, SECTIONS[:4])
     if body != issue.get("body"):
         gh.request("PATCH", f"/repos/{repo}/issues/{issue_number}", {"body": body})
     from . import ghfacts
@@ -651,6 +675,8 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
         if u is not None and (u.usd or u.tokens_in or u.tokens_out):
             ghfacts.record_usage(gh, repo, issue_number, u, role)
     lines = [f"issue text from the AI roles: {', '.join(used) or 'none'}"]
+    if rewritten:
+        lines.append("the issue no longer had the harness's section headings, so its body was written again")
     for role, why in (failed or {}).items():
         lines.append(f"the {role} role gave no answer: {why}" + (
             "; no work starts until the issue has a plan (the next scan asks again, or a person writes one)"
