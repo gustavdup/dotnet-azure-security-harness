@@ -33,7 +33,7 @@ SHA = "a" * 40
 OTHER = "b" * 40
 AI_JOBS = ("si-roles", "si-code", "si-review")
 WRITE_SECRET_JOBS = {"si-push": "HARNESS_SI_APP_PRIVATE_KEY", "si-assign": "HARNESS_SI_AGENT_TOKEN",
-                     "si-approve-runs": "HARNESS_SI_AGENT_TOKEN"}
+                     "si-approve-runs": "HARNESS_SI_AGENT_TOKEN", "si-rollback": "HARNESS_SI_APP_PRIVATE_KEY"}
 
 
 def _doc(path: Path = WF) -> dict:
@@ -316,6 +316,11 @@ ROUTES = [
     ({"EVENT": "pull_request_target", "ACTION": "labeled", "LABEL": "si-rollback", "PR_MERGED": "true",
       "PR_HEAD_REF": "harness-si/3-x", "PR": "41", "PR_HEAD_SHA": SHA}, "rollback", {}),
     ({"EVENT": "pull_request_target", "ACTION": "labeled", "LABEL": "si-rollback", "PR_MERGED": "false",
+      "PR_HEAD_REF": "harness-si/3-x", "PR": "41", "PR_HEAD_SHA": SHA}, "none", {}),
+    # A person's reason label on an agent pull request is recorded by the outcome command (L1).
+    ({"EVENT": "pull_request_target", "ACTION": "labeled", "LABEL": "si-reject:too-big", "PR_MERGED": "false",
+      "PR_HEAD_REF": "harness-si/3-x", "PR": "41", "PR_HEAD_SHA": SHA}, "outcome", {"pr": "41"}),
+    ({"EVENT": "pull_request_target", "ACTION": "labeled", "LABEL": "bug",
       "PR_HEAD_REF": "harness-si/3-x", "PR": "41", "PR_HEAD_SHA": SHA}, "none", {}),
 ]
 
@@ -701,3 +706,38 @@ def test_dependabot_scan_feeds_only_failed_gate_runs_of_open_dependabot_prs(tmp_
 def test_dependabot_script_refuses_an_unknown_command(tmp_path):
     rc, _, _ = _run("si-dependabot.sh", {"HARNESS_HOME": str(ROOT / "harness")}, "merge", str(tmp_path), tmp_path=tmp_path)
     assert rc == 2
+
+
+# ------------------------------------------------------------------ INT-A: L1 jobs and the audit rows sender
+def test_outcome_and_rollback_are_separate_jobs_and_rollback_uses_the_app_token():
+    jobs = _jobs()
+    assert "needs.si-switch.outputs.route == 'outcome'" in jobs["si-outcome"]["if"]
+    assert "rollback" not in jobs["si-outcome"]["if"]
+    rb = jobs["si-rollback"]
+    assert "needs.si-switch.outputs.route == 'rollback'" in rb["if"]
+    assert rb["environment"] == "harness-self-improve"
+    assert all(str(v) != "write" for v in rb["permissions"].values())     # writes only through the App token
+    step = [s for s in rb["steps"] if "self-improve rollback" in str(s.get("run", ""))][0]
+    assert step["env"]["GH_API_TOKEN"] == "${{ steps.app.outputs.token }}"
+
+
+def test_judge_gets_the_findings_for_the_flaky_quarantine():
+    steps = _jobs()["si-judge"]["steps"]
+    dl = [s for s in steps if (s.get("with") or {}).get("pattern") == "harness-findings-*"]
+    assert dl and dl[0].get("continue-on-error") is True
+    assert any('--findings "$RUNNER_TEMP/findings"' in str(s.get("run", "")) for s in steps)
+
+
+def test_audit_rows_sent_to_azure_only_outside_pull_request_events():
+    j = _jobs()["si-send"]
+    assert "github.event_name != 'pull_request_target'" in j["if"]
+    assert "always()" in j["if"] and "vars.AZURE_MONITOR_DCR_ID != ''" in j["if"]
+    assert j["permissions"]["id-token"] == "write"
+    assert not [k for k, v in j["permissions"].items() if v == "write" and k != "id-token"]
+    text = yaml.safe_dump(j)
+    assert "secrets." not in text
+    assert "harnesslib.collect si-send --rows harness-out/si-send" in text
+    # The sender waits for every job that uploads rows, except those that run on pull_request_target
+    # only (outcome, rollback): their rows stay in that run's artifacts.
+    uploads = {n for n, jj in _jobs().items() if "si-rows-" in yaml.safe_dump(jj)} - {"si-send"}
+    assert uploads - set(j["needs"]) == {"si-outcome", "si-rollback"}

@@ -1286,6 +1286,17 @@ jobs:
           pattern: harness-results-*
           path: ${{ runner.temp }}/results
           merge-multiple: true
+      - # Display-only findings (the failing test names): the judge needs them to tell failing unit
+        # tests that are all in the default branch's flaky quarantine (re-run once) from a real failure.
+        name: Findings of the gate run
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ needs.si-switch.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: harness-findings-*
+          path: ${{ runner.temp }}/findings
+          merge-multiple: true
       - name: Judge (next=fix|review|rerun|confirm|done|stop|none)
         id: judge
         env:
@@ -1296,6 +1307,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/start"
           args=(--run-id "$RUN_ID" --out "$RUNNER_TEMP/start/out.json")
           [ ! -d "$RUNNER_TEMP/results" ] || args+=(--results "$RUNNER_TEMP/results")
+          [ ! -d "$RUNNER_TEMP/findings" ] || args+=(--findings "$RUNNER_TEMP/findings")
           python -m harnesslib self-improve judge "${args[@]}"
           rc=$?
           bash "$HARNESS_HOME/bin/si-start-record.sh" judge "$RUNNER_TEMP/start" || exit 2
@@ -1446,7 +1458,7 @@ jobs:
   # ------------------------------------------------------------------ outcomes, snooze and dismiss, reports, health
   si-outcome:
     needs: [si-switch]
-    if: needs.si-switch.outputs.enabled == 'on' && (needs.si-switch.outputs.route == 'outcome' || needs.si-switch.outputs.route == 'rollback')
+    if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'outcome'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1498,18 +1510,104 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
-      - name: Outcome of a closed agent pull request, or the rollback a person asked for
+      - name: Outcome of a closed agent pull request, or a reason label on it (L1)
         env:
           GH_API_TOKEN: ${{ github.token }}
-          ROUTE: ${{ needs.si-switch.outputs.route }}
           PR: ${{ needs.si-switch.outputs.pr }}
-        run: python -m harnesslib self-improve "$ROUTE" --pr "$PR"
+        run: python -m harnesslib self-improve outcome --pr "$PR"
       - # The audit rows of this job (self_improve_event, JSON lines); the sender is Z1's.
         name: Upload the audit rows
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: si-rows-outcome-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/si-rows.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The rollback a person asked for (label si-rollback on a merged agent pull request): GitHub's own
+  # revert pull request, opened with the harness App's token. A pull request opened with the workflow
+  # token starts no workflow, so the revert would never get its gate run (L1). The App token is
+  # scoped down to this step; the command checks who applied the label before it writes.
+  si-rollback:
+    needs: [si-switch]
+    if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'rollback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: harness-self-improve
+    permissions:
+      contents: read
+      packages: read         # pull the harness image when its package is private
+      actions: read
+    steps:
+      - # The settings are read from the default branch only (plan 3.3): never a pull request's.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # The harness tree: the pinned harness image (HARNESS_IMAGE, set by the release), or this
+        # repo's own harness/ folder in the harness repo itself (a product repo always calls a
+        # release, WF-01). Then the job setup from that tree (no app file is read).
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
+            echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - name: App token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-actions: read
+      - name: Rollback (GitHub's revert pull request; a person reviews and merges it)
+        env:
+          GH_API_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ needs.si-switch.outputs.pr }}
+        run: |
+          set +e
+          python -m harnesslib self-improve rollback --pr "$PR"
+          rc=$?
+          # 1 = refused (the label was not from a person allowed to roll back; removed with a note).
+          case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
+      - # The audit rows of this job (self_improve_event, JSON lines); the sender is Z1's.
+        name: Upload the audit rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: si-rows-rollback-${{ github.run_attempt }}
           path: ${{ runner.temp }}/si-rows.jsonl
           if-no-files-found: ignore
           retention-days: 30
@@ -1733,3 +1831,89 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           overwrite: true
+
+  # ------------------------------------------------------------------ the audit rows to Azure (Z1)
+  # Every job above uploads its self_improve_event rows (si-rows-*); this job sends them with
+  # `harnesslib.collect si-send` when Azure Monitor is set up. Azure is refused on pull request events
+  # (notify.azure_configured), so the rows of a pull_request_target run (approve, outcome, rollback)
+  # stay in that run's artifacts. Azure identity only: it reads nothing on GitHub but this run's rows.
+  si-send:
+    needs: [si-switch, si-detect, si-triage, si-roles, si-publish, si-decide, si-code, si-push, si-assign, si-judge, si-review, si-ignore, si-report]
+    if: >-
+      always() && needs.si-switch.outputs.enabled == 'on' && github.event_name != 'pull_request_target'
+      && vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: harness-main  # the federated credential of the collectors is bound to this environment
+    permissions:
+      contents: read
+      packages: read         # pull the harness image when its package is private
+      id-token: write        # azure/login with OIDC; the identity may only write to the DCR
+    steps:
+      - # The settings are read from the default branch only (plan 3.3): never a pull request's.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # The harness tree: the pinned harness image (HARNESS_IMAGE, set by the release), or this
+        # repo's own harness/ folder in the harness repo itself (a product repo always calls a
+        # release, WF-01). Then the job setup from that tree (no app file is read).
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
+            echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - name: The audit rows of this run
+        id: rows
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: si-rows-*
+          path: harness-out/si-send
+      - name: Azure login (OIDC)
+        if: steps.rows.outcome == 'success' && hashFiles('harness-out/si-send/**/*.jsonl') != ''
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Send the audit rows to Azure Monitor (schema 4)
+        if: steps.rows.outcome == 'success' && hashFiles('harness-out/si-send/**/*.jsonl') != ''
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          AZURE_MONITOR_TOKEN="$t" python -m harnesslib.collect si-send --rows harness-out/si-send

@@ -106,7 +106,7 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "js-audit": (), "startup-smoke": (),
     "si-switch": (), "si-detect": (), "si-triage": (), "si-roles": (), "si-publish": (), "si-decide": (),
     "si-code": (), "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (), "si-review": (),
-    "si-outcome": (), "si-ignore": (), "si-report": (), "si-health": (),
+    "si-outcome": (), "si-rollback": (), "si-ignore": (), "si-report": (), "si-health": (), "si-send": (),
 }
 
 

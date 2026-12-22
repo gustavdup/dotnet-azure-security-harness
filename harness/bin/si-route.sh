@@ -53,7 +53,11 @@ case "${EVENT:-}" in
       case "${ACTION:-}" in
         opened|synchronize|reopened) route=approve ;;
         closed) route=outcome ;;
-        labeled) if [ "${LABEL:-}" = si-rollback ] && [ "${PR_MERGED:-false}" = true ]; then route=rollback; fi ;;
+        labeled)
+          case "${LABEL:-}" in
+            si-rollback) if [ "${PR_MERGED:-false}" = true ]; then route=rollback; fi ;;
+            si-reject:*) route=outcome ;;      # a person's reason label on a closed or reviewed agent pull request
+          esac ;;
       esac
       if [ "$route" != none ]; then
         num "${PR:-}" pr; pr="$PR"
