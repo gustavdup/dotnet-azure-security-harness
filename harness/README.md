@@ -1554,6 +1554,13 @@ repo `OWNER/APP`, cloned side by side.
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
    (step 5) sets them from the repo, and HX-VERSIONS warns when a caller leaves the default
    branch out.
+   `harness/bin/install-callers` does this step, and an upgrade: it re-pins the callers a repo
+   has, keeps the team's edits, and says when one differs from the new template. From the product
+   checkout, with the harness clone at the release tag beside it:
+   `python3.12 ../dotnet-security-harness/harness/bin/install-callers --repo-dir . --apply` (a dry
+   run without `--apply`; `--self-improve` adds that caller; `--help` lists the rest). It refuses a
+   checkout with uncommitted changes and a version without a release tag, and prints the
+   `repo-baseline` command of step 5.
 3. Copy `harness/templates/settings/` to `.harness/` and `harness/templates/dependabot/dependabot.yml`
    to `.github/dependabot.yml`. Set `.harness/app.yml` (where the solution, `global.json`, infra
    and test projects are; `infra_dir: none` when the repo has no Bicep), the dates in
