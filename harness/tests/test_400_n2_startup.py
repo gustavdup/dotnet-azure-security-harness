@@ -364,7 +364,9 @@ def _cli(repo, args, scenario=None, event=None, extra_env=None, tmp=None):
         exe, sc = _fake(tmp, scenario)
         env["PATH"] = f"{exe.parent}{os.pathsep}{env['PATH']}"
     else:
-        env["PATH"] = "/usr/bin:/bin"
+        empty = tmp / "no-dotnet"            # a runner image has dotnet in /usr/bin: a PATH with nothing on it
+        empty.mkdir(exist_ok=True)
+        env["PATH"] = str(empty)
     if event is not None:
         (tmp / "event.json").write_text(json.dumps(event))
         env["GITHUB_EVENT_PATH"] = str(tmp / "event.json")
