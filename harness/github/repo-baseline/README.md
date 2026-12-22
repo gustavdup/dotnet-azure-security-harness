@@ -416,7 +416,7 @@ From `grep -rn "# VERIFY"` across the tool, plus the README:
 9. The ASP.NET Zero solution folder for Dependabot (the nuget entry's `directory` in
    `.github/dependabot.yml` and `directories` in `.harness/updates.yml`, likely `aspnet-core/`).
 10. The GitHub App permission names that match the fine-grained token permissions below.
-11. Python 3.12 on the runner image used by `nightly-estate` (README).
+11. Python 3.12 on the runner image used by `repo-nightly` (README).
 
 Confirmed during the build and no longer marked: `sha_pinning_required` is returned
 by `GET actions/permissions`; the Actions, environments and repo endpoints and

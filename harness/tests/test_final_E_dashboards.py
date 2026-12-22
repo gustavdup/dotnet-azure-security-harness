@@ -27,13 +27,27 @@ AZ = ROOT / "harness" / "azure"
 sys.path.insert(0, str(ROOT / "harness" / "report"))
 import build_dashboard as H  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("build_dashboard_grafana_e", AZ / "grafana" / "build_dashboard.py")
+spec = importlib.util.spec_from_file_location("build_dashboard_grafana_e", AZ / "dashboards" / "build_dashboard.py")
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
 
+from test_fix330_F_setup import setup_text  # noqa: E402
+
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-RESULTS = AZ / "results" / "main.bicep"
-ALERTS = AZ / "alerts" / "main.bicep"
+# 3.4.0: the rules move between templates (core/results.bicep -> github/alerts.bicep, the paging path
+# estate/alerts.bicep -> notify/notify.bicep). The rule texts are checked wherever they now live.
+HARNESS_RULE_FILES = (AZ / "core" / "results.bicep", AZ / "github" / "alerts.bicep")
+PAGING_FILES = (AZ / "estate" / "alerts.bicep", AZ / "notify" / "notify.bicep")
+
+
+def _src(files) -> str:
+    return "\n".join(f.read_text() for f in files if f.exists())
+
+
+def _file_with(files, text: str) -> str:
+    found = [f.read_text() for f in files if f.exists() and text in f.read_text()]
+    assert len(found) == 1, (text, len(found))
+    return found[0]
 
 
 def _rule(src: str, suffix: str) -> str:
@@ -62,7 +76,7 @@ def test_gate_yml_is_a_gate_run_in_the_harness_repo_only(monkeypatch, central, w
 
 # ------------------------------------------------------------------------------------------- HTML dashboard
 
-def _rec(overall, hours, wf="nightly-estate", run_id="1", checks=()):
+def _rec(overall, hours, wf="repo-nightly", run_id="1", checks=()):
     return {"workflow": wf, "run_id": run_id, "timestamp": (NOW - timedelta(hours=hours)).isoformat().replace("+00:00", "Z"),
             "overall": overall, "checks": list(checks)}
 
@@ -101,7 +115,7 @@ def test_a_baseline_run_is_completed_not_late(monkeypatch):
 
 
 def test_the_harness_repo_watch_limit_is_a_day(monkeypatch):
-    hist = [_rec("PASS", 20, wf="advisory-watch")]
+    hist = [_rec("PASS", 20, wf="repo-watch")]
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
     assert "limit 30 h" in H.tile_heartbeat(hist, NOW) and ">PASS<" in H.tile_heartbeat(hist, NOW)
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
@@ -143,15 +157,19 @@ def test_daily_watch_repos_get_30_hours_in_grafana():
     for title in ("Late workflows", "Heartbeat: latest run and last success per workflow and repo"):
         q = _q("health", title)
         assert "iff(repo in~ (dynamic(['harness-daily-watch-repos'])), 30, 10)" in q, title
-    health = (AZ / "grafana" / "dashboard-health.json").read_text()
+    health = (AZ / "dashboards" / "health.json").read_text()
     assert health.count("dynamic(['harness-daily-watch-repos'])") == 3
-    bicep = (AZ / "grafana" / "dashboard.bicep").read_text()
-    assert bicep.count("dailyWatchMarker, dailyWatchKql)") == 3
-    assert "var dailyWatchMarker = '\\'harness-daily-watch-repos\\''" in bicep
+    # 3.4.0 (G10): setup replaces the marker (lib/dashboard_definition.py), not the template
+    dspec = importlib.util.spec_from_file_location("dashboard_definition_e", AZ / "lib" / "dashboard_definition.py")
+    dd = importlib.util.module_from_spec(dspec)
+    dspec.loader.exec_module(dd)
+    out = dd.definition(json.loads(health), tenant="t", subscription="s", resource_group="rg", workspace="w",
+                        names={k: k for k in dd.KEYS}, daily_watch=["o/daily"])
+    assert out.count("dynamic(['o/daily'])") == 3 and "harness-daily-watch-repos" not in out
 
 
 def test_open_page_alerts_reads_the_newest_row_over_every_route():
-    q = _q("action", "Open page alerts")
+    q = _q("action-needed", "Open page alerts")
     assert 'route == "page"\n' not in q.split("summarize", 1)[0]
     assert 'summarize arg_max(TimeGenerated, state), paged = countif(route == "page") by dedup_key' in q
     assert 'where paged > 0 and state == "Open"' in q
@@ -161,30 +179,31 @@ def test_committed_dashboards_are_the_generator_output():
     built = G.build_all()
     assert set(built) == set(G.DASHBOARDS)
     for key, dash in built.items():
-        f = AZ / "grafana" / G.DASHBOARDS[key]["file"]
+        f = AZ / "dashboards" / G.DASHBOARDS[key]["file"]
         assert json.loads(f.read_text()) == dash, f.name
 
 
 # ------------------------------------------------------------------------------------------- rule texts
 
 def test_missed_run_rules_are_per_repo_with_a_two_day_window():
-    src = RESULTS.read_text()
-    for suffix, wf in (("advisory-watch-missed", "advisory-watch"), ("nightly-check-missed", "nightly-estate")):
+    # 3.4.0 (G2): the harness rules live in github/alerts.bicep and read the workflow keys repo-watch, repo-nightly.
+    src = (AZ / "github" / "alerts.bicep").read_text()
+    for suffix, wf in (("repo-watch-missed", "repo-watch"), ("repo-nightly-missed", "repo-nightly")):
         r = _rule(src, suffix)
-        assert "window: 'P2D'" in r and "byRepo: true" in r and "stateful: true" in r
+        assert "window: 'P2D'" in r and "dimension: 'repo'" in r and "stateful: true" in r
         q = re.search(r"query: '(.*)'\n", r).group(1)
         assert f'RecordType == "check" and workflow == "{wf}"' in q and "TimeGenerated > ago(2d)" in q
         assert "by repo = tolower(repo)" in q and "max(newest) by repo" in q and "dynamic(${expectedList})" in q
         assert q.endswith("| extend TimeGenerated = now()")
         assert not re.search(r"\blast\s*=", q)              # a reserved word in KQL
-    assert "dailyList" in _rule(src, "advisory-watch-missed") and "30, 10" in _rule(src, "advisory-watch-missed")
-    assert "max_hours = 26" in _rule(src, "nightly-check-missed")
-    assert "dimensions: contains(r, 'byRepo')" in src and "name: 'repo'" in src
+    assert "dailyList" in _rule(src, "repo-watch-missed") and "30, 10" in _rule(src, "repo-watch-missed")
+    assert "max_hours = 26" in _rule(src, "repo-nightly-missed")
+    assert "name: r.dimension" in src and "values: [ '*' ]" in src
     assert "param expectedRepos array = []" in src and "param dailyWatchRepos array = []" in src
 
 
 def test_finding_opened_takes_a_scheduled_check_in_error():
-    r = _rule(RESULTS.read_text(), "finding-opened")
+    r = _rule(_src(HARNESS_RULE_FILES), "finding-opened")
     assert '(severity in ("critical", "high") and status == "FAIL") or status == "ERROR"' in r
     assert 'route == "teams" and workflow != "pr-gate"' in r
     # Bucket D's one-off watch notices are ERROR alerts with an empty state: only an Open alert fires.
@@ -192,29 +211,30 @@ def test_finding_opened_takes_a_scheduled_check_in_error():
 
 
 def test_main_verdict_missing_covers_one_missed_collector_night():
-    r = _rule(RESULTS.read_text(), "main-verdict-missing")
+    r = _rule(_src(HARNESS_RULE_FILES), "main-verdict-missing")
     assert "started_at > ago(47h)" in r and "window: 'P2D'" in r
 
 
 def test_stale_schema_comments_are_gone():
-    src = RESULTS.read_text()
+    src = _src(HARNESS_RULE_FILES)
     assert "the schema level stays 2" not in src and "every 4 hours (finding issues" not in src
-    assert "(schema 2," not in (AZ / "setup.sh").read_text()
+    assert "(schema 2," not in setup_text()
 
 
 def test_escalation_wait_runs_after_every_status_and_failed_runs_page_the_backup():
-    src = ALERTS.read_text()
+    src = _file_with(PAGING_FILES, "resource escalationFailedAlert ")
     assert "Record_pending: [ 'Succeeded', 'Failed', 'TimedOut', 'Skipped' ]" in src
     m = re.search(r"resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@[^']+' = if \(enableEscalation\) \{(.*?)\n\}", src, re.S)
     assert m
     body = m.group(1)
     assert "metricName: 'RunsFailed'" in body and "scopes: [ escalation.id ]" in body
     assert "actionGroupId: agBackup.id" in body and "tags: tags" in body
-    assert "harness-escalation-run-failed" in (AZ / "setup.sh").read_text()
+    rules = json.loads((AZ / "setup-questions.json").read_text())["rules"]
+    assert "escalation-run-failed" in rules["core"]
 
 
 def test_silent_source_windows_are_parameters_within_azures_limit():
-    src = ALERTS.read_text()
+    src = _file_with((AZ / "estate" / "alerts.bicep",), "var silentRules = [")
     for p in ("auditLogsSilentHours", "activityLogSilentHours"):
         assert re.search(rf"@minValue\(24\)\n@maxValue\(48\)\nparam {p} int = 48", src), p
         assert f"ago(${{{p}}}h)" in src

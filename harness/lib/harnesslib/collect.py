@@ -4,7 +4,7 @@
     python -m harnesslib.collect runs --out harness-out/collect/runs.jsonl
     python -m harnesslib.collect send --rows DIR --result prs=success --result runs=failure
 
-Three jobs of nightly-estate.yml run them (see that file for their permissions):
+Three jobs of repo-nightly.yml run them (see that file for their permissions):
 
   collect-prs   pull-requests: read, actions: read. One security_pr row per open Dependabot pull
                 request and per Dependabot pull request merged or closed in the last WINDOW_DAYS:
@@ -28,7 +28,7 @@ checked against a fixed set or pattern and anything else is dropped. Its rows ar
 no alert rule reads pr_run or pr_check.
 
 Every row is a new RecordType (COLLECTOR_TYPES). The alert rules in
-harness/azure/results/main.bicep read RecordType check or alert, or need a due date, which no
+harness/azure/github/alerts.bicep read RecordType check or alert, or need a due date, which no
 collector row carries (SEND_COLUMNS): none of them can be kept quiet by these rows, and only one
 can fire on them (main-verdict-missing, 3.3.0: a pr-gate push run's workflow_run row with no check
 row of that run; it notifies, never pages).
@@ -159,7 +159,7 @@ def _iso(t: datetime | None) -> str | None:
 
 
 def marker(source: str, repo: str, outcome: str, rows: int, reason: str = "") -> dict:
-    return {"RecordType": SNAPSHOT, "source": source, "repo": repo, "workflow": "nightly-estate",
+    return {"RecordType": SNAPSHOT, "source": source, "repo": repo, "workflow": "repo-nightly",
             "run_id": os.environ.get("GITHUB_RUN_ID", "local"), "outcome": outcome, "row_count": rows,
             "reason": reason[:300], "harness_version": harness_version()}
 
@@ -300,24 +300,29 @@ def pages(api, path: str, key: str | None = None, max_pages: int = 10):
 # archive. "Final verdict" is the required check; "Draft verdict" a draft run's. Anything else (a
 # caller from before 3.3.0 included) is MISSING: shown as ERROR, never a pass.
 FINAL_CHECK, DRAFT_CHECK = "Final verdict", "Draft verdict"
+# 3.4.0: a full run on a pull request into a base other than the default branch reports under this
+# name, so it can never satisfy the default branch's required "Final verdict".
+BRANCH_CHECK = "Branch verdict"
 
 
 def _gate_job(jobs) -> tuple[str | None, dict | None]:
-    """(mode, job): "full" or "draft" from exactly one recognised outer job; else (None, None)
-    (none ran, or several: never trusted)."""
-    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK)}
+    """(mode, job): "full", "draft" or "branch" from exactly one recognised outer job; else (None,
+    None) (none ran, or several: never trusted)."""
+    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK, BRANCH_CHECK)}
     found = [(n, js) for n, js in named.items() if js]
     if len(found) != 1 or len(found[0][1]) != 1:
         return None, None
     name, (job,) = found[0]
-    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft"}[name], job
+    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft", BRANCH_CHECK: "branch"}[name], job
 
 
 def _verdict_on_head(api, repo: str, sha: str) -> str:
     """The "Final verdict" job's conclusion on the newest pr-gate run for this commit (the required
     check), from the Actions API (actions: read; checks: read is not granted to the nightly).
     NONE: no pr-gate run for the commit; RUNNING: not finished; DRAFT: a draft run; MISSING: no
-    outer gate job we recognise (never the run's conclusion)."""
+    outer gate job we recognise (never the run's conclusion).
+    Display only (3.4.0 round 3 N5, by decision): the newest run decides, so a head whose newest run is
+    a light one shows DRAFT even when GH-GATEPROOF (the newest "Final verdict" run) passes."""
     status, body, _ = api.get_page(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     if status != 200 or not isinstance(body, dict):
         return "UNKNOWN"
@@ -335,6 +340,8 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     mode, job = _gate_job(jobs)
     if mode == "draft":
         return "DRAFT"
+    if mode == "branch":
+        return "OTHER_BASE"   # a run for a pull request into another branch: never the required check
     if job is None:
         return "MISSING"   # never the run's conclusion: a run can succeed without the required job
     return CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
@@ -400,7 +407,7 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
             age = max(0, (end - opened).days) if (end and opened) else None
             verdict = None
         title = str(p.get("title") or "")
-        rows.append({"RecordType": SECURITY_PR, "repo": repo, "workflow": "nightly-estate", "run_id": run_id, "pr_number": num,
+        rows.append({"RecordType": SECURITY_PR, "repo": repo, "workflow": "repo-nightly", "run_id": run_id, "pr_number": num,
                      "title": title[:200], "update_group": V.pr_group(p) or None, "package": _package(title),
                      "age_days": age, "opened_at": _iso(opened), "merged_at": _iso(merged),
                      "pr_status": "open" if is_open else ("merged" if merged else "closed"),
@@ -548,12 +555,17 @@ def _gate_rows(repo: str, run: dict, w: dict, jobs, a: dict | None) -> list[dict
     # Mode and conclusion from the Actions API (the caller's outer job), never from the archive,
     # which the pull request could have written. The dashboard shows PASS only for a "Final
     # verdict" job that succeeded and an archive that says PASS in full mode.
+    # A "Branch verdict" run (3.4.0, a pull request into a HARNESS_GATE_BRANCHES branch) runs the full
+    # gate, so its archive says full; it is never the required check, so it is recorded as OTHER_BASE
+    # (as gateproof does), never as PASS, and never as MISSING.
     api_mode, vjob = _gate_job(jobs)
     overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
-    mode = api_mode if api_mode in ("full", "draft") else None
-    if api_mode is None or (a and a["mode"] != api_mode):
+    mode = api_mode if api_mode in ("full", "draft", "branch") else None
+    if api_mode is None or (a and a["mode"] != ("full" if api_mode == "branch" else api_mode)):
         overall = "MISSING"                            # no outer job we know, or the archive disagrees
-    conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
+    elif api_mode == "branch":
+        overall = "OTHER_BASE"
+    conclusion = vjob.get("conclusion") if api_mode in ("full", "branch") else ("draft" if api_mode == "draft" else None)
     rows = [{"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
              "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
              "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None}]

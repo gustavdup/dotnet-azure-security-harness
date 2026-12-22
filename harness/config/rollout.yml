@@ -8,7 +8,7 @@
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 local time). At most 90
 #                          days ahead. backlog_blocks_from, and every baseline's expires below, at
 #                          most 90 days ahead too.
-#                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.3.1).
+#                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.4.0).
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
 #                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05.
 #
@@ -29,7 +29,7 @@ default: block               # any gate not listed blocks
 gates:
   # pr-gate. CodeQL (the codeql.yml caller) reports to code scanning, not to this verdict, so it
   # has no gate here.
-  # PR-01 and PR-07 (3.3.1): a project outside the app.yml solution (project_outside_solution) and a
+  # PR-01 and PR-07 (3.4.0): a project outside the app.yml solution (project_outside_solution) and a
   # .bicep file outside infra_dir (bicep_outside_infra_dir) are backlog: they warn until
   # backlog_blocks_from, then block. Advisories, a failed restore and every new finding block at once.
   PR-01:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
@@ -57,7 +57,7 @@ gates:
   HX-SELFTEST: { mode: block, owner: "[Dev lead]", note: "The harness's own tests (harness/tests, advisory watch, repo-baseline)" }
   HX-ACTIONLINT: { mode: block, owner: "[Dev lead]", note: "actionlint on the reusable workflows and the caller templates" }
 
-  # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
+  # repo-nightly and repo-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
   EST-01: { mode: block }
   EST-02: { mode: block }
@@ -68,6 +68,13 @@ gates:
   GH-BASELINE: { mode: block }
   AW-HEARTBEAT: { mode: block }
   GH-GATEPROOF: { mode: block }   # every merge had a real gate run; always blocks
+  # The estate jobs (3.4.0), harness repo only: estate-github, estate-azure, estate-watch.
+  EST-01-ESTATE: { mode: block }
+  EST-08: { mode: block }
+  EST-09: { mode: block }
+  GH-ORG: { mode: block }
+  HX-RELEASE: { mode: block }
+  AW-HEARTBEAT-ESTATE: { mode: block }
   # HX-VERSIONS: a missed Dependabot job, a waiting security fix, inventory drift or a rejected
   # reader token are NEW findings and turn the nightly red. A component more than 60 days behind,
   # an update pull request open more than 14 days and a token expiring within 14 days are

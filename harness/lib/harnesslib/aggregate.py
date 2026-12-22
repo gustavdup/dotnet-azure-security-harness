@@ -45,6 +45,9 @@ EXIT_BASELINE = 5
 # other job's checks show "not run: draft".
 DRAFT_JOBS = frozenset({"secrets", "semgrep", "policy"})
 DRAFT_REASON = "draft"
+# 3.4.0: a light run (base branch outside HARNESS_GATE_BRANCHES) takes the draft path; its skipped
+# checks say why.
+LIGHT_REASON = "light (base branch not in HARNESS_GATE_BRANCHES)"
 POLICY_CHECK = "HX-POLICY"
 RESULTS_CHECK = "HX-RESULTS"
 MAX_REPORT_FINDINGS = 30
@@ -171,6 +174,19 @@ def settings_problems(config_dir: Path, f, today: date) -> list[str]:
         except Exception as exc:  # noqa: BLE001 - any loader failure is a settings error, never a pass
             msg = str(exc).strip() or type(exc).__name__
             out.append(msg if msg.startswith(name.split()[0]) else f"{name}: {msg}")
+    # 3.4.0 (Part B): EST-04 and EST-05 run in the harness repo's Azure estate job only. A product repo
+    # whose estate.yml still switches one on is told where it moved; switched off it loads unchanged.
+    # In the harness repo, its `repos:` list (the estate jobs read each product repo) must be owner/name.
+    own_estate = Path(config_dir) / "estate.yml"
+    from . import estate
+    try:
+        if not paths.is_central():
+            if own_estate.exists():
+                out.extend(estate.product_settings_problems(P.load_yaml(own_estate) or {}))
+        else:
+            out.extend(estate.estate_repos(P.load_yaml(f("estate.yml")) or {})[1])
+    except Exception as exc:  # noqa: BLE001 - an unreadable estate.yml is a settings error, never a pass
+        out.append(f"estate.yml: {str(exc).strip() or type(exc).__name__}")
     return out
 
 
@@ -186,6 +202,7 @@ def aggregate(
     central_dir: Path | None = None,
     digests: dict[str, str] | None = None,
     draft: bool = False,
+    light: bool = False,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
@@ -259,7 +276,7 @@ def aggregate(
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
         if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
             # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
-            outcome, reason = "NOT_RUN", DRAFT_REASON
+            outcome, reason = "NOT_RUN", LIGHT_REASON if light else DRAFT_REASON
         if r is None and owners.get(c.id) in rejected:
             # Its job's results were refused (HX-RESULTS): say so, not just "missing". Never a pass,
             # whatever the gate's rollout mode, and no findings are read from that job.

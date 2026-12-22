@@ -1,7 +1,7 @@
 # Code owners for the security harness. A change to any path below needs a review from an owner
 # (enforced by the main ruleset's "require review from code owners" rule, applied by
 # harness/github/repo-baseline). In a team, give the security-owner paths (rollout, suppressions,
-# accepted access, baselines, alert routes, advisory decisions, alert rules) a second person, so
+# accepted access, baselines, alert routes, advisory decisions, alert rules, paging) a second person, so
 # nobody approves their own exceptions.
 #
 # This repo has one maintainer: every path names that owner, and the baseline uses the
@@ -22,7 +22,13 @@
 /.harness/                               @gustavdup  # TEST REPO
 /fixture-app/infra/                      @gustavdup  # TEST REPO
 /examples/                               @gustavdup  # TEST REPO
-# Azure alert rules (Entra and control-plane). Must stay after /harness/ (later lines win).
-/harness/azure/alerts/                   @gustavdup  # TEST REPO
+# Azure paging, the Azure and Entra starter kit, the setup guide and the Claude setup skill.
+# Must stay after /harness/ (later lines win).
+/harness/azure/notify/                   @gustavdup  # TEST REPO
+/harness/azure/estate/                   @gustavdup  # TEST REPO
+/harness/setup-guide/                    @gustavdup  # TEST REPO
+/.claude/                                @gustavdup  # TEST REPO
+# The team's own Azure alert rules (the team's owner at hand-over)
+/team-azure-alerts/                      @gustavdup  # TEST REPO
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)
 /**/assign-roles-*.sh                    @gustavdup  # TEST REPO

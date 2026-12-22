@@ -14,10 +14,17 @@ node_modules/
 *.log
 
 # Azure deployment answers and parameters with real ids, phone numbers or e-mail addresses
-# (copy the committed *.example files; harness/azure/setup.sh writes setup.env here)
+# (copy the committed *.example files; harness/azure/setup.sh writes setup.env here). The
+# setup reports (drift, access, status snapshots) are written next to the answers file, which
+# --config can put anywhere: ignored in every folder.
+**/setup.env
+**/drift-report-*.html
+**/access-*.json
 harness/azure/setup.env
-harness/azure/results/main.parameters.json
-harness/azure/alerts/main.parameters.json
+harness/azure/core/results.parameters.json
+harness/azure/estate/alerts.parameters.json
+# The team's own Azure rules: parameter files with real ids stay local
+team-azure-alerts/**/*.parameters.json
 # Local repo-baseline output
 harness/github/repo-baseline/out/
 

@@ -61,7 +61,7 @@ STREAM = "Custom-HarnessResults_CL"
 INGEST_API_VERSION = "2023-01-01"
 # Azure custom tables reserve some column names ("Columns 'title;latest' are invalid or
 # reserved"). The payload contract and the run archive keep their own names; only the rows sent
-# to HarnessResults_CL use these. harness/azure/results/main.bicep declares the same names.
+# to HarnessResults_CL use these. harness/azure/core/results.bicep declares the same names.
 # 'group' and 'scope' (schema 2 rows) are renamed too: not known to be reserved, not worth a failed
 # deploy to find out.
 AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "group": "update_group",
@@ -70,7 +70,7 @@ AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "gro
 
 def schema_level(env: dict | None = None) -> int:
     """The HarnessResults_CL schema this install accepts, from the Actions variable
-    HARNESS_AZURE_SCHEMA (setup.sh sets it after deploying harness/azure/results). 1 when unset or
+    HARNESS_AZURE_SCHEMA (setup.sh core sets it after deploying harness/azure/core/results.bicep). 1 when unset or
     not a number: an install from before 3.2.0, whose stream drops columns it does not declare.
     Nothing is sent to Azure below MIN_SCHEMA."""
     raw = str((os.environ if env is None else env).get("HARNESS_AZURE_SCHEMA", "")).strip()
@@ -126,6 +126,42 @@ def _route_value(value, where: str) -> str:
     return value
 
 
+# Paging levels (3.4.0): each wake_up item pages by call (voice, SMS, e-mail) or text (SMS, e-mail);
+# every not_wake_up item is notify. The Azure rules read them at deploy (harness/azure/lib/paging_levels.py,
+# the strict checks); a GitHub page (route page) reaches a phone through the W-6 rule, so it has W-6's
+# level and this module keeps no copy. A wrong level value is refused here too, so a product repo's copy
+# cannot carry one.
+PAGE_LEVELS = ("call", "text")
+
+
+def _check_page_levels(data: dict) -> None:
+    wake, rest = data.get("wake_up"), data.get("not_wake_up")
+    if wake is None:
+        return  # a product repo's minimal copy may hold only the github and advisory_watch sections
+    if not isinstance(wake, list) or not isinstance(rest or [], list):
+        raise P.PolicyError("alert-routes.yml: wake_up and not_wake_up must be lists")
+    seen: set = set()
+    for e in wake:
+        i = (e or {}).get("id") if isinstance(e, dict) else None
+        if not i:
+            raise P.PolicyError("alert-routes.yml wake_up: an entry without an id")
+        lvl = e.get("level")
+        # A missing level is accepted here: a product repo's copy never sets an Azure rule's level, and the
+        # one file Azure reads (harness/config/alert-routes.yml) is held to "every wake_up item has a level"
+        # by the setup plan (harness/azure/lib/paging_levels.py). A wrong value is refused everywhere.
+        if lvl not in (None, "") and lvl not in PAGE_LEVELS:
+            raise P.PolicyError(f"alert-routes.yml wake_up {i}: level {lvl!r} is not call or text")
+        seen.add(i)
+    for e in rest or []:
+        if not isinstance(e, dict):
+            continue
+        if e.get("id") in seen:
+            raise P.PolicyError(f"alert-routes.yml: {e.get('id')} is in both wake_up and not_wake_up")
+        if e.get("level") not in (None, "", "notify"):
+            raise P.PolicyError(f"alert-routes.yml not_wake_up {e.get('id')}: level {e.get('level')!r}; a not_wake_up item is notify. "
+                                "To page, move it to wake_up with level call or text")
+
+
 def load_routes(path: Path) -> Routes:
     """Every route value and retry.max_attempts is checked (3.3.0 final review R3-12): a misspelt
     route used to send every ERROR or main verdict nowhere, with no error."""
@@ -140,6 +176,7 @@ def load_routes(path: Path) -> Routes:
     if "infra_route" in g:
         raise P.PolicyError("alert-routes.yml: github.infra_route was renamed to github.error_route in 3.3.0 (could not run is "
                             "called ERROR everywhere). Rename it (see harness/templates/settings/alert-routes.yml)")
+    _check_page_levels(data)
     sev = g.get("severity_route") or {}
     if not isinstance(sev, dict):
         raise P.PolicyError("alert-routes.yml: github.severity_route must be a mapping")
@@ -170,15 +207,24 @@ def load_routes(path: Path) -> Routes:
     )
 
 
+# The workflows that run once, in the harness repo only (checks.yml sections with scope: estate). A
+# test keeps this equal to the registry, so a new estate workflow is a deliberate paging decision.
+ESTATE_WORKFLOWS = frozenset({"estate-github", "estate-azure", "estate-watch"})
+
+
 def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
     """page | teams | summary. Paging is only honoured for allow-listed checks and sources,
     and the payload validator already refuses page=true unless FAIL and high confidence."""
     if p["status"] == "BASELINE":
         return "summary"  # a first-run record (3.3.0, review A1): the dashboard and archive, never a channel
     if p["page"] and p["check_id"] in routes.page_allowed_checks and p["source"] in routes.page_allowed_sources:
-        # The harness repo's own runs never page (3.2.0): its watch reads the same feeds as the
-        # product repos, so a KEV match there would page twice. It still reaches Teams.
-        return "teams" if paths.is_central() else "page"
+        # The harness repo's own REPO workflows never page (3.2.0): its repo watch reads the same feeds
+        # as the product repos, so a KEV match there would page twice. It still reaches Teams.
+        # The estate workflows (3.4.0) are the only place an estate KEV match (FortiGate, Entra, App
+        # Service) is reported at all, so they page exactly as a product repo's KEV match does.
+        if paths.is_central() and workflow not in ESTATE_WORKFLOWS:
+            return "teams"
+        return "page"
     if ":status:" in p["dedup_key"]:
         return "summary"  # advisory-watch per-feed status records: too chatty for Teams
     wf = routes.workflow_route.get(workflow) or {}
@@ -404,8 +450,9 @@ class AzureMonitorSink:
                         error="" if ok else f"HTTP {status}")
 
 
-# The workflow whose state marks a match seen only when notify exits 0 (W1).
-WATCH_WORKFLOW = "advisory-watch"
+# The workflows whose state marks a match seen only when notify exits 0 (W1): the repo watch and,
+# from 3.4.0, the estate watch in the harness repo.
+WATCH_WORKFLOWS = frozenset({"repo-watch", "estate-watch"})
 
 # Events whose runs never post to a channel (they hold no secrets): one list for Teams and Azure
 # (3.3.0 final review R3-18).
@@ -582,7 +629,7 @@ def notify(
             shown = route if teams_due or (azure is not None and azure_route != "summary") else "summary"
             if route == "page":
                 page_keys.append(key)
-            elif route == "teams" and workflow == WATCH_WORKFLOW and event not in PR_EVENTS:
+            elif route == "teams" and workflow in WATCH_WORKFLOWS and event not in PR_EVENTS:
                 teams_keys.append(key)
         else:
             teams_due = to_channel

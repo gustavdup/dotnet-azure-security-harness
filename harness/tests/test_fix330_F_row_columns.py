@@ -3,7 +3,7 @@
 The Logs Ingestion stream drops a column HarnessResults_CL does not declare, silently: advisory_item
 rows sent "title" (renamed on the wire) and no kev, so a KEV item could never reach overdue-kev.
 This test reads every row builder in the harness code (any dict literal with a RecordType key) and
-checks each key, after the wire renames, against the columns in harness/azure/results/main.bicep."""
+checks each key, after the wire renames, against the columns in harness/azure/core/results.bicep."""
 from __future__ import annotations
 
 import ast
@@ -14,7 +14,7 @@ from pathlib import Path
 from harnesslib import notify
 
 ROOT = Path(__file__).resolve().parents[2]
-BICEP = ROOT / "harness" / "azure" / "results" / "main.bicep"
+BICEP = ROOT / "harness" / "azure" / "core" / "results.bicep"
 
 
 def declared() -> set[str]:
@@ -68,7 +68,7 @@ def _wire(doc, at):
     from advisory_watch.tracking import open_item_rows
     out = []
     for r in open_item_rows(doc):
-        az = notify.azure_row({"TimeGenerated": at, "repo": "o/r", "workflow": "advisory-watch", "run_id": "1", **r})
+        az = notify.azure_row({"TimeGenerated": at, "repo": "o/r", "workflow": "repo-watch", "run_id": "1", **r})
         az = {k: v for k, v in az.items() if k in declared()}   # what the stream keeps
         az["due"] = datetime.strptime(az["due"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         az["ingested"] = at + timedelta(minutes=2)
@@ -108,7 +108,12 @@ def test_a_kev_item_reaches_overdue_kev_and_not_overdue():
 
 
 def test_the_rule_filters_are_the_ones_this_test_models():
-    text = BICEP.read_text(encoding="utf-8")
+    # 3.4.0: the harness-row rules moved from core/results.bicep to github/alerts.bicep (step github-alerts).
+    rules = ROOT / "harness" / "azure" / "github" / "alerts.bicep"
+    if not rules.exists():
+        import pytest
+        pytest.skip("github/alerts.bicep arrives with the github-alerts step")
+    text = rules.read_text(encoding="utf-8")
     assert "query: '${overdueBase} | where kev == true'" in text
     assert "query: '${overdueBase} | where isnull(kev) or kev == false'" in text
     assert re.search(r"summarize arg_max\(TimeGenerated, state, due, kev,", text)

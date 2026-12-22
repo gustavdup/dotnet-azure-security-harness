@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "harness"
 DOCS = [HARNESS / "README.md", HARNESS / "docs" / "SETUP-GUIDE.md"]
 # Files a person creates locally from an *.example and never commits (ignored by .gitignore).
-LOCAL_ONLY = {"setup.env", "main.parameters.json"}
+LOCAL_ONLY = {"setup.env", "results.parameters.json", "alerts.parameters.json"}
 PATH_IN_CODE = re.compile(r"(?<![\w/.-])((?:\.github|harness)/[\w./-]*)")
 CHECK_ID = re.compile(r"(?<![\w-])((?:PR|EST|WF|HX|GH|AW)-[A-Z0-9]+(?:-[A-Z0-9]+)*)(?![\w-])")
 SYNTHETIC = {"HX-POLICY", "HX-RESULTS"}  # rows the aggregator adds; not in the registry
@@ -98,6 +98,8 @@ def test_every_markdown_anchor_the_code_links_to_exists():
             target = path.lstrip("/")
             target = target[target.index("harness/"):] if "harness/" in target else target
             md = ROOT / target
+            if not md.exists() and "/" not in target:
+                md = HARNESS / "docs" / target  # a link the code writes into a file under harness/docs/
             seen += 1
             if not md.exists():
                 bad.append(f"{p.relative_to(ROOT)}: {path}#{anchor} (no such file)")

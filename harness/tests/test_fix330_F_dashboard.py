@@ -1,4 +1,4 @@
-"""v3.3.0 fix bucket F, dashboards (harness/azure/grafana/build_dashboard.py and its JSON).
+"""v3.3.0 fix bucket F, dashboards (harness/azure/dashboards/build_dashboard.py and its JSON).
 
 M13: the open-work tiles built on a check's rows (EST-07 for Dependabot alerts, the pull request
 collector) never read a quiet 0 while their source is in ERROR or stale: the query turns Value
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-GRAFANA = Path(__file__).resolve().parents[1] / "azure" / "grafana"
+GRAFANA = Path(__file__).resolve().parents[1] / "azure" / "dashboards"
 spec = importlib.util.spec_from_file_location("build_dashboard_f", GRAFANA / "build_dashboard.py")
 B = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(B)
@@ -37,7 +37,7 @@ def query(p):
 
 
 STATE_PANELS = {
-    "action": ["Open page alerts", "Main blocked", "Overdue alerts", "Critical and high",
+    "action-needed": ["Open page alerts", "Main blocked", "Overdue alerts", "Critical and high",
                "PRs waiting", "Suppressions due", "Main branch: what blocks the latest gate run",
                "Suppressions expiring in 14 days"],
     "health": ["Checks in ERROR", "Tokens expiring", "Components behind"],
@@ -56,7 +56,7 @@ def test_state_panels_ignore_the_time_picker(key, title):
 
 
 def test_main_blocked_takes_the_latest_main_result_in_a_fixed_lookback():
-    q = query(panel("action", "Main blocked"))
+    q = query(panel("action-needed", "Main blocked"))
     assert f"| where TimeGenerated > ago({B.STATE_DAYS}d)\n| where RecordType == \"check\" and workflow == \"pr-gate\"" in q
     assert "arg_max(TimeGenerated, overall" in q and 'overall in ("FAIL", "ERROR", "CONFIG_ERROR")' in q
     assert B.STATE_DAYS >= 30
@@ -64,7 +64,7 @@ def test_main_blocked_takes_the_latest_main_result_in_a_fixed_lookback():
 
 @pytest.mark.parametrize("title, sources", SOURCE_TILES.items())
 def test_open_work_tiles_show_error_instead_of_a_quiet_zero(title, sources):
-    p = panel("action", title)
+    p = panel("action-needed", title)
     q = query(p)
     for name in sources:
         assert f"let {name} = " in q

@@ -439,6 +439,20 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     for name, want in P.harness_variables(cfg, ctx).items():
         r = runner.get(f"{base}/actions/variables/{name}")
         k, w = classify(r, admin)
+        if name == P.GATE_BRANCHES:
+            # 3.4.0: where the full gate runs; every other pull request gets the light gate. Branch
+            # names are case sensitive; not set reads as main; the default branch is always full.
+            unset = P.GATE_BRANCHES_UNSET
+            if k in ("ok", "absent"):
+                raw = str((r.data or {}).get("value", "")) if k == "ok" else ""
+                have = ",".join(C.gate_branch_patterns(raw)) or (unset if not raw.strip() else raw.strip())
+                shown = f"{name}={have}" if k == "ok" else f"not set (the gate reads it as {unset})"
+                rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
+                                shown + "; full gate on these and the default branch, light gate elsewhere"
+                                + ("" if have == want else f" (want {want})")))
+            else:
+                rows.append(Row(f"variables.{name}", ERROR, w))
+            continue
         if k == "ok":
             have = str((r.data or {}).get("value", "")).strip().lower()
             rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
@@ -450,6 +464,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                             "not set (the workflows read it as false)" + ("" if want == "false" else f"; want {want}")))
         else:
             rows.append(Row(f"variables.{name}", ERROR, w))
+
+    # Local secret hook (3.4.0): informational, never a failure -----------------------
+    rows.append(githooks_row(runner, base, ctx.default_branch))
 
     # Labels (configured plus .github/dependabot.yml) ------------------------------
     if cfg["labels"]["required"]:
@@ -731,6 +748,23 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     return rows, ctx
 
 
+GITHOOKS_HOOK = ".githooks/pre-commit"
+
+
+def githooks_row(runner, base: str, default_branch: str) -> Row:
+    """3.4.0: is the local secret hook (.githooks/pre-commit, repo-baseline init writes it) on the
+    default branch? Informational only: PASS when it is there, NOT_CONFIGURED otherwise (absent or
+    unreadable), never FAIL or ERROR. The hook itself never blocks a commit without Gitleaks."""
+    r = runner.get(f"{base}/contents/{GITHOOKS_HOOK}?ref={default_branch}")
+    if 200 <= r.status < 300:
+        return Row("local.githooks", PASS, f"{GITHOOKS_HOOK} on {default_branch}: the local secret hook is "
+                                           "offered to every clone (developers need Gitleaks 8.19+)")
+    why = "not on the default branch" if r.status == 404 else f"could not be read (HTTP {r.status})"
+    return Row("local.githooks", NOT_CONFIGURED, f"{GITHOOKS_HOOK} {why}: run repo-baseline init (or "
+                                                 "harness/bin/install-hooks.sh --target . --msbuild) and commit .githooks/")
+
+
+# Where GitHub looks for CODEOWNERS, in its order (the first one found is used).
 # Where GitHub looks for CODEOWNERS, in its order (the first one found is used).
 CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # A file under /.github/ that every gate change touches: a workflow (the caller, the gate itself, or a

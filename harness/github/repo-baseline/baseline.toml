@@ -63,6 +63,12 @@ delete_branch_on_merge = true
 #             the Tier 1 jobs off).
 secret_protection = "auto"
 code_security = "auto"
+# HARNESS_GATE_BRANCHES (3.4.0): the light check (secrets and key files, Semgrep, workflow and
+# policy guards) runs on every pull request. The full gate runs on pull requests into these
+# branches (comma separated names or GitHub globs, for example "main, feature/**") and always into
+# the default branch. Elsewhere only the light check runs and reports "Draft verdict", never
+# "Final verdict". Not set reads as "main".
+gate_branches = "main"
 
 [security]
 # Dependabot alerts must be on: EST-07 reads them and HX-VERSIONS relies on Dependabot.
@@ -193,7 +199,7 @@ prevent_self_review = true
 wait_timer = 0
 
 [environments.harness-main]
-# Harness: scheduled and main-only jobs (notify, advisory-watch, nightly-estate). Holds the
+# Harness: scheduled and main-only jobs (notify, repo-watch, repo-nightly). Holds the
 # harness secrets and is the OIDC subject for the Azure Monitor identity. Main only, no
 # reviewers (scheduled runs cannot wait for a person).
 deploy_from = "default_branch"

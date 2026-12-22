@@ -24,4 +24,4 @@ def test_est07_kev_page_routes_to_page_only(path, check, source, page, want, mon
     routes = N.load_routes(path)
     p = pay(check_id=check, source=source, page=page, severity="critical", status="FAIL", confidence="high",
             dedup_key=f"{check}:{source}:1")
-    assert N.route_for(p, routes, "nightly-estate", "schedule") == want
+    assert N.route_for(p, routes, "repo-nightly", "schedule") == want

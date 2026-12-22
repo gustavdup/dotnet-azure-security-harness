@@ -1,7 +1,7 @@
 """Every repo file and Markdown anchor that harness output links to, in one place.
 
 Used by the PR comment (prcomment.py) and the Grafana dashboard generator
-(harness/azure/grafana/build_dashboard.py). Links are built from the repo the harness runs in
+(harness/azure/dashboards/build_dashboard.py). Links are built from the repo the harness runs in
 (GITHUB_SERVER_URL and GITHUB_REPOSITORY, or a dashboard row's `repo`) and point at HEAD, the
 default branch, never at a row's commit: old rows carry commits from before a file moved, and a
 link must not 404. harness/tests/test_doclinks.py checks that every path exists and every anchor
@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 README = "harness/README.md"
+USING = "harness/docs/USING.md"  # the usage half of the Setup and usage guide, for product-repo developers
 REF = "HEAD"
 
 LINKS: dict[str, tuple[str, str]] = {
@@ -19,6 +20,12 @@ LINKS: dict[str, tuple[str, str]] = {
     "suppressions-guide": (README, "suppressions"),
     "rollout-dates": (README, "rollout-dates"),
     "response-cards": (README, "response-cards"),
+    # The Setup and usage guide (USING.md): what the pull request comment and the report link to, so a
+    # developer in a product repo reaches the guide at the harness release that ran.
+    "guide-verdict": (USING, "reading-a-verdict-and-the-report"),
+    "guide-fixing": (USING, "fixing-a-finding"),
+    "guide-false-positive": (USING, "handling-a-false-positive-the-suppression-lifecycle"),
+    "guide-cards": (USING, "5-response-cards"),
     # Settings files: the product repo's own copy in its settings folder (default .harness). The
     # harness repo has .harness/suppressions.yml too, so the link also resolves here. updates.yml
     # stays on the harness default: the harness repo has no .harness/updates.yml to link to.
