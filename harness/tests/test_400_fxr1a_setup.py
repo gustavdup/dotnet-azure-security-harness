@@ -177,3 +177,25 @@ def test_doctor_without_a_repo_in_setup_env_shows_the_soft_line(tmp_path):
     p = box.run(["doctor"])
     assert "error: no repo" not in p.stdout + p.stderr, p.stdout + p.stderr
     assert "no repo in setup.env" in p.stdout and "Azure:" in p.stdout, p.stdout
+
+
+def test_setup_report_shows_no_snoozed_count_it_did_not_read(tmp_path):
+    # FXR2 SETUP-9 a
+    import selfimprove_setup as SIS
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / names.SETTINGS_FILE).write_text(Z.settings_yaml(provider="claude-subscription"))
+    (d / "switch").write_text("on\n")
+    text, _p, _c = SIS.report(d, REPO)
+    assert not any(ln.lstrip().startswith("snoozed ") for ln in text), text
+    assert any("not read by setup" in ln for ln in text)
+
+
+def test_live_doctor_does_not_count_a_key_missing_from_this_shell(tmp_path, monkeypatch):
+    # FXR2 SETUP-9 c: the repo has the secret; the operator's shell does not.
+    made = (date.today() - timedelta(days=100)).isoformat()
+    box = _sub_box(tmp_path, made)
+    p = box.run(["self-improve", "doctor", "--live"])
+    lines = [ln for ln in p.stdout.splitlines() if "live:" in ln and "set the secret" in ln]
+    assert all(ln.rstrip().endswith("(information)") for ln in lines), p.stdout
+    assert p.returncode == 0, p.stdout

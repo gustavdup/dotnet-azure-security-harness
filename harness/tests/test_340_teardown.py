@@ -774,3 +774,16 @@ def test_r3_n4_with_nothing_held_the_core_records_go(tmp_path):
     p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
     assert {"harness-core", "harness-notify"} <= records_deleted(calls)
+
+
+def test_teardown_keeps_tenant_and_subscription_on_a_repo_another_install_owns(tmp_path):
+    # FXR2 SETUP-7: same tenant and subscription, but the repo's client id and DCR id are another install's.
+    vars_ = install_vars(S.REPO)
+    vars_[f"{S.REPO} HARNESS_AZURE_CLIENT_ID"] = "bbbbbbbb-0000-0000-0000-000000000002"
+    vars_[f"{S.REPO} AZURE_MONITOR_DCR_ID"] = "/subscriptions/x/resourceGroups/rg-other/providers/Microsoft.Insights/y"
+    g = Group(tmp_path, install_state(), repo_vars=vars_)
+    p, _calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    for v in ("HARNESS_AZURE_TENANT_ID", "HARNESS_AZURE_SUBSCRIPTION_ID", "HARNESS_AZURE_CLIENT_ID", "AZURE_MONITOR_DCR_ID"):
+        assert f"{S.REPO} {v}" in g.gh["vars"], v
+    assert "HARNESS_AZURE_TENANT_ID on" in p.stdout and "not this install" in p.stdout

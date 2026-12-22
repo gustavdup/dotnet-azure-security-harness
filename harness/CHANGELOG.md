@@ -62,15 +62,17 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
   no longer fails `setup.sh self-improve doctor`.
 - **Release checks (GATE-16).** `releasecheck verify` expects six pinned workflows (self-improve too).
 - **Pull request comment links of a beta (SETUPREL2-5)** point into the harness at its beta tag.
-- **Image push retry.** The release build and the gate's image build try `docker push` 3 times (10 s,
-  then 30 s apart) when ghcr.io answers "unknown blob"; the digest check still follows. The release
-  pushes only `rc-<commit>` there, so a retry cannot use up a version.
+- **Image push retry in the harness repo's gate.** The gate's CI image build tries `docker push` 3
+  times (10 s, then 30 s apart) when ghcr.io answers "unknown blob", then checks the digest.
 - **Smaller fixes.** The nightly's EST-06 and EST-10 artifacts no longer carry the run attempt, so
   "Re-run failed jobs" of the estate job finds them (GATE-10). The agent path sets follow the
   caller's `settings-dir` (GATE-14). `setup.sh doctor` with no repo in setup.env shows the soft
   self-improvement line instead of stopping (SETUP-5). `self-improve settings` removes staged
   Copilot files when the code engine is no longer cloud-agent (SETUP-11). SELF-IMPROVEMENT says
-  `setup.sh self-improve` reads `.harness/` only (SETUP-10).
+  `setup.sh self-improve` reads `.harness/` only (SETUP-10). Teardown deletes a repo's tenant and subscription
+  variables only when its client id or DCR id is this install's (SETUP-7). Setup's self-improvement
+  report no longer shows a snoozed count it did not read, and `doctor --live` does not count a key
+  that is only missing from the operator's shell (SETUP-9).
 - **Upgrade order (DOCS-4).** "Upgrading from 3.4.x" now starts with Azure, then the harness repo,
   then the product repos.
 
@@ -185,8 +187,8 @@ stable pin. It carries 3.4.1, 3.4.2 and 3.4.3 (the repo rename and its fixes) to
   HX-SELFIMPROVE is judged by the repo nightly. The harness repo has its own generated `AGENTS.md`
   and agent block in `CLAUDE.md`. The SBOM names its tool `security-harness` (no code names the
   harness repo, 3.4.1). USING has a new section "One harness per organisation" (each organisation
-  owns its own harness repo, made with "Use this template" or an import, and takes updates by
-  merging a release tag), with a README pointer.
+  owns its own harness repo, copied from a release tag with history and without tags, and takes
+  updates by merging one release tag fetched into `refs/upstream/`), with a README pointer.
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
 - **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`

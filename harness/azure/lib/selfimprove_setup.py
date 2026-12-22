@@ -241,7 +241,10 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
     # Locally the environment's secrets are not in the shell: C1's credential lines are built from the names
     # GitHub listed, so "MISSING" means "not in environment harness-self-improve".
     text += health.text(s).splitlines()
-    text = [ln for ln in text if "GitHub not read" not in ln]
+    # setup reads no issues (no GitHub client): the counts of open tasks and snoozed suggestions are not
+    # known here, so they are not shown (SETUP-9 a); the repo's own nightly and HX-SELFIMPROVE report them.
+    text = [ln for ln in text if "GitHub not read" not in ln and not ln.lstrip().startswith("snoozed ")]
+    text.append("  open tasks and snoozed suggestions: not read by setup")
     text.insert(1, f"  repo variable {names.VAR_SWITCH}: "
                 + ("could not be read (gh needs a repo admin)" if switch_unreadable else (repr(switch_value) if switch_value else "not set")))
     if not settings_file.exists():
@@ -315,7 +318,10 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
             live_found = health.problems(s, settings, live_env, live=True)
         except Exception as exc:  # noqa: BLE001 - reported, never a crash of the report
             live_found = [f"the live check could not run: {type(exc).__name__}: {str(exc)[:200]}"]
-        found += [f"live: {p}" for p in live_found if p not in found]
+        # A credential missing from this shell is not missing from the repo (its secret is checked above by
+        # name): information, never a problem (SETUP-9 c).
+        found += [f"live: {p} (not in this shell, so not tested) (information)" if "set the secret" in p else f"live: {p}"
+                  for p in live_found if p not in found]
         text.append("  live check: one call per role made with the credentials in this shell")
     counted = s["switch"] == "on" or bool(settings.enabled)
     return text, problems + [_soft(p) for p in found], counted

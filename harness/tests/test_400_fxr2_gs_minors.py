@@ -11,7 +11,8 @@ from harnesslib import releasecheck as R
 
 
 def test_a_release_whose_self_improve_workflow_lost_its_pin_line_fails(repo):  # noqa: F811
-    assert R.MIN_PINNED == 6
+    assert R.MIN_PINNED == 6 and R.min_pinned("4.0.0") == R.min_pinned("4.0.0-beta.2") == 6
+    assert R.min_pinned("3.4.3") == 5      # older releases (still checked by HX-RELEASE) had five
     wf = repo / ".github" / "workflows" / "self-improve.yml"
     wf.write_text(wf.read_text().replace(" # harness-image\n", "\n"))
     git(repo, "commit", "-qam", "lose the pin line")
@@ -20,9 +21,9 @@ def test_a_release_whose_self_improve_workflow_lost_its_pin_line_fails(repo):  #
     for f in (repo / ".github" / "workflows").glob("*.yml"):
         t = f.read_text()
         f.write_text(re.sub(r"(?m)^  HARNESS_IMAGE: .* # harness-image$", f"  HARNESS_IMAGE: '{REF}' # harness-image", t))
-    git(repo, "commit", "-qam", "Release v3.3.0")
-    git(repo, "tag", "v3.3.0")
-    rows = run_verify(repo, "v3.3.0", Api(x))
+    git(repo, "commit", "-qam", "Release v4.0.0")
+    git(repo, "tag", "v4.0.0")
+    rows = run_verify(repo, "v4.0.0", Api(x))
     assert outcomes(rows)["pins"] == "FAIL" and "only 5 workflows" in R.render(rows)
 
 
