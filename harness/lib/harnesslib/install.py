@@ -1,0 +1,327 @@
+"""Install or upgrade the harness callers in a product repo (4.0.0).
+
+  python3.12 harness/bin/install-callers --repo-dir /path/to/APP [--version X.Y.Z] [--source OWNER/REPO]
+                                      [--self-improve] [--replace-source OLD_OWNER/OLD_REPO] [--apply]
+
+Run it from the harness release you install: a clone checked out at the release tag
+(`git clone --branch vX.Y.Z https://github.com/OWNER/REPO`), or the released image. For each caller
+in harness/templates/caller/ it writes `<repo-dir>/.github/workflows/<name>.yml` with every
+`uses:` line of the harness pinned as `OWNER/REPO/.github/workflows/<name>.yml@<release commit> # vX.Y.Z`.
+
+- The harness owner/repo: --source, else the release's harness/SOURCE file, else the `origin`
+  remote of the clone this runs from (a github.com URL).
+- The version: --version, else harness/VERSION of this tree. In a clone the commit is the tag's
+  commit (`refs/tags/vX.Y.Z^{commit}`) and the clone must be checked out at it, so the callers come
+  from that release; elsewhere the tag is read from GitHub. A version without a tag is refused.
+- A caller the repo does not have yet is copied from the template (`self-improve.yml` only with
+  --self-improve); its `branches: [...] # your default branch` lines take the branch the repo's
+  other callers already name. A caller the repo has is only re-pinned: the rest of the file is the
+  team's, and the command says when it differs from the new template so you can compare.
+- A `uses:` line that names another harness repo is left alone and reported, unless that repo is
+  given with --replace-source (for example after the harness repo was renamed or moved).
+- A beta version (vX.Y.Z-beta.N) also writes `harness_channel: beta` into .harness/updates.yml.
+- Then it prints the repo-baseline command that adds the harness to the repo's allowed actions
+  (`repo-baseline init` for a new repo; for a repo that has .harness/baseline.toml, what to add).
+
+Dry run by default: it prints what it would change and writes nothing. --apply writes the files;
+nothing is committed or pushed (open a pull request with the change). Running it again changes
+nothing. Refused: a target folder that is not a git checkout or has uncommitted changes, an unknown
+version, a clone not at that version. Exit codes: 0 done (or nothing to do), 1 refused, 2 could not
+read the release from GitHub, 3 configuration problem.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import versions as V
+
+OPTIONAL = ("self-improve.yml",)
+_SOURCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
+_GITHUB_URL = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+# A reusable workflow call: uses: OWNER/REPO/.github/workflows/NAME.yml@REF [# comment]
+_USES = re.compile(r"(?P<head>^[ \t]*-?[ \t]*uses:[ \t]*['\"]?)(?P<src>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)"
+                   r"/\.github/workflows/(?P<wf>[A-Za-z0-9._-]+\.ya?ml)@(?P<ref>[^\s'\"#]+)(?P<q>['\"]?)"
+                   r"(?P<tail>[ \t]*#[^\n]*)?", re.M)
+# The callers' default branch lines (as repo-baseline init writes them).
+_BRANCH = re.compile(r"^(?P<lead>\s*branches:\s*)(?P<value>\[[^\]\n]*\])(?P<mark>\s*# your default branch\b.*)$", re.M)
+PLACEHOLDER_OWNER = "OWNER"
+
+
+class Refused(Exception):
+    """The command will not change anything; the message says why and what to do."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass
+class Plan:
+    source: str
+    version: str
+    sha: str
+    how_source: str
+    writes: dict = field(default_factory=dict)      # Path -> new text
+    lines: list = field(default_factory=list)       # what is done, one line each
+    notes: list = field(default_factory=list)       # what to review or do next
+
+
+def _git(path: Path, *args: str) -> str | None:
+    try:
+        r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def origin_source(tree: Path) -> str:
+    """owner/repo of the github.com `origin` remote of the checkout tree is in; '' if none."""
+    url = _git(tree, "remote", "get-url", "origin") or ""
+    m = _GITHUB_URL.search(url)
+    return m.group(1) if m else ""
+
+
+def find_source(home: Path, explicit: str = "") -> tuple[str, str]:
+    """(owner/repo of the harness, where it came from)."""
+    if explicit:
+        if not _SOURCE.match(explicit):
+            raise Refused(f"--source must be OWNER/REPO of the harness, not {explicit!r}", 3)
+        return explicit, "--source"
+    try:
+        src = (home / "SOURCE").read_text(encoding="utf-8").strip()
+    except OSError:
+        src = ""
+    if src:
+        if not _SOURCE.match(src):
+            raise Refused(f"{home / 'SOURCE'} must hold OWNER/REPO, not {src!r}", 3)
+        return src, "the release's harness/SOURCE"
+    src = origin_source(home)
+    if src:
+        return src, "the origin remote of this clone"
+    raise Refused("cannot tell which repo the harness comes from: this tree has no harness/SOURCE and no "
+                  "github.com origin remote. Pass --source OWNER/REPO", 3)
+
+
+def release_commit(home: Path, source: str, version: str, lk=None) -> str:
+    """The commit of tag v<version>. In a clone: the local tag, and the clone must be at it."""
+    tag = f"v{version}"
+    if _git(home, "rev-parse", "--is-inside-work-tree") == "true":
+        sha = _git(home, "rev-parse", "--verify", "-q", f"refs/tags/{tag}^{{commit}}")
+        if not sha:
+            raise Refused(f"unknown version {tag}: this clone has no tag {tag} (check the version, or run "
+                          f"git fetch --tags in the harness clone)")
+        head = _git(home, "rev-parse", "HEAD") or ""
+        if head != sha:
+            raise Refused(f"this harness clone is at {head[:12] or 'an unknown commit'}, not {tag} ({sha[:12]}): "
+                          f"run git checkout {tag} in it first, so the callers come from that release")
+        return sha
+    if lk is None:
+        from .releasecheck import live_gh_get
+        lk = V.Lookups(gh_get=live_gh_get, http_json=None)
+    sha, problem = V.tag_commit(lk, source, tag)
+    if problem == "missing":
+        raise Refused(f"unknown version {tag}: {source} has no tag {tag}")
+    if problem or not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refused(f"could not read the commit of {tag} from {source}: {problem or 'no commit'}", 2)
+    return sha
+
+
+def pin(text: str, source: str, sha: str, version: str, workflows: set, movable: set) -> tuple[str, list]:
+    """text with every harness `uses:` line pinned; and the other harness repos it names (left alone)."""
+    foreign: list = []
+
+    def sub(m: re.Match) -> str:
+        src = m.group("src")
+        if m.group("wf") not in workflows:
+            return m.group(0)
+        if src.lower() != source.lower() and src.split("/")[0] != PLACEHOLDER_OWNER and src.lower() not in movable:
+            foreign.append(src)
+            return m.group(0)
+        return f"{m.group('head')}{source}/.github/workflows/{m.group('wf')}@{sha}{m.group('q')} # v{version}"
+    return _USES.sub(sub, text), foreign
+
+
+def _pins(text: str, workflows: set) -> list:
+    return [m for m in _USES.finditer(text) if m.group("wf") in workflows]
+
+
+def _shape(text: str) -> str:
+    """The file without what the install sets or the team chooses: pins, branch values, blank ends."""
+    text = _USES.sub(lambda m: f"{m.group('head')}HARNESS/.github/workflows/{m.group('wf')}@PIN", text)
+    text = _BRANCH.sub(lambda m: f"{m.group('lead')}[BRANCH]{m.group('mark')}", text)
+    return "\n".join(line.rstrip() for line in text.strip().splitlines())
+
+
+def _branch_value(texts: list) -> str | None:
+    for t in texts:
+        m = _BRANCH.search(t)
+        if m:
+            return m.group("value")
+    return None
+
+
+def _rel(p: Path, root: Path) -> str:
+    try:
+        return str(p.relative_to(root))
+    except ValueError:
+        return str(p)
+
+
+def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_improve: bool = False,
+         replace_source: tuple = (), lk=None) -> Plan:
+    repo, home = Path(repo).resolve(), Path(home).resolve()
+    if _git(repo, "rev-parse", "--is-inside-work-tree") != "true":
+        raise Refused(f"{repo} is not a git checkout: run this in the product repo's clone")
+    status = _git(repo, "status", "--porcelain")
+    if status is None:
+        raise Refused(f"could not read git status of {repo}")
+    if status:
+        raise Refused(f"{repo} has uncommitted changes: commit or stash them first, so this change can be "
+                      f"reviewed on its own")
+    version = (version or "").strip().removeprefix("v") or (home / "VERSION").read_text(encoding="utf-8").strip()
+    if V.parse_harness_version(version) is None:
+        raise Refused(f"unknown version {version!r}: give a harness release version such as 4.0.0 or 4.0.0-beta.1", 3)
+    src, how = find_source(home, source)
+    movable = set()
+    for old in replace_source or ():
+        if not _SOURCE.match(old):
+            raise Refused(f"--replace-source must be OWNER/REPO, not {old!r}", 3)
+        movable.add(old.lower())
+    sha = release_commit(home, src, version, lk)
+    out = Plan(source=src, version=version, sha=sha, how_source=how)
+
+    templates = sorted((home / "templates" / "caller").glob("*.yml"))
+    if not templates:
+        raise Refused(f"no caller templates in {home / 'templates' / 'caller'}", 3)
+    workflows = {m.group("wf") for t in templates for m in _USES.finditer(t.read_text(encoding="utf-8"))}
+    wf_dir = repo / ".github" / "workflows"
+    existing = {t.name: (wf_dir / t.name).read_text(encoding="utf-8") for t in templates if (wf_dir / t.name).is_file()}
+    branch = _branch_value(list(existing.values()))
+    for t in templates:
+        target = wf_dir / t.name
+        rel = _rel(target, repo)
+        rendered, _ = pin(t.read_text(encoding="utf-8"), src, sha, version, workflows, set())
+        if t.name not in existing:
+            if t.name in OPTIONAL and not self_improve:
+                out.lines.append(f"skip   {rel}: optional (add --self-improve to install it)")
+                continue
+            if branch:
+                rendered = _BRANCH.sub(lambda m: f"{m.group('lead')}{branch}{m.group('mark')}", rendered)
+            out.writes[target] = rendered
+            out.lines.append(f"add    {rel}")
+            continue
+        old = existing[t.name]
+        if not _pins(old, workflows):
+            out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
+            continue
+        new, foreign = pin(old, src, sha, version, workflows, movable)
+        for f in sorted(set(foreign)):
+            out.notes.append(f"{rel} calls {f}, not {src}: not changed. If the harness moved there from that repo, "
+                             f"run again with --replace-source {f}")
+        if new != old:
+            was = sorted({(m.group("tail") or "").strip().lstrip("#").strip() or m.group("ref")[:12]
+                          for m in _pins(old, workflows)})
+            out.writes[target] = new
+            out.lines.append(f"repin  {rel} ({', '.join(was)} -> v{version})")
+        else:
+            out.lines.append(f"ok     {rel} (already v{version})")
+        if _shape(new) != _shape(rendered):
+            out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
+                             f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
+
+    if V.is_beta(version):
+        updates = repo / ".harness" / "updates.yml"
+        if updates.is_file():
+            from . import channel as CH
+            text = updates.read_text(encoding="utf-8")
+            new = CH.write_channel(text, "beta")
+            if new != text:
+                out.writes[updates] = new
+                out.lines.append(f"set    {_rel(updates, repo)}: harness_channel: beta (v{version} is a beta)")
+        else:
+            out.notes.append(f"v{version} is a beta: when you copy the settings, set harness_channel: beta in "
+                             f".harness/updates.yml, or the gate refuses the beta pin")
+    out.notes.extend(_baseline_next(repo, home, src))
+    return out
+
+
+def _baseline_next(repo: Path, home: Path, source: str) -> list:
+    rb = home / "github" / "repo-baseline" / "repo-baseline"
+    app = origin_source(repo) or "OWNER/APP"
+    pattern = f"{source}/.github/workflows/*@*"
+    bt = repo / ".harness" / "baseline.toml"
+    if not bt.is_file():
+        return [f"Next, allow the harness workflows in the repo's actions settings (and write the owners and "
+                f"baseline files): cd {repo} && python3.12 {rb} init --repo {app} --harness-source {source}"]
+    if pattern in bt.read_text(encoding="utf-8"):
+        return [f".harness/baseline.toml already allows {pattern}"]
+    return [f"Next, add \"{pattern}\" to patterns_allowed under [actions] in .harness/baseline.toml, then apply it: "
+            f"python3.12 {rb} --config .harness/baseline.toml plan --repo {app} (and --apply after review)"]
+
+
+def apply(p: Plan) -> None:
+    for path, text in p.writes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def run(argv=None, home: Path | None = None, lk=None, out=print) -> int:
+    ap = argparse.ArgumentParser(
+        prog="install-callers",
+        description="Install or upgrade the harness callers in a product repo: writes .github/workflows/*.yml "
+                    "from harness/templates/caller/, pinned to the release commit with its # vX.Y.Z comment. "
+                    "Run it from the harness release you install (a clone at the release tag, or the image). "
+                    "Dry run unless --apply.",
+        epilog="Example, from a clone at the release tag next to the product repo: "
+               "git clone --branch v4.0.0 https://github.com/OWNER/HARNESS && "
+               "python3.12 HARNESS/harness/bin/install-callers --repo-dir APP --apply. "
+               "Exit codes: 0 done, 1 refused, 2 GitHub lookup failed, 3 configuration problem.")
+    ap.add_argument("--repo-dir", default=".", help="the product repo checkout (default: current folder); must be clean")
+    ap.add_argument("--version", default="", help="harness release to pin, X.Y.Z or X.Y.Z-beta.N (default: harness/VERSION "
+                    "of this tree); its tag must exist")
+    ap.add_argument("--source", default="", help="OWNER/REPO of the harness (default: harness/SOURCE of the release, "
+                    "else the origin remote of this clone)")
+    ap.add_argument("--self-improve", action="store_true", help="also install the self-improve caller (optional, off "
+                    "by default); an existing one is always re-pinned")
+    ap.add_argument("--replace-source", action="append", default=[], metavar="OWNER/REPO",
+                    help="also re-pin callers that call this older harness repo (after a rename or a move)")
+    ap.add_argument("--apply", action="store_true", help="write the files (default: dry run, print only)")
+    a = ap.parse_args(argv)
+    if home is None:
+        from . import paths
+        home = paths.home()
+    try:
+        p = plan(Path(a.repo_dir), home, version=a.version, source=a.source, self_improve=a.self_improve,
+                 replace_source=tuple(a.replace_source), lk=lk)
+    except Refused as exc:
+        out(f"refused: {exc}")
+        return exc.code
+    except (OSError, UnicodeDecodeError) as exc:
+        out(f"could not read a file: {exc}")
+        return 3
+    out(f"harness {p.source} v{p.version} at {p.sha} (source: {p.how_source})")
+    for line in p.lines:
+        out(f"  {line}")
+    if not p.writes:
+        out("Nothing to change.")
+    elif a.apply:
+        apply(p)
+        out(f"Wrote {len(p.writes)} file(s). Nothing is committed: open a pull request with the change.")
+    else:
+        out(f"Dry run: nothing written. Run again with --apply to write {len(p.writes)} file(s).")
+    for n in p.notes:
+        out(f"- {n}")
+    return 0
+
+
+def main(argv=None) -> int:
+    return run(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
