@@ -87,7 +87,7 @@ name in it. Do it by hand in one pull request per product repo. "OWNER/HARNESS" 
    `OWNER/dotnet-azure-security-harness/.github/workflows/*@*`. Merge, then re-apply it:
    `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply`.
 
-**Azure (with Azure)**
+**Azure (each Azure install)**
 
 1. In `setup.env`, set `ESTATE_REPO` (and `GITHUB_REPO`, if it named the harness repo) to
    `OWNER/dotnet-azure-security-harness`.
