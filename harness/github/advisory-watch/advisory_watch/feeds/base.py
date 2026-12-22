@@ -45,6 +45,10 @@ class FeedAdapter(ABC):
     description: str = ""
     # Minimum minutes between polls, for sources that ask for a slower cadence.
     min_interval_minutes: int = 0
+    # The component attribute this feed matches on (for example dotnet_channel), when it matches on
+    # one only. An estate run (--scope estate) in which no component has it does not read the feed:
+    # NOT_CONFIGURED, with the reason, never ERROR (3.4.2). A repo run still fails closed (ERROR).
+    match_field: str = ""
 
     @abstractmethod
     def fetch(self, ctx: FetchContext) -> FeedResult:

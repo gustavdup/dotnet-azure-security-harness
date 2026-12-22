@@ -21,7 +21,7 @@
 #
 # schedule: how often version updates arrive. The ONE place the team changes it.
 #   interval: daily | weekly | monthly     default weekly
-#   day:      monday ... sunday            weekly only
+#   day:      monday ... sunday            the weekly day (also for weekly app jobs when interval is daily or monthly)
 #   time, timezone                         when Dependabot looks
 #   cooldown_days                          a release must be this many days old (version updates)
 #   open_pull_requests_limit               open version update pull requests per harness job

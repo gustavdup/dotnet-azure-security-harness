@@ -256,3 +256,28 @@ def test_deepcopy_guard_components_are_not_mutated_by_a_scoped_run(tmp_path, com
     before = deepcopy([(c.id, c.scope) for c in components])
     _kev(tmp_path, components, rules, "repo")
     assert [(c.id, c.scope) for c in components] == before
+
+
+def test_estate_run_with_no_dotnet_channel_skips_dotnet_releases_but_a_repo_run_fails_closed(tmp_path, components, rules):
+    """3.4.2: .NET runtime channels belong to scope: repo components. An estate run in which no
+    component has match.dotnet_channel does not read dotnet_releases (NOT_CONFIGURED with the
+    reason, not counted), so the estate watch is not red for a feed it has nothing to match. A repo
+    run with no channel still fails closed: ERROR."""
+    estate = [c for c in components if c.scope == "estate"]
+    assert estate and not any(c.dotnet_channel for c in estate)
+    http = FakeHttp()
+    code, summary = run(estate, rules, tmp_path / "state.json", [Collect()], http,
+                        RunOptions(feeds={"cisa_kev": {"enabled": True}, "dotnet_releases": {"enabled": True}}, scope="estate",
+                                   check_id="estate-watch", baseline_if_missing=True,
+                                   open_items_file=tmp_path / "items.json"), now=NOW)
+    feed = summary["feeds"]["dotnet_releases"]
+    assert feed["status"] == "NOT_CONFIGURED" and "match.dotnet_channel" in feed["turn_on"]
+    assert summary["feeds"]["cisa_kev"]["status"] in ("PASS", "FAIL")   # read as usual (KEV matches the estate)
+    assert not [c for c in http.calls if "dotnet" in str(c)]
+    no_channel = [deepcopy(c) for c in components if c.scope == "repo"]
+    for c in no_channel:
+        c.dotnet_channel = None
+    _, summary = run(no_channel, rules, tmp_path / "state2.json", [Collect()], FakeHttp(),
+                     RunOptions(feeds={"dotnet_releases": {"enabled": True}}, scope="repo",
+                                open_items_file=tmp_path / "items2.json"), now=NOW)
+    assert summary["feeds"]["dotnet_releases"]["status"] == "ERROR"
