@@ -154,8 +154,8 @@ changed since beta.1 (no redeploy) and no agent block text changed (no `agents-m
 - **`HARNESS_RELEASE_TOKEN` is a Dependabot secret too (GS3-4).** A run that Dependabot starts gets
   Dependabot secrets only; WF-01's error names both.
 - **Self-improvement push (SI3-2, SI3-3).** Every push path, the hand-overs included, acts only for
-  a task being worked on. A branch that moved (a newer attempt, a re-run of an old run) is a red job,
-  not a stop. Usage is counted once. Usage figures must be finite, not negative and believable; a
+  a task being worked on. A branch whose head is a newer harness attempt (a race, or a re-run of an old
+  run) is a red job, not a stop; any other commit on it still stops the task. Usage is counted once. Usage figures must be finite, not negative and believable; a
   record that is not is skipped by the limits.
 - **`install-callers` and the pair of self-improvement callers (SI3-6, GS3-6).** A renamed
   self-improvement caller still gets `self-improve-pr.yml`, and a caller that still holds

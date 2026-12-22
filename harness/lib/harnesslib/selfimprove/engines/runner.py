@@ -605,6 +605,19 @@ def resolve_parent(gh, repo: str, branch: str, issue_number: int, base_sha: str 
     return sha, True, None
 
 
+def _moved(gh, repo: str, branch_head: str, what: str) -> EngineError:
+    """The branch is not where this attempt started. When its head is the harness's own commit (a newer
+    attempt, or this run is a re-run of an old one) nothing is wrong with the task: BranchMoved, no stop
+    (SI3-3). Anything else (a person's commit, a head that cannot be read) stops the task (SI-16)."""
+    try:
+        msg = str((gh.request("GET", f"/repos/{repo}/git/commits/{branch_head}") or {}).get("message") or "")
+    except Exception:  # noqa: BLE001 - unreadable: treat as not the harness's
+        msg = ""
+    if msg.startswith(f"{COMMIT_AUTHOR_NOTE}: attempt "):
+        return BranchMoved(f"{what}: a newer harness attempt is on the branch")
+    return EngineError(f"{what}: the branch moved and its head is not a harness commit")
+
+
 def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *, harness_repo: bool = False,
              branch: str = "", meta: dict | None = None, dependabot_pr: int | None = None,
              env: dict | None = None) -> PushOutcome:
@@ -627,11 +640,9 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     parent, create, pr = resolve_parent(gh, repo, branch, issue_number, str(meta.get("base_sha") or ""), dependabot_pr)
     head = _git(workdir, "rev-parse", "HEAD").strip()
     if head != parent:
-        raise BranchMoved(f"the checkout is at {head[:12]}, the branch at {parent[:12]}: the branch moved since this "
-                          "attempt started (a newer attempt or another commit is on it)")
+        raise _moved(gh, repo, parent, f"the checkout is at {head[:12]}, the branch at {parent[:12]}")
     if meta.get("base_sha") and meta["base_sha"] != parent:
-        raise BranchMoved(f"the patch was made on {str(meta['base_sha'])[:12]}, the branch is at {parent[:12]}: a newer "
-                          "attempt or another commit is on the branch")
+        raise _moved(gh, repo, parent, f"the patch was made on {str(meta['base_sha'])[:12]}, the branch is at {parent[:12]}")
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the push job's checkout is not clean")
     raw = Path(patch_path).read_bytes()

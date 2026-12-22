@@ -67,12 +67,12 @@ def _junit(path, cases):
 
 def test_si3_1_hx_selftest_fails_when_one_expected_suite_ran_nothing(tmp_path):
     h = _junit(tmp_path / "harness.xml", [])
-    a = _junit(tmp_path / "advisory-watch.xml", ["t1"])
+    a = _junit(tmp_path / "suite-b.xml", ["t1"])
     r = _junit(tmp_path / "repo-baseline.xml", ["t2"])
-    o = S.parse_junit([h, a, r], ["harness", "advisory-watch", "repo-baseline"])
+    o = S.parse_junit([h, a, r], ["harness", "suite-b", "repo-baseline"])
     assert (o.status, o.reason) == ("FAIL", "no_tests_ran") and "harness" in o.detail
     h2 = _junit(tmp_path / "harness.xml", ["t0"])
-    assert S.parse_junit([h2, a, r], ["harness", "advisory-watch", "repo-baseline"]).status == "PASS"
+    assert S.parse_junit([h2, a, r], ["harness", "suite-b", "repo-baseline"]).status == "PASS"
 
 
 def test_si3_1_real_pytest_collect_only_file_gives_an_empty_suite_that_fails(tmp_path):
@@ -84,8 +84,8 @@ def test_si3_1_real_pytest_collect_only_file_gives_an_empty_suite_that_fails(tmp
     p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={out}", "tests"],
                        cwd=tmp_path, capture_output=True, text=True)
     assert p.returncode == 0                 # what the planted file does to the exit code
-    other = _junit(tmp_path / "advisory-watch.xml", ["t1"])
-    o = S.parse_junit([out, other], ["harness", "advisory-watch"])
+    other = _junit(tmp_path / "suite-b.xml", ["t1"])
+    o = S.parse_junit([out, other], ["harness", "suite-b"])
     assert o.status == "FAIL" and o.reason == "no_tests_ran"
 
 
@@ -350,10 +350,22 @@ def test_si3_3_usage_is_not_counted_twice_on_a_hand_over(monkeypatch, tmp_path):
     assert seen["meta"]["usage"] == {"usd": 2.0}
 
 
-def test_si3_3_run_push_raises_branch_moved_for_another_parent():
-    assert issubclass(runner.BranchMoved, runner.EngineError)
-    src = Path(runner.__file__).read_text()
-    assert src.count("raise BranchMoved(") == 2
+@pytest.mark.parametrize("message,moved", [
+    ("harness-si: attempt 3 for #4\n\nEngine runner; checked by the guard before push.", True),
+    ("Fix the build by hand", False),
+    (None, False),                                   # unreadable head: stop, as before (SI-16)
+])
+def test_si3_3_only_a_harness_commit_on_the_branch_is_no_stop(message, moved):
+    from harnesslib.selfimprove import gh as G
+
+    class C:
+        def request(self, method, path, *a, **k):
+            assert path == f"/repos/{REPO}/git/commits/{'b' * 40}"
+            if message is None:
+                raise G.GitHubError(404, "Not Found", path)
+            return {"message": message}
+    e = runner._moved(C(), REPO, "b" * 40, "the checkout is at aaa")
+    assert isinstance(e, runner.EngineError) and isinstance(e, runner.BranchMoved) is moved
 
 
 # ---------------------------------------------------------------- SI3-6, SI3-7, GS3-6: the pair of callers

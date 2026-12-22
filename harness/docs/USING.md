@@ -394,7 +394,14 @@ script runs. Installed folders (`node_modules`, `wwwroot/lib` and similar) are s
   `.yarnrc.yml`, and a `packageManager` in `package.json` that is not a plain `name@version` (a URL or a
   file). A yarn 2 or later repo set up with `yarn set version` commits `yarnPath`: remove it and name the
   version in `package.json` instead (`"packageManager": "yarn@4.5.0"`); corepack on the runner fetches
-  that version.
+  that version. `.yarnrc.yml` is read as YAML, as yarn reads it, so any spelling of these keys counts,
+  and a `.yarnrc.yml` that does not read as YAML is a finding too.
+- The npm audit runs in a clean copy of the lock file's folder (the lock and package files only), so
+  the repo's `.npmrc` (a proxy, `strict-ssl=false`, another certificate authority) never decides where
+  the audit request goes. Yarn reads its settings from the repo, so for a yarn lock a proxy or
+  certificate setting in `.yarnrc.yml` (`httpsProxy`, `httpProxy`, `enableStrictSsl`, `caFilePath`,
+  `networkSettings` and the like), `.yarnrc` or `.npmrc` (`https-proxy`, `proxy`, `strict-ssl`,
+  `cafile`) is a finding (`audit_switched_off`). A runner that needs a proxy sets it in its own config.
 - A repo with no `package.json` shows it as not configured. A yarn 2 or later repo needs corepack on
   the runner; without it the step reports ERROR `audit_could_not_run`, never a pass.
 - An exception is a PR-01-JS suppression by GHSA id with an owner, a different approver and an expiry.

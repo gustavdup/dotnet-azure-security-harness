@@ -357,7 +357,8 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
                    "are not recorded (their tasks stay working and fill open_agent_prs), the rollback label does "
                    "nothing and the cloud agent's held runs are never approved. Copy the caller template "
                    f"harness/templates/caller/{SI_PR_WORKFLOW} (install-callers adds it) and keep "
-                   "pull_request_target out of self-improve.yml")
+                   "pull_request_target out of self-improve.yml. A copy under another file name is not seen "
+                   "by this check: ignore this line then")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))
