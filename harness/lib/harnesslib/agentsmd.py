@@ -266,3 +266,6 @@ def main(a) -> int:
     except AgentsMdError as exc:
         print(f"agents-md: {exc}", file=sys.stderr)
         return 2
+    except Exception as exc:  # noqa: BLE001 - could not run (2), never the "stale" answer (1)
+        print(f"agents-md: could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2

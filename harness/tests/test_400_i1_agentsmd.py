@@ -19,6 +19,7 @@ from harnesslib.selfimprove import health
 HARNESS = Path(__file__).resolve().parents[1]
 LIB = HARNESS / "lib"
 RULE = "A failing check is fixed in the code, never in the check."
+IMPORT_LINE = "@" + "AGENTS.md"     # a CLAUDE.md line that imports AGENTS.md (split: not an address)
 
 
 @pytest.fixture(autouse=True)
@@ -126,7 +127,7 @@ def test_harness_repo_block_has_its_own_tests_and_checks(tmp_path, monkeypatch):
 
 def test_template_is_generic(tmp_path):
     text = (HARNESS / "templates" / "agents" / "self-improve-agent.md").read_text()
-    assert "—" not in text and "–" not in text
+    assert chr(0x2014) not in text and chr(0x2013) not in text
     assert set(__import__("re").findall(r"\{\{[A-Z]+\}\}", text)) == {
         "{{BUILD}}", "{{CRITICAL}}", "{{CHECKS}}", "{{LOCKED}}", "{{DRAFTS}}"}
 
@@ -150,7 +151,8 @@ def test_text_outside_the_markers_is_kept_byte_for_byte(tmp_path):
     before, after = "# Team notes\n\nOur own rules.\r\n", "\n## More\nkept\n"
     (root / "AGENTS.md").write_text(before + agentsmd.BEGIN + "\nold\n" + agentsmd.END + after, newline="")
     assert agentsmd.write(HARNESS, root) == ["AGENTS.md"]
-    text = (root / "AGENTS.md").read_text(newline="")
+    with open(root / "AGENTS.md", encoding="utf-8", newline="") as fh:
+        text = fh.read()
     assert text.startswith(before + agentsmd.BEGIN) and text.endswith(agentsmd.END + after)
     assert agentsmd.stale(HARNESS, root) == []
 
@@ -223,9 +225,10 @@ def test_claude_and_copilot_files_are_kept_current_when_they_exist(tmp_path):
 
 def test_claude_md_that_imports_agents_md_is_left_alone(tmp_path):
     root = _repo(tmp_path)
-    (root / "CLAUDE.md").write_text("# Claude\n\n@AGENTS.md\n")
+    text = "# Claude\n\n" + IMPORT_LINE + "\n"
+    (root / "CLAUDE.md").write_text(text)
     assert agentsmd.write(HARNESS, root) == ["AGENTS.md"]
-    assert (root / "CLAUDE.md").read_text() == "# Claude\n\n@AGENTS.md\n"
+    assert (root / "CLAUDE.md").read_text() == text
     assert agentsmd.stale(HARNESS, root) == []
 
 
@@ -259,3 +262,10 @@ def test_hx_selfimprove_fails_on_a_stale_block(tmp_path, monkeypatch):
     p = root / "AGENTS.md"
     p.write_text(p.read_text().replace(RULE, "A failing check may be switched off."))
     assert health.stale_instructions(HARNESS, root) == "the agent instructions block in AGENTS.md is stale"
+
+
+def test_a_crash_is_could_not_run_not_stale(tmp_path, monkeypatch):
+    root = _repo(tmp_path)
+    home = _home(tmp_path)
+    (home / "templates" / "agents" / "self-improve-agent.md").unlink()
+    assert _main(monkeypatch, home, root, check=True) == 2
