@@ -18,6 +18,9 @@ from harnesslib.selfimprove import config, controller, model, names  # noqa: E40
 
 REPO = "acme/app"
 HARNESS = "github-actions[bot]"
+APP = "harness-app[bot]"
+PLAN = ("## Suspected cause and proposed approach\n"
+        "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n1. Fix it. 2. Test it.\n")
 APPROVED = {"approved_by": "lead", "approved_on": "2026-12-01", "never_send": []}
 
 
@@ -42,7 +45,8 @@ class World:
         self.r["variables"][names.VAR_SWITCH] = "on"
         self.r["collaborators"].update({"lead": "admin", "dev": "write", "reader": "read"})
         self.r["collaborators"].update(people or {})
-        self.env = {names.VAR_SWITCH: "on", "GITHUB_REPOSITORY": REPO}
+        # The harness App marks pull requests ready (controller.ready_client): offline, its login.
+        self.env = {names.VAR_SWITCH: "on", "GITHUB_REPOSITORY": REPO, controller.READY_TOKEN_ENV: APP}
         self._sha = 0
 
     # -- clients and steps
@@ -56,12 +60,13 @@ class World:
         self.r["variables"][names.VAR_SWITCH] = value
 
     # -- issues and labels
-    def task_issue(self, category: str = "dependency-fix", identity: str = "", title: str = "") -> int:
+    def task_issue(self, category: str = "dependency-fix", identity: str = "", title: str = "", plan: bool = True) -> int:
+        """A task issue the harness opened; with the plan role's proposal unless plan=False."""
         identity = identity or f"test:{category}:{self.r['next_number']}"
         fp = model.fingerprint(category, REPO, identity)
         h = self.as_(HARNESS)
         i = h.request("POST", f"/repos/{REPO}/issues", {"title": title or f"Planted {category} task",
-                                                        "body": names.issue_marker(fp) + "\nbody"})
+                                                        "body": names.issue_marker(fp) + "\nbody\n" + (PLAN if plan else "")})
         h.request("POST", f"/repos/{REPO}/issues/{i['number']}/labels",
                   {"labels": [names.LABEL_TASK, names.category_label(category)]})
         return int(i["number"])

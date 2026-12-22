@@ -309,11 +309,30 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
         h = s["roles"][role.value]["honoured"]
         if isinstance(h, dict) and not h.get("effort", True):
             out.append(f"role {role.value}: {spec.provider} cannot honour effort {spec.effort}")
+    out += not_built_problems(settings, env)
     if s.get("github_error"):
         out.append(f"GitHub could not be read: {s['github_error']}")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))
+
+
+# Options that have names but are not built in this release: setting them must never look like a
+# working setup (decision in DECISIONS-4.0, owner to confirm).
+NOT_BUILT_VARIABLES = (names.VAR_ANTHROPIC_FEDERATION_RULE_ID, names.VAR_ANTHROPIC_ORGANIZATION_ID)
+
+
+def not_built_problems(settings, env: dict) -> list:
+    """Key-less federation for provider claude is not built: the workflow has no step that exchanges
+    the GitHub token for an Anthropic credential, and never passes these variables to an AI job. A
+    run that relies on them fails at the first AI call, so doctor says so instead of counting them."""
+    set_now = [n for n in NOT_BUILT_VARIABLES if str(env.get(n, "")).strip()]
+    out = []
+    if set_now:
+        out.append(f"{', '.join(set_now)} set, but key-less federation for provider claude is not built in this "
+                   f"release (the workflow never exchanges a token): set {names.SECRET_ANTHROPIC_API_KEY} in the "
+                   f"environment {names.ENVIRONMENT} instead, and delete these variables")
+    return out
 
 
 def cmd_doctor(a) -> int:

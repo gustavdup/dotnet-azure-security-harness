@@ -68,6 +68,21 @@ detect (code only) -> one open issue per root cause (fingerprint)
 - **When the loop stops early** the issue gets `harness-needs-human`, the pull request stays a
   draft, the status comment and one pull request comment say why with the numbers, and the issue is
   assigned per `handoff_to` (empty: `owners.yml` routing).
+- **A role that fails or is refused never leaves a task stuck.** The code job writes why it made no
+  change (the call failed, timed out, was refused, or the per-issue budget is used up) and the push
+  job, which holds the App's token and no AI, stops the task with the reason; a missing or
+  unreadable review answer stops it the same way (`provider_error`), never as a pass. A failed
+  `create_issue` or `review_issue` is said in the status comment. **No plan, no start**: an issue
+  whose `plan` role failed stops with `provider_error` before any code is written; the next scan asks
+  the text roles again (while the issue's budget lasts), and a person may also write the plan in the
+  section "Suspected cause and proposed approach". Once the issue has a plan the stop clears by
+  itself. A task that stopped with `provider_error` or `data_not_approved` after it started is
+  retried by a new `harness-go-ahead` from someone allowed to give it (added after the stop).
+- **Marked ready by the App.** GitHub starts no workflow run for an event the workflow's own token
+  raises, so the judge marks the pull request ready with the harness App's token (engine `runner`,
+  minted with pull requests write only) or the agent token (engine `cloud-agent`), and the
+  `ready_for_review` event starts the final gate run. Inside Actions without that identity the
+  judge refuses to mark it ready (exit 2) rather than leave a task that no gate run would finish.
 
 The whole loop is one reusable workflow, `self-improve.yml`, called from a small caller in each repo
 (`harness/templates/caller/self-improve.yml`). Its triggers: weekly (Monday 03:41 UTC: the scan and
@@ -108,7 +123,7 @@ Risk is fixed in code; settings cannot change it.
 | `missing-test` | low | the product repo | new files in test projects | anything outside test projects; existing tests |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only) | workflows, rollout, suppressions, baselines, accepted access |
 | `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
-| `harness-fix` | high | the harness repo | the files the issue's plan names (`- May change:` line) | the agent-locked paths |
+| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts | the agent-locked paths |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
 the harness creates `harness-si/dep-<n>` at Dependabot's head commit and the agent adds the fix
@@ -130,7 +145,7 @@ Five roles, each with its own provider, model and effort:
 | Provider | Text roles | Code role | Credentials (names only) | Model | Effort |
 |---|---|---|---|---|---|
 | `copilot` (default) | Copilot CLI in a job | engine `runner` or `cloud-agent` | organisation repo: none (`copilot-requests: write`); user-owned repo: `HARNESS_SI_COPILOT_TOKEN`; `cloud-agent` also `HARNESS_SI_AGENT_TOKEN` | yes | text roles and `runner`: through a generated CLI settings file; `cloud-agent`: not honoured (reported) |
-| `claude` | Claude Code headless | engine `runner` | `HARNESS_SI_ANTHROPIC_API_KEY`, or key-less federation variables | yes | yes |
+| `claude` | Claude Code headless | engine `runner` | `HARNESS_SI_ANTHROPIC_API_KEY` (key-less federation is not built in 4.0.0: the doctor reports its variables as a problem) | yes | yes |
 | `claude-subscription` | Claude Code headless, signed in with a Claude subscription token | engine `runner` (`cloud-agent` is refused) | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` (made with `claude setup-token`); variable `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD) for the expiry warning | yes | yes |
 | `foundry` | Claude Code against the team's Microsoft Foundry resource | engine `runner` | none stored: Azure sign-in with OIDC (`HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_FOUNDRY_RESOURCE`) | a deployed model id (`auto` is a doctor problem) | yes |
 
@@ -267,8 +282,16 @@ Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_pe
 `same_failure` (the same failure fingerprint twice), `limit_attempts`, `limit_budget`,
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
-Dependabot pull request turned green), `provider_error`, `data_not_approved`. What a person does
-next: raise a limit with a raise label, take over the draft pull request, or close the issue.
+Dependabot pull request turned green), `provider_error` (an AI call failed, no usable answer, or no
+plan), `data_not_approved`. What a person does next: raise a limit with a raise label, give a new
+go-ahead after `provider_error` or `data_not_approved`, take over the draft pull request, or close the
+issue.
+
+The per-issue budget holds across calls: each AI call's cap is what is left of the issue's budget
+after every usage record since the start (the text roles of one scan share one running count), and
+when nothing is left no call is made and the task stops with `limit_budget`. Global limits are read
+one issue at a time: the decide jobs of one scan run one after the other, and a started task counts
+as open agent work from its start, before its pull request exists.
 
 ## 4. On and off
 
@@ -345,10 +368,11 @@ quarantined test only.
   them uses `persist-credentials: false`. The `runner` code job refuses to start when the App key,
   an agent token, `GH_TOKEN` or a persisted checkout credential is present; its only output is a
   patch file.
-- **The harness GitHub App token exists only in the jobs that push**: the push job (after the
-  guard, no AI in it) and the rollback job, both in the environment `harness-self-improve`. The App
-  has Contents, Pull requests and Issues write, down-scoped per job; Workflows only in the harness
-  repo while `agent_editable_workflows` is not empty; never Administration.
+- **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
+  and the rollback job, and, scoped to pull requests write only, the judge and publish jobs that mark
+  a pull request ready; all in the environment `harness-self-improve`. The App has Contents, Pull
+  requests and Issues write, down-scoped per job; Workflows only in the harness repo while
+  `agent_editable_workflows` is not empty; never Administration.
 - **Every self-improvement secret is an environment secret** in `harness-self-improve`
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
@@ -385,7 +409,18 @@ quarantined test only.
   characters, mentions, closing keywords or HTML).
 - **Data governance.** Nothing is sent before the repo's data approval; `never_send` paths are
   withheld; every prompt and answer is scanned with secrets rules and refused on a hit; prompts are
-  stored as a hash and a size only.
+  stored as a hash and a size only. Known secret files are always on the `never_send` list, whatever
+  the settings say (`config.SECRET_FILES`: `.env` files, certificate and key stores, SSH keys,
+  package manager and git credential files, password databases).
+- **What the agent reads with its own tools is not scanned.** The secrets scan covers the prompt the
+  harness builds and the answer; a file the plan, review or code role opens with its own read tools
+  goes to the provider unscanned. What limits it: with provider `claude` (and `foundry`) every
+  `never_send` glob, the known secret files included, is a Read and Grep deny rule for the tools (and
+  an Edit and Write deny rule for the code role); the plan role reads a throwaway checkout from which
+  those files are deleted first. The Copilot CLI has no path-scoped read denial, so with `copilot` the
+  throwaway checkout is the only protection for the plan role, and the code role's checkout holds
+  every file of the repo. A shell command the code role may run (build and test) can still read a
+  file: keep real secrets out of the repository, which the gate's secret scanning enforces.
 - **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
   could send repo source out. For a private repo with sensitive code use `cloud-agent` (firewall),
   or wait for an egress-limited runner (later).

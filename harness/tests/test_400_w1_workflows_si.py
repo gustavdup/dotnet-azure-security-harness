@@ -33,7 +33,10 @@ SHA = "a" * 40
 OTHER = "b" * 40
 AI_JOBS = ("si-roles", "si-code", "si-review")
 WRITE_SECRET_JOBS = {"si-push": "HARNESS_SI_APP_PRIVATE_KEY", "si-assign": "HARNESS_SI_AGENT_TOKEN",
-                     "si-approve-runs": "HARNESS_SI_AGENT_TOKEN", "si-rollback": "HARNESS_SI_APP_PRIVATE_KEY"}
+                     "si-approve-runs": "HARNESS_SI_AGENT_TOKEN", "si-rollback": "HARNESS_SI_APP_PRIVATE_KEY",
+                     # the ready identity (controller.ready_client): the App, scoped to pull requests, or the agent token
+                     "si-judge": "HARNESS_SI_APP_PRIVATE_KEY", "si-publish": "HARNESS_SI_APP_PRIVATE_KEY"}
+READY_JOBS = ("si-judge", "si-publish")
 
 
 def _doc(path: Path = WF) -> dict:
@@ -179,6 +182,22 @@ def test_write_secrets_only_in_the_environment_and_never_with_ai(job, secret):
         if other not in WRITE_SECRET_JOBS:
             for s in ("HARNESS_SI_APP_PRIVATE_KEY", "HARNESS_SI_AGENT_TOKEN"):
                 assert f"secrets.{s}" not in yaml.safe_dump(oj), (other, s)
+
+
+@pytest.mark.parametrize("job", READY_JOBS)
+def test_the_ready_identity_is_the_app_scoped_to_pull_requests_or_the_agent_token(job):
+    # GitHub starts no workflow run for an event the workflow token raises: the final gate would never
+    # run on a pull request the judge marked ready with it.
+    steps = {s.get("id"): s for s in _jobs()[job]["steps"] if s.get("id")}
+    app = steps["ready-app"]
+    assert app["uses"].startswith("actions/create-github-app-token@")
+    assert {k for k in app["with"] if k.startswith("permission-")} == {"permission-pull-requests"}
+    assert app["with"]["permission-pull-requests"] == "write"
+    assert "code_engine == 'runner'" in app["if"]
+    marker = "judge" if job == "si-judge" else "review"
+    token = steps[marker]["env"]["HARNESS_SI_READY_TOKEN"]
+    assert "steps.ready-app.outputs.token" in token and "secrets.HARNESS_SI_AGENT_TOKEN" in token
+    assert "github.token" not in token
 
 
 def test_no_job_holds_contents_write_and_the_caller_grants_the_union():

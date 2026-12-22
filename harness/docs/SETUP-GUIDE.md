@@ -863,8 +863,8 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    - provider `copilot`: on an organisation's repo nothing (the job token has `copilot-requests:
      write`); otherwise `HARNESS_SI_COPILOT_TOKEN`, a fine-grained token with Copilot Requests;
    - provider `claude`: `HARNESS_SI_ANTHROPIC_API_KEY` from a Console workspace of its own with a spend
-     limit, or key-less federation (`HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`,
-     `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID`);
+     limit. Key-less federation is not built in 4.0.0: leave `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`
+     and `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` unset (the doctor reports them as a problem);
    - provider `claude-subscription`: the person whose Claude plan pays runs `claude setup-token`; the
      token goes in the secret `HARNESS_SI_CLAUDE_OAUTH_TOKEN` and the day it was made in the variable
      `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD). The token is tied to that person and their
@@ -2369,7 +2369,7 @@ Part 5, Fire drill
 | `HARNESS_SELF_IMPROVE` | Variable | Repo | Optional, off | self-improve | `on` only through `setup.sh self-improve on` (1.15) |
 | `HARNESS_SI_APP_ID`, `HARNESS_SI_WRITER_LOGINS` | Variables | Repo | Engine `runner` | self-improve | The harness GitHub App's id and its `<slug>[bot]` login |
 | `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`, `HARNESS_SI_AZURE_SUBSCRIPTION_ID`, `HARNESS_SI_FOUNDRY_RESOURCE` | Variables | Repo | Provider `foundry` | self-improve AI jobs | The Azure sign-in (OIDC) and the Foundry resource name |
-| `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Variables | Repo | Provider `claude` without a key | self-improve AI jobs | Key-less sign-in to the Anthropic API |
+| `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Variables | Repo | Never in 4.0.0: key-less federation is not built (the doctor reports them) | none | Reserved for key-less sign-in to the Anthropic API |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` | Variable | Repo | Provider `claude-subscription` | self-improve health, doctor | The day the subscription token was made (YYYY-MM-DD), for the expiry warning |
 | `HARNESS_SI_APP_PRIVATE_KEY` | Secret | Environment `harness-self-improve` only | Engine `runner` | self-improve push job | The App's private key |
 | `HARNESS_SI_AGENT_TOKEN` | Secret | Environment `harness-self-improve` only | Engine `cloud-agent` | self-improve assign job | A person's fine-grained token: Metadata Read; Actions, Contents, Issues, Pull requests Read and write |

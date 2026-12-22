@@ -436,11 +436,37 @@ class FactsError(Exception):
     """The facts could not be read: HX-BOTPR ends ERROR, never PASS."""
 
 
+PATHS_SECTION = "## Category and risk"
+
+
 def plan_paths_from_body(body: str) -> list:
-    """The globs a task issue's "May change:" line names, in backticks."""
-    out = []
-    for m in _PLAN_PATHS.finditer(body or ""):
-        out += re.findall(r"`([^`\s]+)`", m.group(1))
+    """The globs a task issue's "May change:" line names, in backticks: only the line in the
+    harness-written section "Category and risk" (the detector's paths, or a person's edit of that
+    line) counts. A "May change:" line anywhere else, such as in the AI plan's proposal or in quoted
+    evidence, never widens what a task may touch (the plan cannot write its own scope). The AI text
+    in the issue cannot forge the section: its headings are flattened when it is published, and a
+    fenced block is skipped."""
+    out: list = []
+    inside, fence = False, ""
+    for line in (body or "").split("\n"):
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if m:
+            if not fence:
+                fence = m.group(1)[0] * 3
+            elif line.strip().startswith(fence):
+                fence = ""
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            inside = line.strip() == PATHS_SECTION
+            continue
+        if line.strip() == "---":
+            inside = False
+            continue
+        p = _PLAN_PATHS.match(line) if inside else None
+        if p:
+            out += re.findall(r"`([^`\s]+)`", p.group(1))
     return out
 
 

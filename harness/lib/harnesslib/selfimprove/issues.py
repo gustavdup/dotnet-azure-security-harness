@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import names
-from .model import RISK, Category, Signal, Task
+from .model import RISK, Category, Signal, Task, Usage
 
 SECTIONS = ("What failed or is missing", "Evidence", "Affected", "Suspected cause and proposed approach",
             "Acceptance criteria", "Category and risk", "Limits", "Who does what")
@@ -254,14 +254,14 @@ ACCEPTANCE_BY_CATEGORY = {
     "missing-test": "Only new files in test projects; no existing test is changed or skipped.",
     "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
     "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
-    "harness-fix": "Only the files the plan names change; the planted scenarios stay BLOCKED.",
+    "harness-fix": "Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED.",
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",
     "missing-test": "new files in test projects",
     "repo-config": ".github/dependabot.yml, .harness/updates.yml, .harness/app.yml (additions only)",
     "new-gate": "harness/** additions, fixture-app/**, tests, plants, docs",
-    "harness-fix": "the files the plan names",
+    "harness-fix": "none yet: a person writes the paths here in backticks before the go-ahead (a path the AI plan names never counts)",
 }
 
 
@@ -314,7 +314,8 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
     else:
-        approach = "Not written yet: the `plan` role adds the suspected cause and the proposed approach here."
+        approach = (PLAN_MISSING + ": the `plan` role adds the suspected cause and the proposed approach here. "
+                    "No work starts without a plan; a person may also write one here.")
     concerns = [one_line(ai_text(c, 500), 500) for c in (text.concerns or [])[:MAX_CONCERNS]]
     if concerns:
         approach += "\n\n**Concerns from the issue review (AI, `review_issue` role):**\n\n" + "\n".join(f"- {c}" for c in concerns)
@@ -406,6 +407,19 @@ def replace_sections(body: str, new_body: str, which: tuple) -> str:
         return new_body
     merged = {s: (new.get(s, "") if s in which else old[s]) for s in SECTIONS}
     return assemble(head, merged, tail)
+
+
+PLAN_SECTION = SECTIONS[3]
+PLAN_MISSING = "Not written yet"
+
+
+def has_plan(body: str) -> bool:
+    """True when the issue's "Suspected cause and proposed approach" section holds a plan: the plan
+    role's proposal, or a person's own text written in its place. The harness's placeholder (the plan
+    role failed or has not run) is no plan, and work never starts without one (controller.decide)."""
+    _h, secs, _t = split_sections(body or "")
+    text = (secs.get(PLAN_SECTION) or "").strip()
+    return bool(text) and not text.startswith(PLAN_MISSING)
 
 
 def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
@@ -583,6 +597,24 @@ def _role_output(path: Path):
     return raw, None
 
 
+def role_record(path: Path) -> dict:
+    """The role output file as A1 writes it (roles._record), or {} for any other shape."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and "role" in data and "ok" in data else {}
+
+
+def role_failure(rec: dict) -> str:
+    """Why a role gave no usable answer, in plain words ("" when it answered)."""
+    if not rec or rec.get("ok"):
+        return ""
+    if rec.get("refused"):
+        return f"refused ({one_line(rec['refused'], 40)}): {one_line(rec.get('detail'), 200)}"
+    return f"failed ({one_line(rec.get('error') or 'error', 40)}): {one_line(rec.get('detail'), 200)}"
+
+
 def load_task_file(path: Path) -> dict:
     """The task file triage or decide wrote (C1): {"repo", "issue_number", "signal": Signal dict,
     "task"?: Task dict}. A list under "tasks" takes the first entry."""
@@ -596,9 +628,12 @@ def load_task_file(path: Path) -> dict:
     return data
 
 
-def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs: dict, task: Task | None = None) -> str:
+def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs: dict, task: Task | None = None,
+            failed: dict | None = None, usage: dict | None = None) -> str:
     """Put the role outputs into the issue's explanation, proposal and concerns; the rest of the body
-    is rendered again from the signal. Returns the new body."""
+    is rendered again from the signal. Returns the new body. failed: role -> why it gave no answer
+    (said in the status comment; a missing plan keeps work from starting). usage: role -> model.Usage
+    of each call, recorded on the issue so the spend limits count the text roles too."""
     from .model import ROLE_OUTPUT_SCHEMA, Role, check_schema
     issue = gh.request("GET", f"/repos/{repo}/issues/{issue_number}")
     if not is_harness_author(issue.get("user")) or names.fingerprint_from_body(issue.get("body") or "") != signal.fingerprint:
@@ -621,10 +656,23 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
     _title, body = render(signal, settings, text)
     if body != issue.get("body"):
         gh.request("PATCH", f"/repos/{repo}/issues/{issue_number}", {"body": body})
-    set_status(gh, repo, issue_number, task, [f"issue text from the AI roles: {', '.join(used) or 'none'}"])
+    from . import ghfacts
+    for role, u in (usage or {}).items():
+        if u is not None and (u.usd or u.tokens_in or u.tokens_out):
+            ghfacts.record_usage(gh, repo, issue_number, u, role)
+    lines = [f"issue text from the AI roles: {', '.join(used) or 'none'}"]
+    for role, why in (failed or {}).items():
+        lines.append(f"the {role} role gave no answer: {why}" + (
+            "; no work starts until the issue has a plan (the next scan asks again, or a person writes one)"
+            if role == "plan" else ""))
+    set_status(gh, repo, issue_number, task, lines)
     for role in used:
         audit(stage="issue-review" if role.startswith("review_issue") else ("plan" if role == "plan" else "issue"),
               outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo)
+    for role, why in (failed or {}).items():
+        audit(stage="issue-review" if role == "review_issue" else ("plan" if role == "plan" else "issue"),
+              outcome="error", reason="provider_error", issue_number=issue_number, dedup_key=signal.fingerprint,
+              category=signal.category, repo=repo)
     return body
 
 
@@ -635,14 +683,30 @@ def cmd_publish(a) -> int:
         repo = data.get("repo") or signal.target_repo or _repo_env()
         n = int(data["issue_number"])
         task = Task.from_dict(data["task"]) if data.get("task") else None
-        outputs = {}
+        outputs, failed, usage = {}, {}, {}
         for item in a.role_output or []:
             role, _, path = str(item).partition("=")
             if role not in ("create_issue", "review_issue", "plan") or not path:
                 raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
+            rec = role_record(Path(path))
+            why = role_failure(rec)
+            if why:
+                failed[role] = why          # never published as if it were an answer
+                continue
+            if isinstance(rec.get("usage"), dict):
+                u = rec["usage"]
+                try:
+                    usage[role] = Usage(usd=float(u.get("usd") or 0), estimated=bool(u.get("estimated", True)),
+                                        tokens_in=int(u.get("tokens_in") or 0), tokens_out=int(u.get("tokens_out") or 0),
+                                        minutes=float(u.get("minutes") or 0))
+                except (TypeError, ValueError):
+                    pass
             outputs[role] = _role_output(Path(path))
+        for role in ("create_issue", "review_issue", "plan"):
+            if role not in outputs and role not in failed:
+                failed[role] = "no output file (the AI job did not write one)"
         settings = _settings()
-        publish(writer(settings, repo), repo, n, signal, settings, outputs, task)
+        publish(writer(settings, repo), repo, n, signal, settings, outputs, task, failed=failed, usage=usage)
         print(f"issue #{n}: published {', '.join(outputs) or 'nothing new'}")
         return 0
     return run_command("publish", go)

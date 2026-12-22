@@ -6,7 +6,8 @@ record). Reaching one stops that task and hands it to a person with the numbers.
 
 Global (counters, global_wait): automatic starts today (UTC day) and in the last 7 days (start
 records with by=policy), open agent pull requests (open pull requests from a reserved branch
-space), spend today and this month (UTC calendar month, usage records). Reaching one makes new
+space, plus started tasks whose pull request is not open yet, so decisions made one after another
+in one scan see the starts before them), spend today and this month (UTC calendar month, usage records). Reaching one makes new
 issues wait for a person's go-ahead; a valid go-ahead starts an issue whatever the counters say.
 The daily and monthly spend limits also stop a task that is already running (spend_stop, plan 3.8
 step 7).
@@ -42,9 +43,12 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
     month = _day_start(now).replace(day=1)
     c = GlobalCounters()
     since = ghfacts.iso(now - timedelta(days=LOOKBACK_DAYS))
+    in_flight: set = set()      # tasks with agent work open: an open agent pull request, or started (no pull request yet)
     for issue in gh.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK, "since": since}):
         if not ghfacts.is_task_issue(issue, writers):
             continue
+        if issue.get("state") == "open" and names.LABEL_WORKING in ghfacts.labels_of(issue):
+            in_flight.add(("issue", int(issue["number"])))
         recs = ghfacts.records(gh, repo, int(issue["number"]), writers)
         for r in recs:
             if r.kind == "start" and r.fields.get("by") == "policy":
@@ -54,7 +58,11 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
         c.spend_month_usd += ghfacts.usage_of(recs, since=month).usd
     for pr in gh.paginate(f"/repos/{repo}/pulls", {"state": "open"}):
         if str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES):
-            c.open_agent_prs += 1
+            n = ghfacts.pr_issue_number(pr)
+            in_flight.add(("issue", n) if n else ("pr", int(pr.get("number") or 0)))
+    # A task that started counts at once, before its pull request exists (the push job opens it later
+    # in the same run): otherwise several decisions in one scan would each read 0 and all start.
+    c.open_agent_prs = len(in_flight)
     c.spend_today_usd = round(c.spend_today_usd, 4)
     c.spend_month_usd = round(c.spend_month_usd, 4)
     return c

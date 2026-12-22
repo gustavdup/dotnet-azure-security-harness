@@ -30,7 +30,7 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   requests, checks in ERROR, deprecations, flaky tests, drills and manual requests; an issue engine
   with one issue per root cause; five AI roles (create issue, review issue, plan, code, review)
   with a provider, model and effort each; providers GitHub Copilot, Claude Code (an Anthropic API
-  key or key-less federation), Claude Code on a Claude subscription (`claude-subscription`, below)
+  key; key-less federation is not built yet), Claude Code on a Claude subscription (`claude-subscription`, below)
   and Claude in Microsoft Foundry; two code engines, `runner` (the
   default: the AI job holds no write credential and hands over a patch that a second job checks and
   pushes with the harness GitHub App) and `cloud-agent` (the Copilot cloud agent).
@@ -56,6 +56,19 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   dismissed with a reason recorded by reviewed pull request (`si:wontfix`, `/wontfix`,
   `.harness/self-improve-ignores.yml`). A merged agent change can be rolled back by label
   (`si-rollback`). Outcomes are recorded and a monthly lessons issue sums them up.
+- **The self-improvement loop finishes and hands over cleanly.** The harness App (engine `runner`,
+  a pull-requests-only token) or the agent token (`cloud-agent`) marks the agent pull request ready,
+  so the final gate run starts and reviewers are asked (the workflow token never started it); the
+  judge and publish jobs run in the environment `harness-self-improve` for it. A failed, timed-out or
+  refused AI call (code, review, plan) stops the task with the reason (`harness-needs-human`, the
+  stop record, the status comment) instead of leaving it stuck; no plan means no start, the next scan
+  asks the text roles again, and a new go-ahead retries a task stopped after its start. The decide
+  jobs of one scan run one at a time and a started task counts as open agent work, so one scan never
+  passes the global limits. Each AI call's cap is what is left of the issue's budget. A `harness-fix`
+  pull request may change only the paths a person (or the detector) names on the issue's `May
+  change:` line, never a path the AI plan names. Known secret files (`.env`, key and certificate
+  stores, SSH keys, credential files) are never sent and are denied to the Claude tools. Key-less
+  federation for `claude` is not built: the doctor reports its variables.
 - **HX-BOTPR** (locked, pull request policy job): an agent pull request may not touch an
   agent-locked path, step outside its category, weaken a check, start without a go-ahead or exist
   without a task issue. In the harness repo it judges with the base commit's code.
