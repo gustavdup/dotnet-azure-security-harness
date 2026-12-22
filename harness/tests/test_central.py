@@ -167,6 +167,8 @@ def test_verdict_takes_each_check_only_from_its_own_job_and_reruns_find_the_arch
     reg = P.load_registry(ROOT / "harness" / "config" / "checks.yml")
     owners = reg.owners("pr-gate")
     for c in reg.workflows["pr-gate"]:
+        if c.planned:   # 4.0.0: its job lands with the wiring (group W2)
+            continue
         assert c.job in doc["jobs"], c.id
         assert f"harness-results-{c.job}" in wf
         if c.job == "build-test":

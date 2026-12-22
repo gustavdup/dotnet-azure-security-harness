@@ -9,6 +9,7 @@ needs no app.yml at all. Workflows read the values through `python -m harnesslib
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -32,13 +33,64 @@ DEFAULTS = {
     # not restored, audited, analysed or tested by the gate (3.3.1, F-NEW-3). Any other project outside
     # the solution fails PR-01 project_outside_solution.
     "projects_not_built": [],
+    # 4.0.0 (F0). startup_smoke: the "app starts" gate PR-10 and nightly EST-10 (plan 5.2).
+    # critical_paths: code that must have a test carrying [Trait("Harness", "critical:<name>")] (plan 3.4).
+    # coverage: the coverage drift check HX-COVERAGE (plan 3.4). Shapes and defaults: SMOKE_*, below.
+    "startup_smoke": {},
+    "critical_paths": [],
+    "coverage": {},
 }
 
 # The keys that decide what the gate scans (3.3.1, owner decision 2). On a pull request they are read
 # from the base commit, so a pull request cannot narrow the scan it is judged by; a change to them
 # takes effect from the next pull request after it merges. The other keys come from the pull request.
 SCOPE_KEYS = ("root", "solution", "infra_dir", "test_globs", "security_test_projects", "require_unit_tests",
-              "projects_not_built")
+              "projects_not_built", "startup_smoke", "critical_paths", "coverage")
+
+# ---------------------------------------------------------------- 4.0.0 keys (group F0)
+SMOKE_RUN_ON = ("off", "all", "dependency-and-agent")
+SMOKE_MODES = ("test-project", "process")
+SMOKE_DATABASES = ("none", "sqlite-inmemory", "sql-container")
+SMOKE_DEFAULT_FILES = ("**/Program.cs", "**/Startup*.cs", "**/*Module.cs", "**/appsettings*.json")
+SMOKE_MAX_TIMEOUT = 900
+# A smoke host's env holds plain values only: a name or value that looks like a secret is refused.
+_SECRET_NAME = re.compile(r"(?i)(passw|pwd|secret|token|api_?key|accountkey|connectionstring|credential|private|signingkey)")
+_SECRET_VALUE = re.compile(r"(?i)(password=|pwd=|accountkey=|sharedaccess|-----begin|[A-Za-z0-9+/_=-]{32,})")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
+_PATH_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+@dataclass(frozen=True)
+class SmokeHost:
+    project: str                # repo-relative .csproj
+    mode: str = "test-project"  # SMOKE_MODES
+    health_path: str = "/health"
+    timeout_seconds: int = 120
+    database: str = "none"      # SMOKE_DATABASES
+    env: tuple = ()             # ((NAME, value), ...) plain values only
+
+
+@dataclass(frozen=True)
+class StartupSmoke:
+    run_on: str = "dependency-and-agent"   # SMOKE_RUN_ON
+    also_when_changed: bool = True         # also a person's pull request that changes a startup file
+    startup_files: tuple = SMOKE_DEFAULT_FILES
+    hosts: tuple = ()                      # SmokeHost; none: PR-10 and EST-10 are NOT_CONFIGURED
+
+
+@dataclass(frozen=True)
+class CriticalPath:
+    name: str                   # the trait value is critical:<name>
+    files: tuple                # globs relative to the app root: where this path's code lives
+    contains: tuple = ()        # optional regexes a file must match for its code to count
+    example: str = ""           # the example test to copy (shown in the missing-test issue)
+
+
+@dataclass(frozen=True)
+class CoverageSettings:
+    collect: bool = False       # phase 2: changed-line coverage from Cobertura (main pushes only)
+    min_files: int = 3          # a language counts once the repo has this many files of it
+    exclude: tuple = ()         # extra vendored or generated paths (globs) the inventory leaves out
 
 
 @dataclass(frozen=True)
@@ -53,6 +105,9 @@ class App:
     anonymous_allowlist_file: str = ""                         # repo-relative or ""
     require_unit_tests: bool = False                           # no unit test project: PR-06 FAIL, not NOT_CONFIGURED
     projects_not_built: list = field(default_factory=list)     # repo-relative project paths outside the solution on purpose
+    startup_smoke: StartupSmoke = field(default_factory=StartupSmoke)   # 4.0.0
+    critical_paths: tuple = ()                                 # 4.0.0: CriticalPath
+    coverage: CoverageSettings = field(default_factory=CoverageSettings)   # 4.0.0
 
     def rel(self, p: str) -> str:
         """A path relative to the app root -> repo-relative."""
@@ -169,6 +224,9 @@ def from_raw(repo: Path, raw: dict) -> App:
     if not isinstance(nb, list) or not all(isinstance(x, str) and x.strip() for x in nb):
         raise PolicyError(f"{APP_YML}: projects_not_built must be a list of project paths")
     not_built = sorted({_clean("projects_not_built", x) for x in nb})
+    smoke = startup_smoke_from(data["startup_smoke"], root)
+    critical = critical_paths_from(data["critical_paths"])
+    cov = coverage_from(data["coverage"])
     return App(root=root, solution=sln,
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),
@@ -177,7 +235,116 @@ def from_raw(repo: Path, raw: dict) -> App:
                else _join(root, _clean("infra_dir", data["infra_dir"])),
                test_globs=[str(g) for g in globs], security_test_projects=[str(p) for p in pats],
                anonymous_allowlist_file=_join(root, allow) if allow else "",
-               require_unit_tests=data["require_unit_tests"], projects_not_built=not_built)
+               require_unit_tests=data["require_unit_tests"], projects_not_built=not_built,
+               startup_smoke=smoke, critical_paths=critical, coverage=cov)
+
+
+def _only(where: str, raw: dict, allowed: tuple) -> dict:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise PolicyError(f"{APP_YML}: {where} must be a mapping")
+    unknown = set(raw) - set(allowed)
+    if unknown:
+        raise PolicyError(f"{APP_YML}: {where}: unknown keys {sorted(unknown)}")
+    return raw
+
+
+def _globs(where: str, value, allow_empty: bool = True) -> tuple:
+    if not isinstance(value, list) or (not value and not allow_empty):
+        raise PolicyError(f"{APP_YML}: {where} must be a {'' if allow_empty else 'non-empty '}list of paths or globs")
+    out = []
+    for g in value:
+        if not isinstance(g, str) or not g.strip():
+            raise PolicyError(f"{APP_YML}: {where} must be a list of paths or globs")
+        _clean(where, g)
+        out.append(g.strip().replace("\\", "/"))
+    return tuple(out)
+
+
+def startup_smoke_from(raw, root: str = ".") -> StartupSmoke:
+    r = _only("startup_smoke", raw, ("run_on", "also_when_changed", "startup_files", "hosts"))
+    run_on = r.get("run_on", "dependency-and-agent")
+    if run_on not in SMOKE_RUN_ON:
+        raise PolicyError(f"{APP_YML}: startup_smoke.run_on must be one of {', '.join(SMOKE_RUN_ON)}")
+    also = r.get("also_when_changed", True)
+    if not isinstance(also, bool):
+        raise PolicyError(f"{APP_YML}: startup_smoke.also_when_changed must be true or false")
+    files = _globs("startup_smoke.startup_files", r["startup_files"]) if "startup_files" in r else SMOKE_DEFAULT_FILES
+    hosts = []
+    for i, h in enumerate(r.get("hosts") or []):
+        w = f"startup_smoke.hosts[{i}]"
+        h = _only(w, h, ("project", "mode", "health_path", "timeout_seconds", "database", "env"))
+        proj = h.get("project")
+        if not isinstance(proj, str) or not proj.strip().lower().endswith(".csproj"):
+            raise PolicyError(f"{APP_YML}: {w}.project must be the host's .csproj path")
+        mode, db = h.get("mode", "test-project"), h.get("database", "none")
+        if mode not in SMOKE_MODES:
+            raise PolicyError(f"{APP_YML}: {w}.mode must be one of {', '.join(SMOKE_MODES)}")
+        if db not in SMOKE_DATABASES:
+            raise PolicyError(f"{APP_YML}: {w}.database must be one of {', '.join(SMOKE_DATABASES)}")
+        hp = h.get("health_path", "/health")
+        if not isinstance(hp, str) or not hp.startswith("/") or _CONTROL.search(hp) or " " in hp:
+            raise PolicyError(f"{APP_YML}: {w}.health_path must be a path starting with /")
+        t = h.get("timeout_seconds", 120)
+        if not isinstance(t, int) or isinstance(t, bool) or not 1 <= t <= SMOKE_MAX_TIMEOUT:
+            raise PolicyError(f"{APP_YML}: {w}.timeout_seconds must be 1 to {SMOKE_MAX_TIMEOUT}")
+        env = h.get("env") or {}
+        if not isinstance(env, dict):
+            raise PolicyError(f"{APP_YML}: {w}.env must be a mapping of plain values")
+        pairs = []
+        for k, v in env.items():
+            if not isinstance(k, str) or not _ENV_NAME.match(k) or not isinstance(v, (str, int, bool)) or _CONTROL.search(str(v)):
+                raise PolicyError(f"{APP_YML}: {w}.env: {k!r} must be NAME: plain value")
+            if _SECRET_NAME.search(k) or _SECRET_VALUE.search(str(v)):
+                raise PolicyError(f"{APP_YML}: {w}.env.{k} looks like a secret; the smoke test takes plain values only "
+                                  "(the harness never puts a secret in app.yml)")
+            pairs.append((k, str(v).lower() if isinstance(v, bool) else str(v)))
+        hosts.append(SmokeHost(project=_join(root, _clean(w + ".project", proj)), mode=mode, health_path=hp,
+                               timeout_seconds=t, database=db, env=tuple(pairs)))
+    return StartupSmoke(run_on=run_on, also_when_changed=also, startup_files=files, hosts=tuple(hosts))
+
+
+def critical_paths_from(raw) -> tuple:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise PolicyError(f"{APP_YML}: critical_paths must be a list")
+    out, seen = [], set()
+    for i, c in enumerate(raw):
+        w = f"critical_paths[{i}]"
+        c = _only(w, c, ("name", "files", "contains", "example"))
+        name = c.get("name")
+        if not isinstance(name, str) or not _PATH_NAME.match(name):
+            raise PolicyError(f"{APP_YML}: {w}.name: lower case letters, digits and dashes (the trait is critical:<name>)")
+        if name in seen:
+            raise PolicyError(f"{APP_YML}: critical_paths: {name} is listed twice")
+        seen.add(name)
+        contains = c.get("contains") or []
+        if not isinstance(contains, list) or not all(isinstance(x, str) and 0 < len(x) <= 200 for x in contains):
+            raise PolicyError(f"{APP_YML}: {w}.contains must be a list of regular expressions")
+        for x in contains:
+            try:
+                re.compile(x)
+            except re.error as exc:
+                raise PolicyError(f"{APP_YML}: {w}.contains: {x!r} is not a regular expression ({exc})") from None
+        ex = c.get("example", "")
+        if not isinstance(ex, str) or _CONTROL.search(ex):
+            raise PolicyError(f"{APP_YML}: {w}.example must be a path")
+        out.append(CriticalPath(name=name, files=_globs(w + ".files", c.get("files"), allow_empty=False),
+                                contains=tuple(contains), example=ex.strip()))
+    return tuple(out)
+
+
+def coverage_from(raw) -> CoverageSettings:
+    r = _only("coverage", raw, ("collect", "min_files", "exclude"))
+    collect = r.get("collect", False)
+    if not isinstance(collect, bool):
+        raise PolicyError(f"{APP_YML}: coverage.collect must be true or false")
+    mf = r.get("min_files", 3)
+    if not isinstance(mf, int) or isinstance(mf, bool) or not 1 <= mf <= 1000:
+        raise PolicyError(f"{APP_YML}: coverage.min_files must be 1 to 1000")
+    return CoverageSettings(collect=collect, min_files=mf, exclude=_globs("coverage.exclude", r.get("exclude", [])))
 
 
 def env_lines(app: App) -> list[str]:

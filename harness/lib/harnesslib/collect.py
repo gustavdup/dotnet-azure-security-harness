@@ -98,6 +98,73 @@ SEND_COLUMNS: dict[str, dict] = {
     SNAPSHOT: {**_COMMON, "source": str, "outcome": str, "reason": str, "row_count": int},
 }
 
+# ------------------------------------------------------------------------------ 4.0.0 self-improvement rows
+# The row contract (group F0) for the audit rows of plan 4.7 and the nightly status row (plan 3.9).
+# They are not collector rows (not in COLLECTOR_TYPES or SEND_COLUMNS): self-improvement code builds
+# them with si_row(), and group Z1 sends them, adds SI_NEW_COLUMNS to core/results.bicep (raising
+# HARNESS_AZURE_SCHEMA by one) and writes the SI-1 to SI-5 rules on them. They never carry due or
+# route, so the overdue and paging rules cannot match them; dedup_key is the task's fingerprint.
+SI_EVENT, SI_STATUS = "self_improve_event", "self_improve_status"     # = selfimprove.names.RECORD_*
+SI_STAGES = ("detect", "issue", "issue-review", "plan", "go-ahead", "start", "attempt", "review", "ready", "handoff",
+             "stop", "outcome", "misuse", "snooze", "dismiss")    # = selfimprove.model.Stage
+# Columns that core/results.bicep does not have yet (type "real" is a float).
+SI_NEW_COLUMNS: dict[str, object] = {
+    "category": str, "stage": str, "actor": str, "provider": str, "model": str, "effort": str, "effort_honoured": bool,
+    "prompt_sha256": str, "prompt_bytes": int, "spend_usd": "real", "spend_estimated": bool, "minutes": int,
+    "switch": str, "switch_reason": str, "code_engine": str, "start_policy": str, "open_tasks": int, "waiting": int,
+    "working": int, "needs_human": int, "snoozed": int, "dismissed": int, "stops_7d": int, "auto_starts_today": int,
+    "open_agent_prs": int, "spend_day_usd": "real", "spend_month_usd": "real",
+}
+SI_COLUMNS: dict[str, dict] = {
+    # One row per step: who, what, with which model and effort (and whether honoured), the result.
+    # outcome: ok | refused | waiting | stopped | merged | rejected | error; reason: a fixed reason code
+    # (model.StopReason, model.WaitReason, an HX-BOTPR reason); prompt_*: hash and size only, never the text.
+    SI_EVENT: {**_COMMON, "issue_number": int, "pr_number": int, "dedup_key": str, "category": str, "stage": str,
+               "actor": str, "provider": str, "model": str, "effort": str, "effort_honoured": bool, "attempt": int,
+               "outcome": str, "reason": str, "check_id": str, "prompt_sha256": str, "prompt_bytes": int,
+               "spend_usd": "real", "spend_estimated": bool, "minutes": int},
+    # One row per repo per night, sent when the switch is off too (the dashboard tile per repo).
+    SI_STATUS: {**_COMMON, "switch": str, "switch_reason": str, "provider": str, "code_engine": str, "start_policy": str,
+                "open_tasks": int, "waiting": int, "working": int, "needs_human": int, "snoozed": int, "dismissed": int,
+                "stops_7d": int, "auto_starts_today": int, "open_agent_prs": int, "spend_day_usd": "real",
+                "spend_month_usd": "real", "last_run": str, "outcome": str},
+}
+SI_OUTCOMES = frozenset({"ok", "refused", "waiting", "stopped", "merged", "rejected", "error"})
+
+
+def si_row(record_type: str, **values) -> dict:
+    """A self-improvement row: RecordType plus typed, one-line, capped values. An unknown column, a
+    wrong type, an unknown stage or outcome raises ValueError (the producers are harness code)."""
+    cols = SI_COLUMNS.get(record_type)
+    if cols is None:
+        raise ValueError(f"unknown self-improvement RecordType {record_type!r}")
+    row = {"RecordType": record_type}
+    for k, v in values.items():
+        if k not in cols:
+            raise ValueError(f"{record_type}: unknown column {k!r}")
+        if v is None:
+            continue
+        t = cols[k]
+        if t == "real":
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"{record_type}.{k}: a number, not {v!r}")
+            v = round(float(v), 4)
+        elif t is int:
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError(f"{record_type}.{k}: a whole number, not {v!r}")
+        elif t is bool:
+            if not isinstance(v, bool):
+                raise ValueError(f"{record_type}.{k}: true or false, not {v!r}")
+        else:
+            v = re.sub(r"[\x00-\x1f\x7f]+", " ", str(v))[:300]
+        row[k] = v
+    if record_type == SI_EVENT and row.get("stage") not in SI_STAGES:
+        raise ValueError(f"{SI_EVENT}: stage must be one of {', '.join(SI_STAGES)}")
+    if record_type == SI_EVENT and "outcome" in row and row["outcome"] not in SI_OUTCOMES:
+        raise ValueError(f"{SI_EVENT}: outcome must be one of {', '.join(sorted(SI_OUTCOMES))}")
+    return row
+
+
 WINDOW_DAYS = 2            # runs and closed pull requests: two nights, so one missed night loses nothing
 MAX_RUNS = 400             # workflow_run rows per night (newest first); a note says when more were left out
 MAX_ARCHIVES = 100         # pr-gate archives read per night

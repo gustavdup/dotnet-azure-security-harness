@@ -66,7 +66,11 @@ NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration erro
 # harness release that is not what it claims) are silent gaps when they only warn.
 LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
                     "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF",
-                    "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE"})
+                    "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE",
+                    # 4.0.0 (F0): HX-BOTPR is the control that keeps an agent pull request from weakening
+                    # the gate; HX-SELFIMPROVE fails on misuse (a go-ahead from someone not allowed, agent
+                    # activity while switched off, a merge by a harness identity). Neither may warn.
+                    "HX-BOTPR", "HX-SELFIMPROVE"})
 # Class (b), new findings always block: modes block or block-new only. GH-ACCESS (3.3.1, R2-331-5): a
 # new admin, write key, webhook, app or runner always blocks; only its warn-level entries (a read
 # collaborator, reported as backlog) may warn, so rollout.yml can never mute a new writer. GH-ORG
@@ -77,7 +81,9 @@ NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", 
 # estate modules) or that have no security meaning on their own (unit tests).
 # block-new on these needs backlog_blocks_from (3.3.1 F-07): their scope backlog has no baseline to end it.
 BACKLOG_NEEDS_DATE = frozenset({"PR-01", "PR-07"})
-PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"})
+PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05",
+                               # 4.0.0 (F0): reports for people, never a reason to stop a merge (plan 5).
+                               "HX-COVERAGE", "HX-FLAKY"})
 MAX_WARN_DAYS = 90
 # Baselines whose expiry may be at most MAX_WARN_DAYS ahead: every baseline the harness reads (3.3.1, G7;
 # 3.2.0 capped only `workflows`).
@@ -590,6 +596,10 @@ class CheckDef:
     tool: str = ""
     group: str = ""
     internal: bool = False
+    # 4.0.0 (F0): registered, not yet written by any workflow step. Registry.expected() leaves it out
+    # (so a missing result never blocks) and the generated tables and the guide leave it out. The id
+    # still counts as taken: unique across workflows, valid in the lock table and in rollout.yml.
+    planned: bool = False
 
 
 # Workflow-level keys in checks.yml (3.4.0, Part B). scope: repo runs in every product repo; estate
@@ -625,13 +635,19 @@ class Registry:
                 continue
             if c.events and event not in c.events:
                 continue
+            if c.planned:
+                continue
             out.append(c)
         return out
+
+    def planned(self) -> list[str]:
+        """Ids registered with planned: true (4.0.0): not expected by any aggregator yet."""
+        return [c.id for cs in self.workflows.values() for c in cs if c.planned]
 
     def off_by_tier(self, workflow: str, event: str, tiers: dict[str, bool]) -> list[CheckDef]:
         """Checks this workflow would run for this event, but whose paid tier is off in this repo."""
         return [c for c in self.workflows.get(workflow, [])
-                if c.requires and c.requires != "central" and not tiers.get(c.requires, False)
+                if c.requires and c.requires != "central" and not tiers.get(c.requires, False) and not c.planned
                 and (not c.events or event in c.events)]
 
     def owners(self, workflow: str) -> dict[str, str]:
@@ -663,6 +679,8 @@ def load_registry(path: Path) -> Registry:
                 raise PolicyError(f"checks.yml {c['id']}: unknown requires {c.get('requires')!r}")
             if "internal" in c and not isinstance(c["internal"], bool):
                 raise PolicyError(f"checks.yml {c['id']}: internal must be true or false, not {c['internal']!r}")
+            if "planned" in c and c["planned"] is not True:
+                raise PolicyError(f"checks.yml {c['id']}: planned is true or left out, not {c['planned']!r}")
             checks.append(CheckDef(
                 id=str(c["id"]), name=str(c.get("name", c["id"])), owner=str(c["owner"]),
                 card=str(c.get("card", "")), requires=str(c.get("requires", "")),
@@ -671,7 +689,7 @@ def load_registry(path: Path) -> Registry:
                 turn_on=str(c.get("turn_on", "")), job=str(c.get("job", "")),
                 title=str(c.get("title") or c["id"]), protects=str(c.get("protects") or ""),
                 tool=str(c.get("tool") or ""), group=str(c.get("group") or ""),
-                internal=c.get("internal") is True,
+                internal=c.get("internal") is True, planned=c.get("planned") is True,
             ))
         ids = [c.id for c in checks]
         if len(ids) != len(set(ids)):

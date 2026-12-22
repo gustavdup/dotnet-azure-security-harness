@@ -45,10 +45,12 @@ def refused(tmp_path, gates: dict, default="block") -> str:
 def test_lock_table_is_one_table_with_the_agreed_members():
     assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
                         "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF",
-                        "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE"}
+                        "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE",
+                        "HX-BOTPR", "HX-SELFIMPROVE"}   # 4.0.0 (F0)
     assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS", "GH-ORG"}
     assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
-    assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
+    assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05",
+                                   "HX-COVERAGE", "HX-FLAKY"}   # 4.0.0 (F0)
     assert not P.PERMANENT_WARN_OK & (P.LOCKED | P.NEW_ALWAYS_BLOCKS)
     # Every id in the table is a real check (or a check the aggregator builds itself).
     reg = P.load_registry(HARNESS / "config" / "checks.yml")

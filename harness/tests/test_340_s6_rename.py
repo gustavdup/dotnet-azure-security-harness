@@ -22,9 +22,11 @@ OLD = re.compile(r"nightly-estate|advisory-watch\.yml|harness-run-advisory-watch
 
 def test_every_workflow_key_is_its_file_name_and_exists():
     wfs = yaml.safe_load((HARNESS / "config" / "checks.yml").read_text())["workflows"]
-    assert SCHEDULED | {"pr-gate"} == set(wfs)
+    assert SCHEDULED | {"pr-gate", "self-improve"} == set(wfs)   # self-improve: 4.0.0 (F0)
     for key, body in wfs.items():
-        assert body["file"] == f"{key}.yml" and (WF / body["file"]).exists(), key
+        # 4.0.0: a section whose checks are all planned waits for its workflow file (self-improve, group W1).
+        planned_only = all(c.get("planned") for c in body["checks"])
+        assert body["file"] == f"{key}.yml" and ((WF / body["file"]).exists() or planned_only), key
     assert set(checktable.WORKFLOW_WHEN) == set(wfs)
 
 

@@ -133,5 +133,7 @@ def test_pr_gate_downloads_each_job_artifact_by_name_into_its_folder():
         job = s["with"]["name"].split("-", 2)[2]
         assert s["if"] == f"always() && needs.{job}.result != 'skipped'" and s["continue-on-error"] is True
     # Every job that reports checks is downloaded (checks.yml `job`).
-    owners = P.load_registry(ROOT / "harness" / "config" / "checks.yml").owners("pr-gate")
+    reg = P.load_registry(ROOT / "harness" / "config" / "checks.yml")
+    planned = set(reg.planned())   # 4.0.0: their jobs land with the wiring (group W2)
+    owners = {k: v for k, v in reg.owners("pr-gate").items() if k not in planned}
     assert set(owners.values()) <= set(jobs)

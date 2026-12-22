@@ -162,6 +162,8 @@ def test_every_pr_gate_check_has_a_fallback_hint_and_a_job():
     h = _hints()
     for c in checks:
         assert c["id"] in h.checks and h.checks[c["id"]].fix, c["id"]
+        if c.get("planned"):   # 4.0.0: its job name joins CHECK_JOB when the pr-gate step lands (group W2)
+            continue
         assert c["id"] in P.CHECK_JOB, c["id"]
     for v in list(h.rules.values()) + list(h.checks.values()) + list(h.reasons.values()) + list(h.dependabot.values()):
         assert "\u2014" not in v.fix + v.what

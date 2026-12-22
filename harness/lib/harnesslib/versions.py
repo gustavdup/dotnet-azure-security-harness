@@ -98,6 +98,12 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "build-test": (), "security-tests": (), "policy": (), "dependency-review": (), "verdict": (),
     "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
     "merge": (), "estate": (), "rescan": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
+    # 4.0.0 (F0): pr-gate js-audit (PR-01-JS) and startup-smoke (PR-10; repo-nightly EST-10 too), and the
+    # jobs of self-improve.yml (naming-400 section 2). None runs a scanner image.
+    "js-audit": (), "startup-smoke": (),
+    "si-switch": (), "si-detect": (), "si-triage": (), "si-roles": (), "si-publish": (), "si-decide": (),
+    "si-code": (), "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (), "si-review": (),
+    "si-outcome": (), "si-ignore": (), "si-report": (), "si-health": (),
 }
 
 

@@ -223,6 +223,15 @@ checks:
   GH-ORG: { what: "Access to the organisation changed, or its settings are weak.", fix: "See the detail; remove what is not expected, accept the rest in estate.yml github_org." }
   HX-RELEASE: { what: "A harness release tag could not be proven genuine.", fix: "Run python -m harnesslib.releasecheck verify <tag> and read each row." }
   AW-HEARTBEAT-ESTATE: { what: "The estate advisory watch stopped running.", fix: "Open the estate-watch workflow's runs in the harness repo and fix the failing run." }
+  # 4.0.0 (planned checks; the owner groups refine the text and add reasons).
+  HX-BOTPR: { what: "An agent or bot pull request touches a protected path, goes outside its task's category, has no valid go-ahead, or weakens a check. This check always blocks.", fix: "A person makes this change in their own pull request, or closes this one. The reason and the files are in the detail." }
+  PR-01-JS: { what: "An npm or yarn package has a known High or Critical vulnerability.", fix: "Upgrade the package to the version that fixes the advisory and update the lock file. If there is no fix yet, add a dated suppression (harness/README.md#suppressions)." }
+  PR-10: { what: "The app did not start: a startup exception, a missing setting, a service that cannot be resolved, or no healthy answer in time.", fix: "Open the {job} log for the first exception, fix it, and push." }
+  PR-11: { what: "A package's licence is denied, copyleft or unknown.", fix: "Replace the package, or record the team's decision as a dated exception." }
+  HX-COVERAGE: { what: "The repo holds code or files that no check looks at.", fix: "See the detail for what is uncovered; the self-improvement issue for it proposes the change." }
+  HX-FLAKY: { what: "A test passed and failed on the same code, or a quarantine expired.", fix: "Fix the test, or quarantine it for at most 30 days in flaky-tests.yml with an owner." }
+  EST-10: { what: "The app on the default branch did not start last night.", fix: "Open the {job} log for the first exception; the change that broke it merged since the last green night." }
+  HX-SELFIMPROVE: { what: "Self-improvement saw misuse, a cap reached, stale agent instructions, or credentials missing while switched on.", fix: "See the detail; set the repo variable HARNESS_SELF_IMPROVE to off if anything is unexpected." }
 
 dependabot:
   NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)." }

@@ -45,3 +45,26 @@ security_test_projects:
 # ABP-04 (PR-05): methods that may be called anonymously. Reuses the login allowlist (UnauthenticatedRejectionTests) from the app's
 # security tests when it exists (format: Namespace.Class.Method # reason). [none]
 # anonymous_allowlist_file: test/YourApp.SecurityTests/Security/anonymous-allowlist.txt
+
+# 4.0.0. The "app starts" gate (PR-10 on pull requests, EST-10 every night). Read from the base commit.
+# startup_smoke:
+#   run_on: dependency-and-agent   # [dependency-and-agent] off | all | dependency-and-agent (bot and agent pull requests)
+#   also_when_changed: true        # [true] also a person's pull request that changes a startup file
+#   hosts:
+#     - project: src/App.Web.Host/App.Web.Host.csproj
+#       mode: test-project         # [test-project] test-project | process
+#       health_path: /health       # [/health]
+#       timeout_seconds: 120       # [120] at most 900
+#       database: sqlite-inmemory  # [none] none | sqlite-inmemory | sql-container
+#       env: { ASPNETCORE_ENVIRONMENT: HarnessSmoke }   # plain values only; a secret-looking value is refused
+# Code that must have a test marked [Trait("Harness", "critical:<name>")] (the coverage check names a missing one).
+# critical_paths:
+#   - name: sign-in
+#     files: ["src/**/TokenAuthController.cs"]   # globs relative to root
+#     contains: ["Authenticate"]                 # optional regular expressions a file must match
+#     example: examples/integration-tests/SignInTests.cs
+# The coverage drift check (HX-COVERAGE).
+# coverage:
+#   min_files: 3                   # [3] a language counts from this many files
+#   exclude: []                    # [none] extra vendored or generated paths (globs)
+#   collect: false                 # [false] changed-line coverage from Cobertura on main pushes
