@@ -55,6 +55,7 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
     ("script", "archive-digest.sh"): "job-internal: pr-gate and full-scan seal the results archive with it",
+    ("script", "ai-role.sh"): "job-internal: the self-improve workflow runs one AI text role with it",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
@@ -62,6 +63,10 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # 4.0.0 RB (beta releases): pending, like PENDING_GUIDE; Q1 writes the "Install and updates" channel
     # entry in wave 2 and removes this line.
     ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
+    # and removes these two lines.
+    ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
+    ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }

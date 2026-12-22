@@ -1,0 +1,21 @@
+# 4.0.0 group C1: the start policy and the limits (si_limits.py, plan 7.2 suite limits).
+suites:
+  si-limits:
+    script: si_limits.py
+    scenarios:
+      - limits-never-dependency-waits
+      - limits-low-risk-new-gate-waits
+      - limits-low-risk-dependency-starts
+      - limits-always-starts-both
+      - limits-fourth-start-of-a-day-waits
+      - limits-third-open-agent-pr-waits
+      - limits-spend-day-waits
+      - limits-spend-month-waits
+      - limits-go-ahead-starts-a-waiting-issue
+      - limits-go-ahead-not-listed-removed
+      - limits-go-ahead-by-a-bot
+      - limits-forged-low-risk-category-waits
+      - limits-raise-one-issue-only-under-the-ceiling
+      - limits-issue-budget-stops
+      - limits-issue-minutes-stop
+      - limits-issue-wall-time-stops
