@@ -221,3 +221,47 @@ default_github_repo() {  # default_from of GITHUB_REPO: the repo gh sees in this
 default_estate_repo() {  # default_from of ESTATE_REPO: offered from this clone's repo only when a person is asked
   [ "${NOASK:-0}" = 1 ] || default_github_repo   # --yes: never a silent guess (round 2 B1); setup.env names it or it stays empty
 }
+
+# ------------------------------------------------------------------------------------- 4.0.0 self-improvement
+# Read only, except si_switch_set. Names of secrets are listed, never a value (GitHub never returns one).
+SI_SWITCH_VAR=HARNESS_SELF_IMPROVE
+SI_ENVIRONMENT=harness-self-improve
+si_file_get() {  # si_file_get OWNER/REPO PATH DEST: the default branch's copy. 0 written, 3 not there, 1 could not read
+  local out rc=0
+  out="$(gh api -H "Accept: application/vnd.github.raw" "repos/$1/contents/$2" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then mkdir -p "$(dirname "$3")"; printf '%s\n' "$out" > "$3"; return 0; fi
+  case "$out" in *"HTTP 404"*|*"Not Found"*) return 3 ;; esac
+  return 1
+}
+si_names() {  # si_names API-PATH JQ-ARRAY: one name per line (secrets or variables); 3 not there (404), 1 could not be read
+  local out rc=0
+  out="$(gh api "$1?per_page=100" -q ".$2[].name" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then [ -z "$out" ] || printf '%s\n' "$out"; return 0; fi
+  case "$out" in *"HTTP 404"*|*"Not Found"*) return 3 ;; esac
+  return 1
+}
+si_switch_get() {  # si_switch_get OWNER/REPO: the variable's value; 0 set, 3 not set, 1 could not be read
+  var_get "$1" "$SI_SWITCH_VAR"
+}
+si_switch_set() {  # si_switch_set OWNER/REPO on|off
+  gh variable set "$SI_SWITCH_VAR" --repo "$1" --body "$2" >/dev/null
+}
+si_collect() {  # si_collect OWNER/REPO DIR: what selfimprove_setup.py report reads (names only, never a value)
+  local r="$1" d="$2" rc v
+  mkdir -p "$d"
+  for f in self-improve.yml self-improve-ignores.yml updates.yml app.yml; do
+    rc=0; si_file_get "$r" ".harness/$f" "$d/$f" || rc=$?
+    [ "$rc" != 1 ] || : > "$d/$f.unreadable"
+  done
+  for f in .github/workflows/copilot-setup-steps.yml .github/agents/harness-self-improve.agent.md; do
+    si_file_get "$r" "$f" "$d/copilot/$f" || true
+  done
+  gh api "repos/$r" -q .owner.type > "$d/owner-type" 2>/dev/null || rm -f "$d/owner-type"
+  rc=0; v="$(si_switch_get "$r")" || rc=$?
+  case "$rc" in 0) printf '%s\n' "$v" > "$d/switch" ;; 3) ;; *) : > "$d/switch.unreadable" ;; esac
+  rc=0; si_names "repos/$r/environments/$SI_ENVIRONMENT/secrets" secrets > "$d/env-secrets" || rc=$?
+  case "$rc" in 0) ;; 3) : > "$d/env.missing" ;; *) : > "$d/env.unreadable" ;; esac
+  si_names "repos/$r/environments/$SI_ENVIRONMENT/variables" variables > "$d/env-variables" || true
+  si_names "repos/$r/actions/secrets" secrets > "$d/repo-secrets" || true
+  si_names "repos/$r/actions/variables" variables > "$d/repo-variables" || true
+}

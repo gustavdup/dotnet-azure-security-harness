@@ -87,12 +87,28 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("route", "SI-3"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     ("route", "SI-4"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     ("route", "SI-5"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 I1 (agent instructions): pending, like PENDING_GUIDE; Q1 writes the guide entry (agents-md --write)
+    # in wave 2 and removes this line.
+    ("team-file", "self-improve-agent.md"): "4.0.0 generated agent instructions block template; the guide entry is written by group Q1 in wave 2",
     # 4.0.0 N2 (startup smoke PR-10, EST-10): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
     # (the check doc is harness/github/pr-gate/PR-10-startup-smoke/README.md) and removes these four lines.
     ("config-key", "startup_smoke"): "4.0.0 startup smoke settings (PR-10, EST-10); the guide entry is written by group Q1 in wave 2",
     ("team-file", "App.StartupSmokeTests.csproj"): "4.0.0 startup smoke test project template; the guide entry is written by group Q1 in wave 2",
     ("team-file", "HarnessStartupSmoke.cs"): "4.0.0 startup smoke test template (harness-owned); the guide entry is written by group Q1 in wave 2",
     ("team-file", "SmokeSetup.cs"): "4.0.0 startup smoke test template (the app's settings); the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 Z2 (setup.sh self-improve): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
+    # (the setup command and its keys in setup-questions.json) and removes these.
+    ("setup-command", "self-improve"): "4.0.0 setup.sh self-improve; the guide entry is written by group Q1 in wave 2",
+    ("setup-command", "self-improve-foundry"): "4.0.0 optional command, plan (what-if) only; the guide entry is written by group Q1 in wave 2",
+    ("azure-resource", "Microsoft.CognitiveServices/accounts"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
+    ("azure-resource", "Microsoft.CognitiveServices/accounts/deployments"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
+    **{("setup-key", k): "4.0.0 setup.sh self-improve key; the guide entry is written by group Q1 in wave 2" for k in (
+        "SI_REPOS", "SI_SWITCH", "SI_PROVIDER", "SI_CODE_ENGINE", "SI_START", "SI_COPILOT_CODE_REVIEW", "SI_MAX_ATTEMPTS",
+        "SI_BUDGET_USD", "SI_ACTIONS_MINUTES", "SI_WALL_HOURS", "SI_REVIEW_ROUNDS", "SI_AUTO_STARTS_PER_DAY",
+        "SI_AUTO_STARTS_PER_WEEK", "SI_OPEN_AGENT_PRS", "SI_SPEND_USD_PER_DAY", "SI_SPEND_USD_PER_MONTH",
+        "SI_ISSUES_PER_RUN", "SI_REOPEN_COOLDOWN_DAYS", "SI_GO_AHEAD_BY", "SI_DATA_APPROVALS", "SI_STARTUP_SMOKE",
+        "HARNESS_CHANNEL", "SI_FOUNDRY_ACCOUNT", "SI_FOUNDRY_MODEL", "SI_FOUNDRY_PRINCIPAL_ID") + tuple(f"SI_{r}_{f}" for r in ("CREATE_ISSUE", "REVIEW_ISSUE", "PLAN", "CODE", "REVIEW")
+                                   for f in ("PROVIDER", "MODEL", "EFFORT"))},
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }
