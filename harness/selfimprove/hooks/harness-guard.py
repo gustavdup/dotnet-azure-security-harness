@@ -73,7 +73,7 @@ LOCKED_PATTERNS = (
     "harness/images/**",
     "harness/bin/setup-job.sh",
     "harness/config/versions.product.yml",
-    "harness/selfimprove/hooks/**",
+    "harness/selfimprove/**",
     "harness/templates/agents/**",
     "harness/templates/caller/**",
     "harness/templates/githooks/**",
