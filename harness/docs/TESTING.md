@@ -165,7 +165,10 @@ scanner: `gate.py --tree . --work DIR --stub-scanner semgrep --only semgrep-cont
 request scenarios run with their base commit (`wfrun.py --base-sha`, the commit before the
 plant), because the gate reads its scope from it. No plant counts an exception as BLOCKED, and a
 test scans every plant file for it. `run.py --source` names the approved harness source for the
-gate plants when the pinned image reference is not available.
+gate plants when the pinned image reference is not available. `wfrun.py` also takes `--base-ref`
+(the pull request's base branch, default `main`), `--default-branch` (default `main`) and
+`--var KEY=value` (a repo variable, for example `HARNESS_GATE_BRANCHES`); `gate.py` runs the Gate mode
+job before any job that needs it (`NO_MODE` lists the only scenario that leaves it out).
 
 Add a scenario with every security fix: the plant in the right suite, its name in `manifest.yml`,
 and a run that shows it BYPASSED before the fix and BLOCKED after.

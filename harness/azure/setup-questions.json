@@ -271,8 +271,8 @@
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 3,
-      "template_hash": "0cdda8839c585363",
+      "revision": 4,
+      "template_hash": "5ea5c941766c4cfc",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -353,8 +353,8 @@
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 3,
-      "template_hash": "014dfd034208a35b",
+      "revision": 4,
+      "template_hash": "b98f167a761d35f4",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -514,8 +514,8 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh plan teardown github|harness|all",
-        "apply": "harness/azure/setup.sh teardown github|harness|all",
+        "plan": "harness/azure/setup.sh plan teardown TARGET",
+        "apply": "harness/azure/setup.sh teardown TARGET",
         "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
@@ -1240,8 +1240,8 @@
       "id": "GITHUB_REPO",
       "step": "core",
       "ask": "always",
-      "question": "GitHub repository (owner/name)",
-      "help": "Offered: the repo gh sees in this folder.",
+      "question": "GitHub repository (owner/name): the first repo to connect, the harness repo",
+      "help": "Use the harness repo (offered: the repo gh sees in this folder); it runs the estate jobs and sends their rows. Connect each product repo afterwards with harness/azure/setup.sh add-repo OWNER/REPO (the step \"Connect your product repos\").",
       "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
       "check_on_load": true,
       "default": "",
@@ -1980,10 +1980,10 @@
     },
     {
       "id": "ESTATE_REPO",
-      "step": "core-reader",
-      "ask": "advanced",
-      "question": "Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)",
-      "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4). Empty: GITHUB_REPO; core-reader and github-alerts record the value they used, and github-alerts always watches this repo's estate jobs (estate-jobs-missed).",
+      "step": "github-alerts",
+      "ask": "always",
+      "question": "The harness repo, which runs the estate jobs (OWNER/REPO; '-' for none)",
+      "help": "The repo this clone came from, which runs estate-github, estate-azure and estate-watch (offered when you are asked: the repo gh sees in this folder; with --yes it comes from setup.env only). github-alerts watches its estate jobs (estate-jobs-missed) and core-reader gives only this repo the read-only estate identity. Empty: no estate-jobs-missed rule, and core-reader refuses. Never a product repo.",
       "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
       "check_on_load": true,
       "default": "",
@@ -2006,7 +2006,7 @@
         }
       ],
       "when": "",
-      "default_from": ""
+      "default_from": "default_estate_repo"
     },
     {
       "id": "ESTATE_ENVIRONMENT",
@@ -2538,7 +2538,7 @@
       "step": "common",
       "ask": "always",
       "question": "Installed FortiOS version (optional; for example 7.4.5)",
-      "help": "FortiGate GUI: Dashboard > Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.",
+      "help": "FortiGate GUI: Dashboard > Status, the System Information widget, Firmware. Or CLI: get system status. Enter it without the v (7.4.4, not v7.4.4). Empty: advisories for every FortiOS version are reported.",
       "pattern": "^$|^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
       "check_on_load": true,
       "default": "",

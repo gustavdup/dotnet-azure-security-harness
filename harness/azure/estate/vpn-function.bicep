@@ -86,7 +86,8 @@ SigninLogs
 // The address: VPN events carry remip= (the client); administrator logins (32001/32002) and user
 // authentication (43008/43009) carry srcip= and no remip, and an administrator login also names it in
 // ui="https(<address>)" (or ssh(...)). So: remip, then srcip, then the address inside ui. Without it
-// Country is empty and V-6b (which needs a country) could never fire.
+// Country is empty and V-6b shows the login with country "unknown" (round 2 S4: a public address
+// with no country is kept; a private one is not paged).
 var cefFront = '''
 CommonSecurityLog
 | where DeviceVendor =~ "Fortinet"

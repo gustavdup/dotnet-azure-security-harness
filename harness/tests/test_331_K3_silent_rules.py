@@ -73,3 +73,11 @@ def test_silent_rules_left_the_starter_kit_and_stay_on_request():
     readme = (ALERTS / "README.md").read_text()
     assert "left the starter kit" in readme and "--rule w4b-entra-audit-log-silent,w4c-activity-log-silent" in readme
     assert "EST-08" in readme
+
+
+def test_w4c_activity_log_alert_fires_once_per_change():
+    """3.4.0 round 2 N20: an Activity Log write logs Started and Succeeded; the alert takes Succeeded only."""
+    text = (ALERTS / "alerts.bicep").read_text()
+    block = text[text.index("resource exportChangedAlert"):]
+    block = block[:block.index("actions:")]
+    assert "field: 'status'" in block and "equals: 'Succeeded'" in block

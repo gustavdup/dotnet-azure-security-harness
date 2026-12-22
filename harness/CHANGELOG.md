@@ -58,13 +58,23 @@ resource group, and an old shape is refused with a message that says what to wri
   next one to run, drift, the four dashboard links and the estate reader's object id. `access
   snapshot` and `access check` name the roles added since the snapshot and the temporary rights to
   remove.
-- **Local setup guide and Claude skill.** `harness/setup-guide/index.html` is one offline page
-  generated from `setup-questions.json`: every step with what, why, rights and side effects, the
-  settings checked with setup's own patterns, the commands to copy, `setup.env` to download, a
-  progress checklist that follows a running skill live, dashboard links and the rights to remove.
-  The Claude Code skill `harness-setup` (`/harness-setup [STEP|all|resume|finish]`) runs `doctor`
-  first, explains each step, applies it only after a yes in the chat for that step, resumes from
-  `status`, and ends with the access check.
+- **One Setup and usage guide: a local page and a Claude skill.** `harness/setup-guide/index.html` is
+  one offline page built by `build.py` from `harness/docs/USING.md` (usage), `harness/docs/SETUP-GUIDE.md`,
+  `harness/docs/CHECKS.md`, `harness/README.md` (the operator reference), `harness/setup-guide/journey.json`
+  (the setup journey) and `harness/azure/setup-questions.json` (steps, settings, questions). The page
+  is one setup journey in order (before you start, GitHub, Azure, prove it works, day to day,
+  upgrades) with progress, "you are here" and what's next, a welcome with three doors (set it up,
+  use it day to day, I was paged), every step with why, who, time, what to do first, the commands,
+  what success looks like, what to do if it fails and "Read more" links; the settings checked with
+  setup's own patterns, `setup.env` to download, a filter over the contents, a phone layout and
+  printing. Every check links to its response card and back. A staleness test and a coverage test
+  (against the code inventory in `inventory.py`) keep it current. The Claude Code skill
+  `harness-setup` (`/harness-setup`, or `upgrade`, `add-repo OWNER/REPO`, `teardown`) walks the same
+  journey (the GitHub part first), runs `doctor`, explains each step, applies it only after a yes in
+  the chat for that step, resumes from `status`, ends with the access check, and answers "how do
+  I ..." questions from the same sources.
+- **The pull request comment and report link to the guide.** "How to read this" opens USING.md at the
+  release that ran; the report footer names the guide. A comment cut to fit never ends in half a tag.
 - **Four dashboards, named by what they show:** "Action needed", "Harness health", "Pull requests and
   Actions" and the new "Azure and Entra" (Azure alerts including the W-4c and metric alerts, Entra and
   control-plane changes, the log exports (EST-08, the newest row of each log table, the W-4c watch),
@@ -432,7 +442,7 @@ request), then these.
    `.harness/estate.yml`, list the product repos under `repos:`, and move any `fortigate_diff` or
    `deployed_runtime` section from a product repo's `estate.yml` here (`log_exports.workspace` gets
    the new workspace's resource id after step 3). Secrets, never in a file: `ESTATE_GITHUB_TOKEN`
-   (repo secret; read-only organisation Members and Administration, Contents on the listed repos) and
+   (secret of environment `harness-main`, never a repo secret; read-only organisation Members and Administration, Contents on the listed repos) and
    `ESTATE_DEPLOYMENTS_TOKEN` (secret of environment `harness-estate`, Deployments read on the listed
    repos). Optional heartbeat secrets `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`,
    `ESTATE_WATCH_HEARTBEAT_URL`.
@@ -793,8 +803,8 @@ From the 3.3.0 review fixes (planned as 3.3.1):
   - V-6b (FortiGate admin login from abroad) reads the address from `remip`, else `srcip`, else the
     address in `ui=` (`ui="https(203.0.113.9)"`): FortiOS admin login lines have no `remip`, so V-6b
     never fired on a real FortiGate. The live check runs a raw admin login line through the parser.
-  - `estate-jobs-missed` is deployed on a default install: an empty `ESTATE_REPO` means
-    `GITHUB_REPO`, and setup records the value it used.
+  - `estate-jobs-missed` watches the estate jobs of `ESTATE_REPO` (see the round 2 fixes below: it is
+    asked, never taken from `GITHUB_REPO`).
   - A "Branch verdict" run (pull request into a `HARNESS_GATE_BRANCHES` branch) shows as OTHER BASE
     on the dashboards, never as MISSING or a pass, and is left out of "Blocked runs". GH-GATEPROOF
     looks past up to 4 newer Branch verdict runs for the Final verdict.
@@ -812,6 +822,56 @@ From the 3.3.0 review fixes (planned as 3.3.1):
     `estate-logs`); a test checks every `setup.sh <step>` in the docs and configs.
   - `setup-job.sh` checks image and environment lines with here-strings, not pipes: under pipefail
     an early `grep -q` match could make a bad line pass (shellcheck SC2337).
+
+- **Release suite T2: the gate plants run the Gate mode job as GitHub does.** `wfrun.py` gains the
+  base branch, the default branch, repo variables (`--base-ref`, `--default-branch`, `--var KEY=value`)
+  and `startsWith`; `gate.py` runs the mode job before any job that needs it. New plants prove that a
+  missing or failed mode result fails closed on a pull request into main, a base outside
+  `HARNESS_GATE_BRANCHES` gets the light check ("Draft verdict", never a pass), a listed base gets the
+  full gate ("Branch verdict"), and the default branch always gets the full gate. The baseline plant's
+  applied state sets `HARNESS_GATE_BRANCHES`.
+
+- **3.4.0 second review fixes.**
+  - **First install wiring.** `ESTATE_REPO` (the harness repo, which runs the estate jobs) is asked by
+    `github-alerts` (and by `core-reader` run alone), offered from the repo of this clone, and never
+    taken from `GITHUB_REPO`: empty means no `estate-jobs-missed` rule, and `core-reader` refuses. A
+    product repo typed as `GITHUB_REPO` no longer gets the estate rule (three alerts that stayed open)
+    or the subscription-wide read identity. `GITHUB_REPO`'s question says to connect the harness repo
+    first and each product repo with `add-repo`. The guide gains the steps "Connect your product
+    repos" and "Estate jobs in the harness repo" (`.harness/estate.yml` `repos:`,
+    `ESTATE_GITHUB_TOKEN` on environment `harness-main`, `ESTATE_DEPLOYMENTS_TOKEN` on
+    `harness-estate`, the heartbeat secrets, a first run).
+  - GH-GATEPROOF judges the newest run whose outer job is "Final verdict": a newer light run
+    ("Draft verdict") of another pull request on the same head no longer gives a false FAIL.
+  - A light run's pull request comment, notice and report say "Light check" and name
+    `HARNESS_GATE_BRANCHES`, never "mark ready for review"; skipped checks read "Not run: light".
+  - Drift messages follow the strict rule: a missing drift record says how to check ("Harness
+    resources: last change") before one `--overwrite-drift`; a failed record write says the next plan
+    is refused; an action group's drift names the `setup.env` receivers; on `all` or `upgrade` the plan
+    says `--overwrite-drift` covers every step of the run. Every Azure step card's "If it fails" names
+    DRIFT and the flag.
+  - V-6b keeps a FortiGate admin login from a public address with no known country (shown as
+    `unknown`); a private address is not paged.
+  - A rejected `ESTATE_GITHUB_TOKEN` or `ESTATE_DEPLOYMENTS_TOKEN` is set again on its environment
+    (`gh secret set NAME --env ...`) with its own permissions, never as a repo secret.
+  - Teardown decides from what exists in Azure, not from the answers in `setup.env`: an export that
+    sends to the workspace and stays keeps the workspace and the group; an export listing that fails
+    keeps them too, with the commands to check and delete by hand; the data collection rule stays
+    whenever the escalation Logic App stays. A resource name with a space is deleted as one id.
+  - W-4c fires once per change (`status` equals `Succeeded`). `estate-alerts --rule web-tests` is
+    refused when the parameters file has no `appInsightsId` or URLs (it deployed nothing before). The
+    plan masks a number to its last two digits. A nested `level:` in `alert-routes.yml` no longer
+    overrides the entry's level. `team-rule.example.bicep` takes `level` call, text or notify.
+  - Docs: "rerun the rule's step" for a starter rule is `estate-alerts --rule NAME`; the Azure paging
+    levels come from the harness clone's `alert-routes.yml`.
+  - Setup and usage guide: the upgrade, add-repo and teardown cards say why, what first, success and
+    what to do when they fail; the teardown boxes run as pasted (`teardown TARGET`); the contents
+    filter finds the setup guide's sections too; on a phone the contents open at the top; no id is
+    used twice; "Read more" links to Setup guide part 1 leave its numbers out (they follow another
+    order than the GitHub steps); the page warns when no SMS number is set, or when neither e-mail
+    nor Teams is; it stops asking for `setup-progress.js` after about 10 minutes without Claude and
+    starts again on focus. The skill runs `repo-baseline init` with an answers file (or leaves it to
+    the person's terminal) and asks which repo is the harness repo.
 
 ## 3.3.0 (16 Dec 2026)
 

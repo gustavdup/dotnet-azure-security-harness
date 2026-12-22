@@ -9,7 +9,7 @@ starter kit the team owns after install).
 **Start with the Setup and usage guide**: [docs/USING.md](docs/USING.md) (how to use the harness),
 [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) (how to set it up), the local page
 `harness/setup-guide/index.html` built from both (open it from disk; it works offline and holds this
-page too), and the Claude Code skill `/harness-setup` (setup step by step, and "how do I ..."
+page too), and the Claude Code skill `/harness-setup` (the whole setup step by step, GitHub then Azure, and "how do I ..."
 questions: `/harness-setup how do I add a suppression?`). Why the Azure part is split this way is in
 [docs/DECISIONS-3.4.md](docs/DECISIONS-3.4.md). This page is the operator reference the guide links to.
 

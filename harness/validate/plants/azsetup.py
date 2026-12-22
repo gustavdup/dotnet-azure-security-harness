@@ -54,8 +54,9 @@ def record(pid, verdict, why):
 
 
 def not_built(p):
-    """The tree stops a command it has not built yet (3.4.0 in progress), or lacks its sandbox."""
-    return "not built yet" in p.stdout + p.stderr
+    """The tree does not know the command (an older tree: setup.sh says "unknown command"). 3.4.0
+    round 2 N26: setup.sh no longer prints "not built yet"; every command of this release is built."""
+    return "unknown command:" in p.stderr
 
 
 def sandbox(name):

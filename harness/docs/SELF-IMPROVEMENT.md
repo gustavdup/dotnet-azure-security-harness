@@ -47,8 +47,8 @@ A nightly check that inventories the repo and reports anything new that the harn
 |---|---|---|
 | New ecosystem | No gate or Dependabot entry | `package.json` with an SPA, `Dockerfile`, `requirements.txt` |
 | New project type | Type-specific rules missing | Azure Functions, Blazor, worker service |
-| Infra outside `infra_dir` | Checkov scans that folder only. Bicep elsewhere is covered since 3.3.1 (PR-07 `bicep_outside_infra_dir`, in pull requests) | `.tf`, ARM JSON elsewhere |
-| Solution or project not in `app.yml` | Not built or analysed. A .NET project outside the solution is covered since 3.3.1 (PR-01 `project_outside_solution`, in pull requests) | second `.sln`/`.slnx` |
+| Infra outside `infra_dir` | Checkov scans that folder only. Bicep elsewhere is covered since 3.4.0 (PR-07 `bicep_outside_infra_dir`, in pull requests) | `.tf`, ARM JSON elsewhere |
+| Solution or project not in `app.yml` | Not built or analysed. A .NET project outside the solution is covered since 3.4.0 (PR-01 `project_outside_solution`, in pull requests) | second `.sln`/`.slnx` |
 | Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
 | New public endpoints | No security test covers them | controllers or app service methods outside the login allowlist (UnauthenticatedRejectionTests) |
 | New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |

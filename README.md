@@ -8,8 +8,8 @@ The harness checks your app in three places:
 | **Every night** | GitHub Actions, on main | Checks that the GitHub repo settings and who has access have not drifted, that Dependabot and other GitHub security alerts are fixed in time, that nothing on main has a newly published or actively exploited vulnerability, and that the .NET version still gets security fixes. A watch every 4 hours looks for new advisories that affect the stack. |
 | **All the time** | Azure Monitor | Alerts when something risky happens in Azure: admin role changes, new app credentials, changes to production resources outside the pipeline, and anyone switching off the logs or alerts the harness relies on. |
 
-Every result goes to one Azure Log Analytics workspace. Three dashboards show what needs action,
-whether the harness itself is healthy, and how pull requests are going.
+Every result goes to one Azure Log Analytics workspace. Four dashboards show what needs action,
+whether the harness itself is healthy, how pull requests are going, and the Azure and Entra estate.
 
 **What you need:** a GitHub repository, and an Azure subscription for the alerts, results and
 dashboards. The pull request gate and the nightly checks work without Azure.
@@ -21,9 +21,9 @@ installs or upgrades the harness, in three forms built from the same sources:
   suppressions, pages, settings, upgrades), [how to set it up](harness/docs/SETUP-GUIDE.md) (GitHub
   first, then Azure) and [every check](harness/docs/CHECKS.md).
 - **As one local page:** clone this repo and open `harness/setup-guide/index.html` in a browser. It
-  works offline, has a search box, and walks the Azure setup step by step.
+  works offline, has a search box, and walks the whole setup step by step: GitHub, then Azure, then the proof.
 - **In Claude Code:** in a clone of this repo, run `claude`, then type `/harness-setup` to set up
-  Azure one confirmed step at a time, or ask a question, for example
+  the harness (GitHub, then Azure) one confirmed step at a time, or ask a question, for example
   `/harness-setup how do I add a suppression?`. It answers from the same guide and names the section.
 
 ### Built for .NET, ready for other stacks

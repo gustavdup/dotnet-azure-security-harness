@@ -120,8 +120,8 @@ step_notify_plan() {
   paging_plan
   if ! paging_text_group && rg_has "$(get AG_PAGE_TEXT_NAME)" Microsoft.Insights/actionGroups; then
     say " NOTE: $(get AG_PAGE_TEXT_NAME) exists but has no text SMS number any more, so this run leaves it as it is (with its old"
-    say "    numbers). The rule steps (github-alerts, estate-alerts, estate-vpn) move text items to $(get AG_PAGE_NAME) when they run"
-    say "    again; until then those rules still text the old numbers. Then delete it by hand:"
+    say "    numbers). The rule steps move text items to $(get AG_PAGE_NAME) when they run again (github-alerts, estate-vpn;"
+    say "    a starter rule: estate-alerts --rule NAME); until then those rules still text the old numbers. Then delete it by hand:"
     say "    az monitor action-group delete -g $RG -n $(get AG_PAGE_TEXT_NAME)"
   fi
   if [ "$n" -gt 0 ]; then

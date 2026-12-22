@@ -98,14 +98,14 @@ def test_github_alerts_deploys_only_its_rules_and_its_drift_record(tmp_path):
     create = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"])
     assert create["argv"][create["argv"].index("-f") + 1].endswith("harness/azure/github/alerts.bicep")
     names = {r["name"] for r in sb.rules()}
-    # 3.4.0 S1: no ESTATE_REPO means GITHUB_REPO, so its estate jobs are watched and the value recorded
-    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" in names
-    assert pr["estateRepo"] == S.REPO and "ESTATE_REPO" in sb.cfg.read_text() and S.REPO in sb.cfg.read_text()
-    assert "11 harness rules in rg-harness, W-4 included" in p.stdout
+    # round 2 B1 (replaces round 1 S1): no ESTATE_REPO is never GITHUB_REPO: no estate rule for a product repo
+    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" not in names
+    assert pr.get("estateRepo", "") == ""
+    assert "10 harness rules in rg-harness, W-4 included" in p.stdout
 
 
 def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
-    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": "o/harness"})
     p, calls = sb.run(["plan", "github-alerts"])
     assert p.returncode == 0, p.stdout + p.stderr
     assert "NOTE: this run pages the on-call owner through W-4" in p.stdout and "github-alerts" in p.stdout
@@ -371,3 +371,19 @@ def test_expected_repos_are_github_repo_and_every_credential_repo(tmp_path):
     assert pr["expectedRepos"] == [S.REPO, "o/second", "o/third"]
     assert pr["dailyWatchRepos"] == ["o/harness"]
     assert "repos expected to report: o/app o/second o/third" in p.stdout
+
+
+def test_estate_jobs_missed_never_falls_back_to_github_repo(tmp_path):
+    """3.4.0 round 2 B1: with ESTATE_REPO empty the rule is not deployed for GITHUB_REPO (a product repo
+    whose estate rows never come would keep three alerts open); the plan says why. The question is
+    asked by github-alerts and offered from this clone's repo."""
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "ESTATE_REPO": ""})
+    p, calls = sb.run(["github-alerts"])   # --yes: the clone's repo (the stub's o/app) is never taken silently
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert params(calls, "harness-github-alerts").get("estateRepo", "") == ""
+    assert f"alert-{STEM}-estate-jobs-missed" not in {r["name"] for r in sb.rules()}
+    assert "ESTATE_REPO is empty" in p.stdout
+    q = next(k for k in json.loads((ROOT / "harness" / "azure" / "setup-questions.json").read_text())["keys"] if k["id"] == "ESTATE_REPO")
+    assert (q["step"], q["ask"], q["default_from"]) == ("github-alerts", "always", "default_estate_repo")
+    text = (ROOT / "harness" / "azure" / "lib" / "common.sh").read_text()
+    assert "estate_repo() { get ESTATE_REPO; }" in text

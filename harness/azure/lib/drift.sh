@@ -65,12 +65,20 @@ drift_baseline() {  # drift_baseline STEP OUT: 0 read, 1 no record yet, 2 could 
   python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d, dict) and d.get("resources") else 1)' "$2" 2>/dev/null || return 1
 }
 
-drift_unchecked() {  # drift_unchecked STEP WHY: drift cannot be checked; refused unless --overwrite-drift
+drift_unchecked() {  # drift_unchecked STEP WHY [WHAT_TO_DO]: drift cannot be checked; refused unless --overwrite-drift
   if [ "$OVERWRITE_DRIFT" = 1 ]; then
-    say "   Drift: not checked ($2); --overwrite-drift: this run sets $1's resources to the harness's version."
+    say "   Drift: not checked ($2); --overwrite-drift: this run sets $1's resources to the harness's version.$(drift_flag_scope)"
   else
-    refuse "$1: $2, so a change made outside setup could be overwritten. Fix the access, or run again with --overwrite-drift to set them to the harness's version"
+    local todo="${3:-}"
+    [ -n "$todo" ] || todo="Fix the access (Reader on $RG), or run again with --overwrite-drift to set them to the harness's version"
+    refuse "$1: $2, so a change made outside setup could be overwritten. $todo"
   fi
+}
+
+drift_flag_scope() {  # 3.4.0 round 2 S3: --overwrite-drift covers every step of the run, not only one
+  case "$COMMAND" in
+    all|upgrade) printf ' (--overwrite-drift applies to every step of this %s run)' "$COMMAND" ;;
+  esac
 }
 
 drift_no_record() {  # drift_no_record STEP: no baseline. First install: nothing to compare. Deployed before: refused.
@@ -87,7 +95,8 @@ drift_no_record() {  # drift_no_record STEP: no baseline. First install: nothing
   if [ "$state" != Succeeded ]; then
     say "   Drift: nothing to compare yet ($dep is $state; no record $(drift_record_name "$1") yet)"; return 0
   fi
-  drift_unchecked "$1" "deployment $dep exists but its drift record $(drift_record_name "$1") is missing (deleted, or its write failed after the last apply)"
+  drift_unchecked "$1" "deployment $dep exists but its drift record $(drift_record_name "$1") is missing" \
+    "The record is missing (its write failed, or the step was deployed before records existed). Check the Harness health dashboard, 'Harness resources: last change'; if nobody changed them, run once with --overwrite-drift"
 }
 
 drift_plan() {  # drift_plan STEP KIND: the drift part of a step's plan; refuses on drift unless --overwrite-drift
@@ -118,7 +127,10 @@ drift_plan() {  # drift_plan STEP KIND: the drift part of a step's plan; refuses
   say "   Report (open in a browser, local file, no network): $report"
   [ "$nchanged" != 0 ] || return 0
   if [ "$OVERWRITE_DRIFT" = 1 ]; then
-    say "   --overwrite-drift: this run sets the $nchanged changed resource(s) back to the harness's version."
+    say "   --overwrite-drift: this run sets the $nchanged changed resource(s) back to the harness's version.$(drift_flag_scope)"
+  elif [ "$kind" = actiongroup ]; then
+    say "   This run would set them back. To keep a receiver changed in the portal, put the receivers you want in"
+    say "   setup.env (EMAILS, PAGE_SMS, PAGE_VOICE, CALL_VOICE, CALL_SMS, TEXT_SMS), then run again with --overwrite-drift."
   else
     say "   This run would set them back. Keep a change as your own rule or dashboard (harness/azure/estate/README.md),"
     say "   then run again with --overwrite-drift; or run with --overwrite-drift to set them back."
@@ -132,7 +144,7 @@ drift_record() {  # drift_record STEP KIND NAME...: after apply, keep the deploy
   rec="$(drift_record_name "$step")"
   raw="$(drift_tmp)"; now="$(drift_tmp)"; tpl="$(drift_tmp)"; par="$(drift_tmp)"
   if ! drift_raw "$kind" "$raw" "$@"; then
-    say "   WARNING: could not read the deployed resources back: no drift record, so the next plan cannot check $step for drift."
+    say "   WARNING: could not read the deployed resources back: no drift record, so the next plan of $step is refused until --overwrite-drift."
     return 0
   fi
   drift_py canon "$kind" "$raw" "$@" > "$now"
@@ -154,6 +166,6 @@ PY
   if az deployment group create $(S) -g "$RG" -n "$rec" -f "$tpl" -p @"$par" --query properties.provisioningState -o tsv >/dev/null; then
     say "   Drift record $rec: $n resources as deployed (no resource is written; W-4 does not see it)"
   else
-    say "   WARNING: could not write the drift record $rec: the next plan cannot check $step for drift."
+    say "   WARNING: could not write the drift record $rec: the next plan of $step is refused until --overwrite-drift."
   fi
 }

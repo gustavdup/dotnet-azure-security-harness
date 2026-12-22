@@ -79,7 +79,11 @@ table_days_default() {
   case "$r" in ''|*[!0-9]*) echo 365 ;; *) [ "$r" -gt 365 ] && echo "$r" || echo 365 ;; esac
 }
 days30_730='^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$'
-mask() { printf '%s' "$1" | sed -E 's/[0-9]{4}(,|$)/****\1/g; s/[^ ,@]+@/***@/g'; }
+# mask TEXT: contacts for the plan. An e-mail keeps its domain; a number keeps its last two digits only
+# (round 2 N23: no country code or leading digits, which say where the person is).
+mask() { printf '%s' "$1" | awk 'BEGIN { RS = ","; ORS = "" } { f = $0; gsub(/^ +| +$/, "", f)
+  if (f ~ /@/) sub(/^[^@]*@/, "***@", f); else if (f ~ /[0-9]/) { d = f; gsub(/[^0-9]/, "", d); f = "***" substr(d, length(d) - 1) }
+  printf "%s%s", (NR > 1 ? "," : ""), f }'; }
 
 S() { printf -- '--subscription %s' "$(get SUBSCRIPTION_ID)"; }
 
@@ -87,7 +91,7 @@ run_tmp() {  # run_tmp: a new mode-600 file in the run's temp folder (RUNTMP, re
   mktemp "${RUNTMP:-${TMPDIR:-/tmp}}/harness.XXXXXX"
 }
 put_default() { [ -n "$(get "$1")" ] || put "$1" "$2"; }
-estate_repo() { local r; r="$(get ESTATE_REPO)"; printf '%s' "${r:-$(get GITHUB_REPO)}"; }  # the repo that runs the estate jobs (ESTATE_REPO; empty: GITHUB_REPO)
+estate_repo() { get ESTATE_REPO; }  # the repo that runs the estate jobs; empty: none (round 2 B1: never GITHUB_REPO)
 
 # Subscription, resource group and region. The subscription is the current az one unless setup.env
 # names one (always shown in the plan). The region is asked only for a new resource group.

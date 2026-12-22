@@ -1,13 +1,13 @@
 ---
 name: harness-setup
-description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
+description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness (GitHub, Azure or both), asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
 ---
 
-# Setup and usage guide: harness setup in Azure, and "how do I ..."
+# Setup and usage guide: the harness setup (GitHub and Azure), and "how do I ..."
 
 Two modes. **Usage mode**: the person asks how to do something with the harness, or what something
 means; you answer from the guide's sources and change nothing (section "Usage mode" below). **Setup
-mode**: the person asks to set up, resume or finish the Azure install, or names a step; you follow
+mode**: the person asks to set up, resume or finish the install (GitHub, then Azure), or names a step; you follow
 the rest of this file. When unsure which, ask.
 
 ## Usage mode: answering "how do I ..."
@@ -52,12 +52,12 @@ answer shows the guide is wrong or missing something, say so and offer to fix th
 ## Keeping the guide current
 
 The Setup and usage guide is one guide: `harness/setup-guide/index.html` (generated) and this skill,
-both from `harness/docs/USING.md` (usage), `harness/docs/SETUP-GUIDE.md` and
-`harness/azure/setup-questions.json` (setup), and `harness/docs/CHECKS.md` (generated from
-`harness/config/checks.yml`). Whenever you change the harness itself (behaviour, a setting, a setup
+both from `harness/docs/USING.md` (usage), `harness/docs/SETUP-GUIDE.md`,
+`harness/setup-guide/journey.json` and `harness/azure/setup-questions.json` (setup),
+`harness/docs/CHECKS.md` (generated from `harness/config/checks.yml`) and `harness/README.md`. Whenever you change the harness itself (behaviour, a setting, a setup
 step or command, a workflow, a check, an alert rule, a script), update those sources in the same pull
 request and run `python3 harness/setup-guide/build.py`, then
-`(cd harness && python -m pytest -q tests/test_guide_coverage.py)`. The test fails when the page is
+`(cd harness && python3 -m pytest -q tests/test_guide_coverage.py)`. The test fails when the page is
 stale or when anything in `python3 harness/setup-guide/inventory.py` has no guide entry. Fill in the
 pull request template's line "Setup and usage guide updated (or not needed because ...)".
 
@@ -65,7 +65,8 @@ pull request template's line "Setup and usage guide updated (or not needed becau
 
 The setup is one journey, in this order (the page's stages, `harness/setup-guide/journey.json`):
 0 before you start (`#prep`: setup kind, people, rights, tools), 1 GitHub (`#gh-release` to
-`#gh-uptime`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#finish`), 3 prove it works
+`#gh-uptime`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#repos` to connect the
+product repos, `#estate-jobs` for the estate jobs in the harness repo, then `#finish`), 3 prove it works
 (`#prove-pr`, `#prove-jobs`, `#prove-dash`), 4 day to day (`#daytoday`), 5 upgrades, one more repo,
 removal (`#step-upgrade`, `#step-add-repo`, `#step-teardown`). `/harness-setup` with no argument
 starts at the first stage that is not done; `/harness-setup github` (or a GitHub step id such as
@@ -126,9 +127,12 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    commands, and name the page section (`harness/setup-guide/index.html#<id>`). Run read-only
    commands yourself (`gh release view`, `gh repo view`, `repo-baseline ... plan --resolve`,
    `repo-baseline ... verify`, `gh secret list --env harness-main`, `git status`). Run a command that
-   changes something (copying the callers into the app clone, `repo-baseline init`,
-   `plan --apply`, `gh pr create`, `gh workflow run`) only after the person's yes in the chat for that
-   step. Never set a secret, never read or type the Teams webhook URL or a token: the person adds
+   changes something (copying the callers into the app clone, `gh pr create`, `gh workflow run`) only
+   after the person's yes in the chat for that step. `repo-baseline init` and `plan --apply` ask in a
+   terminal, which you do not have: either the person runs them in their own terminal, or you ask the
+   answers-file keys (`dev_lead`, `security_owner`, `network_owner`, as roles), show the
+   `answers.toml` you wrote, and after their yes run `repo-baseline init --repo OWNER/APP --config
+   answers.toml --yes`; for 1.8 run `plan --apply --yes` only after their yes for that step. Never set a secret, never read or type the Teams webhook URL or a token: the person adds
    `TEAMS_WEBHOOK_URL` and `BASELINE_TOKEN` themselves (browser, or `gh secret set` with their own
    paste). The webhook (1.4) and UptimeRobot (1.11) are done by people in Teams and UptimeRobot;
    explain them and wait. Apply the repo rules (1.8) only after the setup pull request (1.7) has
@@ -155,6 +159,11 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    the `KEY='value'` form of `setup.env.example`, mode 600 (`chmod 600 harness/azure/setup.env`).
    Ask `advanced` keys only when the person wants to change a default. Keys marked `secret` are
    never asked: see step 6.
+   **Which repo is which.** Ask plainly which repo is the harness repo (the clone holding the estate
+   jobs and `.harness/estate.yml`) and which are the product repos. `GITHUB_REPO` is the first repo
+   `core` connects: the harness repo. `ESTATE_REPO` is always asked, and under `--yes` it has no
+   default: it is the harness repo, never a product repo (a wrong one makes `estate-jobs-missed` fire
+   for jobs that never run there). The product repos are connected after the Azure steps (step 6a).
    Keys with a `when` (for example `USES_FORTIGATE=yes`) are asked only when that holds: ask
    whether the team runs a FortiGate once, and skip every FortiGate and VPN key on no.
    **Paging levels (3.4.0).** Each wake-up item in `harness/config/alert-routes.yml` pages at
@@ -163,7 +172,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `python3 -I harness/azure/lib/paging_levels.py --has call` exits 0. Ask `CALL_VOICE`, `CALL_SMS`
    and `TEXT_SMS` only when the person says different people should get calls and texts; empty
    means "same as PAGE_VOICE / PAGE_SMS". Changing a level is a pull request to `alert-routes.yml`
-   (README "Paging levels"), then a rerun of the rule's step; never edit the rule templates for it.
+   (README "Paging levels"), then a rerun of the rule's step (`github-alerts`, `estate-vpn`; a starter
+   rule: `estate-alerts --rule NAME`, since a bare `estate-alerts` is refused once installed); never edit
+   the rule templates for it.
    **Answers that belong in other files.** A key whose `targets` name a file other than
    `setup.env` (the top-level `targets` give the path: the stack manifest and estate.yml in the
    harness repo) is also written there:
@@ -188,7 +199,8 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
       contacts get a "you were added" message).
       If the step writes action groups, alert rules, data collection rules, tables, Logic Apps or
       diagnostic settings (`pages_w4` true in the JSON; the guide marks it "Pages the on-call person"),
-      say plainly that running it pages the on-call person by SMS or voice through rule W-4, that
+      say plainly that running it pages the on-call person through rule W-4 at its level in
+      `harness/config/alert-routes.yml` (text by default: SMS and e-mail), that
       the page is expected, and that they should tell whoever is on call first. List which writes
       in the plan will page.
       If the person would rather do the step themselves, give them the step's `commands`, or its
@@ -210,6 +222,14 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    6. Run the step's `check` command. Report the result in one or two sentences, then
       `progress.py step ID done` (or `failed` with the reason). On no: `progress.py step ID skipped`.
    7. Optional steps (marked `optional`) run only when the person asks or their answers turn them on.
+6a. **Product repos and the estate jobs (`#repos`, `#estate-jobs` in `journey.json` `azure_more`).**
+   For each product repo: `progress.py step repos explaining`, run `plan add-repo OWNER/APP`, show it,
+   and after the person's yes `add-repo OWNER/APP --yes`; the harness repo's daily watch goes in
+   `DAILY_WATCH_REPOS`. Then the estate jobs in the harness repo: the product repos under `repos:` in
+   `.harness/estate.yml` (a pull request after their yes), and the person sets `ESTATE_GITHUB_TOKEN` on
+   environment `harness-main` and `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` themselves
+   (never repo secrets; you never see the values). After their yes, `gh workflow run estate-github.yml`
+   and compare with the step's `success`. Record with `progress.py step estate-jobs STATE`.
 7. **Optional: Entra read for the nightly check.** The nightly Azure and Entra check (EST-08)
    reads Entra's diagnostic settings, which needs Reader at `/providers/Microsoft.aadiam`. Only a
    Global Administrator can grant it, once, after raising their own access. You cannot do this:
@@ -239,20 +259,26 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `#daytoday` for day to day.
 
 10. **Upgrade, one more repo, removal (stage 5)** (`/harness-setup upgrade`, `/harness-setup add-repo OWNER/REPO`,
-   `/harness-setup teardown`). `upgrade`, `add-repo OWNER/REPO` and `teardown github|harness|all` are
+   `/harness-setup teardown`). `upgrade`, `add-repo OWNER/REPO` and `teardown TARGET` (TARGET `github`,
+   `harness` or `all`) are
    entries with `kind` `command` that change Azure; the page has a card for each (`#step-upgrade`,
    `#step-add-repo`, `#step-teardown`). Run each like a step, with `progress.py` left out (they are not
    install steps): explain from the JSON (what, roles, side effects, the W-4 page), check that
    `harness/azure/setup.env` holds the install's answers, run its `plan` command, show the plan, ask
    "Apply TITLE as planned? Answer yes to apply it, or no to stop.", apply with `--yes` only on a clear
-   yes, then run `status`.
+   yes, then run `status`. Compare with the card's `success` and `if_fails` (`journey.json` `day_two`).
    - `upgrade`: first read the release's "Breaking changes" and "Upgrading from" in
      `harness/CHANGELOG.md` to the person, and say the order they give (no order given: Azure first,
      then the bump pull request in each product repo; USING.md section 11). Drift in the plan
      (REFUSED) stops it: never add `--overwrite-drift` unless the person asks for that exact thing.
+     A refusal for a missing drift record (the record's write failed, or the step was deployed before
+     records existed): ask the person to check Harness health, "Harness resources: last change"; if
+     nobody changed them, the person may ask for one run with `--overwrite-drift`, which on `upgrade`
+     or `all` covers every step of the run. An action group: the receivers they want go in `setup.env`
+     first, or the portal change is reverted.
    - `add-repo OWNER/REPO`: the repo's GitHub part (SETUP-GUIDE part 1) comes first; the person must
      be a repo admin of it.
-   - `teardown`: run `plan teardown github|harness|all` and show what it deletes; never choose the part
+   - `teardown`: run `plan teardown TARGET` (the part the person named) and show what it deletes; never choose the part
      for the person. The person types the resource group name in the chat and you pass it as
      `--confirm-group NAME`. Removing a product repo is not a teardown: point to USING.md section 21
      (`#use-21-offboarding-and-teardown`), which starts with the repo's ruleset.

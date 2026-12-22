@@ -10,7 +10,9 @@ version: 1
 
 # Wake-up list: pages at any hour. Each item has a paging level (3.4.0), the harness default below;
 # the team changes one by a reviewed pull request, then reruns the step that deploys its rule
-# (harness/README.md#alert-routes, table "Paging levels"):
+# (harness/README.md#alert-routes, table "Paging levels"). The Azure levels come from the harness
+# clone's harness/config/alert-routes.yml (setup.sh reads only that file); this copy in a product
+# repo's .harness/ steers only that repo's GitHub-side routes:
 #   level: call   voice call, SMS and e-mail: action group ag-<stem>-page
 #   level: text   SMS and e-mail, no call: action group ag-<stem>-page-text (without on-call SMS
 #                 numbers that group is not created and text items page as call)
@@ -127,7 +129,7 @@ github:
     medium: teams
     low: summary
     info: summary
-  # severity_route, workflow_route, pass_route and error_route take teams or summary only (3.3.1):
+  # severity_route, workflow_route, pass_route and error_route take teams or summary only (3.4.0):
   # only the allow-listed checks and sources above may page.
   # Workflow-level overrides, applied before severity.
   workflow_route:

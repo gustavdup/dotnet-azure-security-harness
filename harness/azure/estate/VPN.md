@@ -98,7 +98,7 @@ escalation if it is on.
 | V-4 | `v4-vpn-outside-work-hours` | off | a success outside `VPN_WORK_HOURS` (and at weekends) | noisy for a team that works late: turn on only if out-of-hours access is rare |
 | V-5 | `v5-vpn-unmanaged-device` | off, Entra only | a success from a device Entra does not see as managed or compliant | with Entra ID P2, a Conditional Access sign-in risk policy does this better |
 | V-6 | `v6-vpn-admin-user-signin` | on when `VPN_ADMIN_USERS` is set, e-mail | any VPN sign-in by a listed user | confirm it was them |
-| V-6b | `v6b-firewall-admin-login-outside-countries` | on for the forwarder with allowed countries, page (call) | a FortiGate administrator login from outside the allowed countries | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
+| V-6b | `v6b-firewall-admin-login-outside-countries` | on for the forwarder with allowed countries, page (call) | a FortiGate administrator login from outside the allowed countries, or from a public address with no known country (shown as `unknown`) | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
 
 "New country for this user" and "new device for this user" need weeks of history, which a log
 alert cannot read (2 days at most): that is why V-1 uses an allowed list.

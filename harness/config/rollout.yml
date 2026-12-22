@@ -8,7 +8,7 @@
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 local time). At most 90
 #                          days ahead. backlog_blocks_from, and every baseline's expires below, at
 #                          most 90 days ahead too.
-#                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.3.1).
+#                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.4.0).
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
 #                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05.
 #
@@ -29,7 +29,7 @@ default: block               # any gate not listed blocks
 gates:
   # pr-gate. CodeQL (the codeql.yml caller) reports to code scanning, not to this verdict, so it
   # has no gate here.
-  # PR-01 and PR-07 (3.3.1): a project outside the app.yml solution (project_outside_solution) and a
+  # PR-01 and PR-07 (3.4.0): a project outside the app.yml solution (project_outside_solution) and a
   # .bicep file outside infra_dir (bicep_outside_infra_dir) are backlog: they warn until
   # backlog_blocks_from, then block. Advisories, a failed restore and every new finding block at once.
   PR-01:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }

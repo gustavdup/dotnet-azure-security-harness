@@ -22,7 +22,7 @@ jobs:
     kind: app
     ecosystem: nuget
     directories: ["/"]           # the folder holding the .sln, as Dependabot sees it
-    app_version_updates: weekly  # off | weekly | monthly. On by default (3.3.1): up to 3 open version update
+    app_version_updates: weekly  # off | weekly | monthly. On by default (3.4.0): up to 3 open version update
                                  # pull requests, so the major upgrade a security fix needs is proposed
     app_security_updates: "on"
     auto_merge: "off"

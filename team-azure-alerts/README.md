@@ -7,8 +7,8 @@ alert rule templates here, next to the harness's starter rules in the same resou
 ## How to add your own rule
 
 1. Copy `harness/azure/estate/team-rule.example.bicep` here as `<what>.bicep` (for example
-   `nsg-rule-changed.bicep`). Change the query, `what`, `page` (true wakes someone up, false sends an
-   e-mail or Teams message) and the description: write the owner and the first response step in it.
+   `nsg-rule-changed.bicep`). Change the query, `what`, `level` (`call` rings and texts, `text` sends an SMS,
+   `notify` sends an e-mail or Teams message; the levels of `harness/config/alert-routes.yml`) and the description: write the owner and the first response step in it.
 2. Check it builds: `az bicep build -f team-azure-alerts/<what>.bicep`.
 3. Deploy it into the harness's resource group with your own deployment name (never `harness-*`):
 
@@ -16,7 +16,8 @@ alert rule templates here, next to the harness's starter rules in the same resou
    az deployment group create --subscription <sub> -g <resource group> -n team-alerts \
      -f team-azure-alerts/<what>.bicep \
      -p workspaceName=<workspace> installStem=<stem> \
-        pageActionGroupName=<AG_PAGE_NAME> notifyActionGroupName=<AG_NOTIFY_NAME>
+        pageActionGroupName=<AG_PAGE_NAME> pageTextActionGroupName=<AG_PAGE_TEXT_NAME> \
+        notifyActionGroupName=<AG_NOTIFY_NAME> level=notify
    ```
 
    The values are in `harness/azure/setup.env`. The rule uses the harness's action groups by name, so

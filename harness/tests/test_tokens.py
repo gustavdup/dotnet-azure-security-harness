@@ -71,3 +71,15 @@ def test_wf01_includes_dependabot_sync():
     bad = Outcome("FAIL", "workflow_hardening", 0, 5, new_findings=2, detail="x")
     o = guards.with_dependabot_sync(bad, ["p"])
     assert o.status == "FAIL" and o.new_findings == 3 and o.reason == "workflow_hardening+dependabot_config_drift"
+
+
+def test_estate_tokens_are_environment_secrets_in_the_rejection_message():
+    """3.4.0 round 2 S5: a rejected estate token is set again on its environment, never as a repo secret,
+    with its own permissions (not the nightly reader's list)."""
+    g = T.rejected_message("ESTATE_GITHUB_TOKEN")
+    assert "gh secret set ESTATE_GITHUB_TOKEN --env harness-main" in g and "never a repo secret" in g
+    assert "Members and Administration read" in g and "Code scanning alerts" not in g
+    d = T.rejected_message("ESTATE_DEPLOYMENTS_TOKEN")
+    assert "gh secret set ESTATE_DEPLOYMENTS_TOKEN --env harness-estate" in d and "Deployments read" in d
+    assert "--env harness-main" in T.unusable_message("ESTATE_GITHUB_TOKEN")
+    assert "--env" not in T.rejected_message("BASELINE_TOKEN")

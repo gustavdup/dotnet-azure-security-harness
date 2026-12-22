@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import harness_version, mdsafe
-from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
+from .aggregate import FLIP_NOTICE_DAYS, LIGHT_REASON, JobStatus, Row, Verdict, upcoming_text
 from .result import BASELINE_TEXT, ERROR_TEXT
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "ERROR": "**ERROR**", "NOT_CONFIGURED": "NOT_CONFIGURED",
@@ -55,16 +55,22 @@ def not_running_table(rows: list[dict]) -> list[str]:
 
 
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
+    light = any(r.outcome == "NOT_RUN" and r.reason == LIGHT_REASON for r in v.rows)
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "ERROR": ERROR_TEXT,
             "CONFIG_ERROR": "CONFIGURATION ERROR",
-            "DRAFT": "Draft: quick checks passed",
+            "DRAFT": "Light check: quick checks passed" if light else "Draft: quick checks passed",
             "BASELINE": f"BASELINE: {BASELINE_TEXT} (a first run, not a pass)"}.get(v.overall, _cell(v.overall))
     lines = [f"## Harness verdict ({_cell(v.workflow)}): {head}", ""]
     lines.append(f"Harness {_cell(v.harness_version or '-')}. Event {mdsafe.code(v.event)}, run {mdsafe.code(v.run_id or '-')}, commit {mdsafe.code((v.commit or '-')[:12])}, policy date {_cell(v.today or '-')} (local time). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
-    if v.overall == "DRAFT" or any(r.outcome == "NOT_RUN" for r in v.rows):
+    if light:
+        # 3.4.0 round 2 S2: a light run (base outside HARNESS_GATE_BRANCHES) is not fixed by marking it ready.
+        lines += ["**Light check: quick checks only. The full checks run on pull requests into the default branch "
+                  "and the branches in HARNESS_GATE_BRANCHES.** Checks marked \"not run: light\" did not run; this "
+                  "verdict is never a pass.", ""]
+    elif v.overall == "DRAFT" or any(r.outcome == "NOT_RUN" for r in v.rows):
         lines += ["**Draft: quick checks only. Full checks run when marked ready for review.** Checks marked \"not run: draft\" did not run; this verdict is never a pass.", ""]
     if v.upcoming_blocks:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
@@ -75,7 +81,8 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     if v.rows:
         lines += ["| Check | Result | Mode | Passed/Total | New | Backlog | Owner | Reason |", "|---|---|---|---|---|---|---|---|"]
         for r in v.rows:
-            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | "
+            icon = "not run: light" if r.outcome == "NOT_RUN" and r.reason == LIGHT_REASON else ICON.get(r.outcome, r.outcome)
+            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {icon} | {_cell(r.mode)} | "
                          f"{r.passed}/{r.total} | {r.new_findings} | {r.backlog_findings} | {_cell(r.owner)} | "
                          f"{_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
@@ -187,7 +194,8 @@ def job_markdown(js: JobStatus, job: str) -> str:
     if js.rows:
         lines += ["| Check | Result | Mode | Passed/Total | New | Backlog | Reason |", "|---|---|---|---|---|---|---|"]
         for r in js.rows:
-            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | {r.passed}/{r.total} | "
+            icon = "not run: light" if r.outcome == "NOT_RUN" and r.reason == LIGHT_REASON else ICON.get(r.outcome, r.outcome)
+            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {icon} | {_cell(r.mode)} | {r.passed}/{r.total} | "
                          f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(js.rows)

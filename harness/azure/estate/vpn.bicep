@@ -305,7 +305,9 @@ HarnessSignin()
 HarnessSignin()
 | where __FRESH__
 | where Service == "firewall-admin" and Result == "success"
-| where isnotempty(Country) and Country !in~ (dynamic(__ALLOWED__))
+| where isnotempty(SrcIp) and not(coalesce(ipv4_is_private(SrcIp), false))
+| where isempty(Country) or Country !in~ (dynamic(__ALLOWED__))
+| extend Country = iff(isempty(Country), "unknown", Country)
 | project TimeGenerated, User, SrcIp, Country
 ''', '__FRESH__', fresh), '__ALLOWED__', allowedList)
   }

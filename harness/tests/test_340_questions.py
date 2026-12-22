@@ -126,7 +126,7 @@ def test_owner_decisions_are_in_the_keys():
     for src in ("entra-signin", "fortigate-syslog"):
         assert re.search(KEYS["VPN_LOG_SOURCE"]["pattern"], src)
     assert "Dashboard > Status" in KEYS["FORTIOS_VERSION"]["help"] and re.search(KEYS["FORTIOS_VERSION"]["pattern"], "")  # D11 optional
-    assert KEYS["ESTATE_REPO"]["step"] == "core-reader"
+    assert KEYS["ESTATE_REPO"]["step"] == "github-alerts" and KEYS["ESTATE_REPO"]["ask"] == "always"   # round 2 B1
     assert "one-time confirmation code" in KEYS["EMAILS"]["help"] and "30 minutes" in KEYS["EMAILS"]["help"]   # group V
     assert KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["step"] == "estate-logs" and KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["ask"] == "recorded"
 
@@ -280,7 +280,9 @@ def test_every_step_has_why_by_hand_and_tools():
 
 def test_command_strings_name_their_target():
     C = {s["id"]: s["commands"] for s in DOC["steps"]}
-    assert "OWNER/REPO" in C["add-repo"]["apply"] and "github|harness|all" in C["teardown"]["apply"]
+    # round 2 G2: a copy box runs as pasted: TARGET, never "github|harness|all" (a shell pipe)
+    assert "OWNER/REPO" in C["add-repo"]["apply"] and C["teardown"]["apply"].endswith("teardown TARGET")
+    assert "|" not in C["teardown"]["plan"] + C["teardown"]["apply"]
     assert C["access"]["apply"].endswith("access snapshot") and C["access"]["check"].endswith("access check")
     for s in DOC["steps"]:
         if s["id"] == "upgrade":

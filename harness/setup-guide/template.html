@@ -44,6 +44,7 @@
     <li><a href="#start" data-nav="start"><span class="dot">2.0</span>Doctor and your answers</a></li>
     <li><a href="#answers-file" data-nav="answers-file"><span class="dot">&#8595;</span>Save your answers as setup.env</a></li>
 {{NAV_HTML}}
+{{AZURE_MORE_NAV}}
     <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
     <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Status, finish and tidy up</a></li>
   </ol>
@@ -89,6 +90,7 @@
     <a class="door" href="#daytoday"><strong>Use it day to day</strong><span>Pull requests, verdicts, fixing a finding, suppressions, the scheduled jobs.</span></a>
     <a class="door paged" href="#use-incident-and-page-response-what-to-do-when-paged"><strong>I was paged</strong><span>What to do now, then find the alert code in the routes table.</span></a>
   </div>
+  <p class="note">Upgrading to a new release? <a href="#step-upgrade">Upgrade</a> (Azure first, then each product repo's bump pull request).</p>
   <p class="whatsnext" id="welcome-next"></p>
   <p><strong>Ask Claude:</strong> open a terminal in your clone of the harness repo, run <code>claude</code>, then type
   <code>/harness-setup</code> to be walked through the setup (GitHub, then Azure), or a question such as
@@ -141,21 +143,21 @@
 gh auth login
 harness/azure/setup.sh doctor</div>
   <p class="note"><code>doctor</code> only reads. It checks the tools, your sign-in, the subscription, the resource
-  providers and which steps your account has the rights to run. Fix what it reports before step 1.</p>
+  providers and which steps your account has the rights to run. Fix what it reports before step 2.1.</p>
   <div class="okbox"><strong>Success looks like:</strong> doctor ends with no FAIL line and lists the steps your account can run.</div>
   <div class="failbox"><strong>If it fails:</strong> each FAIL line names the fix (a tool to install, <code>az login</code>, a provider to
   register, a role to ask for). A step you lack the rights for can be run later by someone who has them.</div>
   <div class="cmdbox"><span class="label">Record your rights now, so you can see later what was added for the setup</span>harness/azure/setup.sh access snapshot</div>
 
   <div class="warnbox" id="pages-note"><strong>Expect pages while you set up.</strong> Alert rule W-4 pages the
-  on-call person (SMS or voice) whenever alert rules, action groups, data collection rules, tables, Logic Apps or
+  on-call person at its level in <code>alert-routes.yml</code> (text by default: SMS and e-mail) whenever alert rules, action groups, data collection rules, tables, Logic Apps or
   diagnostic settings are written, and the harness's own steps write them too. Steps that do this are marked
   "Pages the on-call person". Tell whoever is on call before you start.</div>
 
   <h3>2. Your answers</h3>
   <p>Fill in the settings below and in each step. Every field is checked as you type, with the same rules
   <code>setup.sh</code> uses. Contact details stay in this browser tab only, unless you tick the box.</p>
-  <p><strong>Before step 1:</strong> fill in the fields here and in every step card you plan to run, then
+  <p><strong>Before step 2.1:</strong> fill in the fields here and in every step card you plan to run, then
   <a href="#answers-file">download setup.env</a> and save it as <code>harness/azure/setup.env</code>. Every step
   reads it. You can come back, change an answer and download it again at any time.</p>
 {{COMMON_HTML}}
@@ -186,7 +188,7 @@ harness/azure/setup.sh doctor</div>
     <h4>Which FortiOS version does the firewall run?</h4>
     <ul class="plain">
       <li>In the FortiGate web interface, the Dashboard (Status) page shows it in the System Information
-        widget as the firmware version, for example v7.4.4.</li>
+        widget as the firmware version, for example v7.4.4: enter it without the v (7.4.4).</li>
       <li>Or in the FortiGate CLI: <code>get system status</code> (the first line names the version).</li>
       <li>Not known yet: leave it empty. The advisory watch then matches every FortiOS advisory until it is set.</li>
     </ul>
@@ -204,7 +206,7 @@ harness/azure/setup.sh doctor</div>
 
 <section class="card" id="answers-file">
   <h2><span class="num">&#8595;</span> Save your answers as setup.env</h2>
-  <p class="lead">Every step reads its answers from <code>harness/azure/setup.env</code>. Save the file before step 1.</p>
+  <p class="lead">Every step reads its answers from <code>harness/azure/setup.env</code>. Save the file before step 2.1.</p>
   <p>Fill in the fields under <a href="#start">Azure: doctor and your answers</a> and in each step card below that you plan to run,
   then download the file. It holds your settings and contact details (no passwords); git ignores it. Claude reads it
   from there when you ask it to set things up.</p>
@@ -224,6 +226,8 @@ chmod 600 harness/azure/setup.env</div>
 </section>
 
 {{STEPS_HTML}}
+
+{{AZURE_MORE_HTML}}
 
 <section class="card" id="entra-read">
   <h2><span class="num">+</span> Let the nightly check read Entra's log settings <span class="badge">optional</span></h2>
@@ -246,7 +250,7 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 </section>
 
 <section class="card" id="finish">
-  <h2><span class="num">2.10</span> Azure: status, finish and tidy up <span class="badge state" id="state-finish">not started</span></h2>
+  <h2><span class="num">{{FINISH_NUMBER}}</span> Azure: status, finish and tidy up <span class="badge state" id="state-finish">not started</span></h2>
   <p class="note">Changed an answer on the way? <a href="#answers-file">Download setup.env again</a>, and keep a copy
   where the team can get it (<a href="#use-keep-setup-env">keep this file</a>).</p>
 
@@ -284,6 +288,8 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 {{STAGE_3}}
 
 {{PROVE_HTML}}
+
+{{STAGE_4}}
 
 {{DAYTODAY_HTML}}
 

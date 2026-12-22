@@ -457,7 +457,10 @@ def test_teardown_harness_keeps_the_estate_part_and_what_it_pages_through(tmp_pa
 
 
 def test_teardown_harness_without_escalation_deletes_the_dcr_and_the_table(tmp_path):
-    g = Group(tmp_path, install_state(), cfg_over={"ESCALATION": "no"})
+    # round 2 S6: no escalation Logic App in the group (what exists decides, not ESCALATION in setup.env)
+    st = install_state()
+    st["resources"] = [r for r in st["resources"] if r["name"] != "logic-harness-escalation"]
+    g = Group(tmp_path, st, cfg_over={"ESCALATION": "no"})
     p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
     assert "dcr-harness-results" not in g.names()
@@ -467,12 +470,69 @@ def test_teardown_harness_without_escalation_deletes_the_dcr_and_the_table(tmp_p
 def test_teardown_harness_keeps_the_workspace_while_this_installs_export_sends_to_it(tmp_path):
     """3.4.0 S6: no estate resource in the group, but estate-logs created the Activity Log export to the
     workspace. teardown harness keeps the group, the workspace and what pages from it, and says why."""
-    g = Group(tmp_path, install_state(estate=False), cfg_over={"ACTIVITY_LOG_EXPORT": "yes"})
+    st = install_state(estate=False)
+    st["sub_exports"] = [["diag-harness-activity-log", WS_ID]]
+    # round 2 S6: the export in Azure decides, not ACTIVITY_LOG_EXPORT in setup.env
+    g = Group(tmp_path, st, cfg_over={"ACTIVITY_LOG_EXPORT": "no"})
     p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
     assert not [c for c in calls if c["argv"][:2] == ["group", "delete"]] and g.state["group"] is not None
     assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "delete"]]
-    assert "log-harness" in g.names() and "still send to log-harness" in p.stdout and "teardown all removes them" in p.stdout
+    assert "log-harness" in g.names() and "diag-harness-activity-log still sends to log-harness" in p.stdout
+    assert "teardown all removes the ones this install created" in p.stdout
+
+
+def test_an_answer_without_an_export_in_azure_does_not_keep_the_group(tmp_path):
+    """round 2 S6: ACTIVITY_LOG_EXPORT=yes in setup.env but no export in Azure: nothing holds the group."""
+    g = Group(tmp_path, install_state(estate=False), cfg_over={"ACTIVITY_LOG_EXPORT": "yes"})
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert g.state["group"] is None
+
+
+def test_the_dcr_stays_with_a_held_escalation_whatever_setup_env_says(tmp_path):
+    """round 2 S6 (round 1 S7): ESCALATION=no in setup.env while the escalation Logic App exists and is held."""
+    g = Group(tmp_path, install_state(), cfg_over={"ESCALATION": "no"})
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "logic-harness-escalation" in g.names() and "dcr-harness-results" in g.names()
+    assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "table"] and "HarnessResults_CL" in c["argv"]]
+
+
+@pytest.mark.parametrize("target", ["harness", "all"])
+def test_an_export_listing_that_fails_keeps_the_workspace_and_the_group(tmp_path, target):
+    """round 2 S7: the Entra listing fails. Nothing tells whether an export sends to the workspace, so the
+    workspace and the group stay, and the plan says how to check and delete by hand."""
+    st = install_state(estate=(target == "all"))
+    st["fail"] = ["diagnosticSettings?"]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["teardown", target, "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not [c for c in calls if c["argv"][:2] == ["group", "delete"]] and g.state["group"] is not None
+    assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "delete"]]
+    assert "log-harness" in g.names() and "could not read the Entra diagnostic settings" in p.stdout
+    assert f"az group delete -n {RG}" in p.stdout
+
+
+def test_teardown_all_keeps_the_group_for_another_teams_export_to_the_workspace(tmp_path):
+    """round 2 S7: an export this install did not create sends to the workspace: teardown all keeps it."""
+    st = install_state()
+    st["sub_exports"] = [["diag-platform-activity", WS_ID]]
+    g = Group(tmp_path, st)
+    p, calls = g.run(["teardown", "all", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert g.state["group"] is not None and "log-harness" in g.names()
+    assert g.state["sub_exports"] == [["diag-platform-activity", WS_ID]]
+    assert "diag-platform-activity still sends to log-harness (this install did not create them)" in p.stdout
+
+
+def test_teardown_all_deletes_this_installs_export_even_when_setup_env_says_no(tmp_path):
+    st = install_state()
+    st["sub_exports"] = [["diag-harness-activity-log", WS_ID]]
+    g = Group(tmp_path, st, cfg_over={"ACTIVITY_LOG_EXPORT": "no"})
+    p, calls = g.run(["teardown", "all", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert g.state["sub_exports"] == [] and g.state["group"] is None
 
 
 def test_teardown_harness_with_nothing_else_left_deletes_the_group(tmp_path):

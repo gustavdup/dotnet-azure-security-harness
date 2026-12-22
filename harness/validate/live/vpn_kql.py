@@ -210,6 +210,8 @@ def rule_plants():
          [sign("fwadmin", "203.0.113.61", other, 3, service="firewall-admin")], True),
         ("C-V6b control: FortiGate admin login from an allowed country", "v6b-firewall-admin-login-outside-countries",
          [sign("fwadmin", "198.51.100.61", us, 3, service="firewall-admin")], False),
+        ("P-V6b-nocountry FortiGate admin login from a public address with no known country (round 2 S4)",
+         "v6b-firewall-admin-login-outside-countries", [sign("fwadmin", "203.0.113.62", "", 3, service="firewall-admin")], True),
         ("P-V5 Entra sign-in from an unmanaged device", "v5-vpn-unmanaged-device",
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="unmanaged")], True),
         ("C-V5 control: compliant device", "v5-vpn-unmanaged-device",

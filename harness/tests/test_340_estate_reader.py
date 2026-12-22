@@ -173,6 +173,8 @@ LIMITED = {"protected_branches": False, "custom_branch_policies": True}
 
 
 def run(tmp_path, args, cfg_over=None, az=None, gh=None, env_extra=None):
+    # round 2 B1: ESTATE_REPO never falls back to GITHUB_REPO, so every scenario names the harness repo
+    cfg_over = {"ESTATE_REPO": S.REPO, **(cfg_over or {})}
     script, cfg, stub, bin_ = S._sandbox(tmp_path, LIMITED, ("branch:main",), cfg_over=cfg_over)
     shutil.move(bin_ / "az", bin_ / "az-orig")
     (bin_ / "az").write_text(AZ)
@@ -498,12 +500,12 @@ def test_unreadable_environment_variables_are_refused(tmp_path):
 
 INSTALLED = r'''
 set -euo pipefail
-CFG_ESTATE_REPO=""; CFG_GITHUB_REPO="o/app"; CFG_ESTATE_ENVIRONMENT="harness-estate"; CFG_SUBSCRIPTION_ID="{sub}"
+CFG_ESTATE_REPO="o/app"; CFG_GITHUB_REPO="o/app"; CFG_ESTATE_ENVIRONMENT="harness-estate"; CFG_SUBSCRIPTION_ID="{sub}"
 STEM=harness; RG=rg-harness; SUB="{sub}"; ROOT=/nowhere
 get() {{ eval "printf '%s' \"\${{CFG_$1:-}}\""; }}
 put() {{ eval "CFG_$1=\$2"; }}
 put_default() {{ [ -n "$(get "$1")" ] || put "$1" "$2"; }}
-estate_repo() {{ local r; r="$(get ESTATE_REPO)"; printf '%s' "${{r:-$(get GITHUB_REPO)}}"; }}
+estate_repo() {{ get ESTATE_REPO; }}
 S() {{ printf -- '--subscription %s' "$SUB"; }}
 lc() {{ printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }}
 die() {{ echo "die: $*"; exit 1; }}
@@ -578,3 +580,14 @@ def test_template_builds(f):
     p = subprocess.run(["az", "bicep", "build", "-f", str(f), "--stdout"], capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr
     assert json.loads(p.stdout)["resources"]
+
+
+def test_an_empty_estate_repo_is_refused_never_the_product_repo(tmp_path):
+    """3.4.0 round 2 B1: ESTATE_REPO empty never falls back to GITHUB_REPO (a product repo would get the
+    subscription-wide read identity). core-reader refuses and deploys nothing."""
+    p, calls, g, *_ = run(tmp_path, ["core-reader"], cfg_over={"ESTATE_REPO": ""})
+    out = p.stdout + p.stderr
+    assert p.returncode != 0, out
+    assert "ESTATE_REPO is empty" in out and "the estate reader never goes to another repo" in out
+    assert not [c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["deployment", "group", "create"]]
+    assert not g.get("vars")
