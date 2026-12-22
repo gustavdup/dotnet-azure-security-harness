@@ -39,7 +39,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import ghfacts, goahead, names
+from . import ghfacts, goahead, names, sanitize
 from . import gh as ghmod
 from .model import Stage
 
@@ -52,6 +52,7 @@ _FIELD = re.compile(r" ([a-z_]+)=([A-Za-z0-9._:/@+\-\[\]]*)")
 _VALUE = re.compile(r"[^A-Za-z0-9._:/@+\-\[\]]+")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 MONTH_MARK = "<!-- harness-si:lessons-month {month} -->"
+REVERT_MARK = "<!-- harness-si:revert pr={pr} issue={issue} -->"    # first line of the revert pull request body
 WRITE_PERMISSIONS = goahead.WRITE_PERMISSIONS
 
 REASON_WORDS = {
@@ -183,6 +184,11 @@ def _guarded(fn):
             return EXIT_OK
         except ghmod.GitHubError as exc:
             print(f"could not run: GitHub answered {exc.status}: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        except NotImplementedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a crash is "could not run" (2), never the "no" answer (1)
+            print(f"could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
             return EXIT_ERROR
     run.__name__ = fn.__name__
     run.__doc__ = fn.__doc__
@@ -386,11 +392,12 @@ def cmd_rollback(a) -> int:
     if not node:
         raise ghmod.GitHubError(0, f"pull request #{n} has no node id", "/graphql")
     words = REASON_WORDS[reason] if reason else "not given yet (add one si-reject:<reason> label)"
-    body = (f"Reverts #{n}, the agent pull request for task #{issue}. Rollback asked for by `{login}` with the label "
+    body = (REVERT_MARK.format(pr=n, issue=issue) + "\n"
+            f"Reverts #{n}, the agent pull request for task #{issue}. Rollback asked for by `{login}` with the label "
             f"`{names.LABEL_ROLLBACK}`. Reason: {words}.\n\nThe full gate runs on this pull request; a person reviews "
             "and merges it.")
     try:
-        data = run.gh.graphql(REVERT_MUTATION, {"id": node, "title": f"Revert #{n}: {run.pr.get('title', '')}"[:200],
+        data = run.gh.graphql(REVERT_MUTATION, {"id": node, "title": f"Revert #{n}: " + sanitize.text(run.pr.get("title", ""), 150),
                                                 "body": body})
     except ghmod.GitHubError as exc:
         if exc.status != 200:

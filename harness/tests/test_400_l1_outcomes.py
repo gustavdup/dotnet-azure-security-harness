@@ -363,3 +363,19 @@ def test_markers_are_strict():
     assert outcomes.parse_marker("x\n" + m) is None
     with pytest.raises(ValueError):
         outcomes.marker("approve")
+
+
+def test_revert_body_carries_the_marker_and_a_clean_title(w, capsys):
+    n, pr = _merged_with_rollback(w)
+    w.r["issues"][str(pr)]["title"] = "Fix for #1, fixes #2 @someone"
+    assert outcomes.cmd_rollback(_args(pr=pr)) == 0
+    revert = int(capsys.readouterr().out.split("revert=")[1].split()[0])
+    i = w.r["issues"][str(revert)]
+    assert i["body"].split("\n")[0] == outcomes.REVERT_MARK.format(pr=pr, issue=n)
+    assert i["title"].startswith(f"Revert #{pr}: ") and "`#2`" in i["title"] and "`@someone`" in i["title"]
+
+
+def test_a_crash_is_could_not_run_not_no(w, monkeypatch):
+    n, pr = _task_pr(w)
+    monkeypatch.setattr(outcomes, "records", lambda *a, **k: (_ for _ in ()).throw(KeyError("boom")))
+    assert outcomes.cmd_outcome(_args(pr=pr)) == 2
