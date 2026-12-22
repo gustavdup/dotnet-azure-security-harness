@@ -436,6 +436,20 @@ def _dependabot_record(step: Step, n: int, signal) -> None:
                    f"`{names.dependency_fix_branch(pr)}`.", pr=pr, head_sha=sha)
 
 
+def _last_red_text(step: Step, f: ghfacts.Facts) -> str:
+    """The failure summary the harness wrote with the newest red attempt record ('' when none)."""
+    red = [r for r in f.records if r.kind == "attempt" and r.fields.get("result") == "red" and r.comment_id]
+    if not red:
+        return ""
+    try:
+        c = step.reader.request("GET", f"/repos/{step.repo}/issues/comments/{int(red[-1].comment_id)}") or {}
+    except ghmod.GitHubError:
+        return ""
+    if str((c.get("user") or {}).get("login", "")) not in step.writers:
+        return ""
+    return str(c.get("body") or "").split("\n", 1)[-1].strip()[:6000]
+
+
 def _task_branch(f: ghfacts.Facts) -> str:
     """The branch work starts on: the task pull request's branch, else harness-si/dep-<n> for a
     dependency fix the harness recorded a Dependabot pull request for (SI-5), else harness-si/<n>-<slug>."""
@@ -474,6 +488,8 @@ def cmd_decide(a) -> int:
     except ghmod.GitHubError as exc:
         print(f"decide: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if data.get("failure"):
+        data["failure_file"] = _failure_file(a, data["failure"])
     _write_out(a, data, ("start", "engine", "wait_reason", "stop_reason", "branch", "issue_number", "started_by"), step.env)
     return EXIT_OK if data["start"] == "yes" else EXIT_NO
 
@@ -513,6 +529,15 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
                    f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine)
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
+    if kind == "resume":
+        # The attempt it makes, its pull request and why the last gate run was red (SI-21, SI-16).
+        out["attempt"] = f.task.attempts + 1
+        if f.pr and f.pr.get("state") == "open":
+            out["pr_number"] = int(f.pr["number"])
+        failure = _last_red_text(step, f)
+        if failure:
+            out["failure"] = ("Work resumes after a person raised a limit. The last full gate run was red "
+                              "(harness-written summary):\n\n" + failure)
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
     step.row(Stage.START.value, "ok", kind, f.task, provider=spec.provider, model=spec.model, effort=spec.effort)
@@ -1048,6 +1073,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
         out["why"] = "the suggestion is snoozed or dismissed by a person: the review is not applied"
         return
     out["pr_number"] = int(f.pr["number"])
+    out["attempt"] = task.attempts          # the fix after the review is the next attempt (SI-21)
     review, usage = parse_review(raw)
     if usage is not None:
         ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)

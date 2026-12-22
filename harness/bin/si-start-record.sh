@@ -6,9 +6,9 @@
 # DIR/out.json is the --out file of decide (start), apply-review (fix) or judge (judge). The record
 # the code, push and assign jobs read is DIR itself (uploaded as the artifact si-start-<issue>):
 #   kind           start (the first attempt: decide's out.json is the code role's task) or fix
-#   attempt        the attempt to make (fix after judge: the attempts so far plus one)
-#   branch         the task branch (decide), dependabot_pr (harness-si/dep-<n>), pr (fix)
-#   failure.md     the harness-written failure summary of the last attempt (fix)
+#   attempt        the attempt to make (fix: the attempts so far plus one; a resume: decide says it)
+#   branch         the task branch (decide), dependabot_pr (harness-si/dep-<n>), pr (fix, resume)
+#   failure.md     the harness-written failure summary of the last attempt (fix, resume)
 # $GITHUB_OUTPUT: start=yes|no (start); next, issue, pr, fix_issues=[N] or review_issues=[N] (judge, fix).
 # Only numbers, commit ids and branch names of the reserved spaces are copied; anything else is an
 # error (exit 2), never passed on.
@@ -44,7 +44,10 @@ case "$kind" in
       printf '%s' "$branch" > "$dir/branch"
       if [[ "$branch" =~ ^harness-si/dep-([0-9]{1,13})$ ]]; then printf '%s' "${BASH_REMATCH[1]}" > "$dir/dependabot_pr"; fi
     fi
-    printf 'start' > "$dir/kind"; printf '1' > "$dir/attempt" ;;
+    # A resume names its attempt and pull request (SI-21, SI-16); a first start is attempt 1.
+    [ -z "$pr" ] || printf '%s' "$pr" > "$dir/pr"
+    copy_failure
+    printf 'start' > "$dir/kind"; printf '%s' "${attempt:-1}" > "$dir/attempt" ;;
   fix|judge)
     next=$(field next)
     [[ "$next" =~ ^[a-z]*$ ]] || { echo "si-start-record: unexpected next" >&2; exit 2; }
@@ -52,7 +55,8 @@ case "$kind" in
     if [ "$next" = fix ] && [ -n "$issue" ]; then
       printf 'fix' > "$dir/kind"
       [ -z "$pr" ] || printf '%s' "$pr" > "$dir/pr"
-      if [ "$kind" = judge ] && [ -n "$attempt" ]; then printf '%s' "$((attempt + 1))" > "$dir/attempt"; fi
+      # judge and apply-review both say the attempts so far: this fix is the next one (SI-21)
+      if [ -n "$attempt" ]; then printf '%s' "$((attempt + 1))" > "$dir/attempt"; fi
       copy_failure
       echo "fix_issues=[$issue]" >> "$GITHUB_OUTPUT"
     elif [ "$next" = review ] && [ -n "$issue" ] && [ -n "$pr" ]; then

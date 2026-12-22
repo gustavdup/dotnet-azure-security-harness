@@ -684,3 +684,45 @@ def test_si22_a_refused_review_request_is_said_not_raised(monkeypatch):
     n, pr, o = _to_done(w, C1.settings(handoff_to=("outsider",)))
     assert o["next"] == "done"
     assert any("reviewers asked: none" in c for c in w.comments(n))
+
+
+# ---------------------------------------------------------------- SI-21: attempt numbers and the resume's failure text
+
+def _start_record(tmp_path, kind, out, issue):
+    import json
+    import os
+    import subprocess
+    d = tmp_path / f"rec-{kind}"
+    d.mkdir()
+    (d / "out.json").write_text(json.dumps(out))
+    p = subprocess.run(["bash", str(HARNESS / "bin" / "si-start-record.sh"), kind, str(d), str(issue)],
+                       env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / f"gh-{kind}")), capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return d
+
+
+def test_si21_a_resume_names_its_attempt_pr_and_the_last_failure(tmp_path):
+    import si_c1_world as C1
+    w = C1.World()
+    n = w.task_issue()
+    assert controller.decide(w.step(), n)["start"] == "yes"
+    pr = w.agent_pr(n)
+    for i in range(3):
+        controller.judge(w.step(), w.gate(pr, jobs=[{"name": f"job{i}", "conclusion": "failure"}])["id"], None)
+        w.push(pr)
+    w.label(n, names.LABEL_RAISE_ATTEMPTS, by="lead")
+    out = controller.decide(w.step(), n)
+    assert out["start"] == "yes" and out["attempt"] == 4 and out["pr_number"] == pr
+    assert "job2" in out["failure"] and "raised a limit" in out["failure"]
+    fail = tmp_path / "failure.md"
+    fail.write_text(out["failure"])
+    d = _start_record(tmp_path, "start", dict(out, failure_file=str(fail)), n)
+    assert (d / "attempt").read_text() == "4" and (d / "pr").read_text() == str(pr)
+    assert "job2" in (d / "failure.md").read_text()
+
+
+def test_si21_a_fix_after_the_ai_review_is_the_next_attempt(tmp_path):
+    d = _start_record(tmp_path, "fix", {"issue_number": 5, "next": "fix", "pr_number": 9, "attempt": 2}, 5)
+    assert (d / "attempt").read_text() == "3" and (d / "kind").read_text() == "fix"
+    d = _start_record(tmp_path, "start", {"issue_number": 5, "start": "yes", "branch": "harness-si/5-x"}, 5)
+    assert (d / "attempt").read_text() == "1" and not (d / "pr").exists()
