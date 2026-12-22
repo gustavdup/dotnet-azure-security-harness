@@ -359,9 +359,10 @@ def test_provider_registry_and_stubs():
     assert set(providers.REGISTRY) == set(model.PROVIDERS)
     spec = model.RoleSpec("plan", "copilot")
     for name in ("copilot", "claude", "foundry"):
-        p = providers.get(name)
+        # Built by A1: with no command line installed the call fails as a ProviderError (never a real call).
+        p = providers.get(name, which=lambda _b: None)
         assert isinstance(p, providers.Provider) and p.name == name
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(providers.ProviderError):
             p.run(spec, providers.RoleCall(role="plan", instructions="x"))
     with pytest.raises(providers.ProviderError):
         providers.get("other")
