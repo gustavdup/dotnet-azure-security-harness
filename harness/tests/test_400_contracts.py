@@ -413,9 +413,15 @@ def test_detect_lists_unbuilt_detectors_and_refuses_bad_signals(tmp_path, monkey
     good.detect = lambda ctx: [_signal()]
     bad = types.ModuleType("harnesslib.selfimprove._t_bad")
     bad.detect = lambda ctx: [_signal(identity="Bad Identity"), "not a signal"]
+    unbuilt = types.ModuleType("harnesslib.selfimprove._t_unbuilt")   # R1 built detect_drills: a stand-in
+
+    def _unbuilt(ctx):
+        raise NotImplementedError("built by group X")
+    unbuilt.detect = _unbuilt
     monkeypatch.setitem(sys.modules, good.__name__, good)
     monkeypatch.setitem(sys.modules, bad.__name__, bad)
-    monkeypatch.setattr(detect, "DETECTORS", {"coverage": "_t_good", "flaky": "_t_bad", "drill": "detect_drills"})
+    monkeypatch.setitem(sys.modules, unbuilt.__name__, unbuilt)
+    monkeypatch.setattr(detect, "DETECTORS", {"coverage": "_t_good", "flaky": "_t_bad", "drill": "_t_unbuilt"})
     r = detect.run(_ctx(tmp_path))
     assert [s.identity for s in r.signals] == ["coverage:language:go:code-scanning"]
     assert len(r.failed) == 2 and r.not_run[0].startswith("drill: not built yet")
@@ -467,7 +473,8 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
     p = _run(["self-improve", "triage", "--signals", "x", "--out", "y"], {names.VAR_SWITCH: "on"}, cwd=repo)
     assert p.returncode != 0    # C1 built triage: a missing signals file is "could not run" (2), never a pass
     p = _run(["self-improve", "detect", "--out", str(tmp_path / "s.json")], {names.VAR_SWITCH: "on"}, cwd=repo)
-    assert p.returncode == cli.EXIT_NOT_BUILT and json.loads((tmp_path / "s.json").read_text())["not_run"]
+    # R1 built the last detector (drill): every detector runs, none is listed as not built
+    assert p.returncode == 0 and json.loads((tmp_path / "s.json").read_text())["not_run"] == [], p.stdout + p.stderr
     p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch (built by C1)
     assert p.returncode == 0 and "OFF (variable_not_on)" in p.stdout
 
