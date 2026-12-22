@@ -173,9 +173,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    Record with `progress.py step gh-self-improve STATE`. Switching off (`self-improve off`) is never
    refused; still ask before you run it, unless the person asked for exactly that.
 
-   **Beta releases.** `PYTHONPATH=. python3 -P -m harnesslib.channel show --repo-dir APP` (from
+   **Beta releases.** `PYTHONPATH=. python3.12 -P -m harnesslib.channel show --repo-dir APP` (from
    `harness/lib`; `-P` needs `PYTHONPATH=.` to find `harnesslib`) is read only;
-   `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir APP --channel beta|stable` edits the app clone's callers and `updates.yml`, so run it only
+   `PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir APP --channel beta|stable` edits the app clone's callers and `updates.yml`, so run it only
    after the person's yes, on a new branch, for a pull request.
 2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
    `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
@@ -328,7 +328,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
 
 Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
 `access check`, `self-improve status`, `self-improve doctor` (without `--live`),
-`python3 -m harnesslib agents-md --check`, `PYTHONPATH=. python3 -P -m harnesslib.channel show` (from `harness/lib`), `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
+`python3 -m harnesslib agents-md --check`, `PYTHONPATH=. python3.12 -P -m harnesslib.channel show` (from `harness/lib`), `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
 `gh auth status`, `gh release view`, `gh repo view`, `gh secret list` (names only), `gh run list`,
 `repo-baseline ... plan --resolve` (without `--apply`) and `repo-baseline ... verify`.
 Everything else that changes Azure or GitHub needs the per-step yes above.

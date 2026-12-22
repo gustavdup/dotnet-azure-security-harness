@@ -148,7 +148,8 @@ gates:
 `owner` and `note` are required and no mode goes with it. Every run then lists the check under "Not
 running in this repo" (status NOT_RUN, reason `switched_off`, with the owner and note), never as a
 pass. The switch is read from the base commit: a pull request that switches a check off is still
-judged by that check, and the switch counts from the next pull request.
+judged by that check, in the mode the base commit gave it (a check that warned there still only
+warns; `block` when the base cannot be read), and the switch counts from the next pull request.
 
 What can never be switched off (a configuration error that lists every problem at once): the secrets
 checks (PR-04, PR-04-KEYS), the workflow hardening checks (WF-01, WF-02, HX-SUPPRESS, HX-BOTPR), the
@@ -388,6 +389,12 @@ script runs. Installed folders (`node_modules`, `wwwroot/lib` and similar) are s
   (`lock_file_not_read`).
 - Audit switched off in `.npmrc` (`audit=false`) or `.yarnrc.yml` (`npmAuditIgnoreAdvisories`,
   `npmAuditExcludePackages`) is a finding (`audit_switched_off`).
+- Yarn settings that would make yarn run a file from the repo are a finding too (`audit_switched_off`),
+  and yarn is then not run at all: `yarn-path` in a `.yarnrc`, `yarnPath` or `plugins` in a
+  `.yarnrc.yml`, and a `packageManager` in `package.json` that is not a plain `name@version` (a URL or a
+  file). A yarn 2 or later repo set up with `yarn set version` commits `yarnPath`: remove it and name the
+  version in `package.json` instead (`"packageManager": "yarn@4.5.0"`); corepack on the runner fetches
+  that version.
 - A repo with no `package.json` shows it as not configured. A yarn 2 or later repo needs corepack on
   the runner; without it the step reports ERROR `audit_could_not_run`, never a pass.
 - An exception is a PR-01-JS suppression by GHSA id with an owner, a different approver and an expiry.
@@ -415,8 +422,11 @@ Which pull requests get PR-10 (`run_on`, read from the base commit):
 
 Write `'off'` with quotes (YAML reads a bare `off` as false; the harness accepts that too). The
 choice comes from the event payload's author only, never from labels, branch or title. A pull request
-that is not selected shows PR-10 as "not run" with the reason, never as a pass. A person's pull request
-that breaks startup in another file is found by EST-10 the next night, unless `run_on: all`.
+that is not selected shows PR-10 as "not run" with the reason, never as a pass. A draft is selected
+like any other pull request, so an agent's draft (where its whole fix loop runs) gets PR-10 before it
+is marked ready; a light run (a person's draft with `draft-quick-checks: true`) skips the job. A
+person's pull request that breaks startup in another file is found by EST-10 the next night, unless
+`run_on: all`.
 
 To set it up, copy `harness/templates/tests/StartupSmokeTests/` into the solution as
 `<App>.StartupSmokeTests` (`App.StartupSmokeTests.csproj`, `HarnessStartupSmoke.cs`, `SmokeSetup.cs`)
@@ -579,7 +589,8 @@ The pull request gate ("Security gate"). Triggers: `workflow_call` only; the pro
 `pull_request` (opened, synchronize, reopened, ready_for_review) and `push` to the default branch.
 Inputs: `settings-dir` (the settings folder, default `.harness`), `draft-quick-checks` (true in the
 caller template: drafts run the light gate), `selftest` (harness repo only: the harness's own tests and
-actionlint), `harness-image` (set by the release; never edit). Secret: `TEAMS_WEBHOOK_URL`. Its caller
+actionlint), `harness-image` (set by the release; never edit). Secrets: `TEAMS_WEBHOOK_URL`, and
+`HARNESS_RELEASE_TOKEN` only for a private harness repo (below). Its caller
 job "Final verdict" is the only required check. Since 4.0.0 the caller grants `issues: read` (HX-BOTPR
 reads an agent pull request's task issue; without the grant GitHub refuses the whole run), and the
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
@@ -994,6 +1005,7 @@ The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIE
 | `TEAMS_WEBHOOK_URL` | Environment `harness-main` (and the harness repo for the estate jobs) | Teams posts from the gate, nightly, watch and estate jobs | Required without Azure; recommended otherwise |
 | `HEARTBEAT_URL` | `harness-main` | UptimeRobot heartbeat of the nightly | Optional |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | `harness-main` | Heartbeat of the repo watch | Optional |
+| `HARNESS_RELEASE_TOKEN` (4.0.0) | The product repo (a repo secret; the pr-gate caller passes it by name) | Only for a private harness repo: a fine-grained token with Contents: read on the harness repo alone. WF-01 reads the harness releases with it in that one step (the job token cannot read another private repo); without it WF-01 is ERROR there | Only when the harness repo is private |
 | `BASELINE_TOKEN` | `harness-main` (or a repo secret) | The nightly's reader token: GH-BASELINE, GH-ACCESS, EST-07 | Recommended (without it parts show ERROR) |
 | `ESTATE_READER_TOKEN` | `harness-main` | A separate token for the alerts read (EST-07) | Optional |
 | `ESTATE_GITHUB_TOKEN` | Environment `harness-main`, harness repo | GH-ORG and EST-09 | For those checks |
@@ -1274,7 +1286,7 @@ limits 5 for harness jobs and 3 for app jobs), `jobs` (per update job: `kind`, `
 `.github/dependabot.yml`: change both in one pull request.
 
 `harness_channel` (4.0.0): `stable` (the default) or `beta`. Do not edit it by hand: run
-`PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta` (or
+`PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta` (or
 `stable`) from `harness/lib` of a harness clone; it writes the key and pins the callers in one change for
 a pull request ([Beta releases](#beta-releases-opt-in)). WF-02 and HX-VERSIONS fail a beta pin on the
 stable channel.
@@ -1547,17 +1559,15 @@ in the same change. Running it again changes nothing.
 **After each upgrade** with self-improvement or agents in use, run `python -m harnesslib agents-md
 --write` again and merge the change ([Agent instructions](#agent-instructions-agents-md)).
 
-**Upgrading to 4.0.0** (breaking): the `pr-gate.yml` caller must grant `issues: read` and the
-`repo-nightly.yml` caller `issues: write` (the 4.0.0 templates do); a caller without them makes GitHub
-refuse the whole run. Run `setup.sh core` first (results table schema 4, `HARNESS_AZURE_SCHEMA` 4), then
-`github-alerts` and `github-dashboards` (`upgrade` does all three). Move the callers with
-`install-callers` (above; it reports the callers whose grants differ from the template) and add
-`--self-improve` for the new caller `self-improve.yml` (it stays skipped until switched on); for the
-beta it sets `harness_channel: beta` in the same pull request. Then `repo-baseline plan --apply` for the new
-labels and the environment `harness-self-improve` (default branch only; planned even though a
-`baseline.toml` written before 4.0.0 has no `[environments.harness-self-improve]` block), before any
-self-improvement secret goes in it, and give `BASELINE_TOKEN` Secrets: read. The new checks
-start in warn mode until 2027-01-21 ([Gate modes](#gate-modes)).
+**Upgrading to 4.0.0** (breaking): follow the CHANGELOG entry "Upgrading from 3.4.x" step by step and
+in its order (Azure and the renamed `HARNESS_AZURE_*` variables first, from a clone of the release, then
+the harness repo, then each product repo); it is the one list. In short, for a product repo: the
+`pr-gate.yml` caller must grant `issues: read` and the `repo-nightly.yml` caller `issues: write` (a
+caller without them makes GitHub refuse the whole run), the callers move with `install-callers`
+(above), `repo-baseline plan --apply` creates the labels and the environment `harness-self-improve`,
+the new `rollout.yml` entries and CODEOWNERS lines are added, and `advisory-watch` becomes
+`repo-watch` in `alert-routes.yml`. The new checks start in warn mode until 2027-01-21
+([Gate modes](#gate-modes)).
 
 ### Beta releases (opt in)
 
@@ -1567,7 +1577,7 @@ beta pin on the stable channel. To try betas in one repo, from `harness/lib` of 
 
 ```bash
 cd dotnet-azure-security-harness/harness/lib
-PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta
+PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta
 ```
 
 `-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
@@ -1933,7 +1943,7 @@ after `releasecheck verify` says OK; tags are permanent). (4) **Publish**: run `
 | `questions.py` (`harness/azure/lib/`) | Maintainer | Reads `setup-questions.json`; `--write-example` regenerates `setup.env.example` |
 | `make_samples.py` (`harness/github/repo-baseline/`) | Maintainer | Regenerates the repo-baseline samples (`--check` compares) |
 | `python -m harnesslib agents-md` (`--write`, `--check`) | Dev lead | Writes or checks the harness's agent instructions block in `AGENTS.md` ([Agent instructions](#agent-instructions-agents-md)) |
-| `PYTHONPATH=. python3 -P -m harnesslib.channel` (from `harness/lib`; `show`, `set --channel beta\|stable`) | Dev lead | Opts a repo in or out of beta releases ([Beta releases](#beta-releases-opt-in)) |
+| `PYTHONPATH=. python3.12 -P -m harnesslib.channel` (from `harness/lib`; `show`, `set --channel beta\|stable`) | Dev lead | Opts a repo in or out of beta releases ([Beta releases](#beta-releases-opt-in)) |
 | `python -m harnesslib licences --sbom-out FILE` | Developer | Writes the CycloneDX SBOM of the build locally |
 
 Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, and since 4.0.0 the

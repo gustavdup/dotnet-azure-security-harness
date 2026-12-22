@@ -607,8 +607,8 @@ def _token() -> str:
     return (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
 
 
-def live_gh_get(path: str):
-    token = _token()
+def live_gh_get(path: str, token: str | None = None):
+    token = _token() if token is None else token
     req = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         **({"Authorization": f"Bearer {token}"} if token else {})})

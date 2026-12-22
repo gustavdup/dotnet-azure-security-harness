@@ -368,7 +368,7 @@ def channel_allows(channel: str, v: str) -> bool:
 # The documented channel command (DOCS-2): run from harness/lib of a harness clone or image; -P keeps the
 # current folder off the import path, so PYTHONPATH=. is what finds harnesslib. Messages, the updates.yml
 # comment and the docs show this one string (append the channel).
-CHANNEL_SET_COMMAND = ("cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set "
+CHANNEL_SET_COMMAND = ("cd harness/lib && PYTHONPATH=. python3.12 -P -m harnesslib.channel set "
                        "--repo-dir /path/to/APP --channel")
 
 

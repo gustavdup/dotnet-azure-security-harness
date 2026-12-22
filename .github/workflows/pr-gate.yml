@@ -61,6 +61,9 @@ on:
     secrets:
       TEAMS_WEBHOOK_URL:
         required: false
+      HARNESS_RELEASE_TOKEN:
+        description: Only for a private harness repo. A read-only token (Contents read) for the harness repo; WF-01 reads the harness releases with it instead of the job token, in that one step.
+        required: false
 
 permissions: {}
 
@@ -1063,6 +1066,9 @@ jobs:
           # ERROR, never a pass. The harness repo itself has no pins to check (guards.py).
           HARNESS_WF_RELEASE_CHECK: "1"
           GH_TOKEN: ${{ github.token }}
+          # A private harness repo: the caller passes a read-only token for it (the job token cannot
+          # read another private repo). Used for the release lookup only; empty means the job token.
+          HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
         # On a pull request WF-01 also reads the event payload (GITHUB_EVENT_PATH, a file: the title
         # and body are never put into the shell) for skip-CI markers in the title, body and commits.
         run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE" --event-path "$GITHUB_EVENT_PATH"}

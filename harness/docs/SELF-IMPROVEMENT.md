@@ -119,7 +119,7 @@ Risk is fixed in code; settings cannot change it.
 
 | Category | Risk | Fix lands in | May change | May never change |
 |---|---|---|---|---|
-| `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files | `.github/**`, `.harness/**`, harness config; tests deleted or skipped |
+| `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new files in test projects | anything outside test projects; existing tests |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only) | workflows, rollout, suppressions, baselines, accepted access |
 | `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
@@ -400,7 +400,9 @@ quarantined test only.
   `no_go_ahead`, `check_weakened` (the weakening detector: a check removed or made optional, a lock
   set smaller, a rollout mode loosened or a date moved later, a suppression, baseline or allowlist
   line added, a plant removed or changed, a test deleted or skipped, `continue-on-error`, a new `if:`
-  or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed) or `no_task`.
+  or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed, a Gitleaks
+  or Semgrep allowlist or exclude grown, a `skip_allowlist` entry added, a scanner rule removed, a
+  settings file with a key written twice, a Python function or class defined twice) or `no_task`.
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
 - **The one workflow exception** (harness repo only, decision D5): some coverage gaps can only be

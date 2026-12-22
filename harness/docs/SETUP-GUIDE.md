@@ -123,7 +123,13 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 ### 0.4 Tools on your machine
 
 - `git`, `gh` (GitHub CLI, signed in as a repo admin)
-- Python 3.12
+- Python 3.12 as `python3.12` (the harness commands use `-P`, which needs 3.11 or later; a plain
+  `python3` may be older), with the packages of `harness/requirements.txt` (PyYAML) for
+  `install-callers` and the channel command. A Homebrew or Debian Python refuses `pip` outside a
+  virtual environment, so make one once: `python3.12 -m venv ~/.venvs/harness &&
+  ~/.venvs/harness/bin/pip install --require-hashes -r harness/requirements.txt`, then run those
+  commands with `~/.venvs/harness/bin/python` (or activate it, which also serves `setup.sh
+  self-improve`). `repo-baseline` needs no package.
 - Docker (for the local run and for Bicep builds)
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
@@ -919,7 +925,7 @@ AI and does not need self-improvement. The `repo-nightly.yml` caller must grant 
 **Beta releases** (stable by default): to let this repo try harness betas, from the harness clone:
 ```sh
 cd dotnet-azure-security-harness/harness/lib
-PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir ../../../APP --channel beta
+PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir ../../../APP --channel beta
 ```
 `-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
 The harness repo (`--source OWNER/REPO`) is read from the clone's `origin` remote; pass `--source` when

@@ -269,8 +269,9 @@ def yarn_runs_repo_code(root: Path) -> list[Finding]:
             rx = _YARNRC1_CODE if low == ".yarnrc" else _YARNRC_YML_CODE
             for m in rx.finditer(text):
                 out.append(Finding("audit-off", relp, f"{relp} sets {m.group(1)}, which makes yarn run a file from the "
-                                   "repo; the audit never runs the repo's own code, so yarn was not run. Remove it "
-                                   "(the runner's yarn reads the lock file alone)", blocks=True))
+                                   "repo; the audit never runs the repo's own code, so yarn was not run. Remove it and "
+                                   "name the yarn version in package.json instead (\"packageManager\": \"yarn@4.5.0\")",
+                                   blocks=True))
     return out
 
 

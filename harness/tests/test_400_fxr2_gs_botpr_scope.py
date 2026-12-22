@@ -128,3 +128,17 @@ def test_python_function_defined_twice(tmp_path):
     assert "name_redefined" in rules(tmp_path / "assign", {rel: PARSER}, {rel: PARSER + "parse_gitleaks = lambda text: []\n"})
     # a name already defined twice on the base is not new
     assert rules(tmp_path / "same", {rel: PARSER * 2}, {rel: PARSER * 2 + "X = 1\n"}) == set()
+
+
+def test_overload_stubs_are_not_a_redefinition(tmp_path):
+    rel = "harness/lib/harnesslib/x.py"
+    head = ("from typing import overload\n\n@overload\ndef f(x: int) -> int: ...\n@overload\ndef f(x: str) -> str: ...\n"
+            "def f(x):\n    return x\n")
+    assert rules(tmp_path, {rel: "X = 1\n"}, {rel: head}) == set()
+
+
+def test_yaml_merge_keys_are_not_duplicates(tmp_path):
+    rel = "harness/config/checks.yml"
+    base = "version: 1\nworkflows: {}\nskip_allowlist: []\n"
+    head = base + "anchors:\n  a: &x {k: 1}\n  b:\n    <<: *x\n    k: 2\n"
+    assert rules(tmp_path, {rel: base}, {rel: head}) == set()

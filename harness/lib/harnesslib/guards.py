@@ -401,6 +401,9 @@ class ReleaseLookupFailed(Exception):
     """A tag or release of the harness source could not be read: WF-01 ends ERROR, never PASS."""
 
 
+RELEASE_TOKEN_ENV = "HARNESS_RELEASE_TOKEN"
+
+
 def _release_lookup():
     """The GitHub lookup for WF-01's release-pin check: the live API, or offline (the plants'
     simulated gate, HARNESS_SI_FAKEGH set) the fake GitHub, which gh.client() refuses inside GitHub
@@ -408,6 +411,11 @@ def _release_lookup():
     from .selfimprove import gh as ghmod
     if not os.environ.get(ghmod.FAKE_ENV, "").strip():
         from .releasecheck import live_gh_get
+        # A private harness repo: the job token cannot read it, so the caller may pass a read-only token
+        # for the harness repo (secret HARNESS_RELEASE_TOKEN), used for this lookup only.
+        own = os.environ.get(RELEASE_TOKEN_ENV, "").strip()
+        if own:
+            return lambda path: live_gh_get(path, token=own)
         return live_gh_get
     client = ghmod.client(read_only=True)
 
@@ -439,6 +447,15 @@ def release_pin_problems(files: dict[str, str], source: str, gh_get) -> list[str
             commit, problem = versions.tag_commit(lk, source, tag)
             if problem and problem != "missing":
                 raise ReleaseLookupFailed(f"tag {tag} of {source} could not be read: {problem}")
+            if problem == "missing":
+                # A private repo answers 404 for every path, the tag's included: tell "no such tag"
+                # from "this token cannot see the harness repo" (GATE-12).
+                code, _ = gh_get(f"/repos/{source}")
+                if code != 200:
+                    raise ReleaseLookupFailed(
+                        f"the harness repo {source} cannot be read with this token (HTTP {code}), so tag {tag} cannot be "
+                        f"checked. A private harness repo: give the caller a read-only token for it as the secret "
+                        f"{RELEASE_TOKEN_ENV} (harness/docs/TO-CONFIGURE.md)")
             release = None
             if not problem:
                 code, body = gh_get(f"/repos/{source}/releases/tags/{tag}")

@@ -74,6 +74,8 @@ class _NoDuplicateKeys(yaml.SafeLoader):
 def _no_duplicates(loader, node, deep=False):
     seen = set()
     for key_node, _ in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            continue           # `<<: *anchor`: merged keys may be overridden, that is what merge is for
         key = loader.construct_object(key_node, deep=deep)
         try:
             dup = key in seen
@@ -399,6 +401,11 @@ def _rule_scanner_rules(rel, base, head, out):
 # ---------------------------------------------------------------- Python: a name defined twice
 
 
+def _decorator_name(d) -> str:
+    d = d.func if isinstance(d, ast.Call) else d
+    return d.attr if isinstance(d, ast.Attribute) else (d.id if isinstance(d, ast.Name) else "")
+
+
 def _top_level_defs(text: str | None, rel: str) -> Counter:
     """How often each top-level function or class name is bound at the top of a Python module (a
     def, a class, or a plain assignment to the same name)."""
@@ -412,6 +419,8 @@ def _top_level_defs(text: str | None, rel: str) -> Counter:
     names = set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == "_" or any(_decorator_name(d) in ("overload", "register") for d in node.decorator_list):
+                continue       # typing.overload stubs and singledispatch registrations repeat a name on purpose
             defs[node.name] += 1
             names.add(node.name)
     for node in tree.body:

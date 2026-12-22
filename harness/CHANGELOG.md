@@ -108,7 +108,7 @@ stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
   on Mondays.
 - **Beta releases:** `X.Y.Z-beta.N`, tag `vX.Y.Z-beta.N`, a GitHub pre-release, cut from `main` or
   a gate branch. A repo opts in with `harness_channel: beta` in `.harness/updates.yml`
-  (from `harness/lib` of a harness clone: `PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`); Dependabot never offers a beta to a
+  (from `harness/lib` of a harness clone: `PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/APP --channel beta`); Dependabot never offers a beta to a
   stable pin. 4.0.0 ships first as a beta to the test app.
 - **WF-01:** a caller's harness pin must be a published release whose channel matches the repo
   (`wf-harness-release`, `wf-harness-channel`); rules for the self-improvement workflow
@@ -162,7 +162,7 @@ stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
   `[environments.harness-self-improve]` block still wins. It reads the live branch policies first, so
   a second apply adds nothing, and it sets the branch limit on an environment made by hand. verify is
   unchanged (`env.harness-self-improve.floor` already checks it). The beta channel command works
-  from a harness clone (`cd harness/lib && PYTHONPATH=. python3 -P -m harnesslib.channel set
+  from a harness clone (`cd harness/lib && PYTHONPATH=. python3.12 -P -m harnesslib.channel set
   --repo-dir /path/to/APP --channel beta`); `--source` defaults to the image's SOURCE file, else the
   clone's github.com `origin`, and stops with a clear message (exit 3) with neither. The WF-02 and
   HX-VERSIONS messages, the fix hint, the template comments, the setup question help and
@@ -225,29 +225,34 @@ The caller part of the rename can be done by step 5 below: add
 steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
 Self-improvement stays off throughout: switching it on is a separate step (TO-CONFIGURE).
 
-**The harness repo**
+**Azure first, from a clone of the release** (tell the on-call person first: each step pages W-4
+once). The harness repo has no pin: its own workflows (estate-watch every 4 hours, estate-github,
+estate-azure, repo-nightly, repo-watch, drills) read only the new `HARNESS_AZURE_*` names from the
+moment 4.0.0 is on its `main`. So write the new variables before the harness repo moves, or those
+jobs send no Azure rows and a KEV match on an estate component reaches Teams only, with no SMS or
+voice page. Run these steps with `setup.sh` from a clone checked out at the release tag
+(`git checkout v4.0.0-beta.1` in the clone that holds your `setup.env`); a 3.4.x workflow ignores the new names, so this is
+safe while everything still runs 3.4.x.
 
-1. **Move the harness repo to the release** (the pull request into `main` is judged by HX-BOTPR
-   from its own harness, because the 3.4.x base has no guard to judge it with: decision B25) and run
-   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS`, read the plan, then
-   add `--apply`: it creates the self-improvement
-   labels and the environments `harness-self-improve` and `harness-drills`, and lets the
-   `harness-release` environment deploy from `feature/**` (beta releases).
-2. **Give the reader token Secrets: read** (names only) wherever `BASELINE_TOKEN` is set.
-
-**Azure** (tell the on-call person first: each step pages W-4 once)
-
-3. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
+1. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
    **`github-dashboards`** (the "Self-improvement" row; the check id `repo-watch`):
    `harness/azure/setup.sh core`, then `setup.sh github-alerts` and `setup.sh github-dashboards` (or
    `setup.sh upgrade`, which includes `core` when its revision rose). The "Azure and Entra" dashboard
    (step `estate-dashboard`, the team's once installed) also names the check `repo-watch` now; it
    is redeployed only with `setup.sh estate-dashboard --replace`, which overwrites portal changes.
-4. **Write the renamed variables before any pin moves:** `setup.sh core` sets `HARNESS_AZURE_*` on
-   `GITHUB_REPO`; run `setup.sh add-repo OWNER/REPO` for every other connected repo, and
-   `setup.sh core-reader` for the `harness-estate` environment. A 3.4.0 caller ignores the new names,
-   so this is safe while the pins still point at 3.4.0. Check with `gh variable list -R OWNER/REPO`
-   (and `--env harness-estate` on the harness repo).
+2. **Write the renamed variables:** `setup.sh core` sets `HARNESS_AZURE_*` on `GITHUB_REPO`; run
+   `setup.sh add-repo OWNER/REPO` for every other connected repo, and `setup.sh core-reader` for the `harness-estate` environment. Check with
+   `gh variable list -R OWNER/REPO` (and `--env harness-estate` on the harness repo) before going on.
+
+**The harness repo**
+
+3. **Move the harness repo to the release** (the pull request into `main` is judged by HX-BOTPR
+   from its own harness, because the 3.4.x base has no guard to judge it with: decision B25) and run
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/HARNESS`, read the plan, then
+   add `--apply`: it creates the self-improvement
+   labels and the environments `harness-self-improve` and `harness-drills`, and lets the
+   `harness-release` environment deploy from `feature/**` (beta releases).
+4. **Give the reader token Secrets: read** (names only) wherever `BASELINE_TOKEN` is set.
 
 **In each product repo** (one reviewed pull request)
 
