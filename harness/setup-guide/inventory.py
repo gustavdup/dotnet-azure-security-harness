@@ -65,6 +65,7 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "si-route.sh"): "job-internal: the self-improve workflow decides what a run does with it",
     ("script", "si-start-record.sh"): "job-internal: the self-improve workflow passes a start or fix between jobs with it",
     ("script", "si-parent.sh"): "job-internal: the self-improve workflow finds the commit a change is made on with it",
+    ("script", "si-exclude.sh"): "job-internal: the self-improve workflow keeps build by-products out of the AI's patch with it",
     ("script", "si-dependabot.sh"): "job-internal: the self-improve workflow re-runs and scans red Dependabot pull requests with it",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",

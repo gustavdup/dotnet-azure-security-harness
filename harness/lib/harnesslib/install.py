@@ -344,7 +344,21 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.notes.append(f"v{version} is a beta: when you copy the settings, set harness_channel: beta in "
                              f".harness/updates.yml, or the gate refuses the beta pin")
     out.notes.extend(_baseline_next(repo, home, src))
+    if self_improve or has_si:
+        out.notes.extend(_agents_next(repo, home))
     return out
+
+
+def _agents_next(repo: Path, home: Path) -> list:
+    """Self-improvement needs the generated agent instructions block in AGENTS.md (HX-SELFIMPROVE fails
+    without it while on). Not written here: it is rendered from .harness/app.yml, which may not exist yet."""
+    from .agentsmd import BEGIN
+    p = repo / "AGENTS.md"
+    if p.is_file() and BEGIN in p.read_text(encoding="utf-8", errors="replace"):
+        return []
+    return [f"Next, write the agent instructions block into AGENTS.md (self-improvement needs it): "
+            f"cd {home / 'lib'} && HARNESS_REPO_ROOT={repo} python3.12 -m harnesslib agents-md --write, "
+            f"then commit it with the callers"]
 
 
 def _baseline_next(repo: Path, home: Path, source: str) -> list:

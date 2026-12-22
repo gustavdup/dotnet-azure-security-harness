@@ -190,11 +190,24 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
         out["tasks"], out["last_run"] = counts, last_run(client, repo)
         out["pr_trigger_blocked"] = pr_trigger_blocked(client, repo)
         out["pr_workflow_missing"] = pr_workflow_missing(client, repo)
+        out["labels_missing"] = labels_missing(client, repo)
         out["counters"] = limits.counters(client, repo, now, writers).__dict__
         out["waits_now"] = limits.global_wait(settings, limits.GlobalCounters(**out["counters"])) or ""
     except ghmod.GitHubError as exc:
         out["github_error"] = str(exc)[:200]
     return out
+
+
+def labels_missing(client, repo: str) -> list:
+    """The self-improvement labels the repo does not have (names.LABELS, the finding label aside).
+    GitHub creates a label the harness adds to an issue, but a person can only pick one that exists:
+    without harness-go-ahead nobody can give a go-ahead. The first scan with a finding creates them
+    (triage), as does `repo-baseline plan --apply`. [] when the labels cannot be read."""
+    try:
+        have = {str(x.get("name", "")) for x in client.paginate(f"/repos/{repo}/labels")}
+    except ghmod.GitHubError:
+        return []
+    return [n for n in names.LABELS if si_label(n) and n not in have]
 
 
 def pr_trigger_blocked(client, repo: str) -> str:
@@ -262,6 +275,13 @@ def status_row(s: dict, env: dict | None = None) -> dict:
                           outcome="error" if s.get("github_error") else "ok")
 
 
+def labels_text(missing: list) -> str:
+    shown = ", ".join(missing[:6]) + (f" and {len(missing) - 6} more" if len(missing) > 6 else "")
+    return (f"{len(missing)} self-improvement label(s) missing ({shown}): a person cannot add one that does not "
+            f"exist (such as {names.LABEL_GO_AHEAD}). The next scan that finds something creates them, or run "
+            f"`repo-baseline plan --apply`")
+
+
 def text(s: dict) -> str:
     """The status in plain lines (status, doctor, and setup.sh self-improve status)."""
     lines = [f"Self-improvement for {s['repo'] or '(no repo)'}: {s['switch'].upper()} ({s['switch_reason']})",
@@ -272,7 +292,10 @@ def text(s: dict) -> str:
         hon = "unknown" if h == "unknown" else ", ".join(f"{k} {'yes' if v else 'NOT honoured'}" for k, v in h.items())
         lines.append(f"  role {role}: {r['provider']} model {r['model']} effort {r['effort']}"
                      + (f" engine {r['engine']}" if r["engine"] else "") + f" ({hon})")
-    lines.append("  credentials: " + (", ".join(f"{k} {'set' if v else 'MISSING'}" for k, v in s["credentials"].items()) or "none needed"))
+    if s.get("credentials_checked", True) is False and s["credentials"]:
+        lines.append(f"  credentials ({', '.join(s['credentials'])}): {NOT_HERE}")
+    else:
+        lines.append("  credentials: " + (", ".join(f"{k} {'set' if v else 'MISSING'}" for k, v in s["credentials"].items()) or "none needed"))
     tok = s.get("claude_token") or {}
     if tok:
         lines.append("  Claude subscription token: " + (tok["message"] if tok.get("level") else
@@ -302,6 +325,8 @@ def _emit(a, data: dict) -> None:
 
 def cmd_status(a) -> int:
     s = gather()
+    if getattr(a, "no_credentials", False):
+        s = unchecked(s)
     s["row"] = status_row(s)
     _emit(a, s)
     print(json.dumps(s, indent=1, sort_keys=True, default=str) if getattr(a, "json", False) else text(s))
@@ -359,6 +384,8 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
                    f"harness/templates/caller/{SI_PR_WORKFLOW} (install-callers adds it) and keep "
                    "pull_request_target out of self-improve.yml. A copy under another file name is not seen "
                    "by this check: ignore this line then")
+    if s.get("labels_missing") and (on or s["enabled"]):
+        out.append(labels_text(s["labels_missing"]) + " (warning, it still works)")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))
@@ -522,12 +549,20 @@ def stale_instructions(home: Path, root: Path) -> str | None:
     p = Path(root) / "AGENTS.md"
     body = p.read_text(encoding="utf-8") if p.exists() else ""
     if agentsmd.BEGIN not in body or agentsmd.END not in body:
-        return "AGENTS.md has no generated agent instructions block"
+        return ("AGENTS.md has no generated agent instructions block: run `python -m harnesslib agents-md --write` "
+                "(from the harness release's harness/lib, with HARNESS_REPO_ROOT set to this repo) and merge the "
+                "change by pull request")
     block = body.split(agentsmd.BEGIN, 1)[1].split(agentsmd.END, 1)[0]
-    return "" if block.strip() == str(want).strip() else "the agent instructions block in AGENTS.md is stale"
+    return "" if block.strip() == str(want).strip() else (
+        "the agent instructions block in AGENTS.md is stale: run `python -m harnesslib agents-md --write` and merge the change")
 
 
 OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
+
+
+NOT_HERE = (f"not checked in this job: the self-improvement credentials are secrets of the environment "
+            f"{names.ENVIRONMENT}, which this job does not use. `setup.sh self-improve doctor` checks them by name; "
+            f"in a run, the role and code jobs (in that environment) are the ones that use them")
 
 
 def add_args(command: str, parser) -> None:
@@ -535,15 +570,27 @@ def add_args(command: str, parser) -> None:
         parser.add_argument("--nightly", action="store_true",
                             help="the repo nightly's run: also when switched off (activity while off), and no "
                                  "credential check (the self-improvement secrets are not in the nightly)")
+    if command in ("health", "status"):
+        parser.add_argument("--no-credentials", action="store_true",
+                            help="this job holds no self-improvement credentials (the self-improvement health job): "
+                                 "they are reported as not checked here, never as missing")
+
+
+def unchecked(s: dict) -> dict:
+    """The status with its credentials marked as not checked in this job (credentials_checked false):
+    the names stay, so the status row and doctor keep their shape."""
+    return {**s, "credentials_checked": False}
 
 
 def cmd_health(a) -> int:
     """HX-SELFIMPROVE. Every run: a merge by a harness or agent identity fails. Switched off: any
     self-improvement activity since it went off fails (activity_while_off); nothing found is NOT_RUN
     self_improve_off, shown as not running, never a PASS (nothing self-improvement does was checked
-    as healthy). Switched on: stale agent instructions fail, and outside the nightly missing credentials."""
+    as healthy). Switched on: stale agent instructions fail, and outside the nightly missing credentials,
+    unless the job holds none (--no-credentials, the self-improvement health job: a note, never a FAIL)."""
     env = dict(os.environ)
     nightly = bool(getattr(a, "nightly", False))
+    no_creds = bool(getattr(a, "no_credentials", False))
     results_dir = Path(env.get("HARNESS_RESULTS_DIR") or RESULTS)
     findings_dir = Path(env.get("HARNESS_FINDINGS_DIR") or results_dir.parent / "findings")
     result.start(results_dir, CHECK_ID)
@@ -567,7 +614,9 @@ def cmd_health(a) -> int:
         print(f"{CHECK_ID}: ERROR github_unreadable")
         return 2
     if on:
-        if not nightly:
+        if no_creds and not nightly and s["credentials"]:
+            notes.append(f"credentials ({', '.join(s['credentials'])}): {NOT_HERE}")
+        elif not nightly:
             total += 1
             missing = [k for k, v in s["credentials"].items() if not v]
             if missing:
@@ -581,6 +630,8 @@ def cmd_health(a) -> int:
     if on and tok.get("level"):
         # A warning in the detail, never a FAIL: the token is the person's, the date is a reminder only.
         notes.append(tok["message"])
+    if on and s.get("labels_missing"):
+        notes.append(labels_text(s["labels_missing"]))
     if s.get("waits_now"):
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):
