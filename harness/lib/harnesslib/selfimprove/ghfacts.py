@@ -39,7 +39,7 @@ from .model import Category, RISK, Risk, Task, TaskState, Usage
 
 DEFAULT_WRITERS = ("github-actions[bot]",)
 WRITERS_ENV = "HARNESS_SI_WRITER_LOGINS"        # extra harness bot logins (the harness App), comma separated
-GATE_WORKFLOW_FILES = ("pr-gate.yml",)           # the caller's gate workflow (templates/caller/pr-gate.yml)
+GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templates/caller/pr-gate.yml); gate.yml in the harness repo
 MARK_PREFIX = "<!-- harness-si:c1 "
 KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop")
 _MARK = re.compile(r"^<!-- harness-si:c1 kind=([a-z]+)((?: [a-z_]+=[A-Za-z0-9._:/@+\-\[\]]*)*) -->$")

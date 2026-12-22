@@ -269,6 +269,28 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     step.row(Stage.HANDOFF.value, "ok", reason, task)
 
 
+def stop_task(gh, repo: str, issue_number: int, reason: str, details: list | None = None, settings=None,
+              env: dict | None = None) -> list:
+    """Stop a task from outside the controller's own steps (a patch refused before it was pushed, the
+    runner engine): the same handoff as a judge stop (harness-needs-human, stop record, assignment per
+    handoff_to, status, audit rows). `gh` is the caller's client; every write still re-checks the
+    switch. Returns the audit rows, also appended to $HARNESS_SI_ROWS when set."""
+    env = dict(os.environ if env is None else env)
+    env["GITHUB_REPOSITORY"] = repo
+    step = Step.from_env(env, settings=settings, client=gh)
+    f = step.facts(int(issue_number))
+    if not f.is_task:
+        raise ValueError(f"#{int(issue_number)} is not a harness task issue")
+    handoff(step, f, reason, "", list(details or []))
+    rows_file = env.get(ROWS_ENV, "")
+    if rows_file and step.rows:
+        Path(rows_file).parent.mkdir(parents=True, exist_ok=True)
+        with open(rows_file, "a", encoding="utf-8") as fh:
+            for r in step.rows:
+                fh.write(json.dumps(r, sort_keys=True) + "\n")
+    return step.rows
+
+
 # ---------------------------------------------------------------- triage
 
 

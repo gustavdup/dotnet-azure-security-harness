@@ -422,8 +422,18 @@ def record_usage(gh, repo: str, issue_number: int, usage: Usage, attempt: int, n
         notes.append("usage not recorded: ghfacts.record_usage is not built")
 
 
-def stop_task(gh, repo: str, issue_number: int, reason: str, details: list, notes: list) -> None:
-    """A refused patch stops the task: a stop record (C1's format when built), harness-needs-human."""
+def stop_task(gh, repo: str, issue_number: int, reason: str, details: list, notes: list, settings=None) -> None:
+    """A refused patch stops the task: the controller's handoff (controller.stop_task: stop record,
+    harness-needs-human, assignment, status, rows); if that cannot run, a stop record and the label."""
+    from .. import config as _config
+    try:
+        from .. import controller
+        controller.stop_task(gh, repo, int(issue_number), reason, details, settings=settings)
+        return
+    except _config.SwitchedOff:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the plain stop below still hands the task to a person
+        notes.append(f"controller handoff failed ({type(exc).__name__}): plain stop record")
     text = (f"The harness stopped this task: the change was refused before it was pushed ({reason}). "
             "Nothing was pushed. A person takes over.")
     detail = "\n".join(f"- {_one_line(d, 200)}" for d in details[:10])
@@ -593,7 +603,7 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
         out.refused, out.details = r.stop_reason, r.details
-        stop_task(gh, repo, issue_number, r.stop_reason, r.details, notes)
+        stop_task(gh, repo, issue_number, r.stop_reason, r.details, notes, settings)
         return out
     attempt = int(meta.get("attempt") or 1)
     modes = file_modes(workdir, [f.path for f in files if f.action != "add"])
