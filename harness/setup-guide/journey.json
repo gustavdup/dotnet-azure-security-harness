@@ -599,8 +599,20 @@
      "cmd": "gh secret set ESTATE_GITHUB_TOKEN --env harness-main -R OWNER/HARNESS\ngh secret set ESTATE_DEPLOYMENTS_TOKEN --env harness-estate -R OWNER/HARNESS\ngh secret list --env harness-main -R OWNER/HARNESS"
     },
     {
-     "label": "First runs, on the default branch, in this order: the estate watch twice (its first run has no state and is red by design, one post), then estate-github, then estate-azure",
-     "cmd": "gh workflow run estate-watch.yml -R OWNER/HARNESS\n# when it has finished, once more:\ngh workflow run estate-watch.yml -R OWNER/HARNESS\ngh workflow run estate-github.yml -R OWNER/HARNESS\ngh workflow run estate-azure.yml -R OWNER/HARNESS"
+     "label": "First run of the estate watch, on the default branch; wait until it finishes (red, state_reset: by design, it has no state yet; one post)",
+     "cmd": "gh workflow run estate-watch.yml -R OWNER/HARNESS\ngh run list --workflow estate-watch.yml -R OWNER/HARNESS --limit 1"
+    },
+    {
+     "label": "The estate watch again; wait until it finishes green (green needs a channel: Azure stage 2 or the Teams secret)",
+     "cmd": "gh workflow run estate-watch.yml -R OWNER/HARNESS\ngh run list --workflow estate-watch.yml -R OWNER/HARNESS --limit 1"
+    },
+    {
+     "label": "Only then estate-github (it counts only successful watch runs); wait until it finishes",
+     "cmd": "gh workflow run estate-github.yml -R OWNER/HARNESS"
+    },
+    {
+     "label": "Then estate-azure",
+     "cmd": "gh workflow run estate-azure.yml -R OWNER/HARNESS"
     }
    ],
    "success": "The estate watch's first run is red (state_reset, by design) and its second green; then estate-github and estate-azure finish green or with findings, never ERROR for a missing token, and AW-HEARTBEAT-ESTATE is not FAIL; their rows arrive for the harness repo; estate-jobs-missed stays quiet.",

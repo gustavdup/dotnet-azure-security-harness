@@ -245,9 +245,11 @@ def test_s5_publish_appends_the_notes():
 
 def test_s2_the_estate_watch_runs_twice_before_estate_github():
     c = _cards()["estate-jobs"]
-    run = next(d for d in c["do"] if d.get("label", "").startswith("First runs"))["cmd"].splitlines()
-    jobs = [l.split()[3] for l in run if l.startswith("gh workflow run")]
-    assert jobs == ["estate-watch.yml", "estate-watch.yml", "estate-github.yml", "estate-azure.yml"]
+    # One item per run (a pasted block would start all four at once): watch, watch, github, azure.
+    runs = [[l.split()[3] for l in d.get("cmd", "").splitlines() if l.startswith("gh workflow run")] for d in c["do"]]
+    runs = [r for r in runs if r]
+    assert runs == [["estate-watch.yml"], ["estate-watch.yml"], ["estate-github.yml"], ["estate-azure.yml"]]
+    assert all("wait until it finishes" in d["label"] for d in c["do"] if "gh workflow run estate-watch" in d.get("cmd", ""))
     assert "red (state_reset, by design)" in c["success"] and "AW-HEARTBEAT-ESTATE is not FAIL" in c["success"]
     step5 = CHANGELOG[CHANGELOG.index("5. **Run the estate jobs once,**"):CHANGELOG.index("**Each product repo**")]
     assert "**twice**" in step5 and "watch_never_succeeded" in step5 and "state_reset" in step5
