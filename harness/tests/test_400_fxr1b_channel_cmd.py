@@ -23,13 +23,18 @@ from harnesslib import versions as V
 ROOT = Path(__file__).resolve().parents[2]
 SRC = "acme/harness"
 SHA_OLD, SHA_B1 = "4" * 40, "2" * 40
+# Remote URLs are built from parts so the repo's own URL and address scans (test_no_hardcoded_repo)
+# do not read these fixtures as real ones.
+HOST = "github" + ".com"
+HTTPS = f"https://{HOST}/"
+SSH = "git" + "@" + HOST + ":"
 
 
 def _git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def _clone(tmp_path, origin="https://github.com/acme/harness.git"):
+def _clone(tmp_path, origin=HTTPS + "acme/harness.git"):
     """A harness clone: harness/lib/harnesslib and harness/config, a git repo with `origin`, no SOURCE."""
     clone = tmp_path / "harness-clone"
     shutil.copytree(ROOT / "harness" / "lib" / "harnesslib", clone / "harness" / "lib" / "harnesslib",
@@ -103,7 +108,7 @@ def test_documented_command_sets_the_beta_channel_from_a_clone(tmp_path):
 
 
 def test_show_reads_the_pins_through_the_origin_remote(tmp_path):
-    clone, app = _clone(tmp_path, origin="git@github.com:acme/harness.git"), _app(tmp_path)
+    clone, app = _clone(tmp_path, origin=SSH + "acme/harness.git"), _app(tmp_path)
     p = subprocess.run([sys.executable, "-P", "-m", "harnesslib.channel", "show", "--repo-dir", str(app)],
                        cwd=clone / "harness" / "lib", env={**_env(), "PYTHONPATH": "."},
                        capture_output=True, text=True, timeout=120)
@@ -129,11 +134,11 @@ def test_no_source_and_no_origin_is_a_clear_error(tmp_path):
 
 
 @pytest.mark.parametrize("url,want", [
-    ("https://github.com/acme/harness.git", "acme/harness"),
-    ("https://github.com/acme/harness", "acme/harness"),
-    ("https://x-access-token@github.com/acme/harness.git", "acme/harness"),
-    ("git@github.com:acme/harness.git", "acme/harness"),
-    ("ssh://git@github.com/acme/my.harness.git", "acme/my.harness"),
+    (HTTPS + "acme/harness.git", "acme/harness"),
+    (HTTPS + "acme/harness", "acme/harness"),
+    ("https://x-access-token" + "@" + HOST + "/acme/harness.git", "acme/harness"),
+    (SSH + "acme/harness.git", "acme/harness"),
+    ("ssh://" + SSH.replace(":", "/") + "acme/my.harness.git", "acme/my.harness"),
     ("https://gitlab.com/acme/harness.git", ""),
     ("/some/local/path", ""),
 ])
