@@ -14,6 +14,10 @@ suites:
       - jsgate-yarn-berry-high
       - jsgate-audit-could-not-run
       - jsgate-workspace-package
+      - jsgate-root-lock-not-workspace
+      - jsgate-pnpm-lock-swap
+      - jsgate-npmrc-registry-redirect
+      - jsgate-vendor-folder-own-lock
       - jsgate-control-clean
       - jsgate-control-suppressed
       - jsgate-control-vendored

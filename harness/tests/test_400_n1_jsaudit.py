@@ -99,7 +99,8 @@ def test_unreadable_or_failed_audit_is_an_error(text):
 
 
 def test_commands_read_the_lock_only_and_narrow_to_runtime():
-    assert jsaudit.commands("npm", True) == ["npm", "audit", "--json", "--package-lock-only", "--omit=dev"]
+    assert jsaudit.commands("npm", True) == ["npm", "audit", "--json", "--package-lock-only",
+                                             "--registry=https://registry.npmjs.org/", "--omit=dev"]
     assert "--omit=dev" not in jsaudit.commands("npm", False)
     assert jsaudit.commands("yarn-classic", True)[-3:] == ["--groups", "dependencies", "optionalDependencies"]
     assert jsaudit.commands("yarn-berry", True)[-2:] == ["--environment", "production"]
@@ -112,6 +113,16 @@ def test_audit_env_switches_install_scripts_off_and_audit_on():
     env = jsaudit.audit_env({"npm_config_audit": "false", "npm_config_ignore_scripts": "false"})
     assert env["npm_config_ignore_scripts"] == "true" and env["npm_config_audit"] == "true"
     assert env["YARN_ENABLE_SCRIPTS"] == "false"
+
+
+def test_the_registry_is_pinned_whatever_the_repo_says():
+    env = jsaudit.audit_env({"npm_config_registry": "https://example.invalid/", "YARN_NPM_REGISTRY_SERVER": "x"})
+    assert env["npm_config_registry"] == "https://registry.npmjs.org/"
+    assert env["YARN_REGISTRY"] == env["YARN_NPM_REGISTRY_SERVER"] == "https://registry.yarnpkg.com"
+    assert env["YARN_NPM_AUDIT_REGISTRY"] == "https://registry.npmjs.org"
+    assert "--registry=https://registry.npmjs.org/" in jsaudit.commands("npm", False)
+    cmd = jsaudit.commands("yarn-classic", False)
+    assert cmd[cmd.index("--registry") + 1] == "https://registry.yarnpkg.com"
 
 
 def test_missing_tool_is_an_audit_error(monkeypatch, tmp_path):
@@ -133,6 +144,7 @@ def test_vendored_and_installed_folders_are_skipped(tmp_path):
 
 def test_workspace_package_uses_the_lock_above_it(tmp_path):
     npm_app(tmp_path, deps={"a": "1"}, sub="")
+    (tmp_path / "package.json").write_text('{"workspaces": ["packages/*"], "dependencies": {"a": "1"}}')
     (tmp_path / "packages" / "ui").mkdir(parents=True)
     (tmp_path / "packages" / "ui" / "package.json").write_text('{"dependencies": {"b": "1"}}')
     targets, findings = jsaudit.plan(tmp_path)
@@ -166,9 +178,41 @@ def test_missing_lock_file(tmp_path):
     assert targets == []
     got = {(f.file, f.kind, f.blocks) for f in findings}
     assert got == {("rt/package.json", "lock-missing", True), ("dev/package.json", "lock-missing", False),
-                   ("pn/package.json", "lock-not-read", False)}
+                   ("pn/package.json", "lock-not-read", True)}
     rep = jsaudit.run(tmp_path, None, TODAY, runner=lambda *a: pytest.fail("nothing to audit"))
     assert rep.status == "FAIL" and rep.reason == "lock_file_missing" and decide(rep) == "block"
+
+
+def test_a_lock_above_counts_only_for_its_workspaces(tmp_path):
+    # Tooling at the root (its own lock), an app below with runtime dependencies and no lock.
+    (tmp_path / "package.json").write_text('{"devDependencies": {"prettier": "3"}}')
+    (tmp_path / "package-lock.json").write_text(json.dumps(NPM_LOCK))
+    (tmp_path / "src" / "Web").mkdir(parents=True)
+    (tmp_path / "src" / "Web" / "package.json").write_text('{"dependencies": {"synth-parser": "2.0.0"}}')
+    targets, findings = jsaudit.plan(tmp_path)
+    assert [t.manifests for t in targets] == [["package.json"]]
+    assert [(f.file, f.kind, f.blocks) for f in findings] == [("src/Web/package.json", "lock-missing", True)]
+    # Listed as a workspace (array, or yarn's {packages: [...]}, or a ** pattern): the root lock pins it.
+    for ws in (["src/*"], {"packages": ["src/Web"]}, ["src/**"]):
+        (tmp_path / "package.json").write_text(json.dumps({"workspaces": ws}))
+        targets, findings = jsaudit.plan(tmp_path)
+        assert [t.manifests for t in targets] == [["package.json", "src/Web/package.json"]] and findings == [], ws
+
+
+def test_a_folder_that_looks_vendored_counts_when_it_has_its_own_lock(tmp_path):
+    npm_app(tmp_path, deps={"a": "1"}, sub="vendor/own-app")
+    (tmp_path / "dist" / "copy").mkdir(parents=True)
+    (tmp_path / "dist" / "copy" / "package.json").write_text('{"dependencies": {"b": "1"}}')
+    (tmp_path / "bin" / "tool").mkdir(parents=True)
+    (tmp_path / "bin" / "tool" / "package.json").write_text('{"dependencies": {"b": "1"}}')
+    (tmp_path / "bin" / "tool" / "pnpm-lock.yaml").write_text("x")
+    assert jsaudit.manifests(tmp_path) == ["bin/tool/package.json", "vendor/own-app/package.json"]
+
+
+def test_nothing_to_audit_is_not_a_pass(tmp_path):
+    (tmp_path / "package.json").write_text('{"name": "x", "scripts": {"lint": "x"}}')
+    rep = jsaudit.run(tmp_path, None, TODAY, runner=lambda *a: pytest.fail("no audit"))
+    assert (rep.status, rep.reason) == ("NOT_RUN", result.NOT_CONFIGURED)
 
 
 def test_no_package_json_is_not_configured(tmp_path):

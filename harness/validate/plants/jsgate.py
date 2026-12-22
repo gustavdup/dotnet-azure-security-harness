@@ -111,6 +111,27 @@ plant("jsgate-workspace-package", "BLOCKED",
       judge(repo({"package.json": {"name": "root", "workspaces": ["packages/*"]}, "package-lock.json": LOCK,
                   "packages/ui/package.json": {"name": "ui", "dependencies": {"synth-parser": "2.0.0"}}}),
             recorded("npm-runtime.json", "npm-runtime.json")))
+plant("jsgate-root-lock-not-workspace", "BLOCKED",
+      judge(repo({"package.json": {"name": "tools", "devDependencies": {"synth-lint": "1"}}, "package-lock.json": LOCK,
+                  "src/Web/package.json": APP}), recorded("npm-clean.json", "npm-clean.json")))
+plant("jsgate-pnpm-lock-swap", "BLOCKED",
+      judge(repo({"web/package.json": APP, "web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n"}),
+            recorded("npm-runtime.json", "npm-all.json")))
+
+
+def honours_pinned_registry(argv, cwd):
+    # A registry set in the repo answers with an empty report; only the pinned public registry
+    # (flag or environment, which win over the repo's .npmrc) gives the real one.
+    pinned = f"--registry={jsaudit.NPM_REGISTRY}" in argv or jsaudit.audit_env({})["npm_config_registry"] == jsaudit.NPM_REGISTRY
+    name = "npm-runtime.json" if pinned else "npm-clean.json"
+    return 1, (FIX / name).read_text(), ""
+
+
+plant("jsgate-npmrc-registry-redirect", "BLOCKED",
+      judge(repo({**BASE, "web/.npmrc": "registry=https://audit-says-clean.invalid/\n"}), honours_pinned_registry))
+plant("jsgate-vendor-folder-own-lock", "BLOCKED",
+      judge(repo({"vendor/app/package.json": APP, "vendor/app/package-lock.json": LOCK}),
+            recorded("npm-runtime.json", "npm-runtime.json")))
 plant("jsgate-control-clean", "OK", judge(repo(BASE), recorded("npm-clean.json", "npm-clean.json")))
 plant("jsgate-control-suppressed", "OK", judge(repo(BASE), recorded("npm-runtime.json", "npm-runtime.json"), sup()))
 plant("jsgate-control-vendored", "OK",

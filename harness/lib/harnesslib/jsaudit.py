@@ -1,16 +1,20 @@
 """PR-01-JS: npm and yarn package audit (row 37, plan 5.1).
 
-Every package.json outside vendored folders is matched to the lock file that pins it (its own
-folder or the nearest folder above it: npm and yarn workspaces keep one lock at the root). Each lock
-file is audited twice by the package manager's own audit, from the lock file alone, with install
-scripts off: once for runtime packages only and once for all packages. Nothing is installed.
+Every package.json outside installed or vendored folders is matched to the lock file that pins it:
+the one in its own folder, or one in a folder above whose package.json lists it as a workspace (npm
+and yarn workspaces keep one lock at the root). A lock above that does not list it pins nothing of
+it. Each lock file is audited twice by the package manager's own audit, from the lock file alone,
+with install scripts off and the public registry pinned (a registry set in the repo could answer
+with an empty report): once for runtime packages only and once for all packages. Nothing is
+installed.
 
 - A High or Critical advisory in a runtime package is a new finding (it blocks once the rollout
   mode blocks; `block-new` is the intended end state).
 - A High or Critical advisory that only reaches build-only packages (devDependencies) is a backlog
   finding: it warns under `block-new` and is never a pass.
-- A package.json that declares dependencies with no lock file above it is a finding too (the audit
-  cannot see what would be installed): new for runtime dependencies, backlog for build-only ones.
+- A package.json that declares dependencies with no lock file this check reads is a finding too (the
+  audit cannot see what would be installed; a pnpm or bun lock is not read): new for runtime
+  dependencies, backlog for build-only ones.
 - Audit switched off or narrowed in the repo (`audit=false` in an .npmrc, advisories or packages
   ignored in a .yarnrc.yml) is a new finding: exceptions live in suppressions.yml only.
 - Suppressions: suppressions.yml entries with `check: PR-01-JS` and `finding: GHSA-xxxx-xxxx-xxxx`,
@@ -18,7 +22,7 @@ scripts off: once for runtime packages only and once for all packages. Nothing i
   the NuGet suppressions (life by severity; an entry whose severity is lower than the advisory's is
   not applied). An expired or invalid entry is never applied and is itself a new finding.
 - Moderate and Low advisories are not this check's business (they are listed in nothing).
-- No package.json anywhere: NOT_RUN not_configured. The audit tool missing or its output not
+- No package.json, or nothing to audit: NOT_RUN not_configured. The audit tool missing or its output not
   readable: ERROR (could not run, never a pass).
 
 The runner is injectable (`run(..., runner=...)`): tests and plants feed recorded audit output and
@@ -26,6 +30,7 @@ never reach the network.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -39,20 +44,28 @@ from . import paths, policy, result
 
 CHECK_ID = "PR-01-JS"
 
-# Folders whose package.json files are someone else's (installed, copied or built output).
-VENDORED_DIRS = frozenset({"node_modules", "bower_components", "jspm_packages", "vendor", "vendors", "third_party",
-                           "third-party", ".git", ".yarn", ".pnpm-store", "dist", "obj", "bin"})
-# Copied front-end libraries under a web root (ASP.NET wwwroot/lib, libman, abp's copied libs).
+# Folders a package manager or a library copy step fills: their package.json files are someone
+# else's, always skipped.
+INSTALLED_DIRS = frozenset({"node_modules", "bower_components", "jspm_packages", ".git", ".yarn", ".pnpm-store"})
+# Copied front-end libraries under a web root (ASP.NET wwwroot/lib, libman, copied libs).
 VENDORED_PAIRS = frozenset({("wwwroot", "lib"), ("wwwroot", "libs")})
+# Folders that usually hold vendored or built copies. A package.json in one is skipped unless a lock
+# file sits next to it: then it is a project of the repo's own, and moving it there hides nothing.
+MAYBE_VENDORED_DIRS = frozenset({"vendor", "vendors", "third_party", "third-party", "dist", "obj", "bin"})
 NPM_LOCKS = ("npm-shrinkwrap.json", "package-lock.json")
 YARN_LOCK = "yarn.lock"
 OTHER_LOCKS = ("pnpm-lock.yaml", "bun.lockb", "bun.lock")
+ALL_LOCKS = NPM_LOCKS + (YARN_LOCK,) + OTHER_LOCKS
 BLOCKING = ("critical", "high")
 _RANK = {"info": 0, "low": 1, "moderate": 2, "medium": 2, "high": 3, "critical": 4}
 _GHSA = re.compile(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}", re.I)
 _FINDING = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$", re.I)
 _NPMRC_AUDIT_OFF = re.compile(r"^\s*audit\s*=\s*(false|0|no|off)\s*(?:[#;].*)?$", re.I | re.M)
 _YARNRC_IGNORE = re.compile(r"^\s*(npmAuditIgnoreAdvisories|npmAuditExcludePackages)\s*:", re.M)
+# The audit asks this registry, whatever the repo's .npmrc, .yarnrc or .yarnrc.yml say: a registry
+# set in the repo could answer the audit with an empty report.
+NPM_REGISTRY = "https://registry.npmjs.org/"
+YARN_REGISTRY = "https://registry.yarnpkg.com"
 MAX_FILES = 2000
 
 
@@ -99,24 +112,37 @@ class Finding:
 # --------------------------------------------------------------------------- the tree
 
 
-def _vendored(rel_parts: tuple[str, ...]) -> bool:
+def _installed(rel_parts: tuple[str, ...]) -> bool:
     low = [p.lower() for p in rel_parts]
-    if any(p in VENDORED_DIRS for p in low):
+    if any(p in INSTALLED_DIRS for p in low):
         return True
     return any((a, b) in VENDORED_PAIRS for a, b in zip(low, low[1:]))
+
+
+def _maybe_vendored(rel_parts: tuple[str, ...]) -> bool:
+    return any(p.lower() in MAYBE_VENDORED_DIRS for p in rel_parts)
+
+
+def _walk(root: Path):
+    """os.walk below root, never into installed folders or through links."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = Path(dirpath).relative_to(root).parts
+        dirnames[:] = sorted(d for d in dirnames if not _installed(rel + (d,)) and not os.path.islink(os.path.join(dirpath, d)))
+        yield rel, filenames
 
 
 def manifests(root: Path) -> list[str]:
     """Repo-relative package.json paths outside vendored folders, sorted."""
     root = Path(root)
     out: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = Path(dirpath).relative_to(root).parts
-        dirnames[:] = sorted(d for d in dirnames if not _vendored(rel + (d,)) and not os.path.islink(os.path.join(dirpath, d)))
-        if "package.json" in filenames:
-            out.append((Path(*rel) / "package.json").as_posix())
-            if len(out) >= MAX_FILES:
-                break
+    for rel, filenames in _walk(root):
+        if "package.json" not in filenames:
+            continue
+        if _maybe_vendored(rel) and not any(n in filenames for n in ALL_LOCKS):
+            continue
+        out.append((Path(*rel) / "package.json").as_posix())
+        if len(out) >= MAX_FILES:
+            break
     return sorted(out)
 
 
@@ -133,6 +159,28 @@ def _lock_in(folder: Path) -> tuple[str, str] | None:
 
 def _other_lock_in(folder: Path) -> str:
     return next((n for n in OTHER_LOCKS if (folder / n).is_file()), "")
+
+
+def _workspace_globs(folder: Path) -> list[str]:
+    """The workspace patterns of folder/package.json (npm and yarn `workspaces`, a list or yarn's
+    `{packages: [...]}`), else []."""
+    try:
+        data = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    ws = data.get("workspaces") if isinstance(data, dict) else None
+    if isinstance(ws, dict):
+        ws = ws.get("packages")
+    return [str(g).strip().rstrip("/").removeprefix("./") for g in ws if isinstance(g, str)] if isinstance(ws, list) else []
+
+
+def _in_workspace(ancestor: Path, folder: Path) -> bool:
+    """True when ancestor/package.json lists folder as a workspace (`*` also matches across `/`)."""
+    rel = folder.relative_to(ancestor).as_posix()
+    for g in _workspace_globs(ancestor):
+        if g and (fnmatch.fnmatchcase(rel, g) or (g.endswith("/**") and rel.startswith(g[:-3] + "/"))):
+            return True
+    return False
 
 
 def _deps(root: Path, manifest: str) -> tuple[bool, bool]:
@@ -155,14 +203,15 @@ def plan(root: Path) -> tuple[list[LockTarget], list[Finding]]:
     findings: list[Finding] = []
     for m in manifests(root):
         folder = (root / m).parent
-        found, other = None, ""
+        # The lock in the package's own folder, or in a folder above whose package.json lists this one
+        # as a workspace. A lock above that does not list it pins none of its dependencies.
+        found, other = _lock_in(folder), _other_lock_in(folder)
         cur = folder
-        while True:
-            found = _lock_in(cur)
-            other = other or _other_lock_in(cur)
-            if found or cur == root:
-                break
+        while not found and not other and cur != root:
             cur = cur.parent
+            if not _in_workspace(cur, folder):
+                continue
+            found, other = _lock_in(cur), _other_lock_in(cur)
         if found:
             lock = (cur / found[0]).relative_to(root).as_posix()
             targets.setdefault(lock, LockTarget(lock, found[1])).manifests.append(m)
@@ -172,7 +221,7 @@ def plan(root: Path) -> tuple[list[LockTarget], list[Finding]]:
             continue
         if other:
             findings.append(Finding("lock-not-read", m, f"{m}: dependencies pinned by {other}, which this check does not "
-                                    "read (it reads package-lock.json, npm-shrinkwrap.json and yarn.lock)", blocks=False))
+                                    "read (it reads package-lock.json, npm-shrinkwrap.json and yarn.lock)", blocks=runtime))
         else:
             what = "runtime" if runtime else "build-only"
             findings.append(Finding("lock-missing", m, f"{m} declares {what} dependencies and no lock file pins them; commit "
@@ -185,14 +234,12 @@ def audit_switched_off(root: Path) -> list[Finding]:
     """`.npmrc` with audit=false, `.yarnrc.yml` ignoring advisories or packages (outside vendored folders)."""
     root = Path(root).resolve()
     out: list[Finding] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = Path(dirpath).relative_to(root).parts
-        dirnames[:] = sorted(d for d in dirnames if not _vendored(rel + (d,)) and not os.path.islink(os.path.join(dirpath, d)))
+    for rel, filenames in _walk(root):
         for name in filenames:
             low = name.lower()
             if low not in (".npmrc", ".yarnrc.yml", ".yarnrc.yaml"):
                 continue
-            p = Path(dirpath) / name
+            p = root.joinpath(*rel) / name
             relp = p.relative_to(root).as_posix()
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
@@ -215,10 +262,10 @@ def audit_switched_off(root: Path) -> list[Finding]:
 def commands(manager: str, runtime_only: bool) -> list[str]:
     """The audit command line (run in the lock file's folder). Reads the lock file only."""
     if manager == "npm":
-        cmd = ["npm", "audit", "--json", "--package-lock-only"]
+        cmd = ["npm", "audit", "--json", "--package-lock-only", f"--registry={NPM_REGISTRY}"]
         return cmd + (["--omit=dev"] if runtime_only else ["--include=dev"])
     if manager == "yarn-classic":
-        cmd = ["yarn", "audit", "--json", "--no-progress", "--non-interactive"]
+        cmd = ["yarn", "audit", "--json", "--no-progress", "--non-interactive", "--registry", YARN_REGISTRY]
         return cmd + (["--groups", "dependencies", "optionalDependencies"] if runtime_only else [])
     if manager == "yarn-berry":
         cmd = ["yarn", "npm", "audit", "--json", "--all", "--recursive"]
@@ -227,13 +274,16 @@ def commands(manager: str, runtime_only: bool) -> list[str]:
 
 
 def audit_env(base: dict | None = None) -> dict:
-    """The environment for the audit: install scripts off, audit on whatever the repo's own config
-    says (environment settings win over a project .npmrc), no progress output, no update notices."""
+    """The environment for the audit: install scripts off, audit on and the public registry whatever
+    the repo's own config says (environment settings win over a project .npmrc and .yarnrc.yml),
+    no progress output, no update notices."""
     env = dict(os.environ if base is None else base)
     env.update({"npm_config_ignore_scripts": "true", "npm_config_audit": "true", "npm_config_fund": "false",
                 "npm_config_update_notifier": "false", "npm_config_progress": "false",
                 "YARN_ENABLE_SCRIPTS": "false", "YARN_ENABLE_PROGRESS_BARS": "false", "YARN_ENABLE_TELEMETRY": "0",
-                "YARN_IGNORE_SCRIPTS": "true", "CI": "true"})
+                "YARN_IGNORE_SCRIPTS": "true", "CI": "true",
+                "npm_config_registry": NPM_REGISTRY, "YARN_REGISTRY": YARN_REGISTRY,
+                "YARN_NPM_REGISTRY_SERVER": YARN_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY.rstrip("/")})
     return env
 
 
@@ -493,6 +543,10 @@ def run(root: Path, suppressions_file: Path | None, today: date, runner=None) ->
         rep.detail = _short(errors, 3) + (f"; also {rep.new} new and {rep.backlog} backlog findings" if rep.findings else "")
         return rep
     rep.notes += [f"expiring: {x}" for x in sup.expiring_soon]
+    if not rep.findings and not rep.audited:
+        # Nothing was checked (no lock file, and no package.json that declares a dependency): never a pass.
+        return Report("NOT_RUN", result.NOT_CONFIGURED, detail="package.json found, but no dependencies and no lock file "
+                      "to audit")
     if rep.findings:
         rep.status = "FAIL"
         kinds = {f.kind for f in rep.findings}
@@ -516,18 +570,17 @@ def write(rep: Report, results_dir: Path, findings_dir: Path | None) -> result.R
         result.write_findings(findings_dir, CHECK_ID, [f.sidecar() for f in rep.findings])
     if rep.status == "NOT_RUN":
         return result.not_configured(results_dir, CHECK_ID, detail=rep.detail)
-    total = max(1, len(rep.audited)) if rep.status == "PASS" else 1
+    total = len(rep.audited) if rep.status == "PASS" else 1
     passed = total if rep.status == "PASS" else 0
     return result.finish(results_dir, CHECK_ID, rep.status, rep.reason, passed=passed, total=total,
                          new_findings=rep.new, backlog_findings=rep.backlog, detail=rep.detail[:400])
 
 
 def _today() -> date:
-    try:
-        r = policy.load_rollout(paths.setting("rollout.yml"))
-        return policy.today_local(r.offset_hours)
-    except policy.PolicyError:
-        return policy.today_local(0)
+    """Today as the other suppressions see it: with the base commit's rollout.yml offset on a pull
+    request, so a pull request cannot move the expiry date (harnesslib's own _today)."""
+    from . import __main__ as cli
+    return cli._today()
 
 
 def add_args(command: str, parser) -> None:
