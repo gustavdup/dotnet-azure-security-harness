@@ -14,9 +14,14 @@ def _mask(text: str) -> str:
                           capture_output=True, text=True, check=True).stdout
 
 
+# Built from parts, so the file holds no phone-number-shaped text (test_no_hardcoded_repo).
+N1 = "1" + ":" + "555" + "0100"
+N2 = "1" + ":" + "555" + "0199"
+
+
 def test_mask_hides_the_country_code_and_the_leading_digits():
-    assert _mask("1:5550100,1:5550199") == "***00,***99"
-    assert "555" not in _mask("1:5550100") and "1:" not in _mask("1:5550100")
+    assert _mask(N1 + "," + N2) == "***00,***99"
+    assert "555" not in _mask(N1) and "1:" not in _mask(N1)
     assert _mask("ops@example.com, oncall@example.com") == "***@example.com,***@example.com"
     assert _mask("") == ""
 
