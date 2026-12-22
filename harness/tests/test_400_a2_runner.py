@@ -362,8 +362,9 @@ def test_a_stale_patch_or_checkout_is_not_pushed(world, passing_guard):
     W.write("README.md", "# moved\n")(seed)
     W.git(seed, "commit", "-qam", "move")
     W.git(seed, "push", "-q", "origin", "HEAD:main")
-    with pytest.raises(EngineError, match="checkout is at"):
-        runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.base), meta=meta, env={})
+    # (A first attempt whose checkout is the patch's base is no longer refused when main moved: it is
+    # pushed on main's new head, LIVE4-3; tests/test_400_fxr4_si.py.) A checkout that is not the
+    # patch's base is never pushed:
     with pytest.raises(EngineError, match="patch was made on"):
         runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.head("main")), meta=meta, env={})
     bad = dict(meta, base_sha=world.head("main"), patch_sha256="0" * 64)

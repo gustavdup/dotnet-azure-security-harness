@@ -274,7 +274,7 @@ STOP_WORDS = {
     StopReason.OUTSIDE_CATEGORY.value: "the change touches a path this task's category does not allow",
     StopReason.CHECK_WEAKENED.value: "the change weakens a check",
     StopReason.NO_GO_AHEAD.value: "no valid go-ahead or task matches the pull request",
-    StopReason.PATCH_REFUSED.value: "the guard refused the patch before it was pushed",
+    StopReason.PATCH_REFUSED.value: "the change was not pushed: the guard refused it or the push could not go ahead (see below)",
     StopReason.INFRASTRUCTURE.value: "the gate could not run (infrastructure or a flaky failure) twice",
     StopReason.SAME_FAILURE.value: "the same failure as the attempt before",
     StopReason.SPEND_DAY.value: "the daily AI spend limit is reached",
@@ -526,7 +526,8 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
             remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
-                   f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine)
+                   f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine,
+                   run=ghfacts.run_id(step.env))
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":
@@ -889,7 +890,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
             _finish(step, f, sha, not f.pr.get("draft"), out)
             return
         ghfacts.record(step.gh, step.repo, n, "attempt", f"Attempt {task.attempts} on {sha[:7]}: the full gate is green.",
-                       sha=sha, attempt=task.attempts, result="green")
+                       sha=sha, attempt=task.attempts, result="green", run=ghfacts.run_id(step.env))
         if lim.review_rounds == 0:
             _ready(step, f, sha, out, "no AI review round is configured")
             return
@@ -921,7 +922,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     prev = [r for r in f.records if r.kind == "attempt" and r.fields.get("result") == "red" and r.fields.get("sha") != sha]
     if not any(r.kind == "attempt" and r.fields.get("sha") == sha for r in f.records):
         ghfacts.record(step.gh, step.repo, n, "attempt", f"Attempt {task.attempts} on {sha[:7]}: red.\n\n" + "\n".join(v.lines),
-                       sha=sha, attempt=task.attempts, result="red", failure=v.fingerprint)
+                       sha=sha, attempt=task.attempts, result="red", failure=v.fingerprint, run=ghfacts.run_id(step.env))
     if prev and prev[-1].fields.get("failure") == v.fingerprint:
         _stop(step, f, out, StopReason.SAME_FAILURE.value, f"attempts {prev[-1].fields.get('attempt', '?')} and {task.attempts}", v.lines)
         return
@@ -1091,7 +1092,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
                 f"{result.one_line(x['message']).replace('`', chr(39))[:300]}" for x in review["findings"]][:MAX_FAILURE_LINES]
     ghfacts.record(step.gh, step.repo, n, "review", f"AI review round {rnd} on {sha[:7]}: {review['verdict']}"
                    f" ({len(review['findings'])} findings).", round=rnd, verdict=review["verdict"], sha=sha,
-                   findings=len(review["findings"]))
+                   findings=len(review["findings"]), run=ghfacts.run_id(step.env))
     task.review_rounds = rnd
     step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task)
     if review["verdict"] == "pass":
