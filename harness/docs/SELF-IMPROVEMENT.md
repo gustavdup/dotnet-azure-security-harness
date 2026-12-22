@@ -1,139 +1,434 @@
 # Self-improvement: keeping the harness effective over time
 
-How the harness stays current today, what it cannot do yet, and the planned additions in build order. This file owns these items; the release roadmaps link here instead of repeating them.
+How the harness stays current, and the reference for self-improvement (4.0.0): the harness finds
+its own gaps and breakages, opens one issue per root cause, has an AI plan and write the fix, runs
+the full gate on it until it is green, has an AI review it, and then asks people to review a ready
+pull request. **People always merge.** No harness identity can approve or merge a pull request,
+change a setting or a ruleset, or weaken a check. Self-improvement is **off by default**.
+
+Setting it up step by step: the Setup and usage guide ([USING.md](USING.md), [SETUP-GUIDE.md](SETUP-GUIDE.md)).
+Why it is built this way: [DECISIONS-4.0.md](DECISIONS-4.0.md). What still has to be proven live:
+[TO-TEST.md](TO-TEST.md). What the owner sets up: [TO-CONFIGURE.md](TO-CONFIGURE.md).
+
+Three words used throughout: a **signal** is something a detector found; a **task** is the one
+issue the harness opened for a signal, with at most one pull request; an **attempt** is one pushed
+head commit of that pull request with a finished gate run.
 
 ## Where it stands
 
-The harness keeps itself current and notices when it breaks. It does not yet improve itself.
-
-| Area | What already runs | Detects | Repairs |
+| Area | What runs | Detects | Repairs |
 |---|---|---|---|
-| Its own tools | Dependabot on the harness repo (daily), scanner images pinned by digest per release, HX-VERSIONS nightly | yes | yes, by PR |
-| New advisories | Advisory watch every 4 hours in product repos, EST-07 deadlines, overdue alerts | yes | no (a person fixes the app) |
+| Its own tools | Dependabot on the harness repo (daily), scanner images pinned by digest per release, HX-VERSIONS nightly | yes | yes, by pull request; a failing update becomes a `dependency-fix` task when self-improvement is on |
+| New advisories | Repo watch every 4 hours, EST-07 deadlines, overdue alerts | yes | no (a person fixes the app) |
 | Settings drift | GH-BASELINE nightly (about 70 rows on settings and rulesets) | yes | no (a person reruns `repo-baseline plan --apply`) |
-| Still running | Heartbeats and missed-run alert rules in Azure | yes | no |
-| Still correct | HX-SELFTEST on every harness PR, bypass reproducers on each release | yes, at release time | no |
-| Exceptions | Suppressions expire, warn windows capped at 90 days, "blocks soon" notices | yes | no |
+| Still running | Heartbeats and missed-run alert rules in Azure; SI-4 for a missed weekly self-improvement run | yes | no |
+| Still correct | HX-SELFTEST on every harness pull request, the planted scenarios at release time, the live drills every month (`drills.yml`) | yes | a drill that is not blocked becomes a `harness-fix` task |
+| What nothing covers | HX-COVERAGE nightly: what the repo holds against what its checks look at | yes | a `repo-config`, `new-gate` or `missing-test` task |
+| Exceptions | Suppressions expire, warn windows capped at 90 days, "blocks soon" notices, the weekly backlog report issue | yes | no |
 
-Repair is mostly manual on purpose: automatic repair of settings or rulesets would need an admin token in a workflow, which is a larger risk than the drift it fixes.
+Repair of settings and rulesets stays manual on purpose: it would need an admin token in a
+workflow, which is a larger risk than the drift it fixes.
 
 ## Start now (process only, no code)
 
 | Item | What | Owner |
 |---|---|---|
-| Monthly review | 30 minutes a month on the dashboards: open and overdue items, expiring exceptions, noisy rules, failed drills, coverage gaps. Record decisions as issues. | Named harness owner in the team |
+| Monthly review | 30 minutes a month on the dashboards: open and overdue items, expiring exceptions, noisy rules, failed drills, coverage gaps, the monthly self-improvement lessons issue. Record decisions as issues. | Named harness owner in the team |
 | Escape rule | When a security bug reaches `main` or production, or a pentest or review finds one the harness missed, open an issue with label `harness-escape` and do not close it until a security test or rule that would have caught it is merged. | Whoever finds it; reviewed in the monthly review |
 
-## Build order
+## 1. The flow
 
-### 1. Scheduled drills on real GitHub
+```
+detect (code only) -> one open issue per root cause (fingerprint)
+  -> create_issue (AI explains) -> review_issue (AI checks and refines once) -> plan (AI, added to the issue)
+  -> go-ahead: automatic under the start policy and the limits, or a person's harness-go-ahead label
+  -> code (AI) -> guard -> full gate -> red: a fix attempt, within the issue's limits -> green
+  -> review (AI) -> changes wanted: one more attempt within the limits
+  -> mark ready -> the full gate runs again on the final commit -> green: request the reviewers
+  -> a person reviews, approves and merges ("Fixes #n" closes the issue), or closes it
+```
 
-Moved out of this file: it is a planned feature, the monthly drill schedule ([TODO.md](TODO.md), row 29). Its results (a scenario that is not blocked) are still one of the signals item 7 works from.
+- **Issue first, always.** Every piece of work starts with an issue, a broken Dependabot update
+  included. The issue is the record and the trigger: its labels decide what happens next, the pull
+  request says "Fixes #n", and one status comment on the issue is kept current (state, wait or stop
+  reason, attempts, review rounds, spend, Actions minutes, the pull request).
+- **Code decides, AI writes.** Detection, the category, the risk class, the go-ahead, the limits,
+  the guard and every decision to act are code. AI output is either text that goes into an issue or
+  pull request (sanitised first) or JSON checked against a schema. An AI answer can slow or stop a
+  task; it can never unlock one (an answer with an `approve` or `merge` key is refused).
+- **No state of its own.** Every decision is recomputed each run from what GitHub records and an
+  agent cannot rewrite: label events with their actor, harness-written comments (only those by
+  `github-actions[bot]` or a login in `HARNESS_SI_WRITER_LOGINS` count), the pull request's commits,
+  the workflow runs per head commit.
+- **Draft while the agent works.** The agent's pull request stays a draft through the loop, and the
+  gate runs the full gate on it anyway (an agent pull request always gets the full gate). It is
+  marked ready only when it is green and the AI review passed; the full gate then runs once more on
+  the final commit, and only when that is green are people asked to review. A red pull request is
+  never marked ready.
+- **When the loop stops early** the issue gets `harness-needs-human`, the pull request stays a
+  draft, the status comment and one pull request comment say why with the numbers, and the issue is
+  assigned per `handoff_to` (empty: `owners.yml` routing).
 
-### 2. Coverage drift check
+The whole loop is one reusable workflow, `self-improve.yml`, called from a small caller in each repo
+(`harness/templates/caller/self-improve.yml`). Its triggers: weekly (Monday 03:41 UTC: the scan and
+the health check), by hand (`task`: scan, manual, report, health), a finished gate run (an agent
+pull request's attempt, a red Dependabot pull request, a red default-branch or scheduled run), issue
+labels and `/snooze` or `/wontfix` comments, and `pull_request_target` on agent pull requests only
+(run approval for the cloud agent, outcomes, rollback; it never checks out pull request code).
 
-**Why:** new code (endpoints, projects, infra, workflows, languages) can land outside every check. The full design is under "Design" below.
+### What finds the work (detectors)
 
-- Own workflow "Harness coverage check": on pushes to `main` that touch structural files, weekly, and manual. Not on PRs.
-- Deterministic detection, no AI in detection; one issue per new uncovered item (label `harness-coverage`), one Azure row; "accepted gaps" list with owner and expiry.
-- Optional AI analysis per item (GitHub Models, no Copilot seat) for the plan in the issue body.
-- Effort: S/M, endpoint detection M.
-
-#### Design
-
-A nightly check that inventories the repo and reports anything new that the harness does not cover. Warn only, never block; routed to the harness owner and the "Harness health" dashboard. Optionally also an information-only note on the PR that adds it.
-
-| New in the codebase | Why uncovered | Signal |
+| Detector | Finds | Category |
 |---|---|---|
-| New ecosystem | No gate or Dependabot entry | `package.json` with an SPA, `Dockerfile`, `requirements.txt` |
-| New project type | Type-specific rules missing | Azure Functions, Blazor, worker service |
-| Infra outside `infra_dir` | Checkov scans that folder only. Bicep elsewhere is covered since 3.4.0 (PR-07 `bicep_outside_infra_dir`, in pull requests) | `.tf`, ARM JSON elsewhere |
-| Solution or project not in `app.yml` | Not built or analysed. A .NET project outside the solution is covered since 3.4.0 (PR-01 `project_outside_solution`, in pull requests) | second `.sln`/`.slnx` |
-| Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
-| New public endpoints | No security test covers them | controllers or app service methods outside the login allowlist (UnauthenticatedRejectionTests) |
-| New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |
-| New workflows | Not harness callers | workflows using `secrets.` or `azure/login` |
-| New languages | No Semgrep rules | `.ts`, `.py`, `.ps1` |
+| Coverage (`HX-COVERAGE`) | A language, package ecosystem, infrastructure or pipeline file type with nothing that looks at it; a project outside the build; a critical path in `app.yml` with no test marked `[Trait("Harness", "critical:<name>")]`; a controller or application service no test names | `repo-config`, `new-gate` (the fix lands in the harness repo), `missing-test`, or `harness-fix` in the harness repo; pipeline gaps are an issue only |
+| Dependabot | A Dependabot pull request whose gate failed twice (once after one re-run) while the default branch is green, classified in code: build or test break, vulnerable package (issue only), flaky, infrastructure, red main (no task) | `dependency-fix`; the harness's own action and image pins are `harness-fix` |
+| Check ERROR | A check that reported ERROR in two scheduled runs in a row, or on a push to the default branch (a build break of the app is never a harness fix) | `harness-fix` or `repo-config` |
+| Deprecations | An action pin archived or two majors behind; runner deprecation notices by fixed pattern; `Deprecation` and `Sunset` API headers; a model id the provider no longer accepts | `harness-fix` |
+| Flaky tests (`HX-FLAKY`) | A test that passed and failed on the same commit, or flips on the default branch with no change | an issue only (a quarantine proposal), never an agent change |
+| Drills | A monthly drill that was not blocked, or blocked for the wrong reason (harness repo only) | `harness-fix` |
+| Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access | the chosen category |
 
-Design notes:
-- Detection is deterministic code (same answer every run, no licence, covered by self-tests). No AI in the detection.
-- Compare the inventory with `app.yml`, `checks.yml`, Dependabot config and rule sets; report only new, uncovered items. An "accepted gaps" list (owner, expiry) stops repeat noise.
-- Extends what HX-VERSIONS already does for package ecosystems.
-- Endpoint detection is the hard part (needs ABP routing conventions). Everything else is S/M effort; endpoints M.
+The coverage detector knows no specific gap. It builds two inventories and compares them: what
+the repo holds (file types by extension and shebang, package manifests and lock files,
+infrastructure and pipeline files, vendored and generated paths left out) and what is actually
+covered, read from the repo's own workflows and settings (the code scanning languages, the Semgrep
+packs, the Checkov scope, the Dependabot entries, the build and test scope in `app.yml`, the checks
+in the pinned harness). `harness/config/tool-capabilities.yml` only translates a tool setting into
+file types, the same way for every language the tool supports. Anything in the first inventory with
+nothing in the second is a gap: for example a repo that gains Go source or Terraform files with no
+check that reads them. A test fails if the detector code names a particular language, tool or repo.
 
-#### Decided shape (not scheduled)
+### Categories, risk and where the fix lands
 
-- **Own workflow**, "Harness coverage check", not part of the nightly: different cadence and permissions (`issues: write`, `models: read`).
-- **Triggers:** push to main touching structural files (`*.csproj`, `*.sln*`, `package.json`, `Dockerfile`, `infra/**`, `.github/workflows/**`, controllers and app services), weekly as a backstop, and manual. Not on PRs.
-- **AI analysis per new drift item** (GitHub Models from Actions, no Copilot seat): what changed and in which commit or PR, whether an existing check partly covers it or nothing does, why, and a plan (extend check X, add a new check, write a security test, or accept with reason and expiry). Confirm GitHub Models availability on the plan and that sending code snippets is acceptable.
-- **Where it goes:** one GitHub issue per drift item (label `harness-coverage`, the markdown plan as the issue body; durable, searchable, closes when fixed) plus one Azure row with the issue link for the "Harness health" dashboard, and on "Action needed" when risky.
+Risk is fixed in code; settings cannot change it.
 
-#### Copilot for the fix, not the detection (optional, later)
+| Category | Risk | Fix lands in | May change | May never change |
+|---|---|---|---|---|
+| `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files | `.github/**`, `.harness/**`, harness config; tests deleted or skipped |
+| `missing-test` | low | the product repo | new files in test projects | anything outside test projects; existing tests |
+| `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only) | workflows, rollout, suppressions, baselines, accepted access |
+| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
+| `harness-fix` | high | the harness repo | the files the issue's plan names (`- May change:` line) | the agent-locked paths |
 
-Tracked as item 7 below.
+A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
+the harness creates `harness-si/dep-<n>` at Dependabot's head commit and the agent adds the fix
+there ("Supersedes #N"; one comment on the Dependabot pull request links to it). Dependabot
+auto-merge never takes the fix pull request.
 
-When a gap is found, the nightly opens one issue per gap (label `harness-coverage`, max about 3 a night) and assigns it to the Copilot coding agent, which drafts a PR: Dependabot entry, `app.yml` / `test_globs` fix, or, most valuable, the missing security test for a new endpoint. The PR goes through the normal gate and code-owner review and is never auto-merged. Needs a paid Copilot plan (Pro+, Business or Enterprise) and uses Actions minutes. Same pattern as Copilot fix PRs for nightly security findings.
+## 2. Providers, engines and roles
 
-### 3. Escape tracking
+Five roles, each with its own provider, model and effort:
 
-**Why:** the rule set should grow from real misses, not guesses. Automates the escape rule above.
+| Role | What it does | Tools | Output |
+|---|---|---|---|
+| `create_issue` | Explains the signal in plain words | none | an issue section (sanitised) |
+| `review_issue` | Checks the issue is real, scoped, in the right category and repo | none | JSON: `ok`, `concerns`, `risk`, one revision |
+| `plan` | The implementation plan a person approves and the coder follows | read only | a plan section in the issue |
+| `code` | Writes the change and its tests | edit, build and test | a patch (engine `runner`) or commits (engine `cloud-agent`) |
+| `review` | Reviews the green diff against the issue and plan | read only | JSON: `verdict` (pass or changes), `findings` |
+
+| Provider | Text roles | Code role | Credentials (names only) | Model | Effort |
+|---|---|---|---|---|---|
+| `copilot` (default) | Copilot CLI in a job | engine `runner` or `cloud-agent` | organisation repo: none (`copilot-requests: write`); user-owned repo: `HARNESS_SI_COPILOT_TOKEN`; `cloud-agent` also `HARNESS_SI_AGENT_TOKEN` | yes | text roles and `runner`: through a generated CLI settings file; `cloud-agent`: not honoured (reported) |
+| `claude` | Claude Code headless | engine `runner` | `HARNESS_SI_ANTHROPIC_API_KEY`, or key-less federation variables | yes | yes |
+| `foundry` | Claude Code against the team's Microsoft Foundry resource | engine `runner` | none stored: Azure sign-in with OIDC (`HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_FOUNDRY_RESOURCE`) | a deployed model id (`auto` is a doctor problem) | yes |
+
+`model` is a provider model id or `auto`; `effort` is `low`, `medium`, `high`, `xhigh` or `max`. A
+value the provider or engine cannot honour is not an error: the run and the audit row say so, and
+`setup.sh self-improve doctor` lists it. `doctor --live` makes one tiny call per role to prove each
+model id and effort is accepted. The prompts are fixed files in `harness/selfimprove/prompts/`,
+released with the harness; a repo cannot change them.
+
+**Two engines for the code role** (default `runner`, decision D1):
+
+| | `runner` (every provider) | `cloud-agent` (Copilot only) |
+|---|---|---|
+| Where the AI runs | a harness job with a read-only token and no GitHub write credential | GitHub's hosted Copilot cloud agent session |
+| Who pushes | a second job with no AI: it checks the patch, runs the guard, then pushes with the harness GitHub App to `harness-si/<issue>-<slug>` and opens the draft pull request | the agent, to its own `copilot/...` branch |
+| Guard before the code is on a branch | yes | no: the guard runs on each pushed head before its held workflow runs are approved |
+| Token to start | none beyond the App and the AI credential | a person's or machine user's token (`HARNESS_SI_AGENT_TOKEN`); its owner cannot approve the pull request |
+| Effort honoured | yes | no |
+| Network sandbox | none on a hosted runner (see the security model) | the agent's firewall |
+
+The patch a `runner` job hands over is refused before any push when it holds a binary, a symlink,
+a submodule, a mode change, a rename, a `.git` path, a `never_send` file, a secret, more than 100
+files or more than 1 MB, or anything the guard refuses. A refused patch is never pushed; the task
+stops with the reason.
+
+## 3. Settings
+
+`.harness/self-improve.yml` (template `harness/templates/settings/self-improve.yml`, defaults
+`harness/config/self-improve.yml`), read from the default branch only. Every key, with the default:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | the repo's half of the switch (section 4) |
+| `provider` | `copilot` | the default provider for every role |
+| `code_engine` | `runner` | `runner` or `cloud-agent` (Copilot only) |
+| `start` | `low-risk` (the template ships `never`) | who may begin work without a person (below) |
+| `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`, `adaptive`) for `review` |
+| `categories.<name>.enabled` | `true` | a switched-off category is reported, not acted on; `per_issue` may be overridden per category |
+| `per_issue` | 3 attempts, USD 5, 90 Actions minutes, 24 hours, 2 review rounds | the issue's limits (below) |
+| `limits` | 3 automatic starts a day, 8 a week, 2 open agent pull requests, USD 10 a day, USD 50 a month, 3 issues per run, 30 days reopen cooldown | the global limits (below) |
+| `go_ahead_by` | `[]` (repo admins) | who may give the go-ahead, raise limits, ask for work and roll back; never a bot |
+| `handoff_to` | `[]` (`owners.yml` routing) | who is assigned when a task stops |
+| `data` | empty approval; `never_send` key and certificate files and `appsettings.Production.json` | nothing is sent to any provider until `approved_by` and `approved_on` are filled in |
+| `accepted_gaps` | `[]` | `signal`, `owner`, `reason`, `expires` (at most 180 days ahead): a known gap that is not raised |
+| `agent_editable_workflows` | `kind: code-scanning` | harness repo only, central file only (section 7) |
+
+Ceilings in code, not in the file: at most 6 attempts (raises included) and at most 2 review rounds.
+
+**The start policy** (`start:`):
+
+| Value | Starts on its own | Waits for `harness-go-ahead` |
+|---|---|---|
+| `never` | nothing | every issue |
+| `low-risk` | `dependency-fix`, `missing-test` | `repo-config`, `new-gate`, `harness-fix`, and anything that touches the harness's own pins |
+| `always` | everything | nothing, until a limit is reached |
+
+Start a repo on `never` for its first week, then `low-risk`.
+
+**The go-ahead** is a person's permission to start work (spend AI time and Actions minutes); it is
+never approval of code. It counts only when the issue timeline shows the label `harness-go-ahead`
+was applied by a login in `go_ahead_by` (a repo admin when the list is empty), who has write or
+admin permission at that moment, is not a bot or an agent, and nobody but the harness edited the
+issue text after the label. Otherwise the label is removed with a note. A category label a person
+changes is not trusted: the task is treated as high risk.
+
+**Per-issue limits** (reaching one stops the task and hands it over with the numbers):
+
+| Limit | Default | Measured from |
+|---|---|---|
+| Fix attempts | 3 | head commits of the pull request with a finished gate run |
+| AI budget | USD 5 | each provider call's reported cost (Claude, Foundry); an estimate from tokens for the Copilot CLI; the agent tasks API or a fixed estimate per session for the cloud agent |
+| Actions minutes | 90 | run durations of the gate and coder runs for this pull request |
+| Wall time | 24 hours | from the start |
+| Review rounds | 2 | AI reviews |
+
+A person allowed to give the go-ahead can raise one issue's limits: `harness-raise:attempts` adds 2
+attempts (never past 6), `harness-raise:budget` doubles the budget and the minutes once. A raise
+resumes a task that stopped on that limit.
+
+**Global limits**: automatic starts per day (UTC calendar day) and per week (the last 7 days), open
+agent pull requests, AI spend per day and per UTC calendar month. When one is reached, new issues
+are still written in full but get `harness-waiting` with the limit named, and wait for a person's
+go-ahead; a go-ahead starts that issue whatever the counters say. The provider's own budget (a
+Copilot budget, an Anthropic Console workspace limit, an Azure budget) is the hard stop behind the
+monthly figure.
+
+Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_per_day`,
+`auto_starts_per_week`, `open_agent_prs`, `spend_usd_per_day`, `spend_usd_per_month`,
+`data_not_approved`. Stop reasons: `switched_off`, `protected_path`, `outside_category`,
+`check_weakened`, `no_go_ahead`, `patch_refused`, `infrastructure` (after one re-run),
+`same_failure` (the same failure fingerprint twice), `limit_attempts`, `limit_budget`,
+`limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
+`review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
+Dependabot pull request turned green), `provider_error`, `data_not_approved`. What a person does
+next: raise a limit with a raise label, take over the draft pull request, or close the issue.
+
+## 4. On and off
+
+| Switch | Where | Effect |
+|---|---|---|
+| Master | repo variable `HARNESS_SELF_IMPROVE`: exactly `on` is on; anything else, or unset, is off (the default) | off: every job of `self-improve.yml` is skipped at job level; no AI call, no issue, no pull request, no comment. HX-COVERAGE and HX-FLAKY still report, and HX-SELFIMPROVE watches for activity while off (they are nightly checks) |
+| Per repo | the same variable per repo, and `enabled: true` in that repo's `.harness/self-improve.yml` | both must be on |
+| Per category | `categories.<name>.enabled` | signals of that category are reported, not acted on |
+| One command | `harness/azure/setup.sh self-improve settings\|on\|off\|status\|doctor` (`--repo OWNER/REPO`, `--all-repos`; `doctor --live`) | `settings` stages the repo's file for a pull request; `on` is refused until the repo's file on the default branch is valid, enabled and data-approved; `off` is never refused. GitHub only, no Azure sign-in |
+| Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
+
+The variable is read at the start of every run and again before each AI call and each write, so
+switching off takes effect within the run in progress at the next step; an unreadable variable
+counts as off. A cloud agent session already running is not stopped by the variable (GitHub has no
+cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
+Draft pull requests stay as they are for a person to close.
+
+**Finding issues and the backlog report have their own switch**, `HARNESS_FINDING_ISSUES` (off
+unless exactly `on`), because they use no AI. The repo nightly's `finding-issues` job then opens one
+issue per nightly finding (label `harness-finding`, owner from `owners.yml`, due date by severity:
+critical 7, high 14, medium 30, low 90 days; closed when a full run no longer finds it, reopened if
+it returns; one a person closed as not planned stays closed; at most 10 new a run) and, on Mondays,
+keeps one backlog report issue current (suppressions and baselines expiring, gates about to block,
+accepted gaps expiring, snoozes ending, dismissals due, open tasks, overdue finding issues).
+
+## 5. Snooze, dismiss, outcomes and rollback
+
+**Snooze** a suggestion: the label `si:snooze` or a `/snooze 30d` comment from a repo writer. The
+default is 30 days, at most 180. The issue closes as not planned with the date; when the date passes
+and the gap still exists, the same issue reopens.
+
+**Dismiss** it (acknowledged, will not fix): the label `si:wontfix` or a `/wontfix <reason>`
+comment (a reason is required). The harness posts the entry to add to
+`.harness/self-improve-ignores.yml` (fingerprint, reason, who, date, optional `review_by`, default
+and at most one year); a person adds it with a reviewed pull request. Until it merges, the
+dismissal holds like a 30-day snooze. The detector never raises that fingerprint again until
+`review_by`; a changed gap has a new fingerprint and is a new suggestion.
+
+Only repo writers may snooze or dismiss; a bot or agent never can. The secrets, workflow hardening
+and build classes cannot be dismissed, only snoozed, at most 30 days. An issue closed as not
+planned any other way stays closed for `reopen_cooldown_days`; a root cause that comes back after
+its issue was closed as completed gets a new issue.
+
+**Outcomes and lessons.** When an agent pull request is merged, closed unmerged or gets changes
+requested, the harness records it on the task issue with an audit row and asks once for one reason
+label from a person: `si-reject:wrong-fix`, `not-needed`, `too-big`, `unsafe`, `style` or `other`.
+One lessons issue a month lists the counts per category, the acceptance rate, rollbacks, the reasons,
+and proposed instruction changes for a person to make.
+
+**Rollback.** The label `si-rollback` on a merged agent pull request, from someone in `go_ahead_by`
+(admins when empty), opens GitHub's own revert pull request (with the harness App, so the gate runs
+on it), records the reason and closes the task issue as not planned, so the same signal waits for
+the cooldown. Anyone else's label is removed with a note. HX-BOTPR recognises the revert when it is
+exactly the revert of that merge commit; a person reviews and merges it.
+
+## 6. Agent instructions and flaky tests
+
+`python -m harnesslib agents-md --write` renders `harness/templates/agents/self-improve-agent.md`
+with the repo's settings (how it builds and tests, its critical paths, the pr-gate checks, the
+agent-locked paths, the draft pull request rules) between two markers in `AGENTS.md`, and in
+`CLAUDE.md` (unless it imports `@AGENTS.md`) and `.github/copilot-instructions.md` when they exist.
+`--check` exits 1 with `agent_instructions_stale`, and HX-SELFIMPROVE reports the same. These files
+are agent-locked: a person's pull request updates them, after each harness upgrade.
+
+`.harness/flaky-tests.yml` quarantines a flaky test (owner, reason, at most 30 days, never a test in a
+security test project). It is agent-locked. A dependency fix is never started by a failure of a
+quarantined test only.
+
+## 7. Security model
+
+- **AI jobs hold no GitHub write credential.** The AI jobs get `contents`, `issues` and
+  `pull-requests` read, plus `copilot-requests: write` or `id-token: write` only where their
+  provider needs it, and only the credential of the provider the settings name. Every checkout in
+  them uses `persist-credentials: false`. The `runner` code job refuses to start when the App key,
+  an agent token, `GH_TOKEN` or a persisted checkout credential is present; its only output is a
+  patch file.
+- **The harness GitHub App token exists only in the jobs that push**: the push job (after the
+  guard, no AI in it) and the rollback job, both in the environment `harness-self-improve`. The App
+  has Contents, Pull requests and Issues write, down-scoped per job; Workflows only in the harness
+  repo while `agent_editable_workflows` is not empty; never Administration.
+- **Every self-improvement secret is an environment secret** in `harness-self-improve`
+  (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
+  verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
+- **Agent-locked paths** (`harnesslib/agentpaths.py`, `LOCKED_PATTERNS`): workflows and local
+  actions, CODEOWNERS, `.github/hooks`, `.github/agents`, the Copilot and agent instructions
+  (`AGENTS.md`, `CLAUDE.md`, `.claude/`), `.gitattributes`, `.gitmodules`, the self-improvement
+  settings and ignores, rollout, suppressions, baselines, accepted access, advisory decisions,
+  alert routes, the flaky quarantine, the guard and scanner ignore files, the startup smoke test
+  projects and template, the drill table, and in the harness repo the code that judges an agent pull
+  request and what products copy and run. No agent pull request and no agent patch may touch them,
+  whatever the category. Hooks for Copilot and Claude Code (`harness/selfimprove/hooks/`) refuse
+  such edits early; they are a belt (a shell can bypass them), not the control.
+- **HX-BOTPR is the control** (locked, pr-gate policy job). It judges a pull request whose author is
+  a bot other than Dependabot or a login in `HARNESS_AGENT_LOGINS`, any pull request with an agent
+  commit, and any pull request from `harness-si/` or `copilot/`, with identity from the event
+  payload and the API only (labels never count). It fails with `protected_path`, `outside_category`,
+  `no_go_ahead`, `check_weakened` (the weakening detector: a check removed or made optional, a lock
+  set smaller, a rollout mode loosened or a date moved later, a suppression, baseline or allowlist
+  line added, a plant removed or changed, a test deleted or skipped, `continue-on-error`, a new `if:`
+  or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed) or `no_task`.
+  **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
+  pull request code runs, so an agent pull request cannot change the code that judges it.
+- **The one workflow exception** (harness repo only, decision D5): some coverage gaps can only be
+  closed in a workflow file. An agent pull request may change a workflow whose jobs use only the
+  code scanning actions (recognised by content, never by name; never the gate, release,
+  self-improve or nightly workflows) only with a person's go-ahead, and only by adding values to a
+  step's `with:` block or a job's matrix: no new step, job, trigger, secret reference, environment,
+  permission or expression, nothing removed, actions pinned. Any other workflow change arrives as a
+  `workflow-job.yml` snippet a reviewer pastes.
+- **Untrusted text** (Dependabot bodies, commit messages, issue and pull request text, tool output,
+  logs) is never interpolated into a `run:` line, never reaches a role with tools, and is passed to
+  a model only as quoted data. What the coder is told is written by the harness from structured
+  fields. AI answers are cleaned before anything publishes them (no HTML comments, hidden
+  characters, mentions, closing keywords or HTML).
+- **Data governance.** Nothing is sent before the repo's data approval; `never_send` paths are
+  withheld; every prompt and answer is scanned with secrets rules and refused on a hit; prompts are
+  stored as a hash and a size only.
+- **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
+  could send repo source out. For a private repo with sensitive code use `cloud-agent` (firewall),
+  or wait for an egress-limited runner (later).
+- **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
+  self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
+  merged a harness pull request). While off it fails on `activity_while_off`: since the switch went
+  off (at most the last 26 hours), a task issue opened or worked by the harness, an agent pull
+  request opened or pushed to, or a self-improvement label added by a harness or agent identity (a
+  person's labels, finding issues and a team's own Copilot pull requests are not activity); with
+  nothing found it shows as not running (`self_improve_off`), never as a pass. While on it also fails
+  on `agent_instructions_stale`. Missing credentials (`credentials_missing`) are reported by
+  `setup.sh self-improve doctor` and the self-improvement run, not the nightly.
+
+## 8. Azure rows and alerts
+
+Every step writes one `self_improve_event` row (stage `detect`, `issue`, `issue-review`, `plan`,
+`go-ahead`, `start`, `attempt`, `review`, `ready`, `handoff`, `stop`, `outcome`, `misuse`, `snooze`,
+`dismiss`; actor, provider, model, effort and whether honoured, attempt, result, reason, prompt hash
+and size, estimated spend, the fingerprint as `dedup_key`), and the nightly sends one
+`self_improve_status` row per repo, also while switched off.
+`python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
+step `core`) and never sends from a `pull_request` or `pull_request_target` run.
+
+| Rule | Fires when | Goes to |
+|---|---|---|
+| SI-1 `si1-guard-violation` | HX-BOTPR failed with `protected_path` or `check_weakened`, or a patch was refused before push | e-mail and Teams |
+| SI-2 `si2-misuse` | a go-ahead or rollback label from someone not allowed, activity while switched off, a merge by a harness identity | e-mail and Teams |
+| SI-3 `si3-cap-reached`, `si3-stops-this-week` | any limit reached, or three stopped tasks in a week | e-mail and Teams |
+| SI-4 `si4-weekly-run-missed` | the switch is on and no weekly run in 8 days | e-mail and Teams |
+| SI-5 `si5-drill-not-blocked` | a monthly drill passed the gate | e-mail and Teams; page it by moving the item to `wake_up` in `alert-routes.yml` (decision D8) |
+
+The "Harness health" dashboard has a "Self-improvement" row: on or off per repo with the reason,
+tasks open, waiting, working and needing a person, snoozed and dismissed suggestions, the limits'
+counters and spend, tasks per category with accepted and rejected and the acceptance rate, attempts
+per task, hours to green and to merge, stops and waits by reason, and the scheduled drills.
+
+## 9. Still open
+
+The 3.x plan numbered seven build items: 1 scheduled drills (built in 4.0.0, `drills.yml`), 2 the
+coverage drift check (built: HX-COVERAGE and the coverage detector), 3 escape tracking, 4
+effectiveness numbers, 5 accepted risks with review dates, 6 the upgrade helper, 7 AI-drafted
+improvement pull requests (built: self-improvement, sections 1 to 8). Items 3 to 6 are open:
+
+### Escape tracking
+
+Item 3. **Why:** the rule set should grow from real misses, not guesses. Automates the escape rule above.
 
 - Issue template and label `harness-escape`.
-- Nightly check: an open `harness-escape` issue older than 30 days with no linked merged PR that adds a test or rule is a warning; on "Action needed".
-- Count of escapes per quarter on the dashboard.
-- Effort: S.
+- Nightly check: an open `harness-escape` issue older than 30 days with no linked merged pull
+  request that adds a test or rule is a warning; on "Action needed".
+- Count of escapes per quarter on the dashboard. Effort: S.
 
-### 4. Effectiveness numbers
+### Effectiveness numbers
 
-**Why:** without numbers nobody can tell whether a rule helps or only adds noise.
+Item 4. **Why:** without numbers nobody can tell whether a rule helps or only adds noise.
 
-- Per check: blocks, warnings, suppressions and dismissals (false positive signal), time to fix by severity, warn-to-block conversions, drill pass rate (item 1), escapes (item 3).
-- Panels on the 3.3 dashboards; a quarterly summary issue.
-- A rule with many dismissals is a candidate to tune; a check that never fires is a candidate for a drill.
-- Effort: M (after the 3.3 collectors).
+- Per check: blocks, warnings, suppressions and dismissals (false positive signal), time to fix by
+  severity, warn-to-block conversions, drill pass rate, escapes.
+- A rule with many dismissals is a candidate to tune; a check that never fires is a candidate for a
+  drill. The self-improvement acceptance numbers (section 8) are the first part. Effort: M.
 
-### 5. Accepted risks with review dates
+### Accepted risks with review dates
 
-**Why:** an advisory with no fix (example: an editor component with an open XSS advisory and no patched version) needs a recorded decision, not a permanent open alert, and that decision must come back for review.
+Item 5. **Why:** an advisory with no fix needs a recorded decision, not a permanent open alert, and that
+decision must come back for review.
 
-- Time-limited acceptance records in the same model as `suppressions.yml`: owner, approver, reason, compensating control, expiry.
-- Shown on "Action needed"; expiry turns it back into an open item; HX-POLICY caps the expiry.
-- Effort: M. (Moved here from the 3.4 roadmap.)
+- Time-limited acceptance records in the same model as `suppressions.yml`: owner, approver, reason,
+  compensating control, expiry; shown on "Action needed"; HX-POLICY caps the expiry. Effort: M.
 
-### 6. Upgrade helper
+### Upgrade helper
 
-**Why:** some releases need hand edits beyond the version bump, so product repos lag behind.
+Item 6. **Why:** some releases need hand edits beyond the version bump, so product repos lag behind.
 
-- Manual workflow in a product repo: reads the CHANGELOG upgrade steps for the target version and opens one PR with the mechanical edits (caller pins, template comments, new config keys), listing the manual steps that remain (Azure deploy, baseline apply).
-- HX-VERSIONS already warns when the pin is behind; this makes acting on it cheap.
-- Effort: M.
+- A manual workflow in a product repo reads the CHANGELOG upgrade steps for the target version and
+  opens one pull request with the mechanical edits, listing the manual steps that remain. Effort: M.
 
-### 7. AI-drafted improvement PRs (Copilot coding agent)
+### Later, not 4.0.0
 
-**Why last:** it turns the signals from items 1 to 6 into draft fixes, so it needs those signals first.
-
-Sources it can work from, each as an issue it is assigned to:
-
-| Signal | Example draft |
-|---|---|
-| Failed drill (1) | Fix the check or ruleset that let the drill through |
-| Coverage gap (2) | Dependabot entry, `app.yml` / `test_globs` fix, a missing security test for a new endpoint |
-| Escape (3) | Security test or Semgrep rule that would have caught it |
-| Noisy rule (4) | Narrower rule or better fix hint |
-| Upgrade friction (6) | Template or doc fix for the step that needed hand edits |
-| Nightly or 4-hourly findings | Package upgrade or code fix for an open alert |
-| New scanner rule packs | Trial a new rule in warn mode with a rollout entry |
-
-Guardrails:
-- Drafts PRs only. Every PR runs the full gate and needs code-owner review; never auto-merged.
-- Changes to locked policy files (`policy.py`, rollout and suppression files, workflows) always need the harness owner's review; drills (item 1) must pass on its branch.
-- At most about 3 assigned issues a night.
-- Needs a paid Copilot plan with the coding agent (Business: about USD 19 per user per month) and uses Actions minutes. GitHub Models can do analysis-only parts without a seat.
-- Effort: S to wire up once items 1 to 4 produce issues.
+A live evaluation set for the AI roles (offline contract tests only today), an egress-limited
+runner for engine `runner`, a deployed test environment, the coverage check's harness area (a check
+with no test or plant) and its changed-line coverage phase, a scheduled run of the offline planted
+scenarios.
 
 ## Deliberately not built
 
 | Item | Why not |
 |---|---|
 | Automatic repair of settings and ruleset drift | Needs an admin token in a workflow; a stolen or misused token could switch the gate off. Drift is detected nightly and repaired by a person with `repo-baseline plan --apply`. |
-| Auto-merge of any harness or security PR | A person reviews every change to what blocks. |
+| Auto-merge of any harness, security or agent pull request | A person reviews and merges every change; no harness identity can approve or merge. |
+| An agent editing workflows, rollout, suppressions or its own instructions | Those decide what the gate does; only the narrow code scanning exception above exists. |

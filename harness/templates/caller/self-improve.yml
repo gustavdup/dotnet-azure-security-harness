@@ -11,11 +11,11 @@ run-name: "Self-improvement (${{ github.event_name }})"
 
 on:
   schedule:
-    - cron: "41 3 * * 1"   # weekly: the scan, the backlog report, the health check
+    - cron: "41 3 * * 1"   # weekly: the scan and the health check
   workflow_dispatch:
     inputs:
       task:
-        description: "scan (all detectors), manual (a request: category and text, or an issue number), report or health"
+        description: "scan (all detectors), manual (a request: category and text, or an issue number), report (the monthly lessons issue) or health"
         type: choice
         options: [scan, manual, report, health]
         default: scan
