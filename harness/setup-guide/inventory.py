@@ -64,11 +64,24 @@ PENDING_WORKFLOWS: dict[str, str] = {
     "drills.yml": "4.0.0 scheduled drills (TODO rows 29, 55); the guide section is written by group Q1 in wave 2",
 }
 
+# 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
+# secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
+# removes this entry (then every item of the workflow needs its guide entry again).
+PENDING_WORKFLOWS: dict[str, str] = {
+    "self-improve.yml": "4.0.0 self-improvement workflow and caller; the guide section is written by group Q1 in wave 2",
+}
+
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
     ("script", "notify.sh"): "job-internal: the workflows' Teams sender; people use the notify settings instead",
     ("script", "archive-digest.sh"): "job-internal: pr-gate and full-scan seal the results archive with it",
     ("script", "ai-role.sh"): "job-internal: the self-improve workflow runs one AI text role with it",
+    ("script", "si-route.sh"): "job-internal: the self-improve workflow decides what a run does with it",
+    ("script", "si-start-record.sh"): "job-internal: the self-improve workflow passes a start or fix between jobs with it",
+    ("script", "si-parent.sh"): "job-internal: the self-improve workflow finds the commit a change is made on with it",
+    ("script", "si-dependabot.sh"): "job-internal: the self-improve workflow re-runs and scans red Dependabot pull requests with it",
+    # 4.0.0 W1: the caller template, pending with PENDING_WORKFLOWS (Q1 removes this line too).
+    ("team-file", "self-improve.yml"): "4.0.0 self-improvement caller template; the guide entry is written by group Q1 in wave 2",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
@@ -158,6 +171,8 @@ def workflows() -> list[dict]:
             out.append(_item("environment", name, src))
     # The callers a product repo copies: their own schedules, variables and secrets.
     for f in sorted((REPO / "harness" / "templates" / "caller").glob("*.yml")):
+        if f.name in PENDING_WORKFLOWS:
+            continue
         text = f.read_text(encoding="utf-8")
         data = yaml.safe_load(text) or {}
         on = data.get("on", data.get(True)) or {}
