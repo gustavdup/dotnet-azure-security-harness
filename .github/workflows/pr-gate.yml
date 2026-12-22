@@ -909,9 +909,11 @@ jobs:
           python -m harnesslib start HX-ACTIONLINT
           set +e
           # vulnerability-alerts (a documented job-token scope, EST-07) and job.workflow_repository (a
-          # documented job context property, the harness step) are newer than this actionlint.
+          # documented job context property, the harness step) are newer than this actionlint, and so is
+          # copilot-requests (the Copilot CLI billed to the organization, self-improve.yml 4.0.0).
           docker run --rm -v "$PWD":/repo -w /repo "$ACTIONLINT_IMAGE" -no-color \
             -ignore 'unknown permission scope "vulnerability-alerts"' -ignore 'property "workflow_repository" is not defined' \
+            -ignore 'unknown permission scope "copilot-requests"' \
             .github/workflows/*.yml harness/templates/caller/*.yml > harness-out/actionlint.txt 2>&1
           code=$?
           cat harness-out/actionlint.txt

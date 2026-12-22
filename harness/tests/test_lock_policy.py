@@ -496,7 +496,10 @@ def test_every_wf_rule_is_classified():
     assert {"wf-verdict-continue-on-error", "wf-verdict-template", "wf-verdict-if", "wf-verdict-needs", "wf-verdict-output",
             "wf-verdict-duplicate", "wf-verdict-placement", "wf-verdict-name-expression", "wf-pull-request-target",
             "wf-harness-ref", "wf-harness-source", "wf-harness-image", "wf-harness-missing", "wf-runner",
-            "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker"} == G.WF_INTEGRITY_RULES
+            "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker",
+            # 4.0.0 (W1): the pin's channel and release, and the self-improvement workflow's rules.
+            "wf-harness-channel", "wf-harness-release", "wf-si-switch", "wf-si-untrusted", "wf-si-ai-credential",
+            "wf-si-write-secret", "wf-si-write-scope"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy

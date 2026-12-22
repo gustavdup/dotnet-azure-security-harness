@@ -47,6 +47,11 @@ components:
   - { id: actions/dependency-review-action, name: actions/dependency-review-action, type: action, pinned_in: workflows,
       updated_by: github-actions, latest_from: { github_release: actions/dependency-review-action },
       advisories: { ecosystem: actions, package: actions/dependency-review-action } }
+  # 4.0.0 (W1): self-improve.yml (the AI command lines need Node; the push job's harness App token).
+  - { id: actions/setup-node, name: actions/setup-node, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/setup-node }, advisories: { ecosystem: actions, package: actions/setup-node } }
+  - { id: actions/create-github-app-token, name: actions/create-github-app-token, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/create-github-app-token }, advisories: { ecosystem: actions, package: actions/create-github-app-token } }
   - { id: azure/login, name: azure/login, type: action, pinned_in: workflows, updated_by: github-actions,
       latest_from: { github_release: Azure/login }, advisories: { ecosystem: actions, package: azure/login } }
   - { id: github/codeql-action, name: github/codeql-action (init, analyze), type: action, pinned_in: workflows,
