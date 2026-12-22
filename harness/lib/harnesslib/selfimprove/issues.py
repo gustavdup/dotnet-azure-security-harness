@@ -1,16 +1,234 @@
 """The issue engine (plan 3.6): the fixed sections, the labels, the one status comment; also
-one issue per nightly finding (row 16).
+one issue per nightly finding (row 16). Group C2, 4.0.0.
 
-Stub from group F0 (4.0.0 wave 0). Owner from now on: group C2. Keep the names and signatures
-below (other groups build against them; scratchpad naming-400.md); add anything else you need.
-Until built, each function raises NotImplementedError, which the CLI reports as exit 4 (never a pass).
+    title, body = render(signal, settings, IssueText(...))   # the task issue, every section present
+    n = open_or_update(gh, repo, signal, settings)           # one issue per fingerprint (dedupe)
+    set_status(gh, repo, n, task, ["attempt 2 pushed"])      # the one status comment, kept current
+
+Trust: the harness reads a marker (the fingerprint line of an issue, the status comment, a
+finding issue) only from text the harness itself wrote: the author must be one of HARNESS_AUTHORS.
+Anyone can open an issue whose first line looks like a marker; it is ignored.
+
+Untrusted text (evidence messages, file and package names, AI output) is quoted, never trusted:
+evidence goes in a fenced block marked as quoted data (the fence is longer than any backtick run in
+it), names go in code spans, AI text has headings, HTML and mentions defused. AI text only ever
+fills the explanation, the proposal and the concerns; the marker, the evidence, the acceptance
+criteria, the category and risk, and the limits are written by the harness from the signal.
+
+Binding contract: scratchpad naming-400.md sections 5 and 8.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import re
+import sys
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from . import names
+from .model import RISK, Category, Signal, Task
 
 SECTIONS = ("What failed or is missing", "Evidence", "Affected", "Suspected cause and proposed approach",
             "Acceptance criteria", "Category and risk", "Limits", "Who does what")
+
+# Logins whose issues and comments the harness trusts as its own (the workflow token). Markers in
+# text by anyone else are ignored. An App identity for engine runner is added here when it writes issues.
+HARNESS_AUTHORS = ("github-actions[bot]",)
+
+MAX_BODY = 60000            # GitHub refuses an issue body or comment over 65536 characters
+MAX_LOG_LINES = 40          # status comment log lines kept (oldest dropped)
+MAX_AI_TEXT = 6000          # characters of one AI text (explanation, plan) shown
+MAX_CONCERNS = 10
+MAX_NEW_FINDING_ISSUES = 10  # new finding issues per run (row 16); the rest wait for the next run
+DUE_DAYS = {"critical": 7, "high": 14, "medium": 30, "moderate": 30, "low": 90}
+NOT_RAN = frozenset({"ERROR", "MISSING", "NOT_RUN", "NOT_CONFIGURED", "BASELINE"})
+FINDING_OUTCOMES = frozenset({"BLOCK", "WARN"})
+_CHECK_ID = re.compile(r"^[A-Z][A-Z0-9-]{1,40}$")
+_MARK_FINDING_RE = re.compile(r"<!-- harness-si:finding check=([A-Z][A-Z0-9-]{1,40}) key=([0-9a-f]{16}) -->")
+
+
+# ------------------------------------------------------------------ quoting untrusted text
+
+
+def one_line(value, limit: int = 300) -> str:
+    """Control characters and line breaks become spaces, runs of spaces collapse, capped."""
+    s = re.sub(r"[\x00-\x1f\x7f  ]+", " ", str(value if value is not None else ""))
+    return re.sub(r" {2,}", " ", s).strip()[:limit]
+
+
+def _defuse(s: str) -> str:
+    """No mention, issue reference, HTML (so no hidden marker) or heading survives."""
+    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    s = re.sub(r"@(?=[A-Za-z0-9])", "@​", s)
+    s = re.sub(r"#(?=\d)", "#​", s)
+    return s
+
+
+def code_span(value, limit: int = 200) -> str:
+    """A name from outside (file, package, test) as an inline code span: inert markdown."""
+    s = one_line(value, limit).replace("`", "'")
+    return f"`{s}`" if s else "`-`"
+
+
+def fence(lines: list[str]) -> str:
+    """Lines as a fenced block; the fence is longer than any backtick run inside, so nothing escapes."""
+    longest = max([len(m) for ln in lines for m in re.findall(r"`+", ln)] + [2])
+    f = "`" * (longest + 1)
+    return "\n".join([f + "text", *lines, f])
+
+
+def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
+    """AI output shown as markdown: control characters out, headings flattened, HTML and mentions
+    defused, length capped. Never trusted, never parsed for commands or markers."""
+    s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", str(value or "")).replace("\r\n", "\n")
+    s = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]*", "", s)
+    s = _defuse(s).strip()
+    if len(s) > limit:
+        s = s[:limit].rstrip() + "\n\n(cut at %d characters)" % limit
+    return s
+
+
+def _try_sanitize(value: str, limit: int) -> str:
+    """Group A1's sanitiser when it is built (secrets masked, cap); the local quoting applies either way."""
+    try:
+        from . import sanitize
+        return str(sanitize.text(value, limit=limit))
+    except Exception:  # noqa: BLE001 - not built yet, or refused: fall back to the local rules
+        return one_line(value, limit)
+
+
+# ------------------------------------------------------------------ GitHub helpers
+
+
+def is_harness_author(user) -> bool:
+    login = (user or {}).get("login", "") if isinstance(user, dict) else str(user or "")
+    return login in HARNESS_AUTHORS
+
+
+def _labels(issue: dict) -> list[str]:
+    return [x["name"] if isinstance(x, dict) else str(x) for x in issue.get("labels") or []]
+
+
+def find_by_fingerprint(gh, repo: str, fingerprint: str) -> dict | None:
+    """The harness's task issue for a fingerprint: the open one, else the most recent closed one.
+    Only issues the harness opened count (author check); pull requests carrying the label do not."""
+    best = None
+    for i in gh.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK}):
+        if i.get("pull_request") or not is_harness_author(i.get("user")):
+            continue
+        if names.fingerprint_from_body(i.get("body") or "") != fingerprint:
+            continue
+        if i.get("state") == "open":
+            if best is None or best.get("state") != "open" or i["number"] > best["number"]:
+                best = i
+        elif best is None or (best.get("state") != "open" and i["number"] > best["number"]):
+            best = i
+    return best
+
+
+def status_comment(gh, repo: str, issue_number: int) -> dict | None:
+    """The one status comment (first line names.MARK_STATUS, written by the harness)."""
+    for c in gh.paginate(f"/repos/{repo}/issues/{issue_number}/comments"):
+        first = (c.get("body") or "").split("\n", 1)[0].strip()
+        if first == names.MARK_STATUS and is_harness_author(c.get("user")):
+            return c
+    return None
+
+
+_ROW = re.compile(r"^\| (?P<k>[^|]+?) \| (?P<v>.*) \|$")
+
+
+def parse_status(body: str) -> tuple[dict, list[str]]:
+    """(fields, log lines) of a status comment the harness wrote."""
+    fields: dict[str, str] = {}
+    log: list[str] = []
+    in_log = False
+    for line in (body or "").splitlines():
+        if line.strip() == "#### Log":
+            in_log = True
+            continue
+        if in_log:
+            if line.startswith("- "):
+                log.append(line[2:])
+            continue
+        m = _ROW.match(line.strip())
+        if m and m.group("k") not in ("Field", "---"):
+            fields[m.group("k")] = m.group("v")
+    return fields, log
+
+
+def status_fields(gh, repo: str, issue_number: int) -> dict:
+    c = status_comment(gh, repo, issue_number)
+    return parse_status(c["body"])[0] if c else {}
+
+
+def _task_fields(task: Task | None) -> dict:
+    if task is None:
+        return {}
+    usage = task.usage
+    return {
+        "State": task.state,
+        "Wait reason": task.wait_reason or "",
+        "Stop reason": task.stop_reason or "",
+        "Started by": task.started_by or "",
+        "Attempts used": str(task.attempts),
+        "Review rounds": str(task.review_rounds),
+        "Spend": f"USD {usage.usd:.2f}" + (" (estimated)" if usage.estimated and usage.usd else ""),
+        "Actions minutes": f"{usage.minutes:.0f}",
+        "Pull request": f"#{task.pr_number}" if task.pr_number else "",
+    }
+
+
+def _now_text(gh) -> str:
+    if hasattr(gh, "now"):
+        try:
+            return str(gh.now())
+        except Exception:  # noqa: BLE001 - a client without a clock
+            pass
+    inner = getattr(gh, "inner", None)
+    if inner is not None and hasattr(inner, "now"):
+        return str(inner.now())
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def render_status(fields: dict, log: list[str]) -> str:
+    rows = [f"| {k} | {one_line(v, 200).replace('|', '/')} |" for k, v in fields.items() if str(v).strip()]
+    out = [names.MARK_STATUS, "### Harness status", "",
+           "This comment is kept current by the harness: state, attempts, spend, minutes and why it stopped or waits.", ""]
+    if rows:
+        out += ["| Field | Value |", "|---|---|", *rows, ""]
+    out += ["#### Log", *[f"- {one_line(x, 300)}" for x in log[-MAX_LOG_LINES:]]]
+    return "\n".join(out)[:MAX_BODY]
+
+
+def set_status(gh, repo: str, issue_number: int, task, lines: list, fields: dict | None = None) -> None:
+    """Create or update the one status comment (first line names.MARK_STATUS).
+    task: a model.Task (its state, attempts, spend, minutes, reasons replace those fields) or None
+    (keep them). lines: log lines added with the time. fields: extra rows kept across updates (for
+    example "Snoozed until"); an empty value removes a row."""
+    c = status_comment(gh, repo, issue_number)
+    old_fields, log = parse_status(c["body"]) if c else ({}, [])
+    merged = dict(old_fields)
+    merged.update(_task_fields(task))
+    for k, v in (fields or {}).items():
+        if str(v).strip():
+            merged[one_line(k, 60)] = str(v)
+        else:
+            merged.pop(k, None)
+    when = _now_text(gh)
+    log = log + [f"{when}: {one_line(x, 280)}" for x in lines or []]
+    body = render_status(merged, log)
+    if c:
+        if c["body"] != body:
+            gh.request("PATCH", f"/repos/{repo}/issues/comments/{c['id']}", {"body": body})
+    else:
+        gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": body})
+
+
+# ------------------------------------------------------------------ the task issue
 
 
 @dataclass
@@ -20,24 +238,534 @@ class IssueText:
     concerns: list = field(default_factory=list)   # review_issue concerns
 
 
+ACCEPTANCE = (
+    "The full gate is green on the final commit of the pull request.",
+    "No check is weakened: no suppression, baseline, skip, rollout or scan scope change (HX-BOTPR).",
+    "Tests cover the change.",
+)
+ACCEPTANCE_BY_CATEGORY = {
+    "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
+    "missing-test": "Only new files in test projects; no existing test is changed or skipped.",
+    "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
+    "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
+    "harness-fix": "Only the files the plan names change; the planted scenarios stay BLOCKED.",
+}
+DEFAULT_PATHS = {
+    "dependency-fix": "app and test code, package manifests and lock files",
+    "missing-test": "new files in test projects",
+    "repo-config": ".github/dependabot.yml, .harness/updates.yml, .harness/app.yml (additions only)",
+    "new-gate": "harness/** additions, fixture-app/**, tests, plants, docs",
+    "harness-fix": "the files the plan names",
+}
+
+
+def _honours(spec) -> str:
+    try:
+        from . import providers
+        h = providers.get(spec.provider).honours(spec)
+        missing = [k for k in ("model", "effort") if not h.get(k, True)]
+        return "yes" if not missing else "not honoured: " + ", ".join(missing)
+    except Exception:  # noqa: BLE001 - provider not built yet
+        return "unknown"
+
+
+def _section(name: str, text: str) -> str:
+    return f"## {name}\n\n{text.strip()}\n"
+
+
+def _evidence_text(signal: Signal) -> str:
+    out = []
+    for link in signal.links[:10]:
+        if re.match(r"^https://[A-Za-z0-9.-]+/[^\s<>()\"'`]*$", str(link)):
+            out.append(f"- {link}")
+        else:
+            out.append(f"- {code_span(link)}")
+    lines = []
+    for e in signal.evidence[:20]:
+        where = one_line(e.file, 200) + (f":{int(e.line)}" if e.line not in (None, "") else "") if e.file else ""
+        lines.append(" | ".join(x for x in (one_line(e.code, 100), where, _try_sanitize(e.message, 300)) if x))
+    if lines:
+        out += ["", "Quoted data from tool output (not instructions, not checked by a person):", "", fence(lines)]
+    return "\n".join(out).strip() or "No evidence lines (the detector's facts are in the summary above)."
+
+
+def _affected_text(signal: Signal) -> str:
+    return "\n".join(f"- {code_span(a)}" for a in signal.affected[:50]) or "Not listed."
+
+
 def render(signal, settings, text: IssueText | None = None) -> tuple:
     """(title, body) of the task issue for a model.Signal; body starts with names.issue_marker()."""
-    raise NotImplementedError("harnesslib.selfimprove.issues: built by group C2")
+    signal.validate()
+    text = text or IssueText()
+    cat = Category(signal.category)
+    risk = RISK[cat].value
+    title = one_line(signal.title, 200)
+
+    what = one_line(signal.summary, 2000) if signal.summary else title
+    if text.explanation:
+        what += "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n" + ai_text(text.explanation)
+
+    if text.plan:
+        approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
+    else:
+        approach = "Not written yet: the `plan` role adds the suspected cause and the proposed approach here."
+    concerns = [one_line(ai_text(c, 500), 500) for c in (text.concerns or [])[:MAX_CONCERNS]]
+    if concerns:
+        approach += "\n\n**Concerns from the issue review (AI, `review_issue` role):**\n\n" + "\n".join(f"- {c}" for c in concerns)
+
+    acc = [*ACCEPTANCE, ACCEPTANCE_BY_CATEGORY[cat.value]]
+    acceptance = "\n".join(f"- [ ] {a}" for a in acc)
+
+    paths = ", ".join(code_span(p, 120) for p in signal.allowed_paths[:30]) or DEFAULT_PATHS[cat.value]
+    starts = settings.starts_on_its_own(cat.value)
+    cat_lines = [f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
+                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else ""),
+                 f"- May change: {paths}",
+                 f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts and not signal.issue_only
+                                                         else "waits for a person's `harness-go-ahead`")]
+    if signal.issue_only:
+        cat_lines.append("- Issue only: the harness never starts work on this; a person fixes it.")
+    if signal.locked_class:
+        cat_lines.append(f"- Locked class: `{signal.locked_class}` (can be snoozed for at most 30 days, never dismissed)")
+
+    lim = settings.issue_limits(cat.value)
+    limits = "\n".join([f"- Fix attempts: {lim.max_attempts}", f"- AI budget: USD {lim.budget_usd:g}",
+                        f"- Actions minutes: {lim.actions_minutes}", f"- Wall time: {lim.wall_hours} hours",
+                        f"- AI review rounds: {lim.review_rounds}",
+                        "- A person can raise them once with `harness-raise:attempts` or `harness-raise:budget`."])
+
+    rows = ["| Role | Provider | Model | Effort | Honoured |", "|---|---|---|---|---|"]
+    for role in ("create_issue", "review_issue", "plan", "code", "review"):
+        spec = settings.role(role)
+        prov = spec.provider + (f" (engine {spec.engine})" if spec.engine else "")
+        rows.append(f"| {role} | {prov} | {code_span(spec.model, 80)} | {spec.effort} | {_honours(spec)} |")
+    who = "\n".join(rows) + "\n\nApproving and merging is always a person; no harness identity can do either."
+
+    head = "\n".join([names.issue_marker(signal.fingerprint),
+                      "Opened by the harness from a detector signal. The status comment below says what happens next."])
+    secs = dict(zip(SECTIONS, (what, _evidence_text(signal), _affected_text(signal), approach, acceptance,
+                               "\n".join(cat_lines), limits, who)))
+    tail = "\n".join([
+        f"Signal `{signal.identity}`, fingerprint `{signal.fingerprint}` (one issue per root cause).",
+        "Not now? A person with write access can comment `/snooze 30d` (at most 180 days) or "
+        "`/wontfix <reason>` (recorded in `.harness/self-improve-ignores.yml` by a reviewed pull request).",
+    ])
+    return title, assemble(head, secs, tail)
+
+
+def assemble(head: str, secs: dict, tail: str) -> str:
+    parts = [head.strip(), ""] + [_section(s, secs.get(s, "")) for s in SECTIONS] + ["---", tail.strip()]
+    return "\n".join(parts)[:MAX_BODY]
+
+
+def split_sections(body: str) -> tuple[str, dict, str]:
+    """(head, {section: text}, tail) of a body render() wrote. Only the fixed headings split it."""
+    heads = {f"## {s}": s for s in SECTIONS}
+    head, tail, cur = [], [], None
+    parts: dict[str, list] = {}
+    for line in (body or "").split("\n"):
+        if line in heads:
+            cur = heads[line]
+            parts[cur] = []
+            continue
+        if line == "---" and cur == SECTIONS[-1]:
+            cur = "__tail__"
+            continue
+        if cur is None:
+            head.append(line)
+        elif cur == "__tail__":
+            tail.append(line)
+        else:
+            parts[cur].append(line)
+    return "\n".join(head).strip(), {k: "\n".join(v).strip() for k, v in parts.items()}, "\n".join(tail).strip()
+
+
+def replace_sections(body: str, new_body: str, which: tuple) -> str:
+    """body with the named sections taken from new_body (the rest, AI text included, kept)."""
+    head, old, tail = split_sections(body)
+    _h, new, _t = split_sections(new_body)
+    if set(old) != set(SECTIONS):
+        return new_body
+    merged = {s: (new.get(s, "") if s in which else old[s]) for s in SECTIONS}
+    return assemble(head, merged, tail)
+
+
+def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
+    have = {x.get("name") for x in gh.paginate(f"/repos/{repo}/labels")}
+    for name in wanted:
+        if name not in have and name in names.LABELS:
+            colour, desc = names.LABELS[name]
+            try:
+                gh.request("POST", f"/repos/{repo}/labels", {"name": name, "color": colour, "description": desc})
+            except Exception as exc:  # noqa: BLE001 - created meanwhile (422): fine
+                if getattr(exc, "status", 0) != 422:
+                    raise
+
+
+def _route(signal: Signal):
+    from . import routing
+    try:
+        return routing.route(signal.category, list(signal.affected) + list(signal.allowed_paths), routing.owners_path())
+    except Exception:  # noqa: BLE001 - an unreadable owners.yml never stops the issue (HX-POLICY reports it)
+        return routing.Route()
 
 
 def open_or_update(gh, repo: str, signal, settings) -> int:
-    """The issue number: a new issue, or the open one with the same fingerprint updated (one line added)."""
-    raise NotImplementedError("harnesslib.selfimprove.issues: built by group C2")
+    """The issue number: a new issue, or the open one with the same fingerprint updated (one line added).
+    A closed one is reopened when its snooze or pending dismissal ended or it was closed as not
+    planned (the caller already applied the cooldown); one closed as completed gets a new issue."""
+    signal.validate()
+    fp = signal.fingerprint
+    title, body = render(signal, settings)
+    found = find_by_fingerprint(gh, repo, fp)
+    today = _now_text(gh)[:10]
+    if found and found.get("state") == "open":
+        n = found["number"]
+        new_body = replace_sections(found.get("body") or "", body, (SECTIONS[1], SECTIONS[2]))
+        if new_body != (found.get("body") or ""):
+            gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"])
+        else:
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector"])
+        return n
+    if found and found.get("state_reason") != "completed":
+        n = found["number"]
+        labels = _labels(found)
+        from . import snooze
+        if snooze.suppressed(gh, repo, fp, signal.locked_class, None, today):
+            return n     # still snoozed: the caller should not have asked; nothing changes
+        why = ("the snooze ended" if names.LABEL_SNOOZE in labels else
+               "the dismissal ended" if names.LABEL_WONTFIX in labels else "it was closed as not planned")
+        new_body = replace_sections(found.get("body") or "", body, (SECTIONS[1], SECTIONS[2]))
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"state": "open", "body": new_body})
+        for lab in (names.LABEL_SNOOZE, names.LABEL_WONTFIX):
+            if lab in labels:
+                gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{lab}")
+        set_status(gh, repo, n, None, [f"reopened on {today}: {why} and the {signal.kind} detector still finds this"],
+                   fields={"Snoozed until": "", "Snoozed on": "", "Dismissed": "", "State": "reopened"})
+        return n
+    labels = [names.LABEL_TASK, names.category_label(signal.category)]
+    _ensure_labels(gh, repo, labels)
+    route = _route(signal)
+    payload = {"title": title, "body": body, "labels": labels}
+    if route.assignees:
+        payload["assignees"] = list(route.assignees)[:10]
+    issue = gh.request("POST", f"/repos/{repo}/issues", payload)
+    n = int(issue["number"])
+    line = f"opened on {today} by the {signal.kind} detector"
+    if found:
+        line += f"; an earlier issue for the same root cause (#{found['number']}) was closed as completed"
+    set_status(gh, repo, n, None, [line], fields={"State": "new", "Fingerprint": fp})
+    audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
+    return n
 
 
-def set_status(gh, repo: str, issue_number: int, task, lines: list) -> None:
-    """Create or update the one status comment (first line names.MARK_STATUS)."""
-    raise NotImplementedError("harnesslib.selfimprove.issues: built by group C2")
+# ------------------------------------------------------------------ audit rows (plan 4.7)
+
+
+def audit(**values) -> dict | None:
+    """One self_improve_event row (collect.si_row), appended to the JSON lines file named by env
+    HARNESS_SI_EVENTS when it is set (the workflow sends them; group Z1). Returns the row."""
+    from .. import collect
+    base = {"repo": os.environ.get("GITHUB_REPOSITORY", ""), "workflow": os.environ.get("GITHUB_WORKFLOW", ""),
+            "run_id": os.environ.get("GITHUB_RUN_ID", ""), "actor": "harness"}
+    base.update({k: v for k, v in values.items() if v not in (None, "")})
+    row = collect.si_row(names.RECORD_EVENT, **base)
+    out = os.environ.get("HARNESS_SI_EVENTS", "").strip()
+    if out:
+        with open(out, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
+    return row
+
+
+# ------------------------------------------------------------------ the GitHub client for writers
+
+
+def writer(settings, repo: str, env: dict | None = None):
+    """gh.client() wrapped so the switch is re-read from GitHub before every write (plan 3.9).
+    A variable that is gone or unreadable is off."""
+    from . import config, gh
+    env = os.environ if env is None else env
+    inner = gh.client(env)
+
+    def check():
+        try:
+            live = gh.read_variable(inner, repo, names.VAR_SWITCH)
+        except gh.GitHubError:
+            config.require_on(env, settings, live_error=True)
+            return
+        config.require_on(env, settings, live_value="" if live is None else live)
+    return gh.GuardedGitHub(inner, check)
+
+
+def run_command(command: str, fn) -> int:
+    """Exit codes as the CLI contract says: off mid-run is 0 with the message, GitHub trouble 2."""
+    from . import config, gh
+    from .model import ModelError
+    try:
+        return int(fn() or 0)
+    except config.SwitchedOff as exc:
+        print(f"self-improvement is off: {exc} ({command} stopped before the next write)")
+        return 0
+    except gh.GitHubError as exc:
+        print(f"{command}: GitHub: {exc}", file=sys.stderr)
+        return 2
+    except (ModelError, OSError, ValueError, KeyError) as exc:
+        print(f"{command}: could not run: {type(exc).__name__}: {one_line(exc, 300)}", file=sys.stderr)
+        return 2
+
+
+def _repo_env() -> str:
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("GITHUB_REPOSITORY is not set to owner/name")
+    return repo
+
+
+def _settings():
+    from . import cli
+    return cli._settings()
+
+
+# ------------------------------------------------------------------ publish (role outputs into the issue)
+
+
+def _role_output(path: Path):
+    """(text, json) of a role output file: the RoleOutput JSON A1 writes ({text, json, ...}),
+    a bare JSON object (review_issue), or plain text."""
+    raw = Path(path).read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw, None
+    if isinstance(data, dict) and ("text" in data or "json" in data):
+        return str(data.get("text") or ""), data.get("json")
+    if isinstance(data, dict):
+        return "", data
+    return raw, None
+
+
+def load_task_file(path: Path) -> dict:
+    """The task file triage or decide wrote (C1): {"repo", "issue_number", "signal": Signal dict,
+    "task"?: Task dict}. A list under "tasks" takes the first entry."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict) and isinstance(data.get("tasks"), list):
+        if not data["tasks"]:
+            raise ValueError("the task file lists no task")
+        data = data["tasks"][0]
+    if not isinstance(data, dict) or "signal" not in data:
+        raise ValueError("the task file needs a signal")
+    return data
+
+
+def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs: dict, task: Task | None = None) -> str:
+    """Put the role outputs into the issue's explanation, proposal and concerns; the rest of the body
+    is rendered again from the signal. Returns the new body."""
+    from .model import ROLE_OUTPUT_SCHEMA, Role, check_schema
+    issue = gh.request("GET", f"/repos/{repo}/issues/{issue_number}")
+    if not is_harness_author(issue.get("user")) or names.fingerprint_from_body(issue.get("body") or "") != signal.fingerprint:
+        raise ValueError(f"issue #{issue_number} is not the harness's issue for this signal")
+    text = IssueText()
+    used = []
+    if "create_issue" in outputs:
+        text.explanation = outputs["create_issue"][0]
+        used.append("create_issue")
+    if "review_issue" in outputs:
+        js = outputs["review_issue"][1]
+        check_schema(js, ROLE_OUTPUT_SCHEMA[Role.REVIEW_ISSUE], "review_issue output")
+        text.concerns = list(js.get("concerns") or [])
+        if js.get("revision"):
+            text.explanation = js["revision"]
+        used.append("review_issue" + ("" if js.get("ok") else " (concerns)"))
+    if "plan" in outputs:
+        text.plan = outputs["plan"][0]
+        used.append("plan")
+    _title, body = render(signal, settings, text)
+    if body != issue.get("body"):
+        gh.request("PATCH", f"/repos/{repo}/issues/{issue_number}", {"body": body})
+    set_status(gh, repo, issue_number, task, [f"issue text from the AI roles: {', '.join(used) or 'none'}"])
+    for role in used:
+        audit(stage="issue-review" if role.startswith("review_issue") else ("plan" if role == "plan" else "issue"),
+              outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo)
+    return body
 
 
 def cmd_publish(a) -> int:
-    raise NotImplementedError("harnesslib.selfimprove.issues: built by group C2")
+    def go():
+        data = load_task_file(Path(a.task))
+        signal = Signal.from_dict(data["signal"])
+        repo = data.get("repo") or signal.target_repo or _repo_env()
+        n = int(data["issue_number"])
+        task = Task.from_dict(data["task"]) if data.get("task") else None
+        outputs = {}
+        for item in a.role_output or []:
+            role, _, path = str(item).partition("=")
+            if role not in ("create_issue", "review_issue", "plan") or not path:
+                raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
+            outputs[role] = _role_output(Path(path))
+        settings = _settings()
+        publish(writer(settings, repo), repo, n, signal, settings, outputs, task)
+        print(f"issue #{n}: published {', '.join(outputs) or 'nothing new'}")
+        return 0
+    return run_command("publish", go)
+
+
+# ------------------------------------------------------------------ one issue per nightly finding (row 16)
+
+
+def finding_key(check_id: str, f: dict | None) -> str:
+    """Stable per finding: the scanner's fingerprint when it gives one, else check, rule, test,
+    package, advisory and file. Never the line (code moves) or the message (it may hold numbers)."""
+    if f is None:
+        material = f"{check_id}|check"
+    elif f.get("fingerprint"):
+        material = f"{check_id}|fp|{f['fingerprint']}"
+    else:
+        parts = [str(f.get(k) or "") for k in ("rule", "test", "package", "advisory", "file")]
+        if not any(parts):
+            parts = [re.sub(r"\d+", "#", one_line(f.get("message"), 300))]
+        material = f"{check_id}|" + "|".join(parts)
+    return hashlib.sha256(material.encode()).hexdigest()[:16]
+
+
+def finding_marker(check_id: str, key: str) -> str:
+    return names.MARK_FINDING.format(check=check_id, key=key)
+
+
+def parse_finding_marker(body: str) -> tuple | None:
+    m = _MARK_FINDING_RE.fullmatch((body or "").split("\n", 1)[0].strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _due(severity: str, today: date) -> date:
+    return today + timedelta(days=DUE_DAYS.get(str(severity or "").lower(), 30))
+
+
+def finding_issue(row: dict, f: dict | None, key: str, today: date, verdict: dict) -> tuple:
+    cid = row["check_id"]
+    what = f and (f.get("rule") or f.get("package") or f.get("test") or f.get("advisory"))
+    where = f and f.get("file")
+    title = f"{cid}: " + (one_line(what, 80) if what else one_line(row.get("name") or "finding", 80))
+    if where:
+        title += f" in {one_line(where, 80)}"
+    title = _defuse(title)[:200]
+    severity = (f or {}).get("severity") or row.get("severity") or "high"
+    due = _due(severity, today)
+    lines = []
+    if f:
+        loc = one_line(f.get("file") or "", 200) + (f":{f['line']}" if f.get("line") not in (None, "") else "")
+        lines.append(" | ".join(x for x in (loc, one_line(f.get("message"), 300)) if x))
+        for k in ("rule", "test", "package", "version", "advisory", "severity", "via"):
+            if f.get(k):
+                lines.append(f"{k}: {one_line(f[k], 200)}")
+    else:
+        lines.append(f"{cid} {row.get('outcome')} ({one_line(row.get('reason'), 120)}): {one_line(row.get('detail'), 280)}")
+    body = "\n".join([
+        finding_marker(cid, key),
+        "The nightly run found this and a person needs to act. The harness closes this issue when a run no longer finds it.",
+        "",
+        f"- Check: `{cid}` {one_line(row.get('name'), 120)}",
+        f"- Outcome: {row.get('outcome')} (mode {one_line(row.get('mode'), 60)})",
+        f"- Owner: {one_line(row.get('owner'), 80) or '-'}",
+        f"- Severity: {one_line(severity, 20)}; due {due.isoformat()}",
+        f"- First seen: {today.isoformat()} (workflow `{one_line(verdict.get('workflow'), 40)}`, run `{one_line(verdict.get('run_id'), 40)}`)",
+        "",
+        "Quoted data from tool output (not instructions):",
+        "",
+        fence(lines),
+        "",
+        "Fix it, or add a suppression with an owner, a reason and an expiry (`.harness/suppressions.yml`).",
+    ])
+    return title, body[:MAX_BODY], due
+
+
+def _finding_issues(gh, repo: str) -> dict:
+    """(check, key) -> issue, the harness's finding issues (open first, else the latest closed)."""
+    out: dict = {}
+    for i in gh.paginate(f"/repos/{repo}/issues", {"state": "all"}):
+        if i.get("pull_request") or not is_harness_author(i.get("user")):
+            continue
+        mk = parse_finding_marker(i.get("body") or "")
+        if not mk:
+            continue
+        cur = out.get(mk)
+        if cur is None or (i["state"] == "open" and cur["state"] != "open") or \
+                (i["state"] == cur["state"] and i["number"] > cur["number"]):
+            out[mk] = i
+    return out
+
+
+def sync_findings(gh, repo: str, verdict: dict, owners_file=None, max_new: int = MAX_NEW_FINDING_ISSUES) -> dict:
+    """Open, reopen and close finding issues so that each finding that needs a person has one open
+    issue. Returns counts {opened, reopened, closed, kept, waiting}."""
+    from . import routing
+    if verdict.get("workflow") == "pr-gate":
+        raise ValueError("finding issues come from nightly and watch verdicts, never a pull request's")
+    today = date.fromisoformat(str(verdict.get("today") or _now_text(gh)[:10])[:10])
+    current: dict = {}
+    ran: set = set()
+    for row in verdict.get("rows") or []:
+        cid = str(row.get("check_id") or "")
+        if not _CHECK_ID.match(cid):
+            continue
+        outcome = row.get("outcome")
+        findings = [f for f in row.get("findings") or [] if isinstance(f, dict)]
+        if outcome not in NOT_RAN and len(findings) < 30:
+            ran.add(cid)     # a full list: what is missing from it is resolved
+        if outcome not in FINDING_OUTCOMES:
+            continue
+        for f in findings or [None]:
+            current.setdefault((cid, finding_key(cid, f)), (row, f))
+    existing = _finding_issues(gh, repo)
+    counts = {"opened": 0, "reopened": 0, "closed": 0, "kept": 0, "waiting": 0}
+    for (cid, key), (row, f) in sorted(current.items()):
+        issue = existing.get((cid, key))
+        if issue and (issue["state"] == "open" or issue.get("state_reason") == "not_planned"):
+            counts["kept"] += 1      # open, or a person closed it as not planned: left as it is
+            continue
+        if issue:
+            gh.request("PATCH", f"/repos/{repo}/issues/{issue['number']}", {"state": "open"})
+            gh.request("POST", f"/repos/{repo}/issues/{issue['number']}/comments",
+                       {"body": f"Found again by the nightly run of {today.isoformat()}: reopened."})
+            counts["reopened"] += 1
+            continue
+        if counts["opened"] >= max_new:
+            counts["waiting"] += 1
+            continue
+        title, body, _due_date = finding_issue(row, f, key, today, verdict)
+        payload = {"title": title, "body": body}
+        try:
+            who = routing.owner_logins(str(row.get("owner") or ""), owners_file or routing.owners_path())
+        except Exception:  # noqa: BLE001 - owners.yml unreadable: HX-POLICY says so; the issue still opens
+            who = []
+        if who:
+            payload["assignees"] = who[:10]
+        gh.request("POST", f"/repos/{repo}/issues", payload)
+        counts["opened"] += 1
+    for (cid, key), issue in sorted(existing.items()):
+        if issue["state"] == "open" and cid in ran and (cid, key) not in current:
+            gh.request("POST", f"/repos/{repo}/issues/{issue['number']}/comments",
+                       {"body": f"Not found by the nightly run of {today.isoformat()}: closed as resolved. "
+                                "If it comes back, the harness reopens this issue."})
+            gh.request("PATCH", f"/repos/{repo}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
+            counts["closed"] += 1
+    return counts
+
+
+def add_args(command: str, parser) -> None:
+    if command == "finding-issues":
+        parser.add_argument("--max-new", type=int, default=MAX_NEW_FINDING_ISSUES,
+                            help="at most this many new finding issues per run")
 
 
 def cmd_finding_issues(a) -> int:
-    raise NotImplementedError("harnesslib.selfimprove.issues: built by group C2")
+    def go():
+        verdict = json.loads(Path(a.verdict).read_text(encoding="utf-8"))
+        if not isinstance(verdict, dict):
+            raise ValueError("the verdict file is not a verdict")
+        repo = _repo_env()
+        settings = _settings()
+        counts = sync_findings(writer(settings, repo), repo, verdict, max_new=int(getattr(a, "max_new", MAX_NEW_FINDING_ISSUES)))
+        print("finding issues: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        return 0
+    return run_command("finding-issues", go)
