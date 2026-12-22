@@ -711,7 +711,7 @@ def test_r3_3_a_failed_delete_of_this_installs_export_stops_before_anything_else
     before = g.names()
     p, calls = g.run(["teardown", "all", "--confirm-group", RG])
     assert p.returncode == 3, p.stdout + p.stderr
-    assert "STOPPED" in p.stdout and "Nothing else was deleted" in p.stdout and "done." not in p.stdout
+    assert "STOPPED" in p.stdout and "Nothing but the" in p.stdout and "done." not in p.stdout
     assert f'az monitor diagnostic-settings subscription delete --subscription {S.SUB} -n "diag-harness-activity-log" --yes' in p.stdout
     assert g.state["group"] is not None and g.names() == before
     deletes = [c for c in writes(calls) if "delete" in c["argv"]]

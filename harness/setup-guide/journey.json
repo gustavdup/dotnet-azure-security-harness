@@ -577,7 +577,6 @@
    "number": "2.11",
    "title": "Estate jobs in the harness repo",
    "optional": true,
-   "estate": true,
    "who": "harness repo admin; an organisation owner for the organisation token",
    "time": "30 minutes",
    "why": "The estate jobs (estate-github, estate-azure, estate-watch) run once, in the harness repo, for every product repo. Without their list of repos and their two tokens they report ERROR every night (GH-ORG, EST-09 locked) and estate-jobs-missed fires.",

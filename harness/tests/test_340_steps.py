@@ -279,7 +279,7 @@ def test_no_delete_no_complete_mode_no_tags_api_in_the_github_part():
         assert not re.search(r"az tag |az resource tag|tags/write", text), f.name   # group V: tags only inside Bicep
         deletes = re.findall(r".*az resource delete.*", text)
         if f.name == "github-alerts.sh":
-            assert len(deletes) == 1 and "GA_STALE_ID" in deletes[0]   # the stale-rules override only
+            assert len(deletes) == 1 and "$sid" in deletes[0]   # the stale-rules override only (GA_STALE, round 3 R3-4)
         else:
             assert not deletes, f.name
 

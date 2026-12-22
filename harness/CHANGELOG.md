@@ -895,8 +895,7 @@ From the 3.3.0 review fixes (planned as 3.3.1):
   - V-6b treats an address with no country that is special-use (0.0.0.0/8, loopback, link-local,
     100.64.0.0/10, IPv6 loopback, link-local and unique local) as internal, like a private address.
   - Guide: "Read more" labels to Setup guide part 2 leave the number out too, and the journey's links
-    name the section instead of a number. "Estate jobs in the harness repo" is counted only for setup
-    kinds with the Azure and Entra part.
+    name the section instead of a number.
 
 ## 3.3.0 (16 Dec 2026)
 

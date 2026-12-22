@@ -349,7 +349,8 @@ teardown_apply() {  # teardown_apply TARGET: after teardown_read, teardown_plan 
     else say "Activity Log exports: kept, the subscription settings could not be read (needs Reader)"; fi
     if [ -n "$TD_EXPORT_FAILED" ]; then
       say "Teardown $t: STOPPED. An export this install created still sends to $WS and could not be deleted"
-      say "   (needs Monitoring Contributor on the subscription; for Entra, Security Administrator). Nothing else was deleted."
+      say "   (needs Monitoring Contributor on the subscription; for Entra, Security Administrator). Nothing but the"
+      say "   exports listed above was deleted."
       say "   Delete it by hand, then run this teardown again:$TD_EXPORT_FAILED"
       exit 3
     fi

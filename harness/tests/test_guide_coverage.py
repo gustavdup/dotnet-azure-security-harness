@@ -401,7 +401,9 @@ def test_the_journeys_inline_links_name_the_section_not_a_number():
     assert "ran in 2.11" not in text and "(2.10)" not in text and "(2.9)" not in text
 
 
-def test_estate_jobs_counts_only_for_setup_kinds_with_the_estate_part():
-    """round 3 N6: "GitHub plus Azure" (no Azure and Entra kit) does not list the estate jobs."""
+def test_estate_jobs_stays_listed_for_github_plus_azure():
+    """round 3 N6, verified and kept: the estate jobs need github-alerts (estate-jobs-missed) and
+    core-reader (part core), both in "GitHub plus Azure", not the Azure and Entra kit; hiding the step
+    there would leave estate-jobs-missed firing with no step that sets up its jobs."""
     items = {i["id"]: i for i in build.journey_order(JOURNEY, [])}
-    assert items["estate-jobs"]["estate"] is True and items["repos"]["estate"] is False
+    assert items["estate-jobs"]["estate"] is False and items["estate-jobs"]["optional"] is True
