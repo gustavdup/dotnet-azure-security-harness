@@ -613,14 +613,11 @@ def community_fingerprint_problem(finding: str) -> str:
     return ""
 
 
-_GHSA = re.compile(r"^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$", re.I)
-
-
 def ghsa_finding_problem(finding: str) -> str:
-    """'' when a PR-01-JS suppression's finding is one GHSA id."""
-    if not _GHSA.match(finding.strip()):
-        return f"a PR-01-JS suppression names one advisory by its GHSA id (GHSA-xxxx-xxxx-xxxx), not {finding[:40]!r}"
-    return ""
+    """'' when a PR-01-JS suppression's finding is one GHSA id (jsaudit.finding_problem, the rule
+    harnesslib js-audit applies; imported here, not at the top, as jsaudit imports this module)."""
+    from . import jsaudit
+    return jsaudit.finding_problem(finding)
 
 
 # check -> finding validator ('' when the finding is well formed).
