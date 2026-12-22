@@ -64,6 +64,9 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # and removes these two lines.
     ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
     ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 I1 (agent instructions): pending, like PENDING_GUIDE; Q1 writes the guide entry (agents-md --write)
+    # in wave 2 and removes this line.
+    ("team-file", "self-improve-agent.md"): "4.0.0 generated agent instructions block template; the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }

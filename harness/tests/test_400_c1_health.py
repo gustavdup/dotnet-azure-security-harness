@@ -79,6 +79,8 @@ def test_doctor_lists_problems_and_exits_1(env, capsys, monkeypatch):
 
 def test_health_passes_when_clean(env):
     w, tmp = env
+    from harnesslib import agentsmd, paths   # I1 built: a clean repo has the current agent instructions block
+    agentsmd.write(paths.home(), tmp)
     for k, v in {names.VAR_APP_ID: "1", names.SECRET_APP_PRIVATE_KEY: "x"}.items():
         import os
         os.environ[k] = v
