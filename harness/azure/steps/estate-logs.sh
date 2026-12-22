@@ -35,22 +35,24 @@ estate_logs_resolve() {  # read only, once per run: the export names, sources an
 # estate-logs (or of all) with the export as it should be writes nothing. Decided in the plan (read only).
 ACTIVITY_LOG_CATEGORIES="Administrative Security Policy Alert ServiceHealth Recommendation Autoscale ResourceHealth"
 estate_logs_b1_unchanged() {  # 0: $ACT_NAME already sends every category to $WS (read fails: 1, write as before)
-  local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
+  local had cur; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
   [ -n "$had" ] && [ "$(lc "$had")" = "$(lc "$WS_ID")" ] || return 1
-  az monitor diagnostic-settings subscription show $(S) --name "$ACT_NAME" -o json 2>/dev/null </dev/null \
-    | python3 -I -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except ValueError:
-    sys.exit(1)
-if not isinstance(d, dict):
-    sys.exit(1)
-logs = d.get("logs") or (d.get("properties") or {}).get("logs") or []
-ws = d.get("workspaceId") or (d.get("properties") or {}).get("workspaceId") or ""
-on = {l.get("category") for l in logs if l.get("enabled")}
-sys.exit(0 if ws.lower() == sys.argv[2].lower() and all(c in on for c in sys.argv[1].split()) else 1)' \
-      "$ACTIVITY_LOG_CATEGORIES" "$WS_ID"
+  cur="$(mktemp)"; TMPFILES="$TMPFILES $cur"
+  az monitor diagnostic-settings subscription show $(S) --name "$ACT_NAME" -o json > "$cur" 2>/dev/null </dev/null || return 1
+  python3 -I - "$cur" "$ACTIVITY_LOG_CATEGORIES" "$WS_ID" <<-'PY'
+	import json, sys
+	try:
+	    d = json.load(open(sys.argv[1]))
+	except ValueError:
+	    sys.exit(1)
+	if not isinstance(d, dict):
+	    sys.exit(1)
+	p = d.get("properties") or {}
+	logs = d.get("logs") or p.get("logs") or []
+	ws = d.get("workspaceId") or p.get("workspaceId") or ""
+	on = {l.get("category") for l in logs if isinstance(l, dict) and l.get("enabled")}
+	sys.exit(0 if ws.lower() == sys.argv[3].lower() and all(c in on for c in sys.argv[2].split()) else 1)
+	PY
 }
 estate_logs_b1_decide() {  # ESTATE_LOGS_B1: write, unchanged or skip (once per run)
   [ -z "${ESTATE_LOGS_B1:-}" ] || return 0

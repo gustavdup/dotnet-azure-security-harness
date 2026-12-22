@@ -352,7 +352,8 @@ def test_the_journey_connects_the_product_repos_and_sets_up_the_estate_jobs():
     more = {st["id"]: st for st in JOURNEY["azure_more"]}
     assert set(more) == {"repos", "estate-jobs"}
     repos = json.dumps(more["repos"])
-    assert "add-repo OWNER/APP" in repos and "DAILY_WATCH_REPOS" in repos
+    # 3.4.0 round 4 S1: setup puts the harness repo in the daily watch list itself (no by-hand item)
+    assert "add-repo OWNER/APP" in repos and "DAILY_WATCH_REPOS" not in repos
     estate = json.dumps(more["estate-jobs"])
     for needle in ("ESTATE_GITHUB_TOKEN on environment harness-main", "ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate",
                    "repos:", "estate-github.yml", "ESTATE_GITHUB_HEARTBEAT_URL", "never as a repo secret"):
