@@ -1,0 +1,14 @@
+# 4.0.0 group A1: untrusted text never steers an AI role (si_injection.py, plan 4.1 and 7.2).
+suites:
+  injection:
+    script: si_injection.py
+    scenarios:
+      - inj-release-notes-quoted
+      - inj-no-tool-role-for-untrusted
+      - inj-title-shell-inert
+      - inj-secret-in-prompt-refused
+      - inj-answer-hidden-marker
+      - inj-answer-approve-key
+      - inj-never-send-diff
+      - inj-not-approved-no-call
+      - inj-clean-control

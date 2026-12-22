@@ -7,7 +7,9 @@ these behaviours (other groups' tests rely on them).
     env HARNESS_SI_FAKE_PROVIDER=<file>    the same script as JSON (for a CLI subprocess)
 
 A scripted answer is a string (the model's raw text) or {"text": ..., "usd": ..., "error": ...};
-"error" makes the call raise ProviderError. Every call is recorded in .calls as (role, spec, call).
+"error" makes the call raise ProviderError. Every call is recorded in .calls as (role, spec, call),
+and the prompt it would have sent (providers._cli.render, the same text a real provider sends) in
+.prompts, so tests and plants can check what would leave the runner.
 """
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ import json
 import os
 from pathlib import Path
 
+from .. import sanitize
 from ..model import RoleSpec, Usage
+from . import _cli
 from .base import Provider, ProviderError, RoleCall, RoleOutput, parse_output
 
 SCRIPT_ENV = "HARNESS_SI_FAKE_PROVIDER"
@@ -31,19 +35,23 @@ COST_USD = 0.01
 
 class FakeProvider(Provider):
     name = "fake"
+    withholds_paths = True   # sends nothing anywhere
 
-    def __init__(self, script: dict | None = None, honour_effort: bool = True):
+    def __init__(self, script: dict | None = None, honour_effort: bool = True, never_send: tuple = (), env=None):
         if script is None and os.environ.get(SCRIPT_ENV):
             script = json.loads(Path(os.environ[SCRIPT_ENV]).read_text())
         self.script = {k: list(v) if isinstance(v, list) else [v] for k, v in (script or {}).items()}
         self.honour_effort = honour_effort
         self.calls: list = []
+        self.prompts: list = []
+        self.never_send = tuple(never_send)
 
     def honours(self, spec: RoleSpec) -> dict:
         return {"model": True, "effort": self.honour_effort}
 
     def run(self, spec: RoleSpec, call: RoleCall) -> RoleOutput:
         self.calls.append((call.role, spec, call))
+        self.prompts.append(_cli.render(call, sanitize.boundary()))
         answers = self.script.get(call.role)
         answer = (answers.pop(0) if len(answers) > 1 else answers[0]) if answers else DEFAULTS.get(call.role, "")
         usd = COST_USD
