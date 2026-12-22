@@ -111,6 +111,10 @@ def test_si5_reads_only_the_drills_workflows_not_blocked_rows():
         assert c in cols and c not in N.AZURE_COLUMN_RENAMES
     row = K.drill_row("D05", "FAIL", "high", "not_blocked")
     assert set(row) <= cols and row["alert_title"] and "title" not in row
+    DJ = _load("drill_judge_z1", LIVE / "drill_judge.py")      # the drills group's row builder
+    assert DJ.PAYLOAD_SOURCE == "drill"
+    assert [o for o, sev in DJ.SEVERITY.items() if sev == "high"] == ["not_blocked"]
+    assert DJ.OUTCOME_STATUS["not_blocked"] == "FAIL"
 
 
 def test_read_si_rows_reads_json_lines_and_json_documents(tmp_path):

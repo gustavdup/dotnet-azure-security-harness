@@ -238,7 +238,7 @@ def si_plants():
          [drill_row("D05", "FAIL", "high", "not_blocked")], [("DRILL-D05",)], ("check_id",)),
         ("C-SI5 control: blocked (PASS), blocked by the wrong check (FAIL, medium), could not judge (ERROR)",
          "si5-drill-not-blocked",
-         [drill_row("D05", "PASS", "info", "blocked"), drill_row("D06", "FAIL", "medium", "wrong_reason"),
+         [drill_row("D05", "PASS", "low", "blocked"), drill_row("D06", "FAIL", "medium", "wrong_reason"),
           drill_row("RUN", "ERROR", "medium", "could_not_judge")], [], ("check_id",)),
     ]
 

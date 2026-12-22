@@ -62,12 +62,9 @@ HARNESS_INTERNAL: dict[str, str] = {
 # inputs, schedules, variables, secrets). Q1 writes the guide entries in wave 2 and removes the line.
 PENDING_WORKFLOWS: dict[str, str] = {
     "drills.yml": "4.0.0 scheduled drills (TODO rows 29, 55); the guide section is written by group Q1 in wave 2",
-}
-
-# 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
-# secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
-# removes this entry (then every item of the workflow needs its guide entry again).
-PENDING_WORKFLOWS: dict[str, str] = {
+    # 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
+    # secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
+    # removes this entry (then every item of the workflow needs its guide entry again).
     "self-improve.yml": "4.0.0 self-improvement workflow and caller; the guide section is written by group Q1 in wave 2",
 }
 

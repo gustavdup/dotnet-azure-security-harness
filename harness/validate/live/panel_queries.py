@@ -143,7 +143,7 @@ def si_rows() -> list[dict]:
         ev(age_min=30, stage="dismiss", outcome="refused", reason="not_a_writer", issue_number=3, actor="someone"),
         K.drill_row("D05", "FAIL", "high", "not_blocked"),
         K.drill_row("D06", "FAIL", "medium", "wrong_reason"),
-        K.drill_row("E01", "PASS", "info", "blocked"),
+        K.drill_row("E01", "PASS", "low", "blocked"),
     ]
 
 
