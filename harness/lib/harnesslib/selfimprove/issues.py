@@ -266,6 +266,14 @@ DEFAULT_PATHS = {
 }
 
 
+def _central() -> bool:
+    try:
+        from .. import paths as _paths
+        return bool(_paths.is_central())
+    except Exception:  # noqa: BLE001 - not knowable: the product wording
+        return False
+
+
 def _honours(spec) -> str:
     try:
         from . import providers
@@ -325,6 +333,8 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
     acceptance = "\n".join(f"- [ ] {a}" for a in acc)
 
     paths = ", ".join(code_span(p, 120) for p in signal.allowed_paths[:30]) or DEFAULT_PATHS[cat.value]
+    if not signal.allowed_paths and cat.value == "dependency-fix" and _central():
+        paths = "package manifests, lock files and test files (in the harness repo, nothing else: SI-11)"
     starts = settings.starts_on_its_own(cat.value)
     cat_lines = [names.MARK_SCOPE, f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
                  f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else ""),

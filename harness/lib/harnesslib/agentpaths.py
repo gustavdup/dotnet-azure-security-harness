@@ -93,12 +93,22 @@ POLICY_FILE = "harness/lib/harnesslib/policy.py"
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
+# dependency-fix in the harness repo (SI-11): package manifests, lock files and test files only. The
+# harness's own code decides what every product's gate does; a change to it is a harness-fix (a person
+# names the paths), never a side effect of a package update.
+MANIFEST_NAMES = re.compile(
+    r"^(requirements[\w.-]*\.(txt|in)|constraints[\w.-]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|pipfile(\.lock)?"
+    r"|package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|.+\.(cs|fs|vb)proj|directory\.packages\.props"
+    r"|packages\.lock\.json|global\.json|nuget\.config|dotnet-tools\.json|go\.(mod|sum))$")
 # new-gate (harness repo only): additions under these folders, plus test files anywhere. An existing file
 # there (not a doc or a test) may only gain lines: botpr checks that on the diff.
 NEW_GATE_FOLDERS = ("harness/", "fixture-app/")
 
 # Folders: tests, test, __tests__, spec(s), or a name ending in .Tests, -tests, _test or ...Tests (UnitTests).
 _TEST_DIR = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$|.tests$")
+# The same for what an agent may add (SI-4): "...Tests" only in PascalCase (UnitTests, not contests).
+_TEST_DIR_STRICT = re.compile(r"^(tests?|__tests__|specs?)$|[._-]tests?$", re.IGNORECASE)
+_TEST_DIR_PASCAL = re.compile(r"[a-z0-9]Tests?$")
 # Files, on the lower-cased name: test_x.py, x_test.py, x_test.go, x.test.js, x.spec.ts, conftest.py.
 _TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|^conftest\.py$)")
 # .NET files by their PascalCase name: FooTests.cs, FooTest.cs (not Latest.cs).
@@ -161,6 +171,24 @@ def is_test_path(path: str) -> bool:
     return any(_TEST_DIR.search(d) for d in parts[:-1])
 
 
+def is_agent_test_path(path: str) -> bool:
+    """is_test_path with the stricter folder rule for what an agent may add (SI-4). Whether the file
+    sits in a test project, not in an app project, is decided by botpr on the tree (project files)."""
+    p = norm(path)
+    if p is None:
+        return False
+    parts, orig = p.split("/"), str(path).split("/")
+    if _TEST_FILE.search(parts[-1]) or _TEST_FILE_NET.search(orig[-1]):
+        return True
+    return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
+
+
+def is_manifest(path: str) -> bool:
+    """A package manifest or lock file, by its name (any folder)."""
+    p = norm(path)
+    return p is not None and bool(MANIFEST_NAMES.match(p.rsplit("/", 1)[-1]))
+
+
 def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool = False,
             plan_paths: tuple | list | None = None) -> bool:
     """Whether a task of this category may change this path (model.Category value; plan 3.6 table).
@@ -177,6 +205,8 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         return False
     cat = str(category or "")
     if cat == "dependency-fix":
+        if harness_repo:
+            return not p.startswith(DEPENDENCY_FIX_NEVER) and (is_manifest(path) or is_test_path(path))
         return not p.startswith(DEPENDENCY_FIX_NEVER)
     if cat == "repo-config":
         return p in REPO_CONFIG_PATHS
@@ -186,4 +216,4 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
         globs = [g for g in (norm(x) for x in (plan_paths or ())) if g]
         return bool(harness_repo) and any(_match(p, g) for g in globs)
     # missing-test, and the strictest set for an unknown category
-    return is_test_path(path)
+    return is_agent_test_path(path)

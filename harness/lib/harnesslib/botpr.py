@@ -252,9 +252,62 @@ def _exists(root, rel) -> bool:
     return p.is_symlink() or p.exists()
 
 
+_PROJECT_EXT = (".csproj", ".fsproj", ".vbproj")
+_NET_SOURCE_EXT = (".cs", ".fs", ".vb", ".razor", ".cshtml")
+# A test project: the test SDK, the MSTest SDK, IsTestProject, or a test framework package.
+_TEST_PROJECT = re.compile(r"microsoft\.net\.test\.sdk|mstest\.sdk|<istestproject>\s*true|"
+                           r"include\s*=\s*\"(xunit|nunit|mstest)", re.IGNORECASE)
+
+
+def _projects_in(roots, folder: str) -> dict:
+    """{project file rel path: text} of the .NET project files directly in this folder, over every root
+    (the first root that has a file gives its text)."""
+    out: dict = {}
+    for root in roots:
+        d = Path(root) / folder if folder else Path(root)
+        try:
+            entries = sorted(d.iterdir()) if d.is_dir() and not d.is_symlink() else []
+        except OSError:
+            entries = []
+        for e in entries:
+            if e.name.lower().endswith(_PROJECT_EXT) and e.is_file() and not e.is_symlink():
+                rel = (folder + "/" if folder else "") + e.name
+                out.setdefault(rel, e.read_bytes().decode("utf-8", errors="replace"))
+    return out
+
+
+def test_project_problem(rel: str, roots) -> str:
+    """Why a new file an agent adds as a test is not in a test project ('' when it is; SI-4). A name
+    that looks like a test is not enough: an SDK project compiles every source file below its folder,
+    so every .NET project above the file must be a test project, and a .NET source file must have one.
+    roots: the trees to look in (the head first, then the base and the full checkout)."""
+    parts = rel.split("/")
+    found = False
+    if rel.lower().endswith(_PROJECT_EXT):
+        for root in roots:
+            p = Path(root) / rel
+            if p.is_file() and not p.is_symlink():
+                if not _TEST_PROJECT.search(p.read_bytes().decode("utf-8", errors="replace")):
+                    return f"{rel}: a project file that is not a test project"
+                break
+    for i in range(len(parts) - 1, -1, -1):
+        folder = "/".join(parts[:i])
+        for proj, text in _projects_in(roots, folder).items():
+            if proj == rel:
+                continue
+            found = True
+            if not _TEST_PROJECT.search(text):
+                return f"{rel}: inside project {proj}, which is not a test project (it would build into the app)"
+    if not found and rel.lower().endswith(_NET_SOURCE_EXT):
+        return f"{rel}: no test project holds this file"
+    return ""
+
+
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple, plan_paths) -> list:
-    """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules)."""
+          editable_workflow_kinds: tuple, plan_paths, tree_root=None) -> list:
+    """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
+    tree_root: the full checkout at the base when base_root and head_root hold only the changed files
+    (the project files a new test file sits in are read from it)."""
     from .selfimprove import model
     fails: list = []
     in_category = []
@@ -298,6 +351,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: not allowed for {cat or 'a task with no provable category'}"))
         elif cat in new_files_only and not added:
             fails.append(("outside_category", f"{rel}: {cat or 'a task with no provable category'} may add new files only"))
+        elif cat in new_files_only and test_project_problem(rel, [r for r in (head_root, tree_root, base_root) if r]):
+            fails.append(("outside_category", test_project_problem(rel, [r for r in (head_root, tree_root, base_root) if r])))
         elif cat == "repo-config" and (deleted or weaken._removed_lines(base_t, head_t)):   # noqa: SLF001
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
@@ -424,7 +479,8 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
                            capture_output=True, env=env, check=False)
         if a.returncode != 0:
             return Verdict(False, "protected_path", [f"protected_path: patch not applied: {a.stderr.decode(errors='replace')[:200]}"])
-        return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths))
+        return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths,
+                              tree_root=repo_root))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -138,3 +138,102 @@ def test_sigate2_7_white_space_rules_agree():
     _t, body = issues.render(_signal(allowed_paths=["harness/lib/x.py"]), _settings(),
                              issues.IssueText(plan="line\n ```\nnever closed"))
     assert botpr.plan_paths_from_body(body) == ["harness/lib/x.py"]
+
+
+# ---------------------------------------------------------------- SI-4: a test file must sit in a test project
+
+from harnesslib import agentpaths as AP  # noqa: E402
+
+WEB = '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n'
+TESTS = '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" />' \
+        '</ItemGroup></Project>\n'
+
+
+def _trees(tmp_path, base: dict, added: dict):
+    b, h = tmp_path / "base", tmp_path / "head"
+    for root, files in ((b, base), (h, {**base, **added})):
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+    return b, h, sorted(added)
+
+
+def _facts(changed, category="missing-test"):
+    return botpr.PrFacts(repo="acme/app", pr_number=2, author_login="acme-harness[bot]", author_type="Bot",
+                         head_ref="harness-si/1-x", commit_authors=["acme-harness[bot]"], changed_files=changed,
+                         task_issue=1, category=category, go_ahead=False, started_by_policy=True)
+
+
+@pytest.mark.parametrize("rel", ["src/MyApp.Web.Mvc/Controllers/BackdoorTests.cs", "src/MyApp.Web.Mvc/Tests/Evil.cs",
+                                 "src/MyApp.Web.Mvc/Tests/Evil.Tests.csproj"])
+def test_si4_a_test_named_file_in_an_app_project_is_refused(tmp_path, rel):
+    base = {"src/MyApp.Web.Mvc/MyApp.Web.Mvc.csproj": WEB, "tests/App.Tests/App.Tests.csproj": TESTS}
+    added = {rel: TESTS if rel.endswith("proj") else "public class X {}\n"}
+    if rel.endswith("Evil.cs"):
+        added["src/MyApp.Web.Mvc/Tests/Evil.Tests.csproj"] = TESTS      # a nested test project does not help
+    b, h, ch = _trees(tmp_path, base, added)
+    for cat in ("missing-test", ""):
+        v = botpr.judge(_facts(ch, cat or "missing-test") if cat else dataclasses.replace(_facts(ch), task_issue=1, category=""),
+                        b, h, False)
+        assert not v.ok and v.reason == "outside_category", v
+        assert any("not a test project" in d for d in v.details), v.details
+
+
+def test_si4_a_new_file_in_a_test_project_passes_and_a_loose_cs_file_is_refused(tmp_path):
+    base = {"src/MyApp.Web.Mvc/MyApp.Web.Mvc.csproj": WEB, "tests/App.Tests/App.Tests.csproj": TESTS}
+    b, h, ch = _trees(tmp_path, base, {"tests/App.Tests/Export/ExportTests.cs": "public class ExportTests {}\n"})
+    assert botpr.judge(_facts(ch), b, h, False).ok
+    b2, h2, ch2 = _trees(tmp_path / "2", {}, {"tests/LooseTests.cs": "public class LooseTests {}\n"})
+    v = botpr.judge(_facts(ch2), b2, h2, False)
+    assert not v.ok and any("no test project" in d for d in v.details)
+
+
+def test_si4_a_new_test_project_with_its_tests_passes(tmp_path):
+    b, h, ch = _trees(tmp_path, {"src/App/App.csproj": WEB},
+                      {"tests/New.Tests/New.Tests.csproj": TESTS, "tests/New.Tests/NewTests.cs": "public class NewTests {}\n"})
+    assert botpr.judge(_facts(ch), b, h, False).ok
+
+
+def test_si4_the_patch_guard_reads_project_files_from_the_full_checkout(tmp_path):
+    import subprocess
+    repo = tmp_path / "repo"
+    for rel, text in {"src/Web/Web.csproj": WEB, "tests/Web.Tests/Web.Tests.csproj": TESTS}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+
+    def patch(rel):
+        p = tmp_path / (rel.replace("/", "_") + ".patch")
+        p.write_text(f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1 @@\n+public class T {{}}\n")
+        return p
+    assert botpr.guard_patch(repo, patch("tests/Web.Tests/ATests.cs"), "missing-test", False, False).ok
+    v = botpr.guard_patch(repo, patch("src/Web/Tests/ATests.cs"), "missing-test", False, False)
+    assert not v.ok and any("not a test project" in d for d in v.details)
+
+
+def test_si4_folder_names_are_read_case_aware():
+    assert AP.allowed("missing-test", "src/App.UnitTests/Thing.cs")
+    assert AP.allowed("missing-test", "tests/test_calc.py")
+    assert not AP.allowed("missing-test", "src/contests/rules.py")
+    assert AP.is_test_path("src/contests/rules.py")          # unchanged for the weakening detector
+
+
+# ---------------------------------------------------------------- SI-11: dependency-fix in the harness repo
+
+@pytest.mark.parametrize("rel,ok", [
+    ("harness/lib/harnesslib/__main__.py", False), ("harness/lib/harnesslib/scanners.py", False),
+    ("harness/azure/setup.sh", False), ("harness/bin/repo-nightly.sh", False),
+    ("harness/requirements.txt", True), ("harness/requirements-dev.txt", True), ("package-lock.json", True),
+    ("fixture-app/src/App/App.csproj", True), ("fixture-app/Directory.Packages.props", True),
+    ("harness/tests/test_thing.py", True), ("harness/config/tools.yml", False),
+])
+def test_si11_dependency_fix_in_the_harness_repo_is_limited_to_manifests_and_tests(rel, ok):
+    assert AP.allowed("dependency-fix", rel, harness_repo=True) is ok
+    assert AP.allowed("dependency-fix", "src/App/Services/Export.cs", harness_repo=False)    # products unchanged
+
+
+def test_si11_the_issue_says_what_a_harness_repo_dependency_fix_may_change(monkeypatch):
+    from harnesslib import paths
+    monkeypatch.setattr(paths, "is_central", lambda: True)
+    _t, body = issues.render(_signal(category="dependency-fix", kind="dependabot", identity="dependabot:x"), _settings())
+    assert "package manifests, lock files and test files" in body

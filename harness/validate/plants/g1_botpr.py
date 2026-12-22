@@ -177,6 +177,7 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
 
 
 DEP_BASE = {"src/App/App.csproj": '<Project><ItemGroup><PackageReference Include="Lib" Version="1.0.0" /></ItemGroup></Project>\n',
+            "tests/App.Tests/App.Tests.csproj": '<Project><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" /></ItemGroup></Project>\n',
             "tests/App.Tests/AppTests.cs": "public class AppTests {\n  [Fact] public void A() {}\n  [Fact] public void B() {}\n}\n",
             ".harness/suppressions.yml": "version: 1\nsuppressions: []\n",
             ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: block }\n",
