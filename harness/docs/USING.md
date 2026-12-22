@@ -40,7 +40,7 @@ The harness has three places where things run.
 | Where | What runs there | Who owns it |
 | --- | --- | --- |
 | The **harness repo** (this repo) | The reusable workflows, the harness code (the Python package `harnesslib`, shipped as a container image pinned by digest), the Azure templates and `setup.sh`, the templates a product repo copies, the docs. It also runs the three estate jobs once for every repo | [Security owner] and [Dev lead] (CODEOWNERS) |
-| Each **product repo** | Seven short caller workflows (pinned to a harness release; the seventh, `self-improve.yml`, does nothing until self-improvement is switched on), the settings folder `.harness/`, its own security tests | The product team |
+| Each **product repo** | Eight short caller workflows (pinned to a harness release; the last two, `self-improve.yml` and `self-improve-pr.yml`, do nothing until self-improvement is switched on), the settings folder `.harness/`, its own security tests | The product team |
 | **Azure** (optional) | The results table `HarnessResults_CL`, the alert rules, the action groups that page, the four dashboards, the Azure and Entra starter kit | The Azure admin; the Azure and Entra part is the team's after install |
 
 How data moves:
@@ -688,6 +688,19 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
   (SELF-IMPROVEMENT.md);
 - `workflow_call`, inputs `settings-dir` (default `.harness`), `task`, `harness-image` (set by the
   release; never edit).
+
+#### `self-improve-pr.yml`
+
+Self-improvement for agent pull requests (4.0.0); the product caller
+`harness/templates/caller/self-improve-pr.yml` has one job, a pinned call of the harness's
+`self-improve.yml`, and the harness repo's own file calls `./.github/workflows/self-improve.yml`. Its
+only trigger: `pull_request_target` (opened, synchronize, reopened, closed, labeled) on agent heads
+(`harness-si/`, `copilot/`). It is a file of its own because GitHub blocks `pull_request_target` in
+public repositories by default and a blocked run fails to start as a whole (`startup_failure`): here
+that stops only these routes, never the scan or the judge. An owner allows the event with an Actions
+policy (**Settings > Actions > Policies**, a "restrict events" rule that includes
+`pull_request_target`); `self-improve doctor` reports a blocked run. Skipped while self-improvement is
+off. Agent-locked.
 
 The AI jobs (`si-roles`, `si-code`, `si-review`) run in the environment `harness-self-improve` with
 read-only repo permissions and only the credential of the provider the settings name
@@ -1444,8 +1457,8 @@ has run green for a few weeks.
 
 ## 10. How the harness is installed
 
-- **What lives where.** The harness repo holds everything that runs; a product repo holds seven callers
-  (the seventh, `self-improve.yml`, skipped until self-improvement is on), `.harness/` and its own
+- **What lives where.** The harness repo holds everything that runs; a product repo holds eight callers
+  (the last two, `self-improve.yml` and `self-improve-pr.yml`, skipped until self-improvement is on), `.harness/` and its own
   security tests ([README, central harness](../README.md#central-harness)).
 - **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
   `ghcr.io/<owner>/dotnet-azure-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
