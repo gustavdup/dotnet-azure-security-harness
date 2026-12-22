@@ -91,6 +91,18 @@ class NamesContractTests(unittest.TestCase):
         self.assertIn(names.SETTINGS_FILE, C.SETTINGS_FILES)
         self.assertIn(names.IGNORES_FILE, C.SETTINGS_FILES)
 
+    def test_every_probe_is_agent_locked(self):
+        # The CODEOWNERS floor covers paths HX-BOTPR also locks (harnesslib/agentpaths.py, group G1).
+        sys.path.insert(0, str(HARNESS_LIB))
+        try:
+            agentpaths = importlib.import_module("harnesslib.agentpaths")
+        finally:
+            sys.path.remove(str(HARNESS_LIB))
+        for probe in SI.AGENT_LOCKED_PROBES:
+            self.assertTrue(agentpaths.is_locked(probe), probe)
+        for name in SI.SETTINGS_FILES:
+            self.assertTrue(agentpaths.is_locked(f".harness/{name}"), name)
+
     def test_switch_rule(self):
         for value, on in (("on", True), (" on\n", True), ("On", False), ("true", False), ("", False), (None, False)):
             self.assertEqual(SI.variable_on(value), on, value)
