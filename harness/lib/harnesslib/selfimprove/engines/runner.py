@@ -30,6 +30,7 @@ import base64
 import hashlib
 import inspect
 import json
+import math
 import os
 import re
 import shutil
@@ -379,6 +380,11 @@ class TaskNotWorking(EngineError):
     """The task is not being worked on (stopped, done or never started): nothing is pushed or written."""
 
 
+class BranchMoved(EngineError):
+    """The task branch is no longer at the commit this attempt started from (a newer attempt, a re-run of
+    an old run, or a person's commit): nothing is pushed and the task keeps its state (SI3-3)."""
+
+
 def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) -> None:
     """Push only for a task the harness is working on (SI-16): the harness-working label and, of the
     harness's start, resume, stop and done records, the newest is a start or resume. A re-run of an
@@ -599,6 +605,19 @@ def resolve_parent(gh, repo: str, branch: str, issue_number: int, base_sha: str 
     return sha, True, None
 
 
+def _moved(gh, repo: str, branch_head: str, what: str) -> EngineError:
+    """The branch is not where this attempt started. When its head is the harness's own commit (a newer
+    attempt, or this run is a re-run of an old one) nothing is wrong with the task: BranchMoved, no stop
+    (SI3-3). Anything else (a person's commit, a head that cannot be read) stops the task (SI-16)."""
+    try:
+        msg = str((gh.request("GET", f"/repos/{repo}/git/commits/{branch_head}") or {}).get("message") or "")
+    except Exception:  # noqa: BLE001 - unreadable: treat as not the harness's
+        msg = ""
+    if msg.startswith(f"{COMMIT_AUTHOR_NOTE}: attempt "):
+        return BranchMoved(f"{what}: a newer harness attempt is on the branch")
+    return EngineError(f"{what}: the branch moved and its head is not a harness commit")
+
+
 def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *, harness_repo: bool = False,
              branch: str = "", meta: dict | None = None, dependabot_pr: int | None = None,
              env: dict | None = None) -> PushOutcome:
@@ -621,9 +640,9 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     parent, create, pr = resolve_parent(gh, repo, branch, issue_number, str(meta.get("base_sha") or ""), dependabot_pr)
     head = _git(workdir, "rev-parse", "HEAD").strip()
     if head != parent:
-        raise EngineError(f"the checkout is at {head[:12]}, the branch at {parent[:12]}: check out the parent commit")
+        raise _moved(gh, repo, parent, f"the checkout is at {head[:12]}, the branch at {parent[:12]}")
     if meta.get("base_sha") and meta["base_sha"] != parent:
-        raise EngineError(f"the patch was made on {str(meta['base_sha'])[:12]}, the branch is at {parent[:12]}")
+        raise _moved(gh, repo, parent, f"the patch was made on {str(meta['base_sha'])[:12]}, the branch is at {parent[:12]}")
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the push job's checkout is not clean")
     raw = Path(patch_path).read_bytes()
@@ -638,6 +657,7 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
             record_usage(gh, repo, issue_number, Usage(**{k: usage[k] for k in vars(Usage()) if k in usage}), attempt, notes)
         except TypeError:
             notes.append("usage in the facts file was not readable")
+        meta["usage_recorded"] = True        # a hand-over after this point does not count it again (SI3-3)
     try:
         files = parse_patch(raw, settings.never_send)
         out.files = [f.path for f in files]
@@ -889,6 +909,9 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     return EXIT_NO
 
 
+# The highest believable figure of one AI job (SI3-2); a larger one is a broken or forged facts file.
+USAGE_CAPS = {"usd": 1000, "minutes": 100_000, "tokens_in": 1_000_000_000, "tokens_out": 1_000_000_000}
+
 _META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
                "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
                "error": str}
@@ -906,6 +929,11 @@ def _check_meta(meta) -> None:
     for k, v in (meta.get("usage") or {}).items():
         if not isinstance(v, (int, float, bool)):
             raise ValueError(f"usage.{k} is not a number")
+        # The budget and spend limits add these up: never NaN, infinite, negative or absurd (SI3-2).
+        if not isinstance(v, bool) and (not math.isfinite(v) or v < 0 or v > USAGE_CAPS.get(k, 10_000_000)):
+            raise ValueError(f"usage.{k} is not a finite number between 0 and {USAGE_CAPS.get(k, 10_000_000)}")
+    if meta.get("attempt") is not None and not 1 <= meta["attempt"] <= 99:
+        raise ValueError("attempt is not between 1 and 99")
 
 
 def cmd_push(a) -> int:
@@ -920,6 +948,7 @@ def cmd_push(a) -> int:
     try:
         meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
         _check_meta(meta)
+        meta.pop("usage_recorded", None)     # the push job's own mark, never the artifact's
     except (OSError, ValueError, TypeError) as exc:
         print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
         return EXIT_ERROR
@@ -934,6 +963,16 @@ def cmd_push(a) -> int:
         def check():
             config.require_live(inner, repo, os.environ, settings)   # unreadable: exit 2 (FX-R1a, SI-2)
         client = ghmod.GuardedGitHub(inner, check)
+        # Every path, the hand-overs included, acts only for a task being worked on (SI3-3): a re-run of
+        # an old run, or a second run that lost a race, writes nothing to a task that stopped, is done or
+        # waits for its verdict under another run.
+        try:
+            facts = task_facts(client, repo, int(a.issue), os.environ)
+            require_working(client, repo, int(a.issue), facts["issue"], os.environ)
+        except EngineError as exc:
+            print(f"push: {str(exc)[:300]}: nothing pushed or written", file=sys.stderr)
+            _outputs({"pushed": "false", "refused": "not_working"})
+            return EXIT_NO
         if getattr(a, "handover", ""):
             meta = dict(meta, refused=a.handover, failed="")
         if any(meta.get(k) for k in HANDOVER_KEYS):
@@ -949,6 +988,10 @@ def cmd_push(a) -> int:
         print(f"push: {exc}: nothing pushed", file=sys.stderr)
         _outputs({"pushed": "false", "refused": "not_working"})
         return EXIT_NO
+    except BranchMoved as exc:
+        print(f"push: {str(exc)[:300]}. Nothing pushed; the task keeps its state", file=sys.stderr)
+        _outputs({"pushed": "false", "refused": "branch_moved"})
+        return EXIT_NO
     except EngineError as exc:
         # The push could not go ahead (the branch moved, a checkout mismatch, an unusable patch): the
         # task stops with the reason instead of staying "working" with nobody told (SI-16).
@@ -958,7 +1001,8 @@ def cmd_push(a) -> int:
         try:
             return _handover(client, settings, repo, int(a.issue),
                              {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
-                              "attempt": meta.get("attempt")}, rows)
+                              "attempt": meta.get("attempt"),
+                              "usage": None if meta.get("usage_recorded") else meta.get("usage")}, rows)
         except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
             print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
             return EXIT_ERROR

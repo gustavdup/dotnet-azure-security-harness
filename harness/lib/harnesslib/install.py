@@ -161,6 +161,43 @@ def _shape(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.strip().splitlines())
 
 
+PRT = "pull_request_target"
+
+
+def _triggers(text: str) -> set | None:
+    """The event names under `on:` (None when the file does not read as a workflow)."""
+    import yaml
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    on = data.get("on", data.get(True))          # YAML 1.1 reads a bare `on` as true
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return {str(x) for x in on}
+    if isinstance(on, dict):
+        return {str(k) for k in on}
+    return None
+
+
+def _routes(triggers: set | None) -> set | None:
+    """The triggers a caller stands for. pull_request_target counts only in a file that has no other
+    trigger: beside others WF-01 refuses it, so such a file never stands in for self-improve-pr.yml."""
+    if triggers is None:
+        return None
+    return set(triggers) if triggers == {PRT} else set(triggers) - {PRT}
+
+
+def _stands_in(tpl_text: str, caller_text: str) -> bool:
+    """A renamed caller of the same harness workflow stands in for a template only when they share a
+    route (GS3-6, SI3-6): a renamed self-improve.yml never stands in for self-improve-pr.yml."""
+    a, b = _routes(_triggers(tpl_text)), _routes(_triggers(caller_text))
+    return True if a is None or b is None else bool(a & b)
+
+
 def _branch_value(texts: list) -> str | None:
     for t in texts:
         m = _BRANCH.search(t)
@@ -214,8 +251,15 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             if _pins(text, workflows):
                 renamed[f.name] = text
     ours = {src.lower()} | movable
-    called = {m.group("wf"): name for name, text in renamed.items() for m in _pins(text, workflows)
-              if m.group("src").lower() in ours}
+    called: dict = {}
+    for name, text in renamed.items():
+        for m in _pins(text, workflows):
+            if m.group("src").lower() in ours:
+                called.setdefault(m.group("wf"), set()).add(name)
+    # The harness workflows the optional (self-improvement) callers call: a renamed caller of one of them
+    # means the repo has self-improvement, so it gets the pair.
+    optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(t.read_text(encoding="utf-8"), workflows)}
+    has_si = any(o in existing for o in OPTIONAL) or bool(optional_wfs & set(called))
     branch = _branch_value(list(existing.values()) + list(renamed.values()))
     seen = {"own": 0, "other": 0, "foreign": set()}
 
@@ -246,14 +290,15 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         tpl = t.read_text(encoding="utf-8")
         rendered, _ = pin(tpl, src, sha, version, workflows, set())
         if t.name not in existing:
-            stands_in = sorted({called[m.group("wf")] for m in _pins(tpl, workflows) if m.group("wf") in called})
+            stands_in = sorted({n for m in _pins(tpl, workflows) for n in called.get(m.group("wf"), ())
+                                if _stands_in(tpl, renamed[n])})
             if stands_in:
                 out.lines.append(f"keep   {rel}: not added, {', '.join(stands_in)} already calls this harness workflow "
                                  "(re-pinned below)")
                 continue
             # The self-improvement callers come as a pair: a repo that has one gets the other (the
             # pull_request_target routes moved from self-improve.yml into self-improve-pr.yml).
-            if t.name in OPTIONAL and not self_improve and not any(o in existing for o in OPTIONAL):
+            if t.name in OPTIONAL and not self_improve and not has_si:
                 out.lines.append(f"skip   {rel}: optional (add --self-improve to install it)")
                 continue
             if branch:
@@ -271,6 +316,15 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
     for name, old in renamed.items():
         repin(wf_dir / name, old)
+    # The beta.1 self-improvement caller held pull_request_target beside its other triggers; it now lives
+    # in self-improve-pr.yml and WF-01 refuses it beside others (wf-si-prt-split). Say exactly what to do.
+    si_files = {n: existing[n] for n in OPTIONAL if n in existing}
+    si_files.update({n: renamed[n] for wf in optional_wfs for n in called.get(wf, ())})
+    for name, text in sorted(si_files.items()):
+        trig = _triggers(text) or set()
+        if PRT in trig and trig != {PRT}:
+            out.notes.append(f".github/workflows/{name}: remove the {PRT} trigger (its lines under on:). It now lives in "
+                             f"self-improve-pr.yml; WF-01 refuses it beside other triggers (wf-si-prt-split)")
     if seen["other"] and not seen["own"]:
         foreign = sorted(seen["foreign"])
         raise Refused(f"no caller calls {src}; they call {', '.join(foreign) or 'another harness repo'}. Nothing was "

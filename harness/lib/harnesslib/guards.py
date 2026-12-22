@@ -459,7 +459,8 @@ def release_pin_problems(files: dict[str, str], source: str, gh_get) -> list[str
                     raise ReleaseLookupFailed(
                         f"the harness repo {source} cannot be read with this token (HTTP {code}), so tag {tag} cannot be "
                         f"checked. A private harness repo: give the caller a read-only token for it as the secret "
-                        f"{RELEASE_TOKEN_ENV} (harness/docs/TO-CONFIGURE.md)")
+                        f"{RELEASE_TOKEN_ENV}, both as an Actions secret and as a Dependabot secret (a run that Dependabot "
+                        f"starts gets Dependabot secrets only) (harness/docs/TO-CONFIGURE.md)")
             release = None
             if not problem:
                 code, body = gh_get(f"/repos/{source}/releases/tags/{tag}")
