@@ -104,7 +104,7 @@ def test_the_shipped_estate_files_hold_only_keys_that_are_read():
     import yaml
 
     from harnesslib import estate
-    for f in (HARNESS / "config" / "estate.yml", HARNESS / "templates" / "settings" / "estate.yml"):
+    for f in (HARNESS / "config" / "estate.yml", HARNESS / "templates" / "settings" / "estate.yml", ROOT / ".harness" / "estate.yml"):
         cfg = yaml.safe_load(f.read_text())["github_alerts"]
         assert set(cfg) <= estate.ALERT_KEYS, f
         estate.deadlines(cfg)
