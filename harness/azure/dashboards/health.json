@@ -8268,7 +8268,7 @@
   {
    "id": 28,
    "type": "row",
-   "title": "Self-improvement",
+   "title": "Issues",
    "collapsed": false,
    "gridPos": {
     "x": 0,
@@ -8281,10 +8281,3546 @@
   {
    "id": 29,
    "type": "text",
-   "title": "About self-improvement",
+   "title": "About harness issues",
    "gridPos": {
     "x": 0,
     "y": 146,
+    "w": 24,
+    "h": 2
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "The harness's own issues (label `harness-si`): suggestions the detectors opened, what each waits for, and what became of the agent pull requests. Open issues come from the nightly listing of each repo (repo nightly), so \"now\" is as of last night; the reasons, pull request outcomes, attempts and spend from the self-improvement audit rows. Click an issue or pull request number to open it on GitHub."
+   }
+  },
+  {
+   "id": 30,
+   "type": "table",
+   "title": "Open harness issues by state and category",
+   "description": "Open issues as of each repo's newest nightly listing (90 days), per category. New: opened, nothing decided yet. Waiting for go-ahead: a person adds harness-go-ahead to start it. Ready for review: the agent pull request is ready for a person. Stopped: the harness stopped and handed it to a person. Needs a person: issue only, a person makes the change.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 148,
+    "w": 14,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let ReasonWords = datatable(code: string, words: string) [\n    \"start_policy_never\", \"the settings say a person starts every task\",\n    \"high_risk\", \"a high-risk category: a person starts it\",\n    \"harness_pins\", \"it touches the harness's own pins: a person starts it\",\n    \"auto_starts_per_day\", \"the automatic starts for today are used up\",\n    \"auto_starts_per_week\", \"the automatic starts for this week are used up\",\n    \"open_agent_prs\", \"too many agent pull requests are open\",\n    \"spend_usd_per_day\", \"today's spend limit is reached\",\n    \"spend_usd_per_month\", \"this month's spend limit is reached\",\n    \"data_not_approved\", \"the team has not approved sending this repo's code to the AI provider\",\n    \"switched_off\", \"self-improvement was switched off\",\n    \"protected_path\", \"the change touched a protected path\",\n    \"outside_category\", \"the change went outside the task's category\",\n    \"check_weakened\", \"the change weakened a check\",\n    \"no_go_ahead\", \"no valid go-ahead\",\n    \"patch_refused\", \"the guard refused the patch\",\n    \"push_blocked\", \"the push could not go ahead\",\n    \"infrastructure\", \"the gate run failed for infrastructure reasons twice\",\n    \"same_failure\", \"the same failure as the attempt before\",\n    \"limit_attempts\", \"the attempts limit is reached\",\n    \"limit_budget\", \"the issue's budget is used up\",\n    \"limit_minutes\", \"the Actions minutes limit is reached\",\n    \"limit_wall_time\", \"the time limit is reached\",\n    \"limit_review_rounds\", \"the AI review rounds limit is reached\",\n    \"spend_day\", \"today's spend limit is reached\",\n    \"spend_month\", \"this month's spend limit is reached\",\n    \"review_not_passing\", \"the AI review does not pass\",\n    \"confirmation_red\", \"the final gate run on the ready pull request was red twice\",\n    \"signal_gone\", \"the problem is gone\",\n    \"provider_error\", \"the AI provider gave an error\",\n    \"no_change\", \"the AI changed no file\",\n    \"ready_refused\", \"GitHub refused to mark the pull request ready\",\n    \"workflow_not_green\", \"a changed workflow has no green run of its own\",\n    \"no_plan\", \"the issue has no plan yet\"];\nlet KindWords = datatable(source: string, kind_words: string) [\n    \"coverage\", \"coverage gap\",\n    \"dependabot\", \"Dependabot update\",\n    \"check-error\", \"check in ERROR\",\n    \"deprecation\", \"deprecation\",\n    \"flaky\", \"flaky test\",\n    \"drill\", \"drill not blocked\",\n    \"manual\", \"a person's request\",\n    \"missed-secret\", \"missed secret\"];\nlet snap = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_issue\"\n| where $__contains(repo, $repository);\nlet newest = snap\n| where stage == \"snapshot\"\n| summarize arg_max(TimeGenerated, run_id) by repo;\nlet why = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage in (\"go-ahead\", \"plan\", \"start\", \"attempt\", \"review\", \"stop\", \"handoff\", \"ready\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number\n| project repo, issue_number, Since = TimeGenerated, ready_step = stage == \"ready\" or (stage == \"handoff\" and reason == \"ready_for_review\"),\n    code = reason;\nlet kinds = HarnessResults_CL\n| where TimeGenerated > ago(365d)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and isnotempty(source)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, source) by repo, issue_number\n| project repo, issue_number, source;\nlet nowIssues = snap\n| where stage != \"snapshot\"\n| join kind=inner (newest | project repo, run_id) on repo, run_id\n| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number\n| where stage !in (\"closed\", \"snoozed\", \"dismissed\")\n| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at\n| join kind=leftouter why on repo, issue_number\n| join kind=leftouter kinds on repo, issue_number\n| lookup kind=leftouter ReasonWords on code\n| lookup kind=leftouter KindWords on source\n| extend State = case(issue_state == \"working\" and ready_step == true, \"ready for review\", issue_state == \"waiting\", \"waiting for go-ahead\",\n    issue_state == \"needs-person\", \"needs a person\", issue_state),\n    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, \"(not recorded)\"),\n    Age = toint((now() - todatetime(opened_at)) / 1d)\n| extend Why = case(State == \"needs a person\", \"issue only: a person makes this change (no AI, no go-ahead)\",\n    State == \"ready for review\", \"the agent pull request is ready: a person reviews and merges it\",\n    State in (\"waiting for go-ahead\", \"stopped\") and isnotempty(code), iff(isnotempty(words), strcat(words, \" (\", code, \")\"), code),\n    State == \"new\", \"opened: the next self-improvement run decides\", \"\");\nnowIssues\n| summarize New = countif(State == \"new\"), [\"Waiting for go-ahead\"] = countif(State == \"waiting for go-ahead\"),\n    Working = countif(State == \"working\"), [\"Ready for review\"] = countif(State == \"ready for review\"),\n    Stopped = countif(State == \"stopped\"), [\"Needs a person\"] = countif(State == \"needs a person\"), [\"Open issues\"] = count()\n    by Category = iff(isempty(category), \"(no category label)\", category)\n| order by [\"Open issues\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 31,
+   "type": "table",
+   "title": "Per repo: open, oldest, need a person",
+   "description": "Every repo with a nightly listing in 90 days, also with no issue open. Need a person: waiting for go-ahead, ready for review, stopped or issue only. Oldest: days since the oldest open issue was opened. Click Repository or Open issues for the open issues on GitHub, Oldest issue for that issue.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 14,
+    "y": 148,
+    "w": 10,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let ReasonWords = datatable(code: string, words: string) [\n    \"start_policy_never\", \"the settings say a person starts every task\",\n    \"high_risk\", \"a high-risk category: a person starts it\",\n    \"harness_pins\", \"it touches the harness's own pins: a person starts it\",\n    \"auto_starts_per_day\", \"the automatic starts for today are used up\",\n    \"auto_starts_per_week\", \"the automatic starts for this week are used up\",\n    \"open_agent_prs\", \"too many agent pull requests are open\",\n    \"spend_usd_per_day\", \"today's spend limit is reached\",\n    \"spend_usd_per_month\", \"this month's spend limit is reached\",\n    \"data_not_approved\", \"the team has not approved sending this repo's code to the AI provider\",\n    \"switched_off\", \"self-improvement was switched off\",\n    \"protected_path\", \"the change touched a protected path\",\n    \"outside_category\", \"the change went outside the task's category\",\n    \"check_weakened\", \"the change weakened a check\",\n    \"no_go_ahead\", \"no valid go-ahead\",\n    \"patch_refused\", \"the guard refused the patch\",\n    \"push_blocked\", \"the push could not go ahead\",\n    \"infrastructure\", \"the gate run failed for infrastructure reasons twice\",\n    \"same_failure\", \"the same failure as the attempt before\",\n    \"limit_attempts\", \"the attempts limit is reached\",\n    \"limit_budget\", \"the issue's budget is used up\",\n    \"limit_minutes\", \"the Actions minutes limit is reached\",\n    \"limit_wall_time\", \"the time limit is reached\",\n    \"limit_review_rounds\", \"the AI review rounds limit is reached\",\n    \"spend_day\", \"today's spend limit is reached\",\n    \"spend_month\", \"this month's spend limit is reached\",\n    \"review_not_passing\", \"the AI review does not pass\",\n    \"confirmation_red\", \"the final gate run on the ready pull request was red twice\",\n    \"signal_gone\", \"the problem is gone\",\n    \"provider_error\", \"the AI provider gave an error\",\n    \"no_change\", \"the AI changed no file\",\n    \"ready_refused\", \"GitHub refused to mark the pull request ready\",\n    \"workflow_not_green\", \"a changed workflow has no green run of its own\",\n    \"no_plan\", \"the issue has no plan yet\"];\nlet KindWords = datatable(source: string, kind_words: string) [\n    \"coverage\", \"coverage gap\",\n    \"dependabot\", \"Dependabot update\",\n    \"check-error\", \"check in ERROR\",\n    \"deprecation\", \"deprecation\",\n    \"flaky\", \"flaky test\",\n    \"drill\", \"drill not blocked\",\n    \"manual\", \"a person's request\",\n    \"missed-secret\", \"missed secret\"];\nlet snap = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_issue\"\n| where $__contains(repo, $repository);\nlet newest = snap\n| where stage == \"snapshot\"\n| summarize arg_max(TimeGenerated, run_id) by repo;\nlet why = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage in (\"go-ahead\", \"plan\", \"start\", \"attempt\", \"review\", \"stop\", \"handoff\", \"ready\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number\n| project repo, issue_number, Since = TimeGenerated, ready_step = stage == \"ready\" or (stage == \"handoff\" and reason == \"ready_for_review\"),\n    code = reason;\nlet kinds = HarnessResults_CL\n| where TimeGenerated > ago(365d)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and isnotempty(source)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, source) by repo, issue_number\n| project repo, issue_number, source;\nlet nowIssues = snap\n| where stage != \"snapshot\"\n| join kind=inner (newest | project repo, run_id) on repo, run_id\n| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number\n| where stage !in (\"closed\", \"snoozed\", \"dismissed\")\n| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at\n| join kind=leftouter why on repo, issue_number\n| join kind=leftouter kinds on repo, issue_number\n| lookup kind=leftouter ReasonWords on code\n| lookup kind=leftouter KindWords on source\n| extend State = case(issue_state == \"working\" and ready_step == true, \"ready for review\", issue_state == \"waiting\", \"waiting for go-ahead\",\n    issue_state == \"needs-person\", \"needs a person\", issue_state),\n    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, \"(not recorded)\"),\n    Age = toint((now() - todatetime(opened_at)) / 1d)\n| extend Why = case(State == \"needs a person\", \"issue only: a person makes this change (no AI, no go-ahead)\",\n    State == \"ready for review\", \"the agent pull request is ready: a person reviews and merges it\",\n    State in (\"waiting for go-ahead\", \"stopped\") and isnotempty(code), iff(isnotempty(words), strcat(words, \" (\", code, \")\"), code),\n    State == \"new\", \"opened: the next self-improvement run decides\", \"\");\nnewest\n| project repo, Reported = TimeGenerated\n| join kind=leftouter (nowIssues\n    | summarize Open = count(), NeedPerson = countif(State in (\"waiting for go-ahead\", \"stopped\", \"needs a person\", \"ready for review\")), Oldest = max(Age), arg_min(opened_at, issue_number) by repo) on repo\n| project Repository = repo, [\"Open issues\"] = coalesce(Open, 0), [\"Need a person\"] = coalesce(NeedPerson, 0), [\"Oldest (days)\"] = Oldest,\n    [\"Oldest issue\"] = issue_number, Reported, link_issues = strcat(\"https://github.com/\", repo, \"/issues?q=is%3Aissue+is%3Aopen+label%3Aharness-si\"), link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by [\"Open issues\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Repository"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open harness issues",
+          "url": "${__data.fields.link_issues}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Open issues"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open harness issues",
+          "url": "${__data.fields.link_issues}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Oldest issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 32,
+   "type": "table",
+   "title": "Issues that need a person, and why",
+   "description": "Open issues a person acts on, oldest first. Why: the wait or stop reason of the newest step (the code in brackets), or issue only. Since: when that step happened. Kind: the detector that opened it ((not recorded) for issues opened before 4.0.0-beta.4). Click Issue for it on GitHub.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 156,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let ReasonWords = datatable(code: string, words: string) [\n    \"start_policy_never\", \"the settings say a person starts every task\",\n    \"high_risk\", \"a high-risk category: a person starts it\",\n    \"harness_pins\", \"it touches the harness's own pins: a person starts it\",\n    \"auto_starts_per_day\", \"the automatic starts for today are used up\",\n    \"auto_starts_per_week\", \"the automatic starts for this week are used up\",\n    \"open_agent_prs\", \"too many agent pull requests are open\",\n    \"spend_usd_per_day\", \"today's spend limit is reached\",\n    \"spend_usd_per_month\", \"this month's spend limit is reached\",\n    \"data_not_approved\", \"the team has not approved sending this repo's code to the AI provider\",\n    \"switched_off\", \"self-improvement was switched off\",\n    \"protected_path\", \"the change touched a protected path\",\n    \"outside_category\", \"the change went outside the task's category\",\n    \"check_weakened\", \"the change weakened a check\",\n    \"no_go_ahead\", \"no valid go-ahead\",\n    \"patch_refused\", \"the guard refused the patch\",\n    \"push_blocked\", \"the push could not go ahead\",\n    \"infrastructure\", \"the gate run failed for infrastructure reasons twice\",\n    \"same_failure\", \"the same failure as the attempt before\",\n    \"limit_attempts\", \"the attempts limit is reached\",\n    \"limit_budget\", \"the issue's budget is used up\",\n    \"limit_minutes\", \"the Actions minutes limit is reached\",\n    \"limit_wall_time\", \"the time limit is reached\",\n    \"limit_review_rounds\", \"the AI review rounds limit is reached\",\n    \"spend_day\", \"today's spend limit is reached\",\n    \"spend_month\", \"this month's spend limit is reached\",\n    \"review_not_passing\", \"the AI review does not pass\",\n    \"confirmation_red\", \"the final gate run on the ready pull request was red twice\",\n    \"signal_gone\", \"the problem is gone\",\n    \"provider_error\", \"the AI provider gave an error\",\n    \"no_change\", \"the AI changed no file\",\n    \"ready_refused\", \"GitHub refused to mark the pull request ready\",\n    \"workflow_not_green\", \"a changed workflow has no green run of its own\",\n    \"no_plan\", \"the issue has no plan yet\"];\nlet KindWords = datatable(source: string, kind_words: string) [\n    \"coverage\", \"coverage gap\",\n    \"dependabot\", \"Dependabot update\",\n    \"check-error\", \"check in ERROR\",\n    \"deprecation\", \"deprecation\",\n    \"flaky\", \"flaky test\",\n    \"drill\", \"drill not blocked\",\n    \"manual\", \"a person's request\",\n    \"missed-secret\", \"missed secret\"];\nlet snap = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_issue\"\n| where $__contains(repo, $repository);\nlet newest = snap\n| where stage == \"snapshot\"\n| summarize arg_max(TimeGenerated, run_id) by repo;\nlet why = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage in (\"go-ahead\", \"plan\", \"start\", \"attempt\", \"review\", \"stop\", \"handoff\", \"ready\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number\n| project repo, issue_number, Since = TimeGenerated, ready_step = stage == \"ready\" or (stage == \"handoff\" and reason == \"ready_for_review\"),\n    code = reason;\nlet kinds = HarnessResults_CL\n| where TimeGenerated > ago(365d)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and isnotempty(source)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, source) by repo, issue_number\n| project repo, issue_number, source;\nlet nowIssues = snap\n| where stage != \"snapshot\"\n| join kind=inner (newest | project repo, run_id) on repo, run_id\n| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number\n| where stage !in (\"closed\", \"snoozed\", \"dismissed\")\n| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at\n| join kind=leftouter why on repo, issue_number\n| join kind=leftouter kinds on repo, issue_number\n| lookup kind=leftouter ReasonWords on code\n| lookup kind=leftouter KindWords on source\n| extend State = case(issue_state == \"working\" and ready_step == true, \"ready for review\", issue_state == \"waiting\", \"waiting for go-ahead\",\n    issue_state == \"needs-person\", \"needs a person\", issue_state),\n    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, \"(not recorded)\"),\n    Age = toint((now() - todatetime(opened_at)) / 1d)\n| extend Why = case(State == \"needs a person\", \"issue only: a person makes this change (no AI, no go-ahead)\",\n    State == \"ready for review\", \"the agent pull request is ready: a person reviews and merges it\",\n    State in (\"waiting for go-ahead\", \"stopped\") and isnotempty(code), iff(isnotempty(words), strcat(words, \" (\", code, \")\"), code),\n    State == \"new\", \"opened: the next self-improvement run decides\", \"\");\nnowIssues\n| where State in (\"waiting for go-ahead\", \"stopped\", \"needs a person\", \"ready for review\")\n| project Repository = repo, Issue = issue_number, Title = title, State, Why, Category = category, Kind, [\"Age (days)\"] = Age,\n    Since, link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by [\"Age (days)\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     },
+     "noValue": "No issue needs a person"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Title"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 33,
+   "type": "timeseries",
+   "title": "Issues opened and closed per week",
+   "description": "Issues the harness opened, and issues that closed (merged, closed by a person, snoozed or dismissed), per week. A close is counted the first night the listing shows it closed (one night late at most).",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 166,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let opened = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and reason == \"opened\" and isnotnull(issue_number)\n| where $__contains(repo, $repository)\n| summarize At = min(TimeGenerated) by repo, issue_number;\nlet closed = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_issue\" and stage in (\"closed\", \"snoozed\", \"dismissed\")\n| where $__contains(repo, $repository)\n| summarize At = min(TimeGenerated) by repo, issue_number;\nunion (opened | summarize Issues = count() by TimeGenerated = startofweek(At), Event = \"opened\"),\n    (closed | summarize Issues = count() by TimeGenerated = startofweek(At), Event = \"closed\")\n| order by TimeGenerated asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "time_series",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "displayName": "${__field.labels.Event}"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "opened"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "closed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 34,
+   "type": "timeseries",
+   "title": "Agent pull request outcomes per week",
+   "description": "Agent pull requests by their outcome, per week of the newest outcome step. Rolled back: merged, then reverted with si-rollback. Rejected: closed without merging, or given a si-reject reason.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 166,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let prs = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\" and stage == \"outcome\" and isnotnull(pr_number)\n| where $__contains(repo, $repository)\n| summarize Merged = countif(outcome == \"merged\"), Closed = countif(outcome == \"rejected\" and reason !in (\"changes_requested\", \"rollback\")),\n    RolledBack = countif(outcome == \"rejected\" and reason == \"rollback\"), Changes = countif(reason == \"changes_requested\"),\n    RejectReason = take_anyif(substring(reason, 7), reason startswith \"reject:\"),\n    arg_max(TimeGenerated, issue_number, category) by repo, pr_number\n| extend Outcome = case(RolledBack > 0, \"rolled back\", Merged > 0, \"merged\", Closed > 0 or isnotempty(RejectReason), \"rejected\",\n    Changes > 0, \"changes requested\", \"open\");\nprs\n| summarize PRs = count() by TimeGenerated = startofweek(TimeGenerated), Outcome\n| order by TimeGenerated asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "time_series",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "displayName": "${__field.labels.Outcome}"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "merged"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "rejected"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "rolled back"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "dark-red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "changes requested"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "open"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 35,
+   "type": "table",
+   "title": "Agent pull requests: merged, rejected, rolled back",
+   "description": "Each agent pull request with an outcome in the time range. Reject reason: the si-reject label a person gave (wrong-fix, not-needed, too-big, unsafe, style, other). Changes requested: reviews by a person that asked for changes. Click PR for the pull request, Issue for its task issue.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 174,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let prs = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\" and stage == \"outcome\" and isnotnull(pr_number)\n| where $__contains(repo, $repository)\n| summarize Merged = countif(outcome == \"merged\"), Closed = countif(outcome == \"rejected\" and reason !in (\"changes_requested\", \"rollback\")),\n    RolledBack = countif(outcome == \"rejected\" and reason == \"rollback\"), Changes = countif(reason == \"changes_requested\"),\n    RejectReason = take_anyif(substring(reason, 7), reason startswith \"reject:\"),\n    arg_max(TimeGenerated, issue_number, category) by repo, pr_number\n| extend Outcome = case(RolledBack > 0, \"rolled back\", Merged > 0, \"merged\", Closed > 0 or isnotempty(RejectReason), \"rejected\",\n    Changes > 0, \"changes requested\", \"open\");\nprs\n| project When = TimeGenerated, Repository = repo, PR = pr_number, Issue = issue_number, Category = category, Outcome,\n    [\"Reject reason (si-reject)\"] = RejectReason, [\"Changes requested\"] = Changes, link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\"), link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by When desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "PR"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Pull request",
+          "url": "${__data.fields.link_pr}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "When",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 36,
+   "type": "table",
+   "title": "Attempts, AI review rounds and spend per task",
+   "description": "Each task with a start or spend in the time range, newest step first. Attempts: the highest attempt. AI review rounds: review steps. Spend: what the provider reported (partly estimated when it gave no figure), with the text roles' spend on the issue. Click Issue for the task, PR for its pull request.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 182,
+    "w": 24,
+    "h": 12
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage !in (\"detect\", \"snooze\", \"dismiss\", \"misuse\")\n| where $__contains(repo, $repository)\n| summarize Attempts = max(attempt), Rounds = countif(stage == \"review\"), Spend = sum(spend_usd), Estimated = countif(spend_estimated == true),\n    Minutes = sum(minutes), Started = minif(TimeGenerated, stage == \"start\"), pr_number = max(pr_number),\n    arg_max(TimeGenerated, stage, outcome, reason, category) by repo, issue_number\n| where Spend > 0 or isnotnull(Started)\n| project Last = TimeGenerated, Repository = repo, Issue = issue_number, Category = category, Started, Attempts,\n    [\"AI review rounds\"] = Rounds, [\"Spend (USD)\"] = round(Spend, 2), Estimate = iff(Estimated > 0, \"partly estimated\", \"\"),\n    [\"Actions minutes\"] = Minutes, [\"Last step\"] = strcat(stage, \": \", outcome, iff(isempty(reason), \"\", strcat(\" (\", reason, \")\"))),\n    PR = pr_number, link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\"), link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\")\n| order by Last desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "PR"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Pull request",
+          "url": "${__data.fields.link_pr}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Last",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 37,
+   "type": "table",
+   "title": "Issue-only items routed to a person, by kind",
+   "description": "Open issues no AI works on (a person makes the change), per detector: coverage gaps routed to a person, flaky tests, security updates and the rest. Missed secret is the missed-secret detector's (0 until it opens one). Click Oldest issue for it.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 194,
+    "w": 10,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let ReasonWords = datatable(code: string, words: string) [\n    \"start_policy_never\", \"the settings say a person starts every task\",\n    \"high_risk\", \"a high-risk category: a person starts it\",\n    \"harness_pins\", \"it touches the harness's own pins: a person starts it\",\n    \"auto_starts_per_day\", \"the automatic starts for today are used up\",\n    \"auto_starts_per_week\", \"the automatic starts for this week are used up\",\n    \"open_agent_prs\", \"too many agent pull requests are open\",\n    \"spend_usd_per_day\", \"today's spend limit is reached\",\n    \"spend_usd_per_month\", \"this month's spend limit is reached\",\n    \"data_not_approved\", \"the team has not approved sending this repo's code to the AI provider\",\n    \"switched_off\", \"self-improvement was switched off\",\n    \"protected_path\", \"the change touched a protected path\",\n    \"outside_category\", \"the change went outside the task's category\",\n    \"check_weakened\", \"the change weakened a check\",\n    \"no_go_ahead\", \"no valid go-ahead\",\n    \"patch_refused\", \"the guard refused the patch\",\n    \"push_blocked\", \"the push could not go ahead\",\n    \"infrastructure\", \"the gate run failed for infrastructure reasons twice\",\n    \"same_failure\", \"the same failure as the attempt before\",\n    \"limit_attempts\", \"the attempts limit is reached\",\n    \"limit_budget\", \"the issue's budget is used up\",\n    \"limit_minutes\", \"the Actions minutes limit is reached\",\n    \"limit_wall_time\", \"the time limit is reached\",\n    \"limit_review_rounds\", \"the AI review rounds limit is reached\",\n    \"spend_day\", \"today's spend limit is reached\",\n    \"spend_month\", \"this month's spend limit is reached\",\n    \"review_not_passing\", \"the AI review does not pass\",\n    \"confirmation_red\", \"the final gate run on the ready pull request was red twice\",\n    \"signal_gone\", \"the problem is gone\",\n    \"provider_error\", \"the AI provider gave an error\",\n    \"no_change\", \"the AI changed no file\",\n    \"ready_refused\", \"GitHub refused to mark the pull request ready\",\n    \"workflow_not_green\", \"a changed workflow has no green run of its own\",\n    \"no_plan\", \"the issue has no plan yet\"];\nlet KindWords = datatable(source: string, kind_words: string) [\n    \"coverage\", \"coverage gap\",\n    \"dependabot\", \"Dependabot update\",\n    \"check-error\", \"check in ERROR\",\n    \"deprecation\", \"deprecation\",\n    \"flaky\", \"flaky test\",\n    \"drill\", \"drill not blocked\",\n    \"manual\", \"a person's request\",\n    \"missed-secret\", \"missed secret\"];\nlet snap = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_issue\"\n| where $__contains(repo, $repository);\nlet newest = snap\n| where stage == \"snapshot\"\n| summarize arg_max(TimeGenerated, run_id) by repo;\nlet why = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage in (\"go-ahead\", \"plan\", \"start\", \"attempt\", \"review\", \"stop\", \"handoff\", \"ready\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number\n| project repo, issue_number, Since = TimeGenerated, ready_step = stage == \"ready\" or (stage == \"handoff\" and reason == \"ready_for_review\"),\n    code = reason;\nlet kinds = HarnessResults_CL\n| where TimeGenerated > ago(365d)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and isnotempty(source)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, source) by repo, issue_number\n| project repo, issue_number, source;\nlet nowIssues = snap\n| where stage != \"snapshot\"\n| join kind=inner (newest | project repo, run_id) on repo, run_id\n| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number\n| where stage !in (\"closed\", \"snoozed\", \"dismissed\")\n| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at\n| join kind=leftouter why on repo, issue_number\n| join kind=leftouter kinds on repo, issue_number\n| lookup kind=leftouter ReasonWords on code\n| lookup kind=leftouter KindWords on source\n| extend State = case(issue_state == \"working\" and ready_step == true, \"ready for review\", issue_state == \"waiting\", \"waiting for go-ahead\",\n    issue_state == \"needs-person\", \"needs a person\", issue_state),\n    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, \"(not recorded)\"),\n    Age = toint((now() - todatetime(opened_at)) / 1d)\n| extend Why = case(State == \"needs a person\", \"issue only: a person makes this change (no AI, no go-ahead)\",\n    State == \"ready for review\", \"the agent pull request is ready: a person reviews and merges it\",\n    State in (\"waiting for go-ahead\", \"stopped\") and isnotempty(code), iff(isnotempty(words), strcat(words, \" (\", code, \")\"), code),\n    State == \"new\", \"opened: the next self-improvement run decides\", \"\");\nKindWords\n| project Kind = kind_words\n| union (print Kind = \"(not recorded)\")\n| join kind=leftouter (nowIssues\n    | where mode == \"issue-only\"\n    | summarize Open = count(), Oldest = max(Age), arg_min(opened_at, repo, issue_number) by Kind) on Kind\n| project Kind, [\"Open issues\"] = coalesce(Open, 0), [\"Oldest (days)\"] = Oldest, [\"Oldest issue\"] = issue_number,\n    Repository = repo, link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by [\"Open issues\"] desc, Kind asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Oldest issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 38,
+   "type": "table",
+   "title": "Open harness issues (oldest first)",
+   "description": "Every open issue as of the newest nightly listing. Mode: agent task (the harness may work on it after a go-ahead) or issue only. Click Issue or Title for it on GitHub.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 10,
+    "y": 194,
+    "w": 14,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let ReasonWords = datatable(code: string, words: string) [\n    \"start_policy_never\", \"the settings say a person starts every task\",\n    \"high_risk\", \"a high-risk category: a person starts it\",\n    \"harness_pins\", \"it touches the harness's own pins: a person starts it\",\n    \"auto_starts_per_day\", \"the automatic starts for today are used up\",\n    \"auto_starts_per_week\", \"the automatic starts for this week are used up\",\n    \"open_agent_prs\", \"too many agent pull requests are open\",\n    \"spend_usd_per_day\", \"today's spend limit is reached\",\n    \"spend_usd_per_month\", \"this month's spend limit is reached\",\n    \"data_not_approved\", \"the team has not approved sending this repo's code to the AI provider\",\n    \"switched_off\", \"self-improvement was switched off\",\n    \"protected_path\", \"the change touched a protected path\",\n    \"outside_category\", \"the change went outside the task's category\",\n    \"check_weakened\", \"the change weakened a check\",\n    \"no_go_ahead\", \"no valid go-ahead\",\n    \"patch_refused\", \"the guard refused the patch\",\n    \"push_blocked\", \"the push could not go ahead\",\n    \"infrastructure\", \"the gate run failed for infrastructure reasons twice\",\n    \"same_failure\", \"the same failure as the attempt before\",\n    \"limit_attempts\", \"the attempts limit is reached\",\n    \"limit_budget\", \"the issue's budget is used up\",\n    \"limit_minutes\", \"the Actions minutes limit is reached\",\n    \"limit_wall_time\", \"the time limit is reached\",\n    \"limit_review_rounds\", \"the AI review rounds limit is reached\",\n    \"spend_day\", \"today's spend limit is reached\",\n    \"spend_month\", \"this month's spend limit is reached\",\n    \"review_not_passing\", \"the AI review does not pass\",\n    \"confirmation_red\", \"the final gate run on the ready pull request was red twice\",\n    \"signal_gone\", \"the problem is gone\",\n    \"provider_error\", \"the AI provider gave an error\",\n    \"no_change\", \"the AI changed no file\",\n    \"ready_refused\", \"GitHub refused to mark the pull request ready\",\n    \"workflow_not_green\", \"a changed workflow has no green run of its own\",\n    \"no_plan\", \"the issue has no plan yet\"];\nlet KindWords = datatable(source: string, kind_words: string) [\n    \"coverage\", \"coverage gap\",\n    \"dependabot\", \"Dependabot update\",\n    \"check-error\", \"check in ERROR\",\n    \"deprecation\", \"deprecation\",\n    \"flaky\", \"flaky test\",\n    \"drill\", \"drill not blocked\",\n    \"manual\", \"a person's request\",\n    \"missed-secret\", \"missed secret\"];\nlet snap = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_issue\"\n| where $__contains(repo, $repository);\nlet newest = snap\n| where stage == \"snapshot\"\n| summarize arg_max(TimeGenerated, run_id) by repo;\nlet why = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"self_improve_event\" and isnotnull(issue_number) and stage in (\"go-ahead\", \"plan\", \"start\", \"attempt\", \"review\", \"stop\", \"handoff\", \"ready\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number\n| project repo, issue_number, Since = TimeGenerated, ready_step = stage == \"ready\" or (stage == \"handoff\" and reason == \"ready_for_review\"),\n    code = reason;\nlet kinds = HarnessResults_CL\n| where TimeGenerated > ago(365d)\n| where RecordType == \"self_improve_event\" and stage == \"issue\" and isnotempty(source)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, source) by repo, issue_number\n| project repo, issue_number, source;\nlet nowIssues = snap\n| where stage != \"snapshot\"\n| join kind=inner (newest | project repo, run_id) on repo, run_id\n| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number\n| where stage !in (\"closed\", \"snoozed\", \"dismissed\")\n| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at\n| join kind=leftouter why on repo, issue_number\n| join kind=leftouter kinds on repo, issue_number\n| lookup kind=leftouter ReasonWords on code\n| lookup kind=leftouter KindWords on source\n| extend State = case(issue_state == \"working\" and ready_step == true, \"ready for review\", issue_state == \"waiting\", \"waiting for go-ahead\",\n    issue_state == \"needs-person\", \"needs a person\", issue_state),\n    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, \"(not recorded)\"),\n    Age = toint((now() - todatetime(opened_at)) / 1d)\n| extend Why = case(State == \"needs a person\", \"issue only: a person makes this change (no AI, no go-ahead)\",\n    State == \"ready for review\", \"the agent pull request is ready: a person reviews and merges it\",\n    State in (\"waiting for go-ahead\", \"stopped\") and isnotempty(code), iff(isnotempty(words), strcat(words, \" (\", code, \")\"), code),\n    State == \"new\", \"opened: the next self-improvement run decides\", \"\");\nnowIssues\n| project Repository = repo, Issue = issue_number, Title = title, State, Category = category, Kind,\n    Mode = iff(mode == \"issue-only\", \"issue only\", \"agent task\"), Opened = todatetime(opened_at), [\"Age (days)\"] = Age,\n    link_issue = iff(isnotempty(repo) and isnotnull(issue_number), strcat(\"https://github.com/\", repo, \"/issues/\", tostring(issue_number)), \"\")\n| order by [\"Age (days)\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "OTHER BASE": {
+         "color": "purple",
+         "index": 53
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 54,
+         "text": "baseline recorded"
+        },
+        "new": {
+         "color": "text",
+         "index": 55
+        },
+        "waiting for go-ahead": {
+         "color": "yellow",
+         "index": 56
+        },
+        "working": {
+         "color": "blue",
+         "index": 57
+        },
+        "ready for review": {
+         "color": "purple",
+         "index": 58
+        },
+        "stopped": {
+         "color": "red",
+         "index": 59
+        },
+        "needs a person": {
+         "color": "orange",
+         "index": 60
+        },
+        "merged": {
+         "color": "green",
+         "index": 61
+        },
+        "rejected": {
+         "color": "red",
+         "index": 62
+        },
+        "rolled back": {
+         "color": "dark-red",
+         "index": 63
+        },
+        "changes requested": {
+         "color": "orange",
+         "index": 64
+        },
+        "open": {
+         "color": "text",
+         "index": 65
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     },
+     "noValue": "No open harness issue"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Why|Last step)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Issue"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Title"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub issue",
+          "url": "${__data.fields.link_issue}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 39,
+   "type": "row",
+   "title": "Self-improvement",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 204,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 40,
+   "type": "text",
+   "title": "About self-improvement",
+   "gridPos": {
+    "x": 0,
+    "y": 205,
     "w": 24,
     "h": 2
    },
@@ -8294,7 +11830,7 @@
    }
   },
   {
-   "id": 30,
+   "id": 41,
    "type": "table",
    "title": "Self-improvement per repo: on or off, tasks and limits",
    "description": "The newest nightly status row per repo (90 days). Switch: on only when the repo variable and the settings both say on (Why says which is off). Snoozed and Dismissed: suggestions a person put aside (Addendum A1). Starts today, Agent PRs open and Spend are the global limits' counters. Click Repository or Open tasks for the task issues, Reported for the run that sent the row.",
@@ -8304,7 +11840,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 148,
+    "y": 207,
     "w": 24,
     "h": 8
    },
@@ -8722,7 +12258,7 @@
    "links": []
   },
   {
-   "id": 31,
+   "id": 42,
    "type": "table",
    "title": "Tasks per category: accepted and rejected, attempts, time, cost",
    "description": "Steps in the time range, per category. Accepted: agent pull requests merged out of those merged or rejected (closed unmerged). Attempts per task: the highest attempt of each started task, averaged. Hours to green: start to ready for review (full gate green and AI review passed); to merge: start to merged. Spend: what each provider reported, or an estimate.",
@@ -8732,7 +12268,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 156,
+    "y": 215,
     "w": 24,
     "h": 8
    },
@@ -9096,7 +12632,7 @@
    "links": []
   },
   {
-   "id": 32,
+   "id": 43,
    "type": "table",
    "title": "Stops and waits by reason (limits hit)",
    "description": "Why tasks stopped or issues wait for a person's go-ahead, in the time range. Limit yes: a per-issue or global limit (alert SI-3). Click Reason for the newest such issue.",
@@ -9106,7 +12642,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 164,
+    "y": 223,
     "w": 12,
     "h": 8
    },
@@ -9488,7 +13024,7 @@
    "links": []
   },
   {
-   "id": 33,
+   "id": 44,
    "type": "table",
    "title": "Snoozed and dismissed suggestions",
    "description": "Suggestions a person snoozed (until a date) or dismissed (with a reason), the newest action per issue. Outcome refused: by a bot, an agent or someone without write access (alert SI-2). Click Issue for it.",
@@ -9498,7 +13034,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 164,
+    "y": 223,
     "w": 12,
     "h": 8
    },
@@ -9880,7 +13416,7 @@
    "links": []
   },
   {
-   "id": 34,
+   "id": 45,
    "type": "table",
    "title": "Scheduled drills (each must be blocked)",
    "description": "The newest result of each scheduled drill (90 days). not blocked: the gate let a planted problem through (alert SI-5); failed: blocked by another check than expected, or a control went wrong; could not judge: the drill did not run. Click When for the drill run.",
@@ -9890,7 +13426,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 172,
+    "y": 231,
     "w": 24,
     "h": 8
    },
@@ -10272,7 +13808,7 @@
    "links": []
   },
   {
-   "id": 35,
+   "id": 46,
    "type": "table",
    "title": "Self-improvement steps (audit, newest 200)",
    "description": "One row per step (plan 4.7): who did what, with which provider, model and effort (not honoured: the provider cannot set it), and the result. Prompts are kept as a hash and size only, never shown. Click Issue for the task, When for the run.",
@@ -10282,7 +13818,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 180,
+    "y": 239,
     "w": 24,
     "h": 10
    },
@@ -10682,24 +14218,24 @@
    "links": []
   },
   {
-   "id": 36,
+   "id": 47,
    "type": "row",
    "title": "What the words mean",
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 190,
+    "y": 249,
     "w": 24,
     "h": 1
    },
    "panels": [
     {
-     "id": 37,
+     "id": 48,
      "type": "text",
      "title": "Glossary",
      "gridPos": {
       "x": 0,
-      "y": 191,
+      "y": 250,
       "w": 24,
       "h": 18
      },

@@ -774,7 +774,12 @@ started from). The rows of the judge and apply-review steps (`attempt`, `review`
 `handoff`) carry the pull request's head commit they judged as `commit`, not the default branch head
 of the `workflow_run` event. Triage writes a `detect` row for each signal it takes or skips (the skip reason as
 `reason`); every stop, a refused patch included, writes a `stop` and a `handoff` row. The nightly
-sends one `self_improve_status` row per repo, also while switched off.
+sends one `self_improve_status` row per repo, also while switched off, and one `self_improve_issue` row per
+task issue (open, or closed in the last 8 days): the issue's state in `stage` (`new`, `waiting`, `working`,
+`stopped`, `needs-person`, `closed`, `snoozed`, `dismissed`), `category`, `mode` (`issue-only` or `agent`),
+the title, `opened_at` and `age_days`, plus one marker row (`stage` `snapshot`, `row_count` the open issues)
+per listing, so a repo with no issue open shows none. The audit row of a new issue carries its detector as
+`source` (`coverage`, `dependabot`, `flaky`, ...). These use columns the table already has: schema 4 stays.
 `python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
 step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 
@@ -789,7 +794,14 @@ step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 The "Harness health" dashboard has a "Self-improvement" row: on or off per repo with the reason,
 tasks open, waiting, working and needing a person, snoozed and dismissed suggestions, the limits'
 counters and spend, tasks per category with accepted and rejected and the acceptance rate, attempts
-per task, hours to green and to merge, stops and waits by reason, and the scheduled drills.
+per task, hours to green and to merge, stops and waits by reason, and the scheduled drills. Its **Issues**
+row (4.0.0-beta.4) is the team's report on these issues: open issues by state and category, per repo the
+open count, the oldest and how many need a person, the issues that need a person with the wait or stop
+reason in plain words, issues opened and closed per week, agent pull request outcomes per week and per pull
+request (merged, rejected with the `si-reject` reason, rolled back), attempts, AI review rounds and spend per
+task, and issue-only items routed to a person by detector (missed secrets have a reserved line). Every
+issue and pull request number links to GitHub. "Now" is as of the newest nightly listing; a close is
+counted the first night the listing shows it.
 
 ## 9. Still open
 

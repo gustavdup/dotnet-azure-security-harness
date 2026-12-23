@@ -631,8 +631,10 @@ def test_si_rows_are_typed_and_never_collector_rows():
     assert not set(collect.SI_COLUMNS) & set(collect.SEND_COLUMNS) and not set(collect.SI_COLUMNS) & set(collect.COLLECTOR_TYPES)
     for cols in collect.SI_COLUMNS.values():
         assert not {"due", "route", "page", "state", "kev", "RecordType", "TimeGenerated"} & set(cols)
+        # beta.4 (group M): the issue rows and the detector kind use columns the table had before schema 4.
         assert set(cols) - set(collect.SI_NEW_COLUMNS) <= set(collect._COMMON) | {
-            "issue_number", "pr_number", "dedup_key", "attempt", "outcome", "reason", "check_id", "last_run"}
+            "issue_number", "pr_number", "dedup_key", "attempt", "outcome", "reason", "check_id", "last_run",
+            "source", "mode", "title", "opened_at", "age_days", "row_count"}
 
 
 # ---------------------------------------------------------------- plants fragments
