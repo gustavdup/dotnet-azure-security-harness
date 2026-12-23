@@ -10,20 +10,6 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.4 (unreleased)
-
-### Breaking changes
-
-None.
-
-### Upgrading from 4.0.0-beta.3
-
-Nothing to do.
-
-**Added**
-
-- **Python code scanning for the harness repo.** The new `.github/workflows/code-scan-extra.yml` scans the harness repo's own Python with CodeQL (build mode none, `security-extended` queries). It runs on pull requests, on pushes to `main` and on Mondays at 05:23 UTC, and only when the repo variable `HARNESS_CODE_SECURITY` is `true`. It reports to code scanning, not to the verdict. Before this, no code scan read the harness's Python files (coverage signal `coverage:language:python:code-scanning`).
-
 ## 4.0.0-beta.3 (23 Dec 2026)
 
 **The third beta of 4.0.0**: fixes from the beta.2 release review, a stricter WF-02, and agents that
@@ -57,6 +43,7 @@ instructions block text changed: run `agents-md --write` where self-improvement 
 
 **Added**
 
+- **Extra code scanning for the harness repo, added by the harness's own agent** (issue #270, PR #293: the first change the harness found, planned and built for itself under the additive rule). The new `.github/workflows/code-scan-extra.yml` scans the harness repo's own Python with CodeQL (build mode none, `security-extended` queries). It runs on pull requests, on pushes to `main` and on Mondays at 05:23 UTC, and only when the repo variable `HARNESS_CODE_SECURITY` is `true`. It reports to code scanning, not to the verdict. Before this, no code scan read the harness's Python files (coverage signal `coverage:language:python:code-scanning`).
 - **Agents may add to workflows (D13).** Agents may add a workflow, or add jobs and steps to one that is not locked, in the harness repo (kind `additive`). Only with a person's go-ahead on a new-gate or harness-fix task whose May change line names the file. Added steps use only pinned actions listed in `harness/config/agent-workflow-actions.yml`; no `run:` step, no secrets, nothing removed. The runner's guard refuses anything else before it is pushed; HX-BOTPR checks again from the base commit. The code prompt spells out the additive workflow rule in full.
 - **Coverage.** A harness-repo code scanning gap that a listed, pinned action can read without a build is now a normal harness-fix task (May change `.github/workflows/code-scan-extra.yml` and `harness/CHANGELOG.md`), not a person's issue. A Dependabot coverage issue names both `.github/dependabot.yml` and the update settings file the gate compares it with; `repo-config` may add to `harness/config/updates.yml` in the harness repo. A coverage issue whose fix only a person can make (a locked workflow, a repository setting) is opened for a person: `harness-needs-human`, no AI roles, no go-ahead asked for; a go-ahead on it is removed with the reason. Open issues that have not started are handed over on the next scan.
 - **Audit rows and reports.** Audit rows carry provider, model, effort, effort honoured, prompt hash and size, and spend on the text-role and code-attempt rows. Code-attempt rows also carry run, commit, category and dedup_key. Triage writes `detect` rows (SI-6). `task=report` outside days 1 to 7 writes this month's lessons so far, and the job says so; a scan on those days names the next date (SI-9). When a task resumes, the resume record names any counted attempt commit that no attempt record names, with its author (D23b).
@@ -67,6 +54,7 @@ instructions block text changed: run `agents-md --write` where self-improvement 
 
 **Changed**
 
+- The harness self-test job timeout is now 30 minutes.
 - **Tokens and limits.** The App token that marks an agent pull request ready, or puts it back to draft, now also holds Contents write (GitHub refuses both calls without it). The draft call uses that token too, and a refused draft call no longer leaves a stop half written. The job token still never holds Contents write (WF-01). No new App permission. The code job can read pull requests and Actions runs, so a private repo no longer fails before the AI is called; the callers already grant both, so there is no upgrade step. The text roles job may run 100 minutes (was 60) and the code call 70 minutes (was 30). The App token steps use `client-id`, so the deprecation warning is gone; the App ID variable is unchanged.
 - **The code role** keeps its edits as the attempt when it reaches its turn or time limit; roles with a structured answer get 6 turns. Its build and test commands no longer see the Claude credential (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` for providers claude, claude-subscription and foundry). The code job sets up the app's .NET SDK (`global.json`) and keeps build and test by-products (bin, obj, TestResults, .trx, .binlog, .vs) out of the patch.
 - **Push guard and tasks.** On a later attempt, the push guard lets a task edit the files its own earlier attempts added (judged against the default branch commit the task started from, as HX-BOTPR judges them). A file a person or any other commit put on the task branch stays protected (SI-10). A first attempt is no longer thrown away when something unrelated merges to the default branch while the AI works: it is pushed onto the new head, or the task stops with the files that clash. A re-run of an old run no longer stops a task that a newer run works on; its AI usage is still counted, once. A push that loses a race shows a warning instead of a silent green job. When an agent pull request is merged, the task's state labels are removed. Stops raised by the push job now do the full hand-over (status comment, pull request comment, assignment, audit rows).
@@ -80,6 +68,8 @@ instructions block text changed: run `agents-md --write` where self-improvement 
 
 **Fixed**
 
+- Self-improvement: the code job installs bubblewrap and checks that it starts before the code call (live finding, #290).
+- HX-SELFTEST: test files a pull request adds stay on disk but are not collected in the recording run, so tests that read the whole tree see them (live finding).
 - Self-improvement: the code job installs bubblewrap and checks that it starts before the code call. Claude Code needs it for the environment scrub the code call turns on; without it the first live code call stopped with `provider_error`.
 - The harness repo's own agent instructions blocks are current again, so HX-SELFIMPROVE no longer fails with `agent_instructions_stale`. A test now fails when the locked paths change without `agents-md --write`.
 - A branch with a newer harness attempt gives a job warning, not a red job, and the task is not stopped (correction to the beta.2 entry).
@@ -87,6 +77,13 @@ instructions block text changed: run `agents-md --write` where self-improvement 
 
 **Security**
 
+- HX-SELFTEST: every other added file under a tests folder, and pytest's own settings, rootdir, `conftest.py` and `__init__.py` files in and above the suite folder, are removed before the pull request's code runs. Plugins are no longer loaded automatically from installed packages (SEC6-1).
+- Agent guard: no task adds or changes an `__init__.py` in a test folder, a pytest settings file, or a pytest section in `pyproject.toml`/`setup.cfg`. missing-test adds only `test_*.py`/`*_test.py` as Python files, and no `test*.txt` (SEC6-1).
+- Agent guard: exit, signal and start-up hooks in changed test files and harness Python files are refused, and so are names of the result files in existing test files. SELF-IMPROVEMENT.md states that HX-SELFTEST is not proof for a pull request that changes harness code or existing tests (SEC6-2).
+- Agent workflow rule: values must use one YAML spelling (`true:` for `on:`, `3_0` and `True` are refused), and the forms GitHub refuses are refused too. A harness-fix or new-gate pull request that changes a workflow is marked ready only after that workflow's own run on the head commit succeeds; otherwise the task stops with `workflow_not_green` (SEC6-3).
+- Agent workflow rule: an added job's name holds no expression except `<text> ${{ matrix.language }}`; names are compared as GitHub renders them (SEC6-4).
+- Runner: a commit counts as the task's own only with GitHub's web-flow committer address, checked live on a real push-job commit (SEC6-5).
+- WF-02 flags a fork's description and homepage, and the committer of a `workflow_run` head commit (SEC6-6).
 - An agent's workflow change always passes the additive rule (May change line, input allowlist). The code scanning kind no longer lets new inputs, other repositories or compiled languages through (SEC5-1).
 - The pins an agent-added workflow step may use come from the default branch commit's step `uses:` values, never from comments or the task branch (SEC5-2).
 - Agent-added code scanning covers interpreted languages only, with `languages` set explicitly. Compiled languages, whose extraction can run build logic even with build mode none, stay a person's change (SEC5-3).
