@@ -239,8 +239,7 @@ def cmd_secrets(a) -> int:
         return 3
     # The names come from the scan-prep manifest (paths only), never from a Gitleaks finding.
     for p in not_scannable:
-        print(f"::error title=file not scannable::{p} holds NUL bytes and is not UTF-8, UTF-16 or UTF-32 text: "
-              f"no scanner read it. Save it as UTF-8.")
+        print(f"::error title=file not scannable::{scanprep.safe_name(p)}: {scanprep.UNREADABLE_ADVICE}")
     n = len(data["groups"])
     print(f"secrets in history: {n} ({sum(g['in_head'] for g in data['groups'])} still in current code), "
           f"{data['hidden_by_baseline']} hidden by the baseline; {data['history_findings']} history findings")

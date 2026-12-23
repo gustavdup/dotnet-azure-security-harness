@@ -105,9 +105,12 @@ if [ "$code" -eq 0 ]; then
   tab=$(printf '\t')
   nbin=0
   mkdir "$binscan/files"
-  git -c core.quotepath=off diff --cached --numstat --no-renames --diff-filter=ACMRT > "$binscan/list" 2>/dev/null
+  # -z: names exactly as they are (git quotes a name with a quote, tab or backslash otherwise). A
+  # name with a line break is skipped here; the gate still scans it.
+  git diff --cached -z --numstat --no-renames --diff-filter=ACMRT 2>/dev/null | tr '\000' '\n' > "$binscan/list"
   while IFS= read -r line; do
     case "$line" in "-${tab}-${tab}"*) ;; *) continue ;; esac
+    git cat-file -e ":${line#"-${tab}-${tab}"}" 2>/dev/null || continue
     f=${line#"-${tab}-${tab}"}
     mkdir -p "$binscan/files/$(dirname -- "$f")"
     git cat-file -p ":$f" 2>/dev/null | LC_ALL=C tr -d '\000' > "$binscan/files/$f"
@@ -118,6 +121,7 @@ if [ "$code" -eq 0 ]; then
     "$gitleaks_bin" dir "$binscan/files" --config "$config" --redact --verbose --no-banner --no-color \
       --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn
     code=$?
+    [ "$code" -eq "$found_code" ] && binfound=1
   fi
 fi
 
@@ -126,6 +130,10 @@ if [ "$code" -eq 0 ]; then
 fi
 if [ "$code" -eq "$found_code" ]; then
   say "COMMIT BLOCKED: a secret is staged (file, line and rule above; the value is redacted)."
+  if [ "${binfound:-0}" = 1 ]; then
+    say "  It is in a file git shows as binary (the path above is a temporary copy; the file name is in it)."
+    say "  A key container file (.pfx, .p12, .snk with a private key, ...) counts too: the gate's PR-04 blocks it as well."
+  fi
   say "  Remove it from the staged file (git restore --staged <file>, then edit), and keep it in a secret"
   say "  store (Key Vault, user-secrets, a pipeline secret) instead. Nothing has left this machine yet,"
   say "  so there is nothing to rotate unless it was committed or pushed before."

@@ -727,8 +727,9 @@ def scan_prep_problem(prep) -> tuple[Outcome | None, dict]:
         return Outcome("ERROR", "scan_prep_missing", detail=str(exc)), {}
     bad = [str(p) for p in m.get("blocking_unreadable") or []]
     if bad:
-        msg = "holds NUL bytes and is not UTF-8, UTF-16 or UTF-32 text: no scanner can read it; save it as UTF-8"
-        return Outcome("ERROR", "file_not_scannable", detail="not scannable (save as UTF-8): " + _short(bad),
+        msg = scanprep.UNREADABLE_ADVICE
+        return Outcome("ERROR", "file_not_scannable",
+                       detail="not scannable (text: save as UTF-8; binary: a non-text name): " + _short(bad),
                        findings=[{"file": p, "line": None, "rule": "file-not-scannable", "message": msg} for p in bad]), m
     return None, m
 

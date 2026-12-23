@@ -379,13 +379,19 @@ changing the repo) does this in the scanner's own throwaway checkout:
 
 - writes `.git/info/attributes` with every content attribute unset (git reads it before any
   `.gitattributes`), and writes again the files a committed attribute had changed;
-- rewrites every UTF-16 or UTF-32 file (by its byte order mark, or by NULs at every other byte in a
-  text or source file) as UTF-8 in place, so dir mode and Semgrep read it; line numbers stay the same;
+- rewrites every UTF-16 or UTF-32 file, whatever its name (by its byte order mark, or by where its NUL
+  bytes sit), as UTF-8 in place, so dir mode and Semgrep read it; line numbers stay the same. A file
+  whose name is not a text or source extension (a `.pfx`, a fixture) keeps its bytes, and its UTF-8
+  copy goes with the next item's;
 - writes a UTF-8 copy of every UTF-16, UTF-32 or NUL-holding text blob the commits in the range add or
-  change, and Gitleaks scans those copies in a third run (`encoded`), mapped back to path and commit.
+  change (merge commits included), and Gitleaks scans those copies in a third run (`encoded`), mapped
+  back to path and commit.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
-or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8).
+or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
+it is binary, give it a name that is not a text or source extension). A known limit: EBCDIC and other
+code pages whose letters are not ASCII bytes hold no NUL, so scan-prep cannot tell them from text and
+no scanner reads them. .NET source and config files are not saved that way in practice.
 Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
 one.
 

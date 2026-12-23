@@ -27,7 +27,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
    now has `**/.gitattributes` and `**/.git/**`. Without it the nightly HX-SELFIMPROVE fails
    `agent_instructions_stale`.
-2. A file the gate names as `file_not_scannable`: save it as UTF-8 (or remove it if it is not text).
+2. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+   test fixture), give it a name that is not a text or source extension.
+3. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+   binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
+   did at the pull request. Remove the file from the commit, or keep it out of the repo.
 
 ### Fixed
 
@@ -51,6 +55,21 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   and `**/.git/**` in the agent-locked list, the agent hook and the Claude Code deny rules;
   `repo-baseline verify` probes a nested one in CODEOWNERS. The coverage inventory reads only the root
   `.gitattributes` (a nested `linguist-generated` never shrank it; a test now holds that).
+- **scan-prep reads what the review of the first version found it missed** (review of #307): a UTF-16
+  or UTF-32 file with a byte order mark is read whatever its name, with bad sequences replaced (a
+  `.tt`, `.cake` or extensionless file with an odd trailing byte or a lone surrogate passed); BOM-less
+  UTF-16 or UTF-32 is found by where its NULs sit, in any file and with letters that are not ASCII; a
+  history blob is checked for NUL bytes as a whole, not in its first 8000 bytes only; a file a merge
+  commit itself adds is in the range; a file whose name is not a text or source extension keeps its
+  bytes in the checkout (PR-04-KEYS reads them) and is scanned through its UTF-8 copy.
+- **A file name cannot write a workflow command into the log** (review of #307): scan-prep and the
+  Full security scan print file names with line breaks and `%` escaped.
+- **The pre-commit hook reads file names exactly** (`git diff -z`), so a staged file whose name has a
+  quote, a tab or a backslash is scanned too, and its message says when the secret is in a file git
+  shows as binary.
+- **The `file_not_scannable` message and fix hint** say to give a binary file a name that is not a
+  text or source extension, not only to save it as UTF-8. The README notes the one encoding scan-prep
+  cannot detect (EBCDIC and other code pages without ASCII letters).
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

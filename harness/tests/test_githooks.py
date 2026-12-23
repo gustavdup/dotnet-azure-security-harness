@@ -347,6 +347,18 @@ def test_stub_staged_binary_looking_file_gets_a_dir_scan_of_a_nul_free_copy(repo
     assert "1 staged file(s) git shows as binary" in p.stderr
 
 
+def test_stub_quoted_name_is_copied_by_its_real_name(repo, tmp_path):
+    # review of #307 M3: --numstat without -z quotes such a name, so cat-file found no file.
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "src").mkdir()
+    (r / 'src/a "b"\tc.cs').write_bytes("class S { }\n".encode("utf-16"))
+    _git(r, "add", "-A", env=env)
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0, p.stderr
+    assert "1 staged file(s) git shows as binary" in p.stderr
+
+
 def test_stub_no_binary_looking_file_no_second_scan(repo, tmp_path):
     r, env = repo
     bindir, log = _stub(tmp_path, "clean")
@@ -357,7 +369,7 @@ def test_stub_no_binary_looking_file_no_second_scan(repo, tmp_path):
 
 
 @pytest.mark.skipif(not (shutil.which("gitleaks") or shutil.which("docker")), reason="neither Gitleaks nor Docker")
-@pytest.mark.parametrize("how", ["utf16", "nested-minus-diff"])
+@pytest.mark.parametrize("how", ["utf16", "nested-minus-diff", "quoted-name"])
 def test_real_gitleaks_blocks_a_staged_secret_git_shows_as_binary(repo, tmp_path, how):
     r, env = repo
     env = {**env, "HARNESS_GITLEAKS": str(_real_gitleaks(tmp_path)), "TMPDIR": str(tmp_path)}
@@ -366,6 +378,9 @@ def test_real_gitleaks_blocks_a_staged_secret_git_shows_as_binary(repo, tmp_path
     (r / "src").mkdir()
     if how == "utf16":
         (r / "src/S.cs").write_bytes(text.encode("utf-16"))
+    elif how == "quoted-name":
+        # review of #307 M3: git quotes a name with a quote, tab or backslash unless -z is used.
+        (r / 'src/a "b"\tc\\d.cs').write_bytes(text.encode("utf-16"))
     else:
         (r / "src/.gitattributes").write_text("*.cs -diff\n")
         (r / "src/S.cs").write_text(text)
@@ -373,3 +388,4 @@ def test_real_gitleaks_blocks_a_staged_secret_git_shows_as_binary(repo, tmp_path
     p = subprocess.run([SH, ".githooks/pre-commit"], cwd=r, capture_output=True, text=True, env=env)
     assert p.returncode == 1, p.stdout + p.stderr
     assert "github-pat" in p.stdout + p.stderr and value not in p.stdout + p.stderr
+    assert "in a file git shows as binary" in p.stdout + p.stderr

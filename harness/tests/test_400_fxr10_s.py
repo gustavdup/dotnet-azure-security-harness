@@ -481,3 +481,191 @@ def test_proof_clean_utf16_files_pass(tmp_path):
     commit(r, "add")
     counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
     assert o.status == "PASS" and "db/q.sql" in o.detail, (counts, o)
+
+
+# ---------------------------------------------------------------- review of #307 (I1 to I3, minors)
+
+
+def _src_cafe() -> str:
+    return f'class S{{const string T="{TOKEN}";}} // café\n'
+
+
+@pytest.mark.parametrize("name", ["src/Gen.tt", "src/web.PublishSettings", "src/credentials", "src/k.pem", "src/build.cake"])
+def test_rv_a1_bom_less_utf16_with_a_non_ascii_letter_is_text_whatever_the_name(name):
+    # atk.sh a1: outside the text extensions, BOM-less UTF-16 with one non-ASCII letter was binary.
+    kind, utf8 = scanprep.classify(_src_cafe().encode("utf-16-le"), name)
+    assert kind == "utf-16-le" and TOKEN in utf8.decode(), (name, kind)
+
+
+@pytest.mark.parametrize("name", ["src/Gen.tt", "src/S.cs", "noext"])
+def test_rv_b1_bom_utf16_with_an_odd_trailing_byte_is_read_with_replacement(name):
+    # atk.sh b1/b2: a BOM file that fails a strict decode was binary outside the text extensions.
+    data = b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/"
+    kind, utf8 = scanprep.classify(data, name)
+    assert kind == "utf-16-le" and TOKEN in utf8.decode(), (name, kind)
+
+
+def test_rv_c1_bom_utf16_with_a_lone_surrogate_is_read_with_replacement():
+    data = b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/\x00/\x00\x00\xd8\n\x00"
+    kind, utf8 = scanprep.classify(data, "src/build.cake")
+    assert kind == "utf-16-le" and TOKEN in utf8.decode()
+
+
+def _cjk_preamble_cs() -> bytes:
+    # atk2.sh e1': 8400 bytes of CJK in UTF-16LE hold no NUL, then the secret line does.
+    return ("中" * 4200 + "\n").encode("utf-16-le")[:8400] + secret_cs().encode("utf-16-le")
+
+
+def test_rv_e1_bom_less_utf16_with_a_nul_free_preamble_is_text():
+    data = _cjk_preamble_cs()
+    assert b"\0" not in data[:8000]
+    kind, utf8 = scanprep.classify(data, "src/S.cs")
+    assert kind == "utf-16-le" and TOKEN in utf8.decode()
+
+
+def test_rv_e1_history_blob_with_a_nul_free_preamble_gets_a_copy(tmp_path):
+    # I3: the history step skipped a blob with no NUL in its first 8000 bytes.
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_bytes(_cjk_preamble_cs())
+    c = commit(r, "add")
+    git(r, "rm", "-q", "src/S.cs")
+    commit(r, "rm")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    hits = [(rel, i) for rel, i in m["encoded"].items() if i["path"] == "src/S.cs"]
+    assert hits and hits[0][1]["commit"] == c
+    assert TOKEN in (tmp_path / "enc" / hits[0][0]).read_text()
+
+
+@pytest.mark.parametrize("enc", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_rv_bom_less_wide_text_with_non_ascii_is_found_in_any_name(enc):
+    kind, utf8 = scanprep.classify(_src_cafe().encode(enc), "data/blob.bin")
+    assert kind == enc and TOKEN in utf8.decode()
+
+
+def test_rv_binary_with_16_bit_numbers_is_still_binary():
+    # Little-endian 16-bit numbers below 256 put a NUL on every odd byte, like UTF-16 ASCII, but
+    # decode to control characters: never taken for text.
+    table = b"".join(i.to_bytes(2, "little") for i in list(range(1, 256)) * 8)
+    assert scanprep.classify(table, "data/table.bin") == ("binary", None)
+    assert scanprep.classify(table, "src/Table.cs") == ("unreadable", None)
+
+
+def test_rv_evil_merge_adds_an_unreadable_file_and_it_blocks(tmp_path):
+    # atk2.sh f: git log --raw printed no entries for a merge commit, so its own files were out of range.
+    r, base0 = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/a.txt").write_text("a\n")
+    commit(r, "a")
+    git(r, "checkout", "-q", "main")
+    (r / "b.txt").write_text("b\n")
+    base = commit(r, "b")
+    (r / "c.cs").write_bytes(bytes(range(256)) * 4)                # unreadable, but the base's own
+    base = commit(r, "c")
+    git(r, "checkout", "-q", "pr")
+    git(r, "merge", "-q", "--no-commit", "main")
+    (r / "src/S.cs").write_bytes(b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/")
+    (r / "src/U.cs").write_bytes(b"T=\"x\"; // \x00 caf\xe9\n")
+    merge = commit(r, "merge main")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert "src/U.cs" in m["blocking_unreadable"]
+    assert "c.cs" not in m["blocking_unreadable"]                  # from the merged side, not the merge
+    assert any(i["path"] == "src/S.cs" and i["commit"] == merge for i in m["encoded"].values())
+    assert all(i["path"] not in ("b.txt", "c.cs") for i in m["encoded"].values())
+
+
+def test_rv_range_blobs_keeps_a_merge_s_own_blobs_only(tmp_path):
+    r, _ = new_repo(tmp_path)
+    git(r, "checkout", "-q", "main")
+    (r / "side.txt").write_text("side\n")
+    base = commit(r, "side")
+    git(r, "checkout", "-q", "pr")
+    (r / "mine.txt").write_text("mine\n")
+    commit(r, "mine")
+    git(r, "merge", "-q", "--no-commit", "main")
+    (r / "evil.txt").write_text("evil\n")
+    merge = commit(r, "merge")
+    got = {(p, c) for _, p, c in scanprep.range_blobs(r, f"{base}..HEAD")}
+    assert ("evil.txt", merge) in got
+    assert not any(p == "side.txt" for p, _ in got)
+
+
+def test_rv_non_text_names_are_copied_not_rewritten_in_the_tree(tmp_path):
+    # PR-04-KEYS reads the tree after scan-prep: a file with no text name keeps its bytes.
+    r, base = new_repo(tmp_path)
+    data = b"\xff\xfe" + _src_cafe().encode("utf-16-le")
+    (r / "cert.pfx").write_bytes(data)
+    commit(r, "add")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert (r / "cert.pfx").read_bytes() == data
+    assert m["encoded"]["tree/cert.pfx"] == {"path": "cert.pfx", "commit": "", "encoding": "utf-16-le"}
+    assert TOKEN in (tmp_path / "enc/tree/cert.pfx").read_text()
+    mapped = scanprep.map_encoded([{"File": "/encoded/tree/cert.pfx", "RuleID": "x"}], m)
+    assert mapped[0]["File"] == "/repo/cert.pfx"
+
+
+def test_rv_j_a_file_name_cannot_inject_a_workflow_command(tmp_path, capsys):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    name = "src/a\n::error title=PWNED::x\n%0A.cs"
+    (r / name).write_bytes(b"\xff\xfe" + _src_cafe().encode("utf-16-le"))
+    (r / "src/b\n::warning::y.cs").write_bytes(bytes(range(256)) * 4)
+    commit(r, "add")
+
+    class A:
+        dir, range, encoded_out, scope_all, copies_out, attributes_out, all_refs = str(r), f"{base}..HEAD", str(tmp_path / "e"), False, None, None, False
+        manifest = str(tmp_path / "m.json")
+    scanprep.cmd_scan_prep(A())
+    out = capsys.readouterr().out
+    for line in out.splitlines():
+        assert not line.startswith("::") or line.startswith("::error title=file not scannable::src/b%0A::warning::y.cs: ")
+    assert "PWNED" in out and "::error title=PWNED" not in out.replace("%0A", "\n").splitlines()[0]
+    assert "%250A" in out                                           # the name's own % is escaped
+    assert scanprep.safe_name("a\r\nb%") == "a%0D%0Ab%25"
+
+
+def test_rv_unreadable_advice_offers_a_rename_for_a_binary():
+    assert "save it as UTF-8" in scanprep.UNREADABLE_ADVICE and "not a text or source extension" in scanprep.UNREADABLE_ADVICE
+    hints = (HARNESS / "config" / "fix-hints.yml").read_text()
+    assert "give it a name that is not a text or source extension" in hints
+
+
+def test_rv_h_ebcdic_is_a_known_limit_documented():
+    # atk.sh h: EBCDIC (cp037) holds no NUL and no ASCII letters; no scanner reads it and scan-prep
+    # does not detect it. The README says so.
+    data = secret_cs().encode("cp037")
+    assert scanprep.classify(data, "src/S.cs") == ("text", None)
+    assert "EBCDIC" in (HARNESS / "README.md").read_text()
+
+
+@docker
+@pytest.mark.parametrize("case", ["a1", "b1", "c1", "e1", "f"])
+def test_rv_proofs_block_through_the_gate(tmp_path, case):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    if case == "a1":
+        (r / "src/Gen.tt").write_bytes(_src_cafe().encode("utf-16-le"))
+        commit(r, "add")
+    elif case == "b1":
+        (r / "src/Gen.tt").write_bytes(b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/")
+        commit(r, "add")
+    elif case == "c1":
+        (r / "src/build.cake").write_bytes(b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/\x00/\x00\x00\xd8\n\x00")
+        commit(r, "add")
+    elif case == "e1":
+        (r / "src/S.cs").write_bytes(_cjk_preamble_cs())
+        commit(r, "add")
+        git(r, "rm", "-q", "src/S.cs")
+        commit(r, "rm")
+    else:
+        git(r, "checkout", "-q", "main")
+        (r / "b.txt").write_text("b\n")
+        base = commit(r, "b")
+        git(r, "checkout", "-q", "pr")
+        git(r, "merge", "-q", "--no-commit", "main")
+        (r / "src/S.cs").write_bytes(b"\xff\xfe" + _src_cafe().encode("utf-16-le") + b"/")
+        commit(r, "merge")
+        git(r, "rm", "-q", "src/S.cs")
+        commit(r, "rm")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert (o.status, o.reason) == ("FAIL", "secrets_found"), (case, counts, o)

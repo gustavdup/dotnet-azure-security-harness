@@ -64,7 +64,6 @@ TEXT_EXTENSIONS = frozenset("""
 TEXT_NAMES = frozenset({"dockerfile", "makefile", "jenkinsfile", "vagrantfile", "procfile", "gemfile", "rakefile",
                         ".env", ".npmrc", ".pypirc", ".netrc", ".gitconfig", ".git-credentials", ".htpasswd"})
 
-GIT_BINARY_PROBE = 8000      # git reads a blob as binary when a NUL is in its first 8000 bytes
 
 
 def is_text_path(path: str) -> bool:
@@ -80,49 +79,60 @@ def _texty(text: str) -> bool:
     return bad <= len(text) * 0.05
 
 
-def _nul_share(data: bytes, offset: int, step: int) -> float:
-    """Share of the bytes at offset, offset+step, ... (in the first 64 KiB) that are NUL."""
-    sample = data[:65536]
-    picked = sample[offset::step]
-    return picked.count(0) / len(picked) if picked else 0.0
+def _wide_encoding(data: bytes) -> str:
+    """The UTF-32 or UTF-16 byte order that BOM-less text in these bytes has, or ''. UTF-32: the two
+    high bytes of every character are NUL (any character below U+10000). UTF-16: NULs sit on one byte
+    position only (ASCII and Latin letters), never on the other: CJK or other wide letters before
+    or between them only lower the count, never move a NUL across (review of #307, I2/I3). The whole
+    blob is read: a NUL-free preamble does not hide the rest."""
+    n = len(data)
+    if n >= 8:
+        z = [data[k::4].count(0) for k in range(4)]
+        quads = n // 4
+        if z[2] >= 0.9 * quads and z[3] >= 0.9 * quads and z[0] < 0.5 * quads:
+            return "utf-32-le"
+        if z[0] >= 0.9 * quads and z[1] >= 0.9 * quads and z[3] < 0.5 * quads:
+            return "utf-32-be"
+    even, odd = data[0::2].count(0), data[1::2].count(0)
+    if odd >= 4 and even * 10 <= odd:
+        return "utf-16-le"
+    if even >= 4 and odd * 10 <= even:
+        return "utf-16-be"
+    return ""
 
 
 def classify(data: bytes, path: str = "") -> tuple[str, bytes | None]:
     """(kind, UTF-8 bytes to scan or None). kind:
       text        no NUL and no UTF-16/32 byte order mark: the scanners read it as it is (UTF-8, or a
-                  one-byte code page whose ASCII letters are the same bytes)
+                  one-byte code page whose ASCII letters are the same bytes; EBCDIC and other code
+                  pages without ASCII letters are not detected: a known limit, see README)
       utf-16-le, utf-16-be, utf-32-le, utf-32-be, utf-8-nul
                   text the scanners cannot read as it is; the bytes returned are the UTF-8 to scan
       binary      NUL bytes and no text encoding, in a file that is not a text or source file
-      unreadable  NUL bytes and no text encoding, in a text or source file: never scanned (ERROR)"""
+      unreadable  NUL bytes and no text encoding, in a text or source file: never scanned (ERROR)
+
+    Whatever the file's name: a byte order mark is decoded with bad sequences replaced (.NET reads
+    such a file the same way), and BOM-less UTF-16/32 is found by where its NULs sit."""
     if not data:
         return "text", None
     for bom, enc in BOMS:
         if data.startswith(bom):
-            try:
-                text = data[len(bom):].decode(enc)
-            except UnicodeDecodeError:
-                break
+            unit = 4 if "32" in enc else 2
+            body = data[len(bom):]
+            text = body[:len(body) - len(body) % unit].decode(enc, errors="replace")
+            if len(body) % unit:
+                text += "\ufffd"
             if _texty(text):
                 return enc, text.encode("utf-8")
             break
     if b"\0" not in data:
         return "text", None
-    text_path = is_text_path(path)
-    # Without a byte order mark: NULs at every other (or 3 of every 4) byte are ASCII text in UTF-16
-    # (or UTF-32). Only for a text or source file, so a binary file is never read as text by chance.
-    if text_path:
-        candidates = (("utf-32-le", (1, 2, 3), 4), ("utf-32-be", (0, 1, 2), 4), ("utf-16-le", (1,), 2), ("utf-16-be", (0,), 2))
-        for enc, offsets, step in candidates:
-            if len(data) % step:
-                continue
-            if all(_nul_share(data, o, step) >= 0.5 for o in offsets):
-                try:
-                    text = data.decode(enc)
-                except UnicodeDecodeError:
-                    continue
-                if _texty(text):
-                    return enc, text.encode("utf-8")
+    enc = _wide_encoding(data)
+    if enc:
+        unit = 4 if "32" in enc else 2
+        text = data[:len(data) - len(data) % unit].decode(enc, errors="replace")
+        if _texty(text):
+            return enc, text.encode("utf-8")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -130,7 +140,7 @@ def classify(data: bytes, path: str = "") -> tuple[str, bytes | None]:
     if text is not None and _texty(text.replace("\0", "")):
         # UTF-8 text with NUL bytes in it: git reads it as binary, so the git mode scan skips it.
         return "utf-8-nul", data.replace(b"\0", b"")
-    return ("unreadable" if text_path else "binary"), None
+    return ("unreadable" if is_text_path(path) else "binary"), None
 
 
 # --------------------------------------------------------------------------- git helpers
@@ -201,8 +211,15 @@ def range_blobs(repo: Path, log_opts: str) -> list[tuple[str, str, str]]:
     """(blob, path, commit) for every regular-file blob the commits of the range add or change, the
     first commit that has it, one entry per (blob, path). log_opts is what Gitleaks gets as --log-opts."""
     args = shlex.split(log_opts or "")
-    out = _git(repo, "log", "--no-renames", "--raw", "--no-abbrev", "-z", "--format=%x01%H", *args)
-    seen: dict[tuple[str, str], str] = {}
+    # -m: a merge commit's own changes too (review of #307, I1); without it git log prints no raw
+    # entries for a merge. With -m git prints the merge once per parent, with the diff against that
+    # parent. A blob the merge brings from one side shows in only some of those diffs (the other
+    # side already had it, and its own commits are in the range or were scanned before); a blob
+    # in every one is the merge's own content and is kept.
+    out = _git(repo, "log", "-m", "--no-renames", "--raw", "--no-abbrev", "-z", "--format=%x01%H", *args)
+    order: list[tuple[str, str, str]] = []
+    shows: dict[str, int] = {}
+    hits: dict[tuple[str, str, str], int] = {}
     commit = ""
     toks = out.decode("utf-8", "surrogateescape").split("\0")
     i = 0
@@ -210,6 +227,7 @@ def range_blobs(repo: Path, log_opts: str) -> list[tuple[str, str, str]]:
         t = toks[i].lstrip("\n")
         if t.startswith("\x01"):
             commit = t[1:].strip()
+            shows[commit] = shows.get(commit, 0) + 1
             i += 1
             continue
         if t.startswith(":"):
@@ -217,9 +235,17 @@ def range_blobs(repo: Path, log_opts: str) -> list[tuple[str, str, str]]:
             path = toks[i + 1] if i + 1 < len(toks) else ""
             i += 2
             if len(parts) >= 5 and parts[1] in ("100644", "100755") and parts[4][:1] in ("A", "M", "T"):
-                seen[(parts[3], path)] = commit     # newest first: the last kept is the earliest
+                key = (commit, parts[3], path)
+                if key not in hits:
+                    order.append(key)
+                hits[key] = hits.get(key, 0) + 1
             continue
         i += 1
+    seen: dict[tuple[str, str], str] = {}
+    for key in order:                         # newest first: the last kept is the earliest
+        c, blob, path = key
+        if hits[key] >= shows.get(c, 1):
+            seen[(blob, path)] = c
     return [(blob, path, c) for (blob, path), c in seen.items()]
 
 
@@ -265,6 +291,7 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
     else:
         neutralise_attributes(repo)
     transcoded, unreadable = [], []
+    encoded: dict[str, dict] = {}
     for path in tracked_files(repo):
         f = repo / path
         try:
@@ -284,10 +311,17 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
                 dest = Path(copies_out) / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(utf8)
+            elif not is_text_path(path) and encoded_out is not None:
+                # Not a text or source name (a .pfx, a fixture): the UTF-8 copy goes to the encoded
+                # folder and the file itself stays as it is (the key file check reads it later).
+                rel = f"tree/{path}"
+                dest = Path(encoded_out) / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(utf8)
+                encoded[rel] = {"path": path, "commit": "", "encoding": kind}
             else:
                 f.write_bytes(utf8)
         transcoded.append({"path": path, "encoding": kind})
-    encoded: dict[str, dict] = {}
     history_unreadable: list[dict] = []
     in_range: set[str] | None = None
     if log_opts is not None:
@@ -300,8 +334,8 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
             for blob, path, c in entries:
                 first.setdefault(blob, []).append((path, c))
             for blob, data in _read_blobs(repo, sorted(first)):
-                if b"\0" not in data[:GIT_BINARY_PROBE] and not any(data.startswith(b) for b, _ in BOMS):
-                    continue          # git mode reads this blob as text itself
+                if b"\0" not in data and not any(data.startswith(b) for b, _ in BOMS):
+                    continue          # no NUL anywhere: git mode reads this blob as text itself
                 for path, c in first[blob]:
                     kind, utf8 = classify(data, path)
                     if kind == "unreadable":
@@ -330,6 +364,17 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
 
 
 # --------------------------------------------------------------------------- reading the manifest
+
+
+UNREADABLE_ADVICE = ("a text or source file name, but NUL bytes and no UTF-8, UTF-16 or UTF-32 text, so no scanner "
+                     "can read it. If it is text, save it as UTF-8; if it is binary (a fixture, a video), give it a "
+                     "name that is not a text or source extension.")
+
+
+def safe_name(path: str) -> str:
+    """A repo path for a log line: no CR or LF (a name cannot start a workflow command line) and
+    the workflow-command escapes for %, CR and LF (review of #307, M2)."""
+    return str(path).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 class ManifestError(ValueError):
@@ -379,10 +424,10 @@ def cmd_scan_prep(a) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(m, indent=1) + "\n", encoding="utf-8")
     for t in m["transcoded"]:
-        print(f"scan-prep: {t['path']} is {t['encoding']}: scanned as UTF-8")
+        print(f"scan-prep: {safe_name(t['path'])} is {t['encoding']}: scanned as UTF-8")
     for rel, info in m["encoded"].items():
-        print(f"scan-prep: {info['path']} in commit {info['commit'][:12]} is {info['encoding']}: its UTF-8 copy is scanned")
+        where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
+        print(f"scan-prep: {safe_name(info['path'])} {where} is {info['encoding']}: its UTF-8 copy is scanned")
     for p in m["blocking_unreadable"]:
-        print(f"::error title=file not scannable::{p} holds NUL bytes and is not UTF-8, UTF-16 or UTF-32 text: "
-              f"no scanner can read it. Save it as UTF-8.")
+        print(f"::error title=file not scannable::{safe_name(p)}: {UNREADABLE_ADVICE}")
     return 0
