@@ -91,6 +91,16 @@ LOCKED_PATTERNS = (
     "harness/templates/tests/startupsmoketests/**",
     # the scheduled drills: the planted scenarios and what each must show
     "harness/validate/live/**",
+    # SEC10-2: what goes into the harness image (an ignore line can leave the rule files out) and the
+    # check that compares the built image with the source tree
+    "**/.dockerignore",
+    "**/*.dockerignore",
+    "harness/*dockerfile*",
+    "harness/bin/image-tree-check.sh",
+    "harness/bin/req-check.sh",
+    # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
+    "harness/config/release.yml",
+    "**/estate.yml",
 )
 # policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
 # refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).
@@ -167,14 +177,26 @@ def _match(p: str, pattern: str) -> bool:
     return False
 
 
-def locked_by(path: str) -> str:
-    """The pattern that locks this path ('' when none). An unreadable path is locked by '<path>'."""
+# Locked in the harness repo only (SEC10-2): a Dockerfile or Containerfile anywhere, by its file name
+# (Dockerfile, Dockerfile.dev, x.Dockerfile is not one). A product repo's Dockerfile stays open to a
+# dependency fix (a base image pin); in the harness repo every image build file is a person's change.
+HARNESS_REPO_LOCKED_NAMES = ("dockerfile*", "containerfile*")
+
+
+def locked_by(path: str, harness_repo: bool = False) -> str:
+    """The pattern that locks this path ('' when none). An unreadable path is locked by '<path>'.
+    harness_repo: also the harness repo's own locks (HARNESS_REPO_LOCKED_NAMES)."""
     p = norm(path)
     if p is None:
         return "<not a plain repo path>"
     for pat in LOCKED_PATTERNS:
         if _match(p, pat):
             return pat
+    if harness_repo:
+        name = p.rsplit("/", 1)[-1]
+        for pat in HARNESS_REPO_LOCKED_NAMES:
+            if fnmatch.fnmatchcase(name, pat):
+                return f"{pat} (harness repo)"
     return ""
 
 
@@ -297,7 +319,7 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
     callers can pass the task's facts unchanged. plan_paths: the globs a harness-fix issue's plan
     names (harness-fix allows nothing without them)."""
     p = norm(path)
-    if p is None or is_locked(path):
+    if p is None or locked_by(path, harness_repo=bool(harness_repo)):
         return False
     cat = str(category or "")
     if cat == "dependency-fix":

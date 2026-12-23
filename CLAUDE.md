@@ -262,6 +262,13 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/startup.py`
 - `harness/templates/tests/startupsmoketests/**`
 - `harness/validate/live/**`
+- `**/.dockerignore`
+- `**/*.dockerignore`
+- `harness/*dockerfile*`
+- `harness/bin/image-tree-check.sh`
+- `harness/bin/req-check.sh`
+- `harness/config/release.yml`
+- `**/estate.yml`
 
 ### Pull requests
 
