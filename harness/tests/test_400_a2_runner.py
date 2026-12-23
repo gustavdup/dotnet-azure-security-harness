@@ -227,7 +227,8 @@ def test_shape_refusals(tmp_path, edit, why):
     s = W.settings(tmp_path)
     with pytest.raises(runner.Refusal) as e:
         runner.parse_patch(raw, s.never_send)
-    assert e.value.stop_reason == "patch_refused" and why in " ".join(e.value.details)
+    # an empty patch is no guard refusal: its own retryable stop reason (L47-3)
+    assert e.value.stop_reason == ("no_change" if why == "empty" else "patch_refused") and why in " ".join(e.value.details)
 
 
 @pytest.mark.parametrize("text,why", [
@@ -362,8 +363,9 @@ def test_a_stale_patch_or_checkout_is_not_pushed(world, passing_guard):
     W.write("README.md", "# moved\n")(seed)
     W.git(seed, "commit", "-qam", "move")
     W.git(seed, "push", "-q", "origin", "HEAD:main")
-    with pytest.raises(EngineError, match="checkout is at"):
-        runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.base), meta=meta, env={})
+    # (A first attempt whose checkout is the patch's base is no longer refused when main moved: it is
+    # pushed on main's new head, LIVE4-3; tests/test_400_fxr4_si.py.) A checkout that is not the
+    # patch's base is never pushed:
     with pytest.raises(EngineError, match="patch was made on"):
         runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.head("main")), meta=meta, env={})
     bad = dict(meta, base_sha=world.head("main"), patch_sha256="0" * 64)
@@ -460,9 +462,10 @@ def test_cli_code_then_push(world, tmp_path):
     rows = tmp_path / "rows.jsonl"
     p = _cli(["push", "--issue", str(world.issue), "--patch", str(patch), "--workdir", str(world.checkout(world.base)),
               "--rows", str(rows)], env, cwd)
-    assert p.returncode == 1 and "refused=patch_refused" in p.stdout, p.stdout + p.stderr
+    assert p.returncode == 1 and "refused=no_change" in p.stdout, p.stdout + p.stderr
     row = json.loads(rows.read_text().splitlines()[0])
     assert row["RecordType"] == names.RECORD_EVENT and row["outcome"] == "refused" and row["stage"] == "attempt"
+    assert row["reason"] == "no_change"          # not patch_refused: no SI-1 guard alert for an empty change
     state = json.loads(world.state.read_text())
     assert not [w for w in state["_writes"] if "/git/" in w[2]]
 

@@ -247,6 +247,27 @@ def _ask_once(run: _Run, what: str) -> bool:
 # ---------------------------------------------------------------- outcome
 
 
+STATE_LABELS = (names.LABEL_NEEDS_HUMAN, names.LABEL_WAITING, names.LABEL_WORKING)
+
+
+def clear_state_labels(run, issue: int) -> list:
+    """The task is done (its pull request merged): no state label stays on the issue, e.g. a
+    harness-needs-human left from an earlier stop (L47 follow-up). Idempotent; a label gone meanwhile is fine."""
+    from .gh import GitHubError
+    now = ghfacts.labels_of(run.reader.request("GET", f"/repos/{run.repo}/issues/{int(issue)}") or {})
+    out = []
+    for label in STATE_LABELS:
+        if label not in now:
+            continue
+        try:
+            run.gh.request("DELETE", f"/repos/{run.repo}/issues/{int(issue)}/labels/{label}")
+            out.append(f"unlabel:{label}")
+        except GitHubError as exc:
+            if exc.status != 404:
+                raise
+    return out
+
+
 @_guarded
 def cmd_outcome(a) -> int:
     run = _Run(a)
@@ -264,6 +285,7 @@ def cmd_outcome(a) -> int:
             run.row(Stage.OUTCOME.value, "merged")
             done.append("merged")
         result = "merged"
+        done += clear_state_labels(run, issue)
     elif closed:
         if not _has(recs, "rejected", pr=n):
             _comment(run.gh, run.repo, issue, "rejected", f"Agent pull request #{n} was closed without merging.", pr=n)

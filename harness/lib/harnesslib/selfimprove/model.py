@@ -95,7 +95,7 @@ class StopReason(str, Enum):
     OUTSIDE_CATEGORY = "outside_category"
     CHECK_WEAKENED = "check_weakened"
     NO_GO_AHEAD = "no_go_ahead"
-    PATCH_REFUSED = "patch_refused"            # engine runner: the guard refused the patch before push
+    PATCH_REFUSED = "patch_refused"            # engine runner: the guard refused the patch, or the push could not go ahead
     INFRASTRUCTURE = "infrastructure"          # ERROR, cancelled, timed out or network after one re-run
     SAME_FAILURE = "same_failure"              # the same failure fingerprint as the attempt before
     LIMIT_ATTEMPTS = "limit_attempts"
@@ -110,6 +110,7 @@ class StopReason(str, Enum):
     SIGNAL_GONE = "signal_gone"                # e.g. the Dependabot pull request turned green or closed
     PROVIDER_ERROR = "provider_error"
     DATA_NOT_APPROVED = "data_not_approved"    # settings data.approved_by / approved_on empty
+    NO_CHANGE = "no_change"                    # engine runner: the AI changed no file (not a guard refusal; L47-3)
 
 
 class WaitReason(str, Enum):

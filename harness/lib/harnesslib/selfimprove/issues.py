@@ -253,14 +253,17 @@ ACCEPTANCE = (
 ACCEPTANCE_ISSUE_ONLY = "A person's change closes it: the next scan no longer reports it."
 ACCEPTANCE_BY_CATEGORY = {
     "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
-    "missing-test": "Only new files in test projects; no existing test is changed or skipped.",
+    "missing-test": "Only new test files and test data in test folders; no existing test is changed or skipped; no test runner, build or package settings file.",
     "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
     "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
     "harness-fix": "Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED.",
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",
-    "missing-test": "new files in test projects",
+    "missing-test": ("new files in test folders only: test source files, a test project file, and plain test data "
+                     "(.json, .txt, .csv, .tsv, .xml, .sql, .resx, .snap); never a test runner, build or package "
+                     "settings file (for example conftest.py, pytest.ini, package.json, tsconfig.json, "
+                     "xunit.runner.json, appsettings files, .runsettings files, Directory.Build files)"),
     "repo-config": ".github/dependabot.yml, .harness/updates.yml, .harness/app.yml (additions only)",
     "new-gate": "harness/** additions, fixture-app/**, tests, plants, docs",
     "harness-fix": "none yet: a person writes the paths here in backticks before the go-ahead (a path the AI plan names never counts)",

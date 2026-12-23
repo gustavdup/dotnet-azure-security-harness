@@ -280,7 +280,7 @@ STOP_WORDS = {
     StopReason.OUTSIDE_CATEGORY.value: "the change touches a path this task's category does not allow",
     StopReason.CHECK_WEAKENED.value: "the change weakens a check",
     StopReason.NO_GO_AHEAD.value: "no valid go-ahead or task matches the pull request",
-    StopReason.PATCH_REFUSED.value: "the guard refused the patch before it was pushed",
+    StopReason.PATCH_REFUSED.value: "the change was not pushed: the guard refused it or the push could not go ahead (see below)",
     StopReason.INFRASTRUCTURE.value: "the gate could not run (infrastructure or a flaky failure) twice",
     StopReason.SAME_FAILURE.value: "the same failure as the attempt before",
     StopReason.SPEND_DAY.value: "the daily AI spend limit is reached",
@@ -289,6 +289,7 @@ STOP_WORDS = {
     StopReason.CONFIRMATION_RED.value: "the full gate on the ready pull request was red twice",
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
+    StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
 }
 
 
@@ -551,7 +552,8 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
             remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
-                   f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine)
+                   f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine,
+                   run=ghfacts.run_id(step.env))
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":
@@ -658,7 +660,7 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Stops a person can retry with a new go-ahead (added after the stop): the AI call failed or was
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
-RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value)
+RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -783,21 +785,50 @@ def quarantine() -> dict:
     return flaky.quarantine_for(paths.repo(), datetime.now(timezone.utc).date())
 
 
+def warned(results: dict, now: datetime | None = None) -> set:
+    """Check ids whose FAIL the gate decides as a warning, not a block (L47-1): the gate's own rule
+    (aggregate._classify: rollout gate.decide on the new and backlog findings), with the rollout of the
+    checkout the judge runs in (the default branch). A warning does not block the gate, so it never
+    makes an attempt red or sends the AI to fix it (a warning on the default branch is not the task's).
+    A rollout that cannot be read decides nothing here: every FAIL stays red (fail closed)."""
+    from .. import policy as P
+    now = now or datetime.now(timezone.utc)
+    try:
+        rollout = P.load_rollout(paths.setting("rollout.yml"), now)
+        today = rollout.today(now)
+    except Exception:  # noqa: BLE001 - unreadable settings: nothing is a warning
+        return set()
+    out = set()
+    for cid, r in (results or {}).items():
+        if r.status != "FAIL" or cid == GUARD_CHECK:
+            continue
+        gate = rollout.gate(cid)
+        try:
+            if gate.kind == "off" or gate.decide("FAIL", int(r.new_findings or 0), int(r.backlog_findings or 0), today) != "block":
+                out.add(cid)
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
 def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | None = None,
-             quarantined: dict | None = None) -> Verdict:
+             quarantined: dict | None = None, warnings: set | None = None) -> Verdict:
     """The gate run, judged from structured facts only: the run's conclusion, the result files
     (check id, status, reason) and, without them, the failed job names. Never logs or tool output.
 
     Infrastructure (re-run once) is a cancelled or timed-out run, or failures that are all ERROR and
     none of them a break (detect_dependabot.BREAKS: a compile error is ERROR build_failed and is the
-    change's own failure). Failing unit tests that are all quarantined as flaky count as a flake."""
+    change's own failure). Failing unit tests that are all quarantined as flaky count as a flake. A FAIL
+    the gate decides as a warning (warned) is not failing: a gate that passed with warnings is green (L47-1)."""
     conclusion = str(run.get("conclusion") or "")
     if results:
         g = results.get(GUARD_CHECK)
         if g is not None and g.status == "FAIL":
             return Verdict("guard", guard_reason=GUARD_STOP.get(g.reason, StopReason.PROTECTED_PATH.value),
                            failing=[(GUARD_CHECK, g.status, g.reason)])
-        failing = sorted((cid, r.status, r.reason) for cid, r in results.items() if r.status in ("FAIL", "ERROR"))
+        warn = warned(results) if warnings is None else set(warnings)
+        failing = sorted((cid, r.status, r.reason) for cid, r in results.items()
+                         if r.status == "ERROR" or (r.status == "FAIL" and cid not in warn))
     else:
         failing = []
     failed_jobs = sorted(str(j.get("name", "")) for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled"))
@@ -927,7 +958,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
             _finish(step, f, sha, not f.pr.get("draft"), out)
             return
         ghfacts.record(step.gh, step.repo, n, "attempt", f"Attempt {task.attempts} on {sha[:7]}: the full gate is green.",
-                       sha=sha, attempt=task.attempts, result="green")
+                       sha=sha, attempt=task.attempts, result="green", run=ghfacts.run_id(step.env))
         if lim.review_rounds == 0:
             _ready(step, f, sha, out, "no AI review round is configured")
             return
@@ -959,7 +990,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     prev = [r for r in f.records if r.kind == "attempt" and r.fields.get("result") == "red" and r.fields.get("sha") != sha]
     if not any(r.kind == "attempt" and r.fields.get("sha") == sha for r in f.records):
         ghfacts.record(step.gh, step.repo, n, "attempt", f"Attempt {task.attempts} on {sha[:7]}: red.\n\n" + "\n".join(v.lines),
-                       sha=sha, attempt=task.attempts, result="red", failure=v.fingerprint)
+                       sha=sha, attempt=task.attempts, result="red", failure=v.fingerprint, run=ghfacts.run_id(step.env))
     if prev and prev[-1].fields.get("failure") == v.fingerprint:
         _stop(step, f, out, StopReason.SAME_FAILURE.value, f"attempts {prev[-1].fields.get('attempt', '?')} and {task.attempts}", v.lines)
         return
@@ -1129,7 +1160,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
                 f"{result.one_line(x['message']).replace('`', chr(39))[:300]}" for x in review["findings"]][:MAX_FAILURE_LINES]
     ghfacts.record(step.gh, step.repo, n, "review", f"AI review round {rnd} on {sha[:7]}: {review['verdict']}"
                    f" ({len(review['findings'])} findings).", round=rnd, verdict=review["verdict"], sha=sha,
-                   findings=len(review["findings"]))
+                   findings=len(review["findings"]), run=ghfacts.run_id(step.env))
     task.review_rounds = rnd
     step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task)
     if review["verdict"] == "pass":
