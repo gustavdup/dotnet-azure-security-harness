@@ -230,14 +230,18 @@ def parse_patch(raw: bytes, never_send=None) -> list:
 
 
 def guard(workdir, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple = (), plan_paths: tuple = ()) -> None:
-    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all."""
+          editable_workflow_kinds: tuple = (), plan_paths: tuple = (), task_added: tuple = ()) -> None:
+    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all.
+    task_added: the files the task's own earlier attempts added (task_added_files, SI-10)."""
     try:
         from ... import botpr
         fn = botpr.guard_patch
         kw = {"editable_workflow_kinds": tuple(editable_workflow_kinds)}
-        if "plan_paths" in inspect.signature(fn).parameters:
+        params = inspect.signature(fn).parameters
+        if "plan_paths" in params:
             kw["plan_paths"] = tuple(plan_paths)
+        if task_added and "task_added" in params:
+            kw["task_added"] = tuple(task_added)
         verdict = fn(str(workdir), str(patch_path), category, bool(harness_repo), bool(go_ahead), **kw)
     except NotImplementedError:
         raise Refusal(StopReason.PATCH_REFUSED.value, ["the guard is not built: nothing is pushed unchecked"]) from None
@@ -649,6 +653,59 @@ def _moved(gh, repo: str, branch_head: str, what: str, issue_number: int | None 
 
 # GitHub's compare answer lists at most this many files; a longer list cannot prove the patch's files untouched.
 COMPARE_FILES_CAP = 300
+# task_added_files reads at most this many commits of a task branch; a longer branch counts no file as the task's.
+TASK_COMMITS_CAP = 50
+
+
+def _own_commit(commit: dict, issue_number: int, writers) -> bool:
+    """A commit the harness made for this task: the push job's message for this issue, by the App."""
+    first = str(commit.get("message") or "").split("\n", 1)[0].strip()
+    ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
+    who = str((commit.get("author") or {}).get("name") or "")
+    return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers
+
+
+def task_added_files(gh, repo: str, branch_head: str, issue_number: int, writers) -> frozenset:
+    """The files this task's own attempts added on its branch since the default branch commit the task
+    started from (SI-10): added between the merge base and the branch head, less every file that a
+    commit not made by the harness for this task touched (a person's push, Dependabot's commit on a
+    dependency fix branch). The push guard judges these as new files, as HX-BOTPR judges them against
+    the pull request's base, so a later attempt may edit the test file an earlier one added; a person's
+    file stays protected. Anything that cannot be read, a merge commit or a branch longer than
+    TASK_COMMITS_CAP gives no file (fail closed: the guard then judges against the branch, as before)."""
+    try:
+        default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not default:
+            return frozenset()
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{default}...{branch_head}") or {}
+        base = str((cmp.get("merge_base_commit") or {}).get("sha") or "")
+        files = cmp.get("files")
+        if not base or not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
+            return frozenset()
+        added = {str(f.get("filename") or "") for f in files if isinstance(f, dict) and f.get("status") == "added"}
+        added.discard("")
+        if not added:
+            return frozenset()
+        foreign: set = set()
+        sha = branch_head
+        for _ in range(TASK_COMMITS_CAP):
+            if sha == base:
+                return frozenset(added - foreign)
+            commit = gh.request("GET", f"/repos/{repo}/git/commits/{sha}") or {}
+            parents = [str(p.get("sha") or "") for p in commit.get("parents") or [] if isinstance(p, dict)]
+            if len(parents) != 1 or not parents[0]:
+                return frozenset()                    # a merge commit or a root: not provable
+            if not _own_commit(commit, issue_number, writers):
+                one = gh.request("GET", f"/repos/{repo}/compare/{parents[0]}...{sha}") or {}
+                touched = one.get("files")
+                if not isinstance(touched, list) or len(touched) >= COMPARE_FILES_CAP:
+                    return frozenset()
+                foreign |= {str(f.get(k) or "") for f in touched if isinstance(f, dict)
+                            for k in ("filename", "previous_filename")}
+            sha = parents[0]
+        return frozenset()
+    except Exception:  # noqa: BLE001 - unreadable: no file is the task's (fail closed)
+        return frozenset()
 
 
 def catch_up(gh, repo: str, start: str, head: str, paths: list) -> None:
@@ -738,9 +795,12 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
             catch_up(gh, repo, head, parent, out.files)
             notes.append(f"the default branch moved from {head[:12]} to {parent[:12]} while the AI worked; "
                          "no merged change touches the patch's files, so the branch starts at the new head")
+        # Attempt 2 and later: the files earlier attempts of this task added are new files to the guard,
+        # judged against the default branch the task started from, not against its own branch (SI-10).
+        own = () if create else tuple(sorted(task_added_files(gh, repo, parent, issue_number, _writers(env))))
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
               tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
-              plan_paths(facts["issue"].get("body", "")))
+              plan_paths(facts["issue"].get("body", "")), task_added=own)
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
         out.refused, out.details = r.stop_reason, list(r.details)
@@ -952,6 +1012,29 @@ def cmd_code(a) -> int:
     return EXIT_OK
 
 
+def _engine_cols(meta: dict, facts: dict | None = None, commit: str = "") -> dict:
+    """The audit columns an engine runner row carries besides stage and outcome (SI-6): the run, the
+    commit, the task's category and fingerprint, the code role's provider, model, effort and whether
+    the effort was honoured, the prompt's hash and size (never its text) and the spend."""
+    facts = facts or {}
+    usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+    honoured = meta.get("honoured") if isinstance(meta.get("honoured"), dict) else {}
+    cols = {"workflow": os.environ.get("GITHUB_WORKFLOW", ""), "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+            "commit": commit or str(meta.get("base_sha") or ""), "category": str(facts.get("category") or ""),
+            "dedup_key": str(facts.get("fingerprint") or ""), "attempt": int(meta.get("attempt") or 1),
+            "provider": str(meta.get("provider") or ""), "model": str(meta.get("model") or ""),
+            "effort": str(meta.get("effort") or ""), "prompt_sha256": str(meta.get("prompt_sha256") or "")}
+    if "effort" in honoured:
+        cols["effort_honoured"] = bool(honoured["effort"])
+    if isinstance(meta.get("prompt_bytes"), int) and not isinstance(meta.get("prompt_bytes"), bool):
+        cols["prompt_bytes"] = int(meta["prompt_bytes"])
+    if usage:
+        cols["spend_usd"] = float(usage.get("usd") or 0)
+        cols["spend_estimated"] = bool(usage.get("estimated", True))
+        cols["minutes"] = int(round(float(usage.get("minutes") or 0)))
+    return {k: v for k, v in cols.items() if v != ""}
+
+
 def _row(rows: str, **values) -> None:
     if not rows:
         return
@@ -985,7 +1068,7 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     for n in notes:
         print(f"note: {n}", file=sys.stderr)
     _row(rows, repo=repo, issue_number=issue_number, stage="attempt", actor="engine-runner", outcome="refused",
-         reason=reason, attempt=int(meta.get("attempt") or 1))
+         reason=reason, **_engine_cols(meta, meta.get("_task")))
     _outputs({"pushed": "false", "refused": reason, "handover": "true"})
     return EXIT_NO
 
@@ -995,7 +1078,7 @@ USAGE_CAPS = {"usd": 1000, "minutes": 100_000, "tokens_in": 1_000_000_000, "toke
 
 _META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
                "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
-               "error": str, "answer": str}
+               "error": str, "answer": str, "prompt_sha256": str, "prompt_bytes": int}
 
 
 def _check_meta(meta) -> None:
@@ -1058,6 +1141,7 @@ def cmd_push(a) -> int:
         meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
         _check_meta(meta)
         meta.pop("usage_recorded", None)     # the push job's own mark, never the artifact's
+        meta.pop("_task", None)              # the same: the task's facts for the audit rows (SI-6)
     except (OSError, ValueError, TypeError) as exc:
         print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
         return EXIT_ERROR
@@ -1066,6 +1150,7 @@ def cmd_push(a) -> int:
         return EXIT_ERROR
     rows = getattr(a, "rows", "")
     client = None
+    facts: dict = {}
     try:
         inner = ghmod.client()
 
@@ -1078,6 +1163,7 @@ def cmd_push(a) -> int:
         # usage is recorded: it was spent.
         try:
             facts = task_facts(client, repo, int(a.issue), os.environ)
+            meta["_task"] = {"category": facts.get("category"), "fingerprint": facts.get("fingerprint")}
         except EngineError as exc:
             print(f"push: {str(exc)[:300]}: nothing pushed or written", file=sys.stderr)
             _outputs({"pushed": "false", "refused": "not_working"})
@@ -1111,7 +1197,7 @@ def cmd_push(a) -> int:
         # pushes nothing and stops nothing; the job shows a warning, not a silent green (FIX4-6).
         _warn(f"push: {str(exc)[:300]}. Nothing pushed; the task keeps its state and its pull request's newer attempt")
         _row(rows, repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner", outcome="refused",
-             reason="branch_moved", attempt=int(meta.get("attempt") or 1))
+             reason="branch_moved", **_engine_cols(meta, facts))
         _outputs({"pushed": "false", "refused": "branch_moved"})
         return EXIT_NO
     except EngineError as exc:
@@ -1122,9 +1208,12 @@ def cmd_push(a) -> int:
             return EXIT_ERROR
         try:
             return _handover(client, settings, repo, int(a.issue),
-                             {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                             {**{k: meta.get(k) for k in ("provider", "model", "effort", "honoured", "base_sha",
+                                                          "prompt_sha256", "prompt_bytes")},
+                              "refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
                               "attempt": meta.get("attempt"),
-                              "usage": None if meta.get("usage_recorded") else meta.get("usage")}, rows)
+                              "usage": None if meta.get("usage_recorded") else meta.get("usage"),
+                              "_task": meta.get("_task")}, rows)
         except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
             print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
             return EXIT_ERROR
@@ -1134,8 +1223,7 @@ def cmd_push(a) -> int:
     for n in out.notes:
         print(f"note: {n}", file=sys.stderr)
     common = dict(repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner",
-                  attempt=int(meta.get("attempt") or 1), provider=str(meta.get("provider") or ""),
-                  model=str(meta.get("model") or ""), effort=str(meta.get("effort") or ""))
+                  **_engine_cols(meta, facts, out.head_sha))
     if out.refused:
         for d in out.details:
             print(f"refused: {d}", file=sys.stderr)

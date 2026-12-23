@@ -291,6 +291,8 @@ STOP_WORDS = {
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
     StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
+    StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
+                               "did not run (the status comment says which); no AI was asked to write code"),
 }
 
 
@@ -301,7 +303,10 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     words = STOP_WORDS.get(reason, reason.replace("_", " "))
     text = f"The harness stopped this task: {words}" + (f" ({numbers})" if numbers else "") + \
         ". A person takes over; the pull request stays draft and nothing is merged."
-    if reason in RETRY_BY_GO_AHEAD:
+    if reason == StopReason.NO_PLAN.value:
+        # Before the start (SI-8): nothing to take over yet, and a go-ahead does not help without a plan.
+        text = f"The harness has not started this task: {words}."
+    elif reason in RETRY_BY_GO_AHEAD:
         text += (f" To try again once the cause is fixed, a person allowed to give the go-ahead adds the label "
                  f"`{names.LABEL_GO_AHEAD}` (remove it first if it is on).")
     body = text + ("\n\n" + "\n".join(details[:MAX_FAILURE_LINES]) if details else "")
@@ -397,7 +402,15 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                         "detail": detail})
         step.row(Stage.DETECT.value, "refused", why, None, dedup_key=s.fingerprint, category=s.category)
 
-    for s in signals:
+    harness_only = {c.value for c in HARNESS_REPO_ONLY}
+
+    def issue_only_here(s) -> bool:
+        return bool(s.issue_only) or (s.target_repo or s.repo) != step.repo or (
+            s.category in harness_only and not paths.is_central())
+
+    # Signals an agent task may act on come first: an issue-only one (a person makes the change) never
+    # takes an issues_per_run slot ahead of one the harness can work on (SI-7). The order is otherwise kept.
+    for s in sorted(signals, key=issue_only_here):
         try:
             target = s.target_repo or s.repo
             if target != step.repo and s.repo != step.repo:
@@ -406,6 +419,11 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
             if target != step.repo:
                 # Found here, fixed in another repo (the harness repo): this repo's token cannot write
                 # there, so the issue is opened here, issue only, and names the repo the fix lands in (SI-9).
+                s = dataclasses.replace(s, issue_only=True)
+            elif s.category in harness_only and not paths.is_central() and not s.issue_only:
+                # A harness-repo category found in a product repo with no harness repo named: no task
+                # here may make it, so the issue is issue only from the start (a person's state, no plan
+                # placeholder; SI-7), as decide treats it.
                 s = dataclasses.replace(s, issue_only=True)
             if not step.settings.category_enabled(s.category):
                 skip(s, "category_off", "the category is switched off: reported, not acted on")
@@ -436,6 +454,8 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
         else:
             updated += 1
         left, retry = _roles_budget(step, int(n), s, existing is None)
+        step.row(Stage.DETECT.value, "ok", "", None, issue_number=int(n), dedup_key=s.fingerprint,
+                 category=s.category)
         tasks.append({"issue_number": int(n), "fingerprint": s.fingerprint, "category": s.category,
                       "new": existing is None, "issue_only": bool(s.issue_only), "signal": s.to_dict(),
                       "retry_roles": retry, "budget_left_usd": left})
@@ -547,13 +567,42 @@ def _wait(step: Step, f: ghfacts.Facts, reason: str, out: dict, c=None) -> None:
     step.row(Stage.GO_AHEAD.value, "waiting", reason, f.task)
 
 
+def _unjudged_attempts(step: Step, f: ghfacts.Facts) -> str:
+    """The commits counted as attempts that no attempt record names (D23b): a commit pushed to the task
+    branch counts as an attempt (plan D23), also a person's push while the task was stopped, which the
+    judge then never judged. Said once, in the resume record, with who made each commit ('' when none)."""
+    start = ghfacts.last(f.records, "start")
+    judged = {str(r.fields.get("sha") or "") for r in f.records if r.kind == "attempt"}
+    extra = [sha for sha in ghfacts.attempt_shas(f.runs, start.at if start else None) if sha not in judged]
+    if not extra:
+        return ""
+    parts = []
+    for sha in extra[:5]:
+        try:
+            c = step.reader.request("GET", f"/repos/{step.repo}/git/commits/{sha}") or {}
+            who = str((c.get("author") or {}).get("name") or "")
+        except ghmod.GitHubError:
+            who = ""
+        parts.append(f"{sha[:7]}" + (f" by {_safe_name(who)}" if who else ""))
+    return (f" Attempts used so far: {f.task.attempts}, of which {len(extra)} counted from commits on the task "
+            f"branch that no attempt record names ({', '.join(parts)}{' and more' if len(extra) > 5 else ''}): a commit "
+            "pushed to the task branch counts as an attempt.")
+
+
+def _safe_name(text: str) -> str:
+    """A name from GitHub for a harness comment: one line, short, no markdown or mention."""
+    from . import issues
+    return issues.code_span(issues.one_line(text, 60), 60)
+
+
 def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start") -> None:
     spec = step.settings.role("code")
     _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
             remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
+    extra = _unjudged_attempts(step, f) if kind == "resume" else ""
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
-                   f"model {spec.model}, effort {spec.effort}.", by=by, engine=spec.engine,
+                   f"model {spec.model}, effort {spec.effort}." + extra, by=by, engine=spec.engine,
                    run=ghfacts.run_id(step.env))
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
@@ -624,9 +673,23 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     if not issues.has_plan(f.issue.get("body") or ""):
         # The plan role failed or never ran: no code is written without a plan (whatever the go-ahead).
-        _stop(step, f, out, StopReason.PROVIDER_ERROR.value, "the issue has no plan: the plan role failed or did not run",
-              ["The next scan asks the plan role again; a person may also write the plan in the section "
-               "\"Suspected cause and proposed approach\". Work can start once the issue has one."])
+        # The reason says what is missing, not who failed: the provider may never have run (the role job
+        # failed before it, SI-8). While the issue has AI budget left the next scan asks the text roles
+        # again (_roles_budget), so nobody is called for that: no label, no assignment, a status line.
+        # With the budget used up nothing retries: then it stops for a person, and the stop clears by
+        # itself once the issue has a plan (_retry).
+        left = float(step.settings.issue_limits(task.category).budget_usd) - ghfacts.usage_of(f.records).usd
+        if left > 0 and ghfacts.last(f.records, "start") is None:
+            out.update(start="no", why="no plan yet: the next scan asks the plan role again (no work starts without one)")
+            _status(step, task, ["No plan yet, so no work started: the plan role gave no answer or its job did not run "
+                                 "(see above). The next scan asks it again while the issue's AI budget lasts; a person "
+                                 "may also write the plan in the section \"Suspected cause and proposed approach\"."])
+            step.row(Stage.PLAN.value, "waiting", StopReason.NO_PLAN.value, task)
+            return
+        _stop(step, f, out, StopReason.NO_PLAN.value, "the issue's AI budget for the text roles is used up",
+              ["The next scan asks the plan role again while the issue's AI budget lasts, and this stop clears by "
+               "itself once the issue has a plan; a person may also write the plan in the section "
+               "\"Suspected cause and proposed approach\"."])
         out["start"] = "no"
         return
     if names.LABEL_GO_AHEAD in f.labels:
@@ -661,7 +724,8 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Stops a person can retry with a new go-ahead (added after the stop): the AI call failed or was
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
-RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value)
+RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
+                     StopReason.NO_PLAN.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,

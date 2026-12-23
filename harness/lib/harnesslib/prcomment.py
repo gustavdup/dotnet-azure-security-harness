@@ -282,6 +282,10 @@ def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bo
             return f"{code(f['test'])} failed: same message as above"
         failed = "not run (skip is not pass)" if "not run" in str(f.get("message", "")) else "failed"
         return f"{code(f['test'])} {failed}" + (f": {esc(redact(a), 300)}" if a else "")
+    if f.get("package") and check == "PR-11":
+        # A licence finding is not a vulnerability (G-4): its own message says the licence and the package.
+        msg = str(f.get("message") or "").strip()
+        return esc(redact(msg), 300) if msg else _fmt("{package} {version}: a licence the policy does not allow", f, job_link)
     if f.get("package"):
         sev = esc(f.get("severity") or ("High or Critical" if check == "PR-01" else "Moderate" if check == "PR-01-MED" else ""), 20)
         if dependabot:

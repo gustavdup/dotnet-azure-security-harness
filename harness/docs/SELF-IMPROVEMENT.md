@@ -77,11 +77,18 @@ detect (code only) -> one open issue per root cause (fingerprint)
   job, which holds the App's token and no AI, stops the task with the reason; a missing or
   unreadable review answer stops it the same way (`provider_error`), never as a pass. A failed
   `create_issue` or `review_issue` is said in the status comment. **No plan, no start**: an issue
-  whose `plan` role failed stops with `provider_error` before any code is written; the next scan asks
+  with no plan never starts, and nothing names a provider: the `plan` role may have failed, or its job
+  failed before any AI call (the status comment and the audit row say which). While the issue has AI
+  budget left nobody is called: the status comment says the next scan asks again (audit row `plan`,
+  `waiting`, `no_plan`). With the budget used up it stops with `no_plan` and `harness-needs-human`. A role job that cannot build its task file (it reads the issue twice) is red, with
+  an error annotation, and its three roles are recorded as `task_file_unreadable`. The next scan asks
   the text roles again (while the issue's budget lasts), and a person may also write the plan in the
   section "Suspected cause and proposed approach". Once the issue has a plan the stop clears by
   itself. A task that stopped with `provider_error` or `data_not_approved` after it started is
   retried by a new `harness-go-ahead` from someone allowed to give it (added after the stop).
+- **A commit a person pushes to the task branch counts as an attempt** (the gate runs on it). When
+  the task resumes, the resume record names each counted commit that no attempt record names, with
+  who made it, so the count can be checked.
 - **Marked ready by the App.** GitHub starts no workflow run for an event the workflow's own token
   raises, so the judge marks the pull request ready with the harness App's token (engine `runner`,
   minted with Pull requests and Contents write: GitHub refuses the ready and the draft call to a
@@ -161,7 +168,7 @@ Risk is fixed in code; settings cannot change it.
 | Category | Risk | Fix lands in | May change | May never change |
 |---|---|---|---|---|
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
-| `missing-test` | low | the product repo | new test source files and test project files in test projects | anything outside test projects; existing tests; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
+| `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
 | `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts | the agent-locked paths |
@@ -323,8 +330,10 @@ Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_pe
 `same_failure` (the same failure fingerprint twice), `limit_attempts`, `limit_budget`,
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
-Dependabot pull request turned green), `provider_error` (an AI call failed, no usable answer, or no
-plan), `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
+Dependabot pull request turned green), `provider_error` (an AI call failed or gave no usable answer),
+`no_plan` (before the start: the issue has no plan and no AI budget left for the text roles; it clears
+by itself once the issue has a plan),
+`data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
@@ -394,7 +403,9 @@ its issue was closed as completed gets a new issue.
 requested, the harness records it on the task issue with an audit row and asks once for one reason
 label from a person: `si-reject:wrong-fix`, `not-needed`, `too-big`, `unsafe`, `style` or `other`.
 One lessons issue a month lists the counts per category, the acceptance rate, rollbacks, the reasons,
-and proposed instruction changes for a person to make.
+and proposed instruction changes for a person to make. In the first week of a month the weekly run
+writes it for the month before; `task: report` on any other day writes the current month so far (the
+same issue is kept current), and the job's notice says which month it wrote or when the next one runs.
 
 **Rollback.** The label `si-rollback` on a merged agent pull request, from someone in `go_ahead_by`
 (admins when empty), opens GitHub's own revert pull request (with the harness App, so the gate runs
@@ -574,11 +585,17 @@ base commit, so a pull request never brings its own.
 
 ## 8. Azure rows and alerts
 
-Every step writes one `self_improve_event` row (stage `detect`, `issue`, `issue-review`, `plan`,
+Every step writes one `self_improve_event` row: stage (`detect`, `issue`, `issue-review`, `plan`,
 `go-ahead`, `start`, `attempt`, `review`, `ready`, `handoff`, `stop`, `outcome`, `misuse`, `snooze`,
-`dismiss`; actor, provider, model, effort and whether honoured, attempt, result, reason, prompt hash
-and size, estimated spend, the fingerprint as `dedup_key`), and the nightly sends one
-`self_improve_status` row per repo, also while switched off.
+`dismiss`), `outcome`, `reason`, `actor`, `repo`, `run_id`, `workflow`, `issue_number` and the
+fingerprint as `dedup_key`, with `category` and `attempt` where the step has a task. The AI steps
+add `provider`, `model`, `effort`, `effort_honoured` (when the provider says), the prompt's
+`prompt_sha256` and `prompt_bytes` (never its text) and the spend (`spend_usd`, `spend_estimated`,
+`minutes`): the text roles on their `issue`, `issue-review` and `plan` rows, the code role on the
+push job's `attempt` row, which also carries the `commit` (the pushed one, else the one the AI
+started from). Triage writes a `detect` row for each signal it takes or skips (the skip reason as
+`reason`); every stop, a refused patch included, writes a `stop` and a `handoff` row. The nightly
+sends one `self_improve_status` row per repo, also while switched off.
 `python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
 step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 

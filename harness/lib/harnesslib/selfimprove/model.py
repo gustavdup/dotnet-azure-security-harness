@@ -112,6 +112,7 @@ class StopReason(str, Enum):
     DATA_NOT_APPROVED = "data_not_approved"    # settings data.approved_by / approved_on empty
     NO_CHANGE = "no_change"                    # engine runner: the AI changed no file (not a guard refusal; L47-3)
     READY_REFUSED = "ready_refused"            # GitHub refused to mark the pull request ready, or put it back to draft
+    NO_PLAN = "no_plan"                        # before the start: the issue has no plan (the plan role gave none, or its job failed; SI-8)
 
 
 class WaitReason(str, Enum):
