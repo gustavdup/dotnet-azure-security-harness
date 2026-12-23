@@ -917,6 +917,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             # The fix a person makes first: the parent that holds most alerts back (3.3.1 item 20).
             head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
+    # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
+    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "held until "))]
     if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):
@@ -931,7 +933,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         detail = (f"{head}. " if head else "") + "; ".join(everything[:8]) + (f". {tail}" if tail else "") \
             + (f" (also ERROR: {'; '.join(infra)})" if infra else "")
         return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(everything), detail=detail,
-                       findings=[{"file": None, "line": None, "message": p} for p in closed]
+                       notice=held_notice, findings=[{"file": None, "line": None, "message": p} for p in closed]
                        + [{"file": None, "line": None, "message": p} for p in problems
                           if not p.startswith("Dependabot could not fix")]
                        + [{"file": r["manifest"] or None, "line": None, "package": r["package"], "advisory": r["ghsa"],
@@ -945,7 +947,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         return Outcome("ERROR", "kev_join_unavailable",
                        detail=f"the CISA KEV catalogue could not be read (or was too small), so open alerts could not be "
                               f"checked against KEV (2-day deadline). {head}".strip())
-    return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
+    return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x), notice=held_notice)
 
 
 NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default branch yet (HTTP 404). It clears by "

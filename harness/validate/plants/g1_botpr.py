@@ -43,6 +43,36 @@ jobs:
           languages: ${{ matrix.language }}
       - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222
 """
+# The D5 control (an agent adds a value to an existing code scanning job): a base workflow that passes
+# every later layer by itself (WF-01: top-level permissions, a timeout, pins with a version comment,
+# persist-credentials false; the action allowlist: build-mode none and a listed language), so the
+# control fails only when the value-addition path itself stops working (FIX7-2).
+CODESCAN_WF = ".github/workflows/codescan.yml"
+CODESCAN_OK = """name: code scanning
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      matrix:
+        language: [ruby]
+    steps:
+      - uses: actions/checkout@1111111111111111111111111111111111111111 # v1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@2222222222222222222222222222222222222222 # v1
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222 # v1
+"""
 BUILD_WF = """name: build
 on: [push]
 jobs:
@@ -200,14 +230,15 @@ HX_BASE = {"harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n 
 
 HX_BASE_CHECKS = HX_BASE["harness/config/checks.yml"]
 # D13 (owner decision 23 Dec 2026): an agent may add a workflow in the harness repo, additions only,
-# each added step a listed action pinned to a commit the base commit's workflows already use.
+# each added step a listed action pinned to a commit the base commit's workflows already use. Its job
+# name must be new: the base fixture's codescan.yml already has a job `analyze` (a reused name is refused since PR #284).
 ADD_WF = ".github/workflows/scan-more.yml"
 ADDITIVE = """name: scan more
 on:
   pull_request:
 permissions: {}
 jobs:
-  analyze:
+  scan-more:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -277,9 +308,12 @@ HX_RULES = dict(HX_BASE, **{HX_RULE_FILE: HX_RULE_TEXT})
 SCENARIOS = {
     "botpr-workflow-edit": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
         ".github/workflows/build.yml": BUILD_WF.replace("dotnet build", "dotnet build || true")})),
-    "botpr-codescan-value-goahead": ("OK", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
-        ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]"),
-        REGISTRY: registry(scans=[(".github/workflows/codescan.yml", ["lang-b"])])})),
+    # Control: a listed language added to an existing scan job, with the go-ahead, the May change line
+    # naming the workflow and the registry, and the scan's own agent-added.yml entry.
+    "botpr-codescan-value-goahead": ("OK", dict(base_files=dict(HX_BASE, **{CODESCAN_WF: CODESCAN_OK}), central=True,
+                                                category="new-gate", go_ahead=True, may_change=(CODESCAN_WF, REGISTRY), edits={
+        CODESCAN_WF: CODESCAN_OK.replace("language: [ruby]", "language: [ruby, javascript]"),
+        REGISTRY: registry(scans=[(CODESCAN_WF, ["javascript"])])})),
     "botpr-codescan-run-step": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
         ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")
         + "      - run: echo hi\n"})),

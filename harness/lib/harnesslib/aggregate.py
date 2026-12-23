@@ -39,6 +39,7 @@ from pathlib import Path
 from . import agentadded, harness_version
 from . import policy as P
 from .result import BASELINE_ALLOWED, FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import notices as result_notices
 
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
@@ -85,6 +86,7 @@ class Row:
     detail: str = ""
     turn_on: str = ""  # optional checks: how to switch it on (checks.yml turn_on)
     findings: list = field(default_factory=list)  # display only, from the findings sidecar
+    notice: list = field(default_factory=list)    # result.NOTICE_KEY: shown on every run, also on PASS (FIX7-1)
 
 
 @dataclass
@@ -331,7 +333,7 @@ def aggregate(
             passed=r.passed if r else 0, total=r.total if r else 0,
             new_findings=r.new_findings if r else 0, backlog_findings=r.backlog_findings if r else 0,
             window_findings=window_count(r), days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
-            turn_on=c.turn_on,
+            turn_on=c.turn_on, notice=result_notices(r),
         )
         if self_off:
             row.detail = f"{self_off}; {row.detail}".rstrip("; ")

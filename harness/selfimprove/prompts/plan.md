@@ -14,6 +14,7 @@ Never plan to weaken, skip or suppress a check, or edit harness settings. Plan a
 for a workflow the allowed paths name, and only as additions: listed, pinned actions, no `run:` step,
 no secrets, nothing removed (harness/config/agent-workflow-actions.yml). If the
 issue cannot be fixed inside the allowed paths, say so in one sentence and stop. For every check, rule
-or code scanning job the plan adds, plan its new harness/config/agent-added.yml entry (added:
-$window_added, backlog_blocks_from: $window_date): it starts as block-new. Say whether the change makes
+or code scanning job the plan adds, plan its new harness/config/agent-added.yml entry (added: the
+date the code step is given, backlog_blocks_from exactly 56 days later; the code step may run days
+after this plan, so write no literal date): it starts as block-new. Say whether the change makes
 an existing check stricter. Never plan a secret detection (Gitleaks) rule or a licence list change. At most 600 words.

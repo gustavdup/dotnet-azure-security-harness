@@ -1182,7 +1182,9 @@ jobs:
     needs: [mode, selftest-added]
     if: inputs.selftest && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30                # 3.4.0: 9 minutes; 23 Dec 2026 runners took 15 to 20 (main 19:54), 20 cancelled it
+    # 3.4.0: 9 minutes; 23 Dec 2026 runners took 15 to 20 (main 19:54), 20 cancelled it. 4.0.0-beta.4
+    # (FIX7-2): the planted suites (test_400_fxr7_o_plants.py) add 2 to 4 minutes, so 40.
+    timeout-minutes: 40
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read

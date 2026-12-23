@@ -99,6 +99,32 @@ class Result:
         return "".join(f"{k}={one_line(v)}\n" for k, v in kv.items())
 
 
+# 4.0.0-beta.4 (FIX7-1): lines a person must see on every run, also when the check passes (the report
+# prints a PASS row's detail nowhere). Written as the extra key NOTICE, a JSON list of short lines.
+NOTICE_KEY = "NOTICE"
+MAX_NOTICES = 10
+
+
+def notice_value(lines) -> str:
+    """The NOTICE value for a list of lines ("" when there are none)."""
+    keep = [" ".join(str(x).split())[:300] for x in (lines or []) if str(x).strip()][:MAX_NOTICES]
+    return json.dumps(keep, ensure_ascii=True) if keep else ""
+
+
+def notices(r: "Result | None") -> list[str]:
+    """The NOTICE lines of a result ([] when absent; a value that is not a JSON list is one line)."""
+    raw = str((r.extra if r else {}).get(NOTICE_KEY, "") or "").strip()
+    if not raw:
+        return []
+    try:
+        val = json.loads(raw)
+    except ValueError:
+        val = [raw]
+    if not isinstance(val, list):
+        val = [val]
+    return [" ".join(str(x).split())[:300] for x in val if str(x).strip()][:MAX_NOTICES]
+
+
 def env_run_id() -> str:
     rid, att = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     return f"{rid}-{att}" if rid else "local"
