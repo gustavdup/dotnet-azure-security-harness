@@ -192,12 +192,14 @@ def test_write_secrets_only_in_the_environment_and_never_with_ai(job, secret):
 @pytest.mark.parametrize("job", READY_JOBS)
 def test_the_ready_identity_is_the_app_scoped_to_pull_requests_or_the_agent_token(job):
     # GitHub starts no workflow run for an event the workflow token raises: the final gate would never
-    # run on a pull request the judge marked ready with it.
+    # run on a pull request the judge marked ready with it. GitHub refuses the ready and draft
+    # mutations to an installation token without Contents: write (FX-R4 LIVE4-1), so the App's token
+    # carries both, and nothing more.
     steps = {s.get("id"): s for s in _jobs()[job]["steps"] if s.get("id")}
     app = steps["ready-app"]
     assert app["uses"].startswith("actions/create-github-app-token@")
-    assert {k for k in app["with"] if k.startswith("permission-")} == {"permission-pull-requests"}
-    assert app["with"]["permission-pull-requests"] == "write"
+    assert {k for k in app["with"] if k.startswith("permission-")} == {"permission-pull-requests", "permission-contents"}
+    assert app["with"]["permission-pull-requests"] == "write" and app["with"]["permission-contents"] == "write"
     assert "code_engine == 'runner'" in app["if"]
     marker = "judge" if job == "si-judge" else "review"
     token = steps[marker]["env"]["HARNESS_SI_READY_TOKEN"]

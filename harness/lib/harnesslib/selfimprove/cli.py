@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -225,10 +226,18 @@ def cmd_detect(a) -> int:
         results_dir=Path(a.results) if a.results else None, event=event)
     result = detect.run(ctx, [k for k in a.only.split(",") if k] or None)
     detect.write(Path(a.out), result)
-    for line in result.not_run + result.failed + result.no_input:
+    lines = result.not_run + result.failed + result.no_input
+    for line in lines:
         print(f"detector {line}", file=sys.stderr)
-    print(f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed, "
-          f"{len(result.no_input)} not run for want of input")
+    head = (f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed, "
+            f"{len(result.no_input)} not run for want of input")
+    print(head)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if summary and lines:
+        # The run's summary page: why a request was not taken, or a detector did not run (LIVE4-10).
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write("### Self-improvement detect\n\n" + head + "\n\n"
+                     + "".join(f"- {re.sub(r'[`<>]', '', x)[:300]}\n" for x in lines) + "\n")
     if result.failed:
         return EXIT_ERROR
     return EXIT_NOT_BUILT if result.not_run else EXIT_OK

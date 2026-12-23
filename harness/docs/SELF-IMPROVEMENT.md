@@ -80,9 +80,12 @@ detect (code only) -> one open issue per root cause (fingerprint)
   retried by a new `harness-go-ahead` from someone allowed to give it (added after the stop).
 - **Marked ready by the App.** GitHub starts no workflow run for an event the workflow's own token
   raises, so the judge marks the pull request ready with the harness App's token (engine `runner`,
-  minted with pull requests write only) or the agent token (engine `cloud-agent`), and the
-  `ready_for_review` event starts the final gate run. Inside Actions without that identity the
-  judge refuses to mark it ready (exit 2) rather than leave a task that no gate run would finish.
+  minted with Pull requests and Contents write: GitHub refuses the ready and the draft call to a
+  token without Contents write) or the agent token (engine `cloud-agent`), and the
+  `ready_for_review` event starts the final gate run. The same identity puts a pull request back to
+  draft; when GitHub still refuses that, the stop is written in full and its comment says so. Inside
+  Actions without that identity the judge refuses to mark it ready (exit 2) rather than leave a task
+  that no gate run would finish. The job token never holds Contents write (WF-01).
 
 The whole loop is one reusable workflow, `self-improve.yml`, called from a small caller in each repo
 (`harness/templates/caller/self-improve.yml`). Its triggers: weekly (Monday 03:41 UTC: the scan and
@@ -400,14 +403,20 @@ quarantined test only.
 ## 7. Security model
 
 - **AI jobs hold no GitHub write credential.** The AI jobs get `contents`, `issues` and
-  `pull-requests` read, plus `copilot-requests: write` or `id-token: write` only where their
-  provider needs it, and only the credential of the provider the settings name. Every checkout in
-  them uses `persist-credentials: false`. The `runner` code job refuses to start when the App key,
-  an agent token, `GH_TOKEN` or a persisted checkout credential is present; its only output is a
-  patch file.
+  `pull-requests` read (the code job also `actions` read: the task facts read the task pull
+  request's gate runs, which a private repo refuses without it), plus `copilot-requests: write` or
+  `id-token: write` only where their provider needs it, and only the credential of the provider the
+  settings name. Every checkout in them uses `persist-credentials: false`. The `runner` code job
+  refuses to start when the App key, an agent token, `GH_TOKEN` or a persisted checkout credential is
+  present; its only output is a patch file. In a .NET repo it sets up the SDK the app's `global.json`
+  pins (the 10.0 SDK otherwise), so the AI's own build and test run as the gate's do, and build and
+  test by-products (`bin/`, `obj/`, `TestResults/`, `*.trx`, `*.binlog`, `.vs/`) never become part of
+  the patch, even when the repo's `.gitignore` lacks them. The code call may take up to 70 minutes
+  (the job 90); the text roles up to 30 minutes each (their job 100).
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
-  and the rollback job, and, scoped to pull requests write only, the judge and publish jobs that mark
-  a pull request ready; all in the environment `harness-self-improve`. The App has Contents, Pull
+  and the rollback job, and, scoped to Pull requests and Contents write, the judge and publish jobs
+  that mark a pull request ready or put it back to draft (GitHub refuses both calls without Contents
+  write); all in the environment `harness-self-improve`. The App has Contents, Pull
   requests and Issues write, Actions and Metadata read (the push and rollback jobs read runs) and,
   in the harness repo only, Workflows write (its push token always asks for it), down-scoped per
   job; never Administration.
@@ -465,9 +474,19 @@ quarantined test only.
   throwaway checkout is the only protection for the plan role, and the code role's checkout holds
   every file of the repo. A shell command the code role may run (build and test) can still read a
   file: keep real secrets out of the repository, which the gate's secret scanning enforces.
+- **The AI credential and the build.** The code role may run `dotnet restore`, `build`, `test` and
+  `format`, which run code from the checkout and the tests the AI just wrote. With providers
+  `claude`, `claude-subscription` and `foundry` the code call sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`,
+  so Claude Code strips its own credential (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, cloud
+  keys) from every command it starts. The text roles run no command and keep the default.
 - **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
-  could send repo source out. For a private repo with sensitive code use `cloud-agent` (firewall),
-  or wait for an egress-limited runner (later).
+  could send repo source out. A build or test command runs as the same user as the harness step that
+  started the AI, and that step's environment holds the job's AI credential
+  (`HARNESS_SI_CLAUDE_OAUTH_TOKEN` or `HARNESS_SI_ANTHROPIC_API_KEY`), which such a command could read
+  from the process list (`/proc/<pid>/environ`) and send out. With `claude-subscription` that is one
+  person's plan token, valid for a year and not limited to this repo. For a private repo with
+  sensitive code use `cloud-agent` (firewall), or provider `claude` with an API key that has a spend
+  limit, or wait for an egress-limited runner (later).
 - **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
   self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
   merged a harness pull request). While off it fails on `activity_while_off`: since the switch went
@@ -476,7 +495,10 @@ quarantined test only.
   person's labels, finding issues and a team's own Copilot pull requests are not activity); with
   nothing found it shows as not running (`self_improve_off`), never as a pass. While on it also fails
   on `agent_instructions_stale`. Missing credentials (`credentials_missing`) are reported by
-  `setup.sh self-improve doctor` and the self-improvement run, not the nightly.
+  `setup.sh self-improve doctor`, not the nightly. The self-improvement run's own health job
+  (`task: health`, and the weekly scan) is a log-only preview without the environment
+  `harness-self-improve`: it reports the credentials as not checked in that job
+  (`--no-credentials`), never as missing. Missing self-improvement labels are a note.
 
 ## 8. Azure rows and alerts
 

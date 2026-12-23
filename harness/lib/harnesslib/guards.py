@@ -553,7 +553,9 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
     - wf-si-ai-credential: a job that runs the AI (ai-role.sh, `self-improve code`) holds no GitHub
       write scope (only copilot-requests and id-token) and none of the write secrets;
     - wf-si-write-secret: the App key and the agent token only in jobs in harness-self-improve;
-    - wf-si-write-scope: no job holds contents: write, administration or write-all."""
+    - wf-si-write-scope: no job holds contents: write, administration or write-all. What needs Contents
+      write (the push; the ready and draft calls, which GitHub refuses without it) uses the harness
+      App's token, minted in a job in harness-self-improve, never the job token."""
     out: list[str] = []
     jobs = doc.get("jobs") or {}
     if not isinstance(jobs, dict):
@@ -577,7 +579,7 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
         for scope in ("contents", "administration"):
             if str(perms.get(scope, "")).strip().lower() == "write":
                 out.append(_P("wf-si-write-scope", path, f"{path}:{jname}: self-improve.yml may never hold {scope}: write "
-                              "(the harness App pushes, from the environment harness-self-improve)"))
+                              "(the harness App pushes and marks pull requests ready, from the environment harness-self-improve)"))
         steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
         for st in steps:
             uses = str(st.get("uses", ""))

@@ -183,7 +183,7 @@ def test_a_settings_change_makes_the_block_stale(tmp_path, monkeypatch, change, 
         c = home / "config" / "checks.yml"
         c.write_text(c.read_text().replace('title: "Unit tests"', 'title: "Unit tests (renamed)"', 1))
     assert agentsmd.stale(home, root) == ["AGENTS.md: the agent instructions block is stale"]
-    assert health.stale_instructions(home, root) == "the agent instructions block in AGENTS.md is stale"
+    assert health.stale_instructions(home, root).startswith("the agent instructions block in AGENTS.md is stale")
     capsys.readouterr()
     assert _main(monkeypatch, home, root, check=True) == 1
     assert "agent_instructions_stale: AGENTS.md" in capsys.readouterr().out
@@ -260,11 +260,11 @@ def test_command_line(tmp_path):
 def test_hx_selfimprove_fails_on_a_stale_block(tmp_path, monkeypatch):
     """HX-SELFIMPROVE (C1's health) reports agent_instructions_stale from this module's render."""
     root = _repo(tmp_path)
-    assert health.stale_instructions(HARNESS, root) == "AGENTS.md has no generated agent instructions block"
+    assert health.stale_instructions(HARNESS, root).startswith("AGENTS.md has no generated agent instructions block")
     agentsmd.write(HARNESS, root)
     p = root / "AGENTS.md"
     p.write_text(p.read_text().replace(RULE, "A failing check may be switched off."))
-    assert health.stale_instructions(HARNESS, root) == "the agent instructions block in AGENTS.md is stale"
+    assert health.stale_instructions(HARNESS, root).startswith("the agent instructions block in AGENTS.md is stale")
 
 
 def test_a_crash_is_could_not_run_not_stale(tmp_path, monkeypatch):

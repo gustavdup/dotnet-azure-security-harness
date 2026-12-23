@@ -48,6 +48,7 @@ PATCH_VERSION = 1
 MAX_PATCH_BYTES = 1_000_000          # a bigger change is not a task for the loop: a person splits it
 MAX_PATCH_FILES = 100
 MAX_TURNS = 80                       # the code role's turn cap (the provider applies it where it can)
+CODE_TIMEOUT_S = 70 * 60             # the code call's time limit: si-code's timeout-minutes (90) leaves 20 for setup
 NEW_FILE_MODES = ("100644",)         # anything else (executable, symlink, submodule) is refused
 COMMIT_AUTHOR_NOTE = "harness-si"
 
@@ -553,7 +554,8 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
             "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
-                    workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS)
+                    workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS,
+                    timeout_s=CODE_TIMEOUT_S)
     try:
         out = provider.run(spec, call)
     except ProviderError as exc:
