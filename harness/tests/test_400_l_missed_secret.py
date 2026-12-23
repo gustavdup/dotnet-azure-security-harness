@@ -42,7 +42,7 @@ C3 = "c" * 40
 def alert(n, state="open", resolution=None, resolved_at=None, bypassed=False, **kw):
     a = {"number": n, "state": state, "resolution": resolution, "resolved_at": resolved_at,
          "secret_type": "github_personal_access_token", "secret_type_display_name": "GitHub Personal Access Token",
-         "secret": SECRET, "html_url": f"https://github.com/acme/app/security/secret-scanning/{n}",
+         "secret": SECRET, "html_url": f"https://ghe.example.test/acme/app/security/secret-scanning/{n}",
          "push_protection_bypassed": bypassed,
          "push_protection_bypassed_by": {"login": BYPASSER} if bypassed else None,
          "resolved_by": {"login": BYPASSER}, "resolution_comment": f"value was {SECRET}"}
@@ -216,7 +216,7 @@ def facts_with(*alerts_, visibility="private"):
 
 
 def fa(n, *locs, **kw):
-    a = {"number": n, "html_url": f"https://github.com/acme/app/security/secret-scanning/{n}", "state": "open",
+    a = {"number": n, "html_url": f"https://ghe.example.test/acme/app/security/secret-scanning/{n}", "state": "open",
          "resolution": "", "resolved_at": "", "kind": "github_personal_access_token",
          "kind_name": "GitHub Personal Access Token", "push_protection_bypassed": False,
          "locations": [dict(loc) for loc in locs], "other_locations": 0}
@@ -325,7 +325,7 @@ def test_one_signal_per_missed_alert_issue_only_for_a_person(tmp_path, monkeypat
     s = run.signals[0]
     assert s.kind == "missed-secret" and s.issue_only and s.allowed_paths == [] and s.target_repo == ""
     assert s.locked_class == LockedClass.SECRETS.value and s.category == Category.REPO_CONFIG.value
-    assert s.links == ["https://github.com/acme/app/security/secret-scanning/3"]
+    assert s.links == ["https://ghe.example.test/acme/app/security/secret-scanning/3"]
     assert s.data["push_protection_bypassed"] is True
     assert any("1 alerts not compared" in n for n in run.no_input) and any("outside commits" in n for n in run.no_input)
     # the harness repo: harness-fix, same route
@@ -390,7 +390,7 @@ def test_the_secret_and_the_bypasser_never_reach_facts_signal_or_issue(tmp_path,
         assert not any(w in text for w in _windows(SECRET)), "a part of the secret leaked"
         assert BYPASSER not in text
     # what the issue does hold
-    for want in ("#9", "https://github.com/acme/app/security/secret-scanning/9", "GitHub Personal Access Token",
+    for want in ("#9", "https://ghe.example.test/acme/app/security/secret-scanning/9", "GitHub Personal Access Token",
                  "`config/appsettings.json` line 4", "commit aaaaaaa", "push protection bypassed: yes", "Rotate the secret first",
                  "a person decides whether Gitleaks needs a rule", "never writes or changes a secret-detection rule"):
         assert want in title + body, want
@@ -413,7 +413,7 @@ def test_a_public_repo_gets_number_link_and_type_only(tmp_path, monkeypatch, vis
     for text in (p.read_text(), json.dumps(s.to_dict()), title + body):
         for word in ("appsettings", C1[:7], "bypassed: yes", BYPASSER):
             assert word not in text, word
-    assert "https://github.com/acme/app/security/secret-scanning/9" in body and "GitHub Personal Access Token" in title
+    assert "https://ghe.example.test/acme/app/security/secret-scanning/9" in body and "GitHub Personal Access Token" in title
     assert "names no file, line or commit" in body and s.evidence == [] and s.affected == []
 
 
