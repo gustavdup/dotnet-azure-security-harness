@@ -1134,7 +1134,32 @@ def _ready_call(step: Step, f: ghfacts.Facts, out: dict, call, what: str) -> boo
         return False
 
 
+def changed_workflows_red(step: Step, f: ghfacts.Facts, sha: str) -> str:
+    """SEC6-3 (B3): why the pull request is not marked ready yet ('' when it may be). Every workflow file it
+    adds or changes must have a run of its own on this commit that ended success: a file GitHub refuses
+    never starts, and a static rule cannot know every form GitHub refuses. A run still going, or none,
+    waits (the pull request stays a draft); a person re-runs the gate when that run has finished."""
+    from .. import agentpaths
+    files = [str(x.get("filename", "")) for x in step.reader.paginate(f"/repos/{step.repo}/pulls/{f.pr['number']}/files")
+             if agentpaths.is_workflow(str(x.get("filename", ""))) and x.get("status") != "removed"]
+    for path in sorted(set(files)):
+        runs = [r for r in f.runs if str(r.get("path", "")).split("@", 1)[0] == path and r.get("head_sha") == sha
+                and r.get("status") == "completed"]
+        runs.sort(key=lambda r: (str(r.get("created_at", "")), int(r.get("run_attempt") or 1)))
+        if not runs:
+            return f"the changed workflow {path} has no finished run on {sha[:7]}: the pull request is not marked ready"
+        if runs[-1].get("conclusion") != "success":
+            return (f"the changed workflow {path} ended {runs[-1].get('conclusion')} on {sha[:7]}: the pull request "
+                    "is not marked ready")
+    return ""
+
+
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
+    red = changed_workflows_red(step, f, sha)
+    if red:
+        out["why"] = red
+        step.notes.append(red)
+        return
     if not f.pr.get("draft"):
         # someone marked it ready already: back to draft first, so marking it ready fires the final gate run
         if not _ready_call(step, f, out, to_draft, "put back to draft"):

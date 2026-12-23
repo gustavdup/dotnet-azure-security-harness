@@ -7,6 +7,7 @@ itself above it; the guard refuses those files for every task."""
 from __future__ import annotations
 
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -89,3 +90,161 @@ def test_sec6_1_a_pyproject_change_without_pytest_is_not_refused_for_that_reason
     fails = _judge(tmp_path, "pyproject.toml", "[project]\ndependencies=['a==1']\n", "[project]\ndependencies=['a==2']\n",
                    "dependency-fix")
     assert not any("a person changes it" in d for _r, d in fails), fails
+
+
+# ---------------------------------------------------------------- SEC6-3 B3: the changed workflow's own run
+
+def _b3_world():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validate" / "plants"))
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    w = W.World()
+    n = w.task_issue()
+    assert controller.decide(w.step(), n)["start"] == "yes"
+    pr = w.agent_pr(n)
+    w.r["pulls"][str(pr)]["files"] = [{"filename": "harness/tests/test_x.py", "status": "added"},
+                                      {"filename": ".github/workflows/code-scan-extra.yml", "status": "modified"}]
+    assert controller.judge(w.step(), w.gate(pr, "success")["id"])["next"] == "review"
+    return W, w, n, pr, controller
+
+
+def _add_wf_run(W, w, pr, conclusion):
+    from fakegh.handlers import c1_actions
+    p = w.r["pulls"][str(pr)]
+    c1_actions.add_run(w.fake, W.REPO, p["head"]["sha"], p["head"]["ref"], conclusion,
+                       path=".github/workflows/code-scan-extra.yml", pr_number=pr)
+
+
+@pytest.mark.parametrize("own", [None, "failure", "in_progress"])
+def test_sec6_3_b3_not_ready_until_the_changed_workflow_ran_green_on_the_head(own):
+    W, w, n, pr, controller = _b3_world()
+    if own == "in_progress":
+        _add_wf_run(W, w, pr, None)
+    elif own:
+        _add_wf_run(W, w, pr, own)
+    out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    assert "code-scan-extra.yml" in out["why"] and "not marked ready" in out["why"], out
+    assert w.draft(pr) and out["next"] != "confirm"
+
+
+def test_sec6_3_b3_control_ready_when_the_changed_workflow_ran_green():
+    W, w, n, pr, controller = _b3_world()
+    _add_wf_run(W, w, pr, "success")
+    out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    assert out["next"] == "confirm" and not w.draft(pr), out
+
+
+# ---------------------------------------------------------------- SEC6-3 and SEC6-4: the review's forms (b1.py, b4.py)
+
+def _wf():
+    import test_400_wf_additive as A
+    return A
+
+
+def _job(jid="more", name="More", keys="", steps=None, perms="      contents: read\n"):
+    A = _wf()
+    steps = steps or f"      - uses: actions/checkout@{A.C} # v9\n        with:\n          persist-credentials: false\n"
+    return (f"  {jid}:\n    name: {name}\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n"
+            f"{perms}{keys}    steps:\n{steps}")
+
+
+def _co(extra=""):
+    A = _wf()
+    return f"      - {extra}uses: actions/checkout@{A.C} # v9\n        with:\n          persist-credentials: false\n"
+
+
+MX = "    strategy:\n      matrix:\n        v: [a]\n"
+SEC6_3_EXISTING = {
+    "on: rewritten as true:": lambda t: t.replace("on:\n", "true:\n", 1),
+    "on: rewritten as True:": lambda t: t.replace("on:\n", "True:\n", 1),
+    "timeout-minutes 60 rewritten as 6_0": lambda t: t.replace("timeout-minutes: 60", "timeout-minutes: 6_0"),
+    "fail-fast rewritten as False": lambda t: t.replace("fail-fast: false", "fail-fast: False"),
+    "a number YAML 1.2 reads and PyYAML does not": lambda t: t.replace("timeout-minutes: 60", "timeout-minutes: 6e1"),
+}
+SEC6_3_ADDED = {
+    "step id is an expression": _job(keys=MX, steps=_co("id: ${{ matrix.v }}\n        ")),
+    "unknown permission scope with none": _job(perms="      contents: read\n      nosuchscope: none\n"),
+    "fail-fast notabool": _job(keys="    strategy:\n      fail-fast: notabool\n      matrix:\n        v: [a]\n"),
+    "max-parallel many": _job(keys="    strategy:\n      max-parallel: many\n      matrix:\n        v: [a]\n"),
+    "step timeout-minutes true": _job(steps=_co() + "        timeout-minutes: true\n"),
+    "step ids differ by case": _job(steps=_co("id: a\n        ") + _co("id: A\n        ")),
+    "step id starts with __": _job(steps=_co("id: __x\n        ")),
+    "empty matrix": _job(keys="    strategy:\n      matrix: {}\n"),
+    "job id starts with __": _job(jid="__x"),
+    "needs the same job twice": _job(keys="    needs: [analyze, analyze]\n"),
+}
+SEC6_4_NAMES = {
+    "Branch ${{ matrix.v }} with v verdict": _job(name="Branch ${{ matrix.v }}", keys="    strategy:\n      matrix:\n        v: [verdict]\n"),
+    "HX-${{ matrix.v }} with v BOTPR": _job(name="HX-${{ matrix.v }}", keys="    strategy:\n      matrix:\n        v: [BOTPR]\n"),
+    "Branch verdict${{ matrix.missing }}": _job(name="Branch verdict${{ matrix.missing }}", keys=MX),
+    "second scan job rendering the first job's check name":
+        _job(name="Analyze ${{ matrix.language }}", keys="    strategy:\n      matrix:\n        language: [ruby]\n"),
+    "plain name equal to the check name the first job renders": _job(name="Analyze ruby"),
+}
+
+
+@pytest.mark.parametrize("label", sorted(SEC6_3_EXISTING))
+def test_sec6_3_text_level_rewrites_of_an_existing_workflow_are_refused(tmp_path, label):
+    A = _wf()
+    A.refused(A.judge(tmp_path, SEC6_3_EXISTING[label](A.NEW), before=A.NEW))
+
+
+@pytest.mark.parametrize("label", sorted(SEC6_3_ADDED) + sorted(SEC6_4_NAMES))
+def test_sec6_3_and_6_4_added_forms_github_refuses_or_names_that_collide_are_refused(tmp_path, label):
+    A = _wf()
+    add = {**SEC6_3_ADDED, **SEC6_4_NAMES}[label]
+    A.refused(A.judge(tmp_path, A.NEW + add, before=A.NEW))
+
+
+def test_sec6_3_control_a_plain_added_job_is_allowed(tmp_path):
+    A = _wf()
+    assert A.judge(tmp_path, A.NEW + _job(keys="    strategy:\n      fail-fast: false\n      max-parallel: 2\n"
+                                             "      matrix:\n        v: [a]\n", steps=_co("id: plain_id\n        ")),
+                   before=A.NEW).ok
+    assert A.judge(tmp_path / "2", A.NEW + _job(name="Other scan ${{ matrix.language }}",
+                                                keys="    strategy:\n      matrix:\n        language: [ruby]\n"),
+                   before=A.NEW).ok
+
+
+def test_sec6_3_every_workflow_and_caller_template_passes_the_spelling_rule():
+    import glob
+    import yaml as Y
+    from harnesslib import agentworkflows as AW
+    root = Path(__file__).resolve().parents[2]
+    files = sorted(glob.glob(str(root / ".github/workflows/*.yml")) + glob.glob(str(root / "harness/templates/caller/*.yml")))
+    assert files
+    for f in files:
+        out: list = []
+        AW._spellings(Y.compose(Path(f).read_text()), out)
+        assert out == [], (f, out)
+
+
+# ---------------------------------------------------------------- SEC6-2: exit and start-up hooks
+
+@pytest.mark.parametrize("rel", ["harness/tests/test_100_core.py", "harness/lib/harnesslib/versions.py"])
+@pytest.mark.parametrize("hook", ["import atexit\natexit.register(lambda: None)\n", "import signal\n",
+                                  "import os\nos._exit(0)\n", "import sys\nsys.excepthook = print\n",
+                                  "import weakref\nweakref.finalize(object(), print)\n",
+                                  "class K:\n    def __del__(self):\n        pass\n"])
+def test_sec6_2_a_hook_in_an_existing_test_or_harness_module_is_refused_even_with_a_go_ahead(tmp_path, rel, hook):
+    base = "def f():\n    return 1\n"
+    fails = _judge(tmp_path, rel, base, base + hook, "harness-fix", go=True)
+    assert any(r == "check_weakened" and "a person reviews such a change" in d for r, d in fails), fails
+
+
+@pytest.mark.parametrize("word", ["open('harness-out/selftest/harness.xml')", "os.environ['RUNNER_TEMP']",
+                                  "os.environ['GITHUB_OUTPUT']", "p = 'x.junit'"])
+def test_sec6_2_a_test_file_may_not_name_the_result_files(tmp_path, word):
+    rel = "harness/tests/test_100_core.py"
+    fails = _judge(tmp_path, rel, "import os\n", f"import os\n{word}\n", "harness-fix", go=True)
+    assert any(r == "check_weakened" for r, d in fails), fails
+
+
+def test_sec6_2_control_a_plain_change_and_an_existing_hook_are_not_refused_for_it(tmp_path):
+    rel = "harness/lib/harnesslib/versions.py"
+    base = "import atexit\natexit.register(print)\n"
+    assert B.run_hook_problem(rel, base, base + "def g():\n    return 2\n", True) == ""
+    assert B.run_hook_problem("app/src/x.py", "", "import atexit\n", False) == ""     # product app code
+    assert B.run_hook_problem("app/tests/test_x.py", None, "import atexit\n", False) != ""

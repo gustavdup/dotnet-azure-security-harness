@@ -357,6 +357,38 @@ _RUN_CONTROL_ALL = (
 )
 
 
+# SEC6-2: code that runs when the test process ends or is signalled, or at interpreter start, can rewrite
+# the result files after the tests ran (HX-SELFTEST records in the job that ran them). Refused in a test
+# file for every category and in any Python file of the harness repo (the tests import harness modules).
+# This list cannot be complete: for a change to harness code or existing tests HX-SELFTEST is not proof
+# (SELF-IMPROVEMENT.md, "What HX-SELFTEST proves").
+_RUN_HOOKS = re.compile(
+    r"\batexit\b|\bimport\s+signal\b|\bfrom\s+signal\b|\bsignal\s*\.\s*(?:signal|setitimer|alarm)\b|"
+    r"\bos\s*\.\s*(?:_exit|kill|killpg|abort)\b|\bsys\s*\.\s*(?:exitfunc|excepthook|unraisablehook|addaudithook)\b|"
+    r"\bsitecustomize\b|\busercustomize\b|\.pth\b|\bsite\s*\.\s*addsitedir\b|\bweakref\s*\.\s*finalize\b|"
+    r"_register_atexit|\bdef\s+__del__\b|\bfaulthandler\b")
+# ... and, in a test file only, names of what the record step reads.
+_RUN_HOOKS_TEST = re.compile(r"\bjunit|RUNNER_TEMP|\bGITHUB_[A-Z_]+|harness-out")
+
+
+def run_hook_problem(rel: str, base_t: str | None, head_t: str | None, harness_repo: bool) -> str:
+    """A Python test file (any repo) or Python file of the harness repo that gains an exit, signal or
+    start-up hook, or (a test file) a name of the result files ('' when none). Counted against the base,
+    so code that already has such a word keeps it."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    if head_t is None or not name.endswith(".py"):
+        return ""
+    test = agentpaths.is_test_path(rel)
+    if not (test or harness_repo):
+        return ""
+    for pat in (_RUN_HOOKS, _RUN_HOOKS_TEST) if test else (_RUN_HOOKS,):
+        if len(pat.findall(head_t)) > len(pat.findall(base_t or "")):
+            hit = pat.search(head_t).group(0).strip()[:40]
+            return (f"{rel}: code that runs when the test run ends or starts, or that names its result files, is "
+                    f"not allowed in an agent change ({hit}); a person reviews such a change")
+    return ""
+
+
 def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_categories: bool = False) -> str:
     """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
     files only; conftest.py is a runner settings name there and never allowed). all_categories: only the
@@ -476,6 +508,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
+        if why:
+            fails.append(("check_weakened", why))
+        why = run_hook_problem(rel, base_t, head_t, harness_repo)
         if why:
             fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
