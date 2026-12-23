@@ -250,6 +250,7 @@ ACCEPTANCE = (
     "No check is weakened: no suppression, baseline, skip, rollout or scan scope change (HX-BOTPR).",
     "Tests cover the change.",
 )
+ACCEPTANCE_ISSUE_ONLY = "A person's change closes it: the next scan no longer reports it."
 ACCEPTANCE_BY_CATEGORY = {
     "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
     "missing-test": "Only new files in test projects; no existing test is changed or skipped.",
@@ -322,6 +323,9 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
+    elif signal.issue_only:
+        approach = (PERSON_PLAN + ": the harness asks no AI role for a plan, because no agent task may make "
+                    "this change. A person writes the approach here if it helps.")
     else:
         approach = (PLAN_MISSING + ": the `plan` role adds the suspected cause and the proposed approach here. "
                     "No work starts without a plan; a person may also write one here.")
@@ -329,7 +333,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
     if concerns:
         approach += "\n\n**Concerns from the issue review (AI, `review_issue` role):**\n\n" + "\n".join(f"- {c}" for c in concerns)
 
-    acc = [*ACCEPTANCE, ACCEPTANCE_BY_CATEGORY[cat.value]]
+    acc = [ACCEPTANCE_ISSUE_ONLY, ACCEPTANCE[1]] if signal.issue_only else [*ACCEPTANCE, ACCEPTANCE_BY_CATEGORY[cat.value]]
     acceptance = "\n".join(f"- [ ] {a}" for a in acc)
 
     paths = ", ".join(code_span(p, 120) for p in signal.allowed_paths[:30]) or DEFAULT_PATHS[cat.value]
@@ -337,12 +341,14 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
         paths = "package manifests and lock files only (in the harness repo, never the gate's own code)"
     starts = settings.starts_on_its_own(cat.value)
     cat_lines = [names.MARK_SCOPE, f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
-                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else ""),
-                 f"- May change: {paths}",
-                 f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts and not signal.issue_only
-                                                         else "waits for a person's `harness-go-ahead`")]
+                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else "")]
     if signal.issue_only:
-        cat_lines.append("- Issue only: the harness never starts work on this; a person fixes it.")
+        cat_lines += [f"- A person changes: {paths if signal.allowed_paths else 'what the summary above names'}",
+                      ISSUE_ONLY_LINE, f"- State: label `{names.LABEL_NEEDS_HUMAN}`; no `harness-go-ahead` is asked for or used."]
+    else:
+        cat_lines += [f"- May change: {paths}",
+                      f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts
+                                                               else "waits for a person's `harness-go-ahead`")]
     if signal.locked_class:
         cat_lines.append(f"- Locked class: `{signal.locked_class}` (can be snoozed for at most 30 days, never dismissed)")
 
@@ -436,6 +442,16 @@ def replace_sections(body: str, new_body: str, which: tuple) -> str:
 
 PLAN_SECTION = SECTIONS[3]
 PLAN_MISSING = "Not written yet"
+PERSON_PLAN = "A person makes this change"
+ISSUE_ONLY_LINE = "- Issue only: the harness never starts work on this; a person fixes it."
+
+
+def is_issue_only(body: str) -> bool:
+    """True when the issue's "Category and risk" section (harness-written, under the scope marker) says
+    a person makes the change: no AI role and no go-ahead starts work on it (controller.decide)."""
+    _h, secs, _t = split_sections(body or "")
+    text = secs.get(SECTIONS[5]) or ""
+    return names.MARK_SCOPE in text and any(ln.strip() == ISSUE_ONLY_LINE for ln in text.splitlines())
 
 
 def has_plan(body: str) -> bool:
@@ -444,7 +460,7 @@ def has_plan(body: str) -> bool:
     role failed or has not run) is no plan, and work never starts without one (controller.decide)."""
     _h, secs, _t = split_sections(body or "")
     text = (secs.get(PLAN_SECTION) or "").strip()
-    return bool(text) and not text.startswith(PLAN_MISSING)
+    return bool(text) and not text.startswith((PLAN_MISSING, PERSON_PLAN))
 
 
 def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
@@ -456,6 +472,20 @@ def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
                 gh.request("POST", f"/repos/{repo}/labels", {"name": name, "color": colour, "description": desc})
             except Exception as exc:  # noqa: BLE001 - created meanwhile (422): fine
                 if getattr(exc, "status", 0) != 422:
+                    raise
+
+
+def _hand_to_person(gh, repo: str, n: int, labels: list) -> None:
+    """harness-needs-human on, harness-waiting and an unused harness-go-ahead off."""
+    _ensure_labels(gh, repo, [names.LABEL_NEEDS_HUMAN])
+    if names.LABEL_NEEDS_HUMAN not in labels:
+        gh.request("POST", f"/repos/{repo}/issues/{n}/labels", {"labels": [names.LABEL_NEEDS_HUMAN]})
+    for lab in (names.LABEL_WAITING, names.LABEL_GO_AHEAD):
+        if lab in labels:
+            try:
+                gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{lab}")
+            except Exception as exc:  # noqa: BLE001 - already gone (404): fine
+                if getattr(exc, "status", 0) != 404:
                     raise
 
 
@@ -490,7 +520,20 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     today = _now_text(gh)[:10]
     if found and found.get("state") == "open":
         n = found["number"]
-        new_body = replace_sections(found.get("body") or "", body, (SECTIONS[1], SECTIONS[2]))
+        labels = _labels(found)
+        # An open task that has not started and that no agent may now fix (issue only): its scope says
+        # so and it is handed to a person, so a go-ahead can no longer start a paid run that cannot pass.
+        handover = bool(signal.issue_only) and names.LABEL_WORKING not in labels and \
+            not is_issue_only(found.get("body") or "")
+        new_body = replace_sections(found.get("body") or "", body,
+                                    (SECTIONS[1], SECTIONS[2]) + ((SECTIONS[5],) if handover else ()))
+        if handover and splits(found.get("body") or ""):
+            gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
+            _hand_to_person(gh, repo, n, labels)
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector: no agent task may make this "
+                                           "change, so a person makes it; no go-ahead is asked for or used"],
+                       fields={"State": "needs a person"})
+            return n
         if not splits(found.get("body") or ""):
             set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
                                            "because the issue no longer has the harness's section headings"])
@@ -517,6 +560,8 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
                    fields={"Snoozed until": "", "Snoozed on": "", "Dismissed": "", "State": "reopened"})
         return n
     labels = [names.LABEL_TASK, names.category_label(signal.category)]
+    if signal.issue_only:
+        labels.append(names.LABEL_NEEDS_HUMAN)    # a person makes the change: no go-ahead is asked for
     _ensure_labels(gh, repo, labels)
     route = _route(signal)
     payload = {"title": title, "body": body, "labels": labels}
@@ -527,7 +572,10 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     line = f"opened on {today} by the {signal.kind} detector"
     if found:
         line += f"; an earlier issue for the same root cause (#{found['number']}) was closed as completed"
-    set_status(gh, repo, n, None, [line], fields={"State": "new", "Fingerprint": fp})
+    if signal.issue_only:
+        line += "; issue only: a person makes this change (no AI role, no go-ahead)"
+    set_status(gh, repo, n, None, [line], fields={"State": "needs a person" if signal.issue_only else "new",
+                                                  "Fingerprint": fp})
     audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
     return n
 
