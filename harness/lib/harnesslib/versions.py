@@ -471,7 +471,8 @@ def resolve_pins(repo: Path, c: Component, usage: Usage) -> list[Pin]:
         return pins or [Pin(c.id, c.name, "no pins", file=src, problem="no name==version lines")]
     if src.endswith("global.json"):
         try:
-            v = str(json.loads(p.read_text(encoding="utf-8"))["sdk"]["version"])
+            from .dotnet_currency import parse_global_json
+            v = str(parse_global_json(p.read_text(encoding="utf-8-sig"))["sdk"]["version"])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return [Pin(c.id, c.name, "unreadable", file=src, problem=f"global.json has no sdk.version: {exc}"[:200])]
         return [Pin(c.id, c.name, v, version=v, file=src)]

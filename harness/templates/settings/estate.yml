@@ -44,8 +44,9 @@ github_alerts:                        # EST-07
   # (finding: the GHSA id, code-scanning:<alert number> or secret-scanning:<alert number>). Dependabot
   # low and code scanning below high are not counted. Who closed it and the reason code are named.
   closed_lookback_days: 30
-  code_scanning: auto                 # auto = only when HARNESS_CODE_SECURITY is true
-  secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
+  # Code scanning and secret scanning alerts are read when the repo variables HARNESS_CODE_SECURITY and
+  # HARNESS_SECRET_PROTECTION are true (SETUP-GUIDE 1.5); there is no key for them here. Any other key
+  # under github_alerts is a configuration error.
 
 advisory_watch_heartbeat:             # AW-HEARTBEAT
   workflow_file: repo-watch.yml

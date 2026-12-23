@@ -10,6 +10,54 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Breaking changes
+
+- **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
+  key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
+  scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
+  (a copy of the 4.0.0-beta.4 template has them); until then EST-07 is ERROR `configuration_error`
+  with that message. Any other unknown key under `github_alerts` is refused the same way.
+
+### Upgrading from 4.0.0-beta.4
+
+1. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in `.harness/estate.yml`.
+2. Nothing else: the new dates in the template are examples, your own `.harness/rollout.yml` keeps its dates.
+
+### Since beta.4
+
+- **No test of the harness depends on the day it runs** (FIX10-1). HX-SELFTEST would have gone red in the
+  harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
+  that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set
+  the baselines' `expires` from the day they judge by, and a new test runs the date-sensitive suites and
+  the `pipeline` planted suite with the clock 60 and 400 days ahead, so a new fixed date fails on the pull
+  request that adds it.
+- **Shipped backlog dates moved** (both `harness/config/rollout.yml` and the settings template):
+  PR-05 backlog and PR-07-BASICAUTH from 28 Dec 2026 to **8 Feb 2027**; PR-01-CA, PR-01-MED, the PR-02
+  backlog and the Semgrep baseline from 11 Jan to **22 Feb 2027**; the PR-01 and PR-07 backlog and the
+  Checkov baseline from 16 Jan to **8 Mar 2027**. PR-01-JS, PR-10 and PR-11 stay on 21 Jan 2027 (DECISIONS-4.0
+  B6). In a product repo they are examples: SETUP-GUIDE 1.6 step 2 now names the baselines' `expires`
+  too, since an expired baseline blocks every pull request (FIX10-2).
+- **`setup.sh self-improve` names the real python problem** (FIX10-3): a `python3` older than 3.11 (a
+  stock macOS has 3.9) is named with its version and path and the virtual environment of SETUP-GUIDE 0.4,
+  instead of "pip install pyyaml", which could never help; a `python3` without PyYAML is told to install
+  it into that Python. `setup.sh doctor` and `status` show the version and path of the `python3` they
+  use. The guide's `agents-md` lines use the Python of 0.4.
+- **`HARNESS_RELEASE_TOKEN` in every private harness list** (FIX10-4): USING "Private harness checklist"
+  step 5, the README "Private harness repo" paragraph, SETUP-GUIDE 0.4 and Appendix B. Set it in each
+  product repo, as an Actions and a Dependabot secret, before the harness repo goes private.
+- **Weekly self-improve scan: no red "Artifact not found"** (FIX10-6) when `missed_secrets.enabled:
+  false` or `si-secret-alerts` failed: si-detect downloads the facts only when that job succeeded. The
+  `not_enabled` and `no_app` notices name `missed_secrets.enabled: false` as the way to switch the detector off.
+- **PR-09, EST-02 and HX-VERSIONS read `global.json` as the .NET SDK does** (FIX10-7): a UTF-8 byte order
+  mark ("UTF-8 with signature" in Visual Studio) and `//` or `/* */` comments are fine. A file that is
+  still unreadable gets a fix hint (`global_json_unreadable`).
+- **The annotation next to the red X names the job** (FIX10-8): "Open the Build, vulnerable packages
+  and unit tests job log ...", no longer "Open the  log".
+- Test hygiene (FIX10-9): `test_no_hardcoded_repo` takes the repo from a github.com remote only, so a clone
+  of a local mirror no longer fails it.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
