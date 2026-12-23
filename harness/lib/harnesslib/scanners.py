@@ -379,14 +379,84 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
     return Outcome("PASS", "ok", passed, total)
 
 
-def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> Outcome:
+# HX-SELFTEST floor (4.0.0, FIX4-5): a test file can make itself a pytest plugin (pytest_plugins, a
+# pytest_collection_modifyitems hook) and drop the other tests while one still runs, so the suite is
+# not empty and every test that ran passed. The base commit's own collection (its code, never the pull
+# request's) lists the tests that must run: a base test whose function the pull request still defines
+# in the same file, but that did not run, is a FAIL. A test the pull request deletes or renames is not
+# (that is in the diff, and HX-BOTPR refuses it from an agent).
+def read_collected(text: str) -> list[str]:
+    """The node ids of `pytest --collect-only -q` (lines with ::), in order."""
+    return [ln.strip() for ln in text.splitlines() if "::" in ln and not ln.startswith((" ", "<", "="))]
+
+
+def _node_key(nodeid: str) -> tuple[str, str, str]:
+    """(file, module as JUnit names it, function without its parameters) of a node id."""
+    file, _, rest = nodeid.partition("::")
+    func = rest.rsplit("::", 1)[-1].split("[", 1)[0]
+    module = file[:-3].replace("/", ".") if file.endswith(".py") else file.replace("/", ".")
+    return file, module, func
+
+
+def tests_not_run(base_nodeids: list[str], junit_cases: list[tuple[str, str]], tree: Path) -> list[str]:
+    """Base node ids (one per function) whose file in `tree` still defines the function, with no JUnit
+    test case of that module and function. junit_cases: (classname, name) of every test case."""
+    ran = set()
+    for cls, name in junit_cases:
+        base = name.split("[", 1)[0]
+        ran.add((cls, base))
+        if "." in cls:
+            ran.add((cls.rsplit(".", 1)[0], base))     # a test in a class: classname is module.Class
+    out, seen, texts = [], set(), {}
+    for nid in base_nodeids:
+        file, module, func = _node_key(nid)
+        if (module, func) in seen or (module, func) in ran:
+            continue
+        seen.add((module, func))
+        if file not in texts:
+            f = tree / file
+            try:
+                texts[file] = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+            except OSError:
+                texts[file] = ""
+        if re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(func)}[ \t]*\(", texts[file], re.M):
+            out.append(f"{file}::{func}")
+    return out
+
+
+def read_base_tests(base_dir: Path, suites: list[str]) -> dict[str, list[str]] | str:
+    """The base commit's collected node ids per suite (base_dir/<suite>.txt, with <suite>.rc the exit
+    code of the collection), or the reason it cannot be used."""
+    out = {}
+    for s in suites:
+        txt, rc = base_dir / f"{s}.txt", base_dir / f"{s}.rc"
+        try:
+            code = rc.read_text().strip()
+            text = txt.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return f"no base collection for suite {s}"
+        if code != "0":
+            return f"the base commit's tests of suite {s} could not be collected (exit {code[:10]})"
+        out[s] = read_collected(text)
+        if not out[s]:
+            return f"the base commit's collection of suite {s} lists no test"
+    return out
+
+
+def parse_junit(paths: list[Path], expected_suites: list[str] | None = None,
+                base_tests: dict[str, list[str]] | str | None = None, trees: dict[str, Path] | None = None) -> Outcome:
     """HX-SELFTEST: the harness's own test suites (pytest --junitxml). Same rules as parse_trx.
 
     One JUnit XML file per suite. A suite in `expected_suites` (the file stem) with no file is a
     FAIL, so a suite that did not run can never pass. A suite file that holds no test case is a FAIL too
     (a runner settings file such as `addopts = --co` can make one suite run nothing while the others
     still run; SI3-1). Skipped tests count in TOTAL, not in PASSED.
-    Findings name the suite and the test; never the assertion message."""
+    base_tests (a pull request): the base commit's collected node ids per suite (read_base_tests; a
+    str is the reason they could not be read: ERROR), and trees the suite folders of the pull
+    request's checkout. A base test still defined there that did not run is a FAIL, tests_not_run
+    (FIX4-5). Findings name the suite and the test; never the assertion message."""
+    if isinstance(base_tests, str):
+        return Outcome("ERROR", "base_tests_unreadable", detail=base_tests[:300])
     by_stem = {p.stem: p for p in paths}
     missing = [s for s in (expected_suites or []) if s not in by_stem]
     total = passed = 0
@@ -394,6 +464,7 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
     skipped: list[str] = []
     findings: list[dict] = []
     empty: list[str] = []
+    hidden: list[str] = []
     for p in paths:
         try:
             root = ET.parse(p).getroot()
@@ -402,6 +473,12 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
         cases = list(root.iter("testcase"))
         if not cases:
             empty.append(p.stem)
+        if base_tests is not None and p.stem in base_tests:
+            for t in tests_not_run(base_tests[p.stem], [(tc.get("classname", ""), tc.get("name", "")) for tc in cases],
+                                   Path((trees or {}).get(p.stem, "."))):
+                hidden.append(f"{p.stem}: {t}")
+                findings.append({"file": None, "line": None, "test": f"{p.stem}: {t}",
+                                 "message": f"test in the source but did not run (the base commit runs it): {p.stem}: {t}"})
         for tc in cases:
             total += 1
             name = f"{p.stem}: {tc.get('classname', '?')}.{tc.get('name', '?')}"
@@ -421,6 +498,10 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
     if empty:
         return Outcome("FAIL", "no_tests_ran", passed, total, new_findings=len(empty),
                        detail="no test ran in suite " + ", ".join(empty))
+    if hidden:
+        return Outcome("FAIL", "tests_not_run", passed, total, new_findings=len(hidden) + len(failed) + len(skipped),
+                       detail=f"{len(hidden)} test(s) of the base commit are still in the source but did not run: "
+                       + _short(hidden, 20), findings=findings)
     if failed:
         return Outcome("FAIL", "tests_failed", passed, total, new_findings=len(failed) + len(skipped),
                        detail=_short(failed, 20), findings=findings)

@@ -268,8 +268,9 @@ def test_selftest_job_feeds_the_verdict():
     assert gate["jobs"]["harness"]["with"]["selftest"] is True
     text = _y.safe_dump(job)
     assert "secrets." not in text and "--require-hashes" in text
+    runs = "\n".join(str(st.get("run", "")) for st in job["steps"])   # the scripts as written (a dump wraps them)
     for suite in ("harness", "advisory-watch", "repo-baseline"):
-        assert f"--expect {suite}" in text and f"{suite}.xml" in text
+        assert f"--expect {suite}" in runs and f"{suite}.xml" in runs
 
 
 # ---------------------------------------------------------------- scanner-native suppressions (3.1.0)

@@ -794,7 +794,13 @@ def cmd_parse_trx(a):
 
 def cmd_parse_junit(a):
     paths = sorted({Path(p) for g in a.glob for p in glob.glob(g, recursive=True)})
-    return _finish(a.check, scanners.parse_junit(paths, list(a.expect or [])))
+    expect = list(a.expect or [])
+    base = None
+    if getattr(a, "base_tests", ""):
+        # A pull request: the base commit's collection is the floor (FIX4-5); missing or failed is ERROR.
+        base = scanners.read_base_tests(Path(a.base_tests), expect or sorted(p.stem for p in paths))
+    trees = dict(t.split("=", 1) for t in (getattr(a, "tree", None) or []) if "=" in t)
+    return _finish(a.check, scanners.parse_junit(paths, expect, base, {k: Path(v) for k, v in trees.items()}))
 
 
 def cmd_parse_gitleaks(a):
@@ -1904,7 +1910,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_parse_trx)
     s = sub.add_parser("parse-junit", help="HX-SELFTEST: pytest --junitxml files; every --expect suite must have one")
     s.add_argument("--check", default="HX-SELFTEST"); s.add_argument("--glob", action="append", required=True)
-    s.add_argument("--expect", action="append"); s.set_defaults(fn=cmd_parse_junit)
+    s.add_argument("--expect", action="append")
+    s.add_argument("--base-tests", default="", help="folder of the base commit's collection (<suite>.txt, <suite>.rc): "
+                   "a base test still in the source that did not run fails (a pull request)")
+    s.add_argument("--tree", action="append", help="SUITE=FOLDER: the suite's folder in the pull request's checkout")
+    s.set_defaults(fn=cmd_parse_junit)
     s = sub.add_parser("test-projects"); s.add_argument("--kind", choices=("security", "unit"), required=True)
     s.add_argument("--from-root", action="store_true", help="paths relative to app.yml root")
     s.set_defaults(fn=cmd_test_projects)
