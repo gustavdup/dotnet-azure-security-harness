@@ -484,10 +484,10 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 
 | Reason | What it means | What a person does |
 | --- | --- | --- |
-| `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code | A person makes that change in their own pull request, or closes the agent's |
-| `outside_category` | A file the task's category does not allow | Close it, or narrow the task |
+| `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code, the Gitleaks configuration (secret detection rules: a person's change only, 4.0.0-beta.4) | A person makes that change in their own pull request, or closes the agent's |
+| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.4) a check, rule or code scanning job added without its own new `harness/config/agent-added.yml` entry, with another date than added + 56 days, or an addition to a licence list | Close it, or narrow the task; a person may add the entry or set another date |
 | `no_go_ahead` | The task needs a person's go-ahead on its issue | Give the go-ahead (below) if the change is wanted |
-| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, ...) | Close it; the agent may not do that |
+| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `window_added`: an `agent-added.yml` entry for something the change does not add, `window_changed`: an existing entry changed or removed, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
 Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
@@ -685,7 +685,9 @@ repo's own files, added by an agent under the additive rule when the coverage ch
 listed scanning action can read. Triggers: `pull_request`, `push` (the default branch) and `schedule`
 (cron `23 5 * * 1`, Mondays 05:23 UTC). Each job reads the code and writes code scanning results only
 (`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
-not to the verdict. A person reviews and merges the pull request that adds or extends it.
+not to the verdict. A person reviews and merges the pull request that adds or extends it. Each job it
+adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
+the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines.
 
 #### `release.yml`
 
@@ -1328,7 +1330,9 @@ request; a new route needs a matching Azure rule to page.
 Nightly settings. Keys: `kev` (`max_catalogue_age_days` 14, `min_entries` 1000), `dotnet_currency`
 (`grace_days` 0, `eol_warn_days` 60), `github_alerts` (`deadlines` in days: KEV 2, critical 7, high 30,
 medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `auto`, on with the tier
-variables), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
+variables; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
+held until the date of its `harness/config/agent-added.yml` entry, listed as held, and warned about from
+14 days before: from that date these deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
 `token_warn_days` 14). Change a deadline only with the [Security owner]; the defaults suit most teams. In the harness repo only: `repos` (the product repos), `log_exports`
 (EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG), `hx_release`
@@ -1419,6 +1423,19 @@ Harness only, agent-locked. The actions an agent may add to a workflow in the ha
 rule). Keys: `version`, `actions` (each: `uses`, `inputs` with the pattern each value must match,
 `list_inputs`, `require`, `new_jobs_only`) and `pins` (`action`, `sha`: a commit id allowed besides
 those the base commit's workflows already pin). A person adds an action by a reviewed pull request.
+
+#### `agent-added.yml`
+
+Harness only (4.0.0-beta.4, DECISIONS-4.0 D14). What a self-improvement task added, and when its
+existing findings start to block: new findings block at once, existing ones warn until
+`backlog_blocks_from`. Keys: `version`, `checks` (a new check id: an unlisted one runs as block-new
+until the date), `rules` (`check` and `rule`: a Semgrep rule id or a Checkov `HX_` id; its findings in
+code a pull request does not change warn until the date, "(new rule, blocks from <date>)") and `scans`
+(`workflow` and `languages`: EST-07 holds the job's open alerts until the date). Each entry: `added`,
+`backlog_blocks_from`, optional `issue`, `owner`, `note`. An agent writes a new entry with exactly added
++ 56 days and never changes one; a person may set any date by a reviewed pull request, and a date later
+than added + 56 days needs an `owner:` (every nightly lists it in HX-SELFIMPROVE's detail). Read from the
+harness's own config only, never from a repo's settings folder.
 
 #### `fix-hints.yml`
 

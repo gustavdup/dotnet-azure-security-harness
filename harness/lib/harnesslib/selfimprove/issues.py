@@ -272,8 +272,11 @@ ACCEPTANCE_BY_CATEGORY = {
     "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
     "missing-test": "Only new test files and test data in test folders; no existing test is changed or skipped; no test runner, build or package settings file.",
     "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
-    "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
-    "harness-fix": "Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED.",
+    "new-gate": ("The new check has unit tests, a plant that is BLOCKED and a passing control, and docs. It starts as "
+                 "block-new: its harness/config/agent-added.yml entry dates its backlog 56 days ahead, it reports new and "
+                 "backlog counts (agentadded.split()), and a test shows an existing finding warns before that date."),
+    "harness-fix": ("Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED. "
+                    "A rule or scan it adds has its own harness/config/agent-added.yml entry (block-new for 56 days)."),
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",

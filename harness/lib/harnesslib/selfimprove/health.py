@@ -587,6 +587,19 @@ def stale_instructions(home: Path, root: Path) -> str | None:
         "the agent instructions block in AGENTS.md is stale: run `python -m harnesslib agents-md --write` and merge the change")
 
 
+def agent_added_notes(today=None) -> list:
+    """D14 (owner additions e and f): what self-improvement added and is about to block (from 14 days
+    before its date), and every date a person stretched past added + 56 days, with its owner. Shown on
+    every nightly, switched on or off, so a postponed check is never silent. Never a FAIL."""
+    from .. import agentadded
+    from .. import policy as P
+    try:
+        today = today or P.today_local(P.load_rollout(paths.setting("rollout.yml")).offset_hours)
+        return agentadded.nightly_notes(agentadded.load_central(), today)
+    except Exception as exc:  # noqa: BLE001 - shown, never a crash of the health check
+        return [f"agent-added.yml could not be read: {str(exc)[:200]}"]
+
+
 OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
 
 
@@ -668,6 +681,7 @@ def cmd_health(a) -> int:
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):
         notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
+    notes += agent_added_notes()
     result.write_findings(findings_dir, CHECK_ID, [
         {"file": None, "line": None, "rule": f"{CHECK_ID}:{r}", "message": d} for r, d in fails])
     detail = "; ".join([d for _r, d in fails] + notes)[:900]

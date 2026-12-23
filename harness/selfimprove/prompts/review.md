@@ -7,7 +7,10 @@ Check that the change:
 - does what the issue and plan ask, and nothing else;
 - has tests that would fail without it;
 - weakens no check, test, suppression, workflow or setting, and adds no secret;
-- touches only these paths: $allowed_paths.
+- touches only these paths: $allowed_paths;
+- gives every check, rule or code scanning job it adds a new harness/config/agent-added.yml entry
+  (added: $window_added or the day before, backlog_blocks_from exactly 56 days later), changes no
+  existing entry, and adds or changes no secret detection (Gitleaks) rule.
 
 Answer with one JSON object and nothing else:
 {"verdict": "pass" or "changes", "findings": [{"file": "path", "line": 1, "message": "one finding"}]}

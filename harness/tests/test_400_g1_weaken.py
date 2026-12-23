@@ -324,3 +324,29 @@ def test_unparseable_settings_file_is_a_finding(tmp_path):
 
 def test_plain_code_changes_are_not_weakenings(tmp_path):
     assert rules(tmp_path, {"src/A.cs": "class A {}\n"}, {"src/A.cs": "class A { int x; }\n", "src/B.cs": "class B {}\n"}) == set()
+
+
+# D14 (4.0.0 beta.4): harness/config/agent-added.yml, the warn windows of what an agent adds.
+REG = "harness/config/agent-added.yml"
+E1 = "  - { check: PR-05, rule: harness-abp-a, added: 2026-12-23, backlog_blocks_from: 2027-02-17 }\n"
+E2 = "  - { check: PR-05, rule: harness-abp-b, added: 2026-12-24, backlog_blocks_from: 2027-02-18 }\n"
+
+
+def test_window_changed(tmp_path):
+    before = "version: 1\nrules:\n" + E1
+    case(tmp_path, REG, before, before.replace("2027-02-17", "2027-03-17"), before + E2, "window_changed")
+    case(tmp_path / "2", REG, before, "version: 1\nrules: []\n", before + "# a comment\n", "window_changed")
+
+
+def test_window_added_is_the_cross_file_half():
+    # window_added (an entry for something the change does not add) needs the whole change, so
+    # agentadded.change_problems reports it; weaken only owns the rule id.
+    from harnesslib import agentadded
+    assert "window_added" in W.RULES and "window_changed" in W.RULES
+    assert agentadded.target_text(("rules", "PR-05", "x")) == "rule x of PR-05"
+
+
+def test_unlisted_4_0_is_frozen(tmp_path):
+    rel = "harness/lib/harnesslib/policy.py"
+    before = 'UNLISTED_4_0 = {"HX-COVERAGE": ("warn", "x")}\n'
+    case(tmp_path, rel, before, before.replace('"warn"', '"block-new"'), before + "OTHER = 1\n", "lock_set_smaller")
