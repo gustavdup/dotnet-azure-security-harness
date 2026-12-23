@@ -67,6 +67,7 @@ class SignalKind(str, Enum):
     FLAKY = "flaky"                  # D2 flaky (issue only, never an agent change)
     DRILL = "drill"                  # R1 (a scheduled drill that was not blocked)
     MANUAL = "manual"                # a maintainer's request (dispatch or label harness-improve)
+    MISSED_SECRET = "missed-secret"  # a secret scanning alert the gate's Gitleaks scan did not report (issue only)
 
 
 class LockedClass(str, Enum):

@@ -32,6 +32,7 @@ DETECTORS: dict[str, str] = {
     SignalKind.FLAKY.value: "flaky",                       # D2
     SignalKind.DRILL.value: "detect_drills",               # R1
     SignalKind.MANUAL.value: "detect_manual",              # C1
+    SignalKind.MISSED_SECRET.value: "detect_secrets",      # D2 (4.0.0-beta.4)
 }
 
 
