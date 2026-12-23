@@ -739,12 +739,17 @@ def test_req_check_passes_the_shipped_requirements_files(rel):
 def test_every_pip_install_from_a_file_runs_req_check_first():
     """Every `pip install -r` in the harness repo's workflows and scripts, with req-check.sh on the file just before."""
     found = 0
-    sources = sorted(WF.glob("*.yml")) + sorted((HARNESS / "bin").glob("*.sh"))
+    sources = (sorted(WF.glob("*.yml")) + sorted(HARNESS.rglob("*.sh")) + sorted(HARNESS.rglob("*.yml"))
+               + sorted(HARNESS.rglob("*.py")))
+    pip_from_file = re.compile(r"pip3?\"? +(?:install|download|wheel)\b.*?(?:-r|--requirement|-c|--constraint)[ =](\S+)")
     for src in sources:
-        lines = src.read_text(encoding="utf-8").splitlines()
+        if "tests" in src.relative_to(ROOT).parts:
+            continue
+        # Continuation lines joined, so a command split over lines is still one command.
+        lines = re.sub(r"\\\n\s*", " ", src.read_text(encoding="utf-8", errors="replace")).splitlines()
         for i, line in enumerate(lines):
-            m = re.search(r"pip\"? install .*-r (\S+)", line)
-            if not m or line.lstrip().startswith("#"):
+            m = pip_from_file.search(line)
+            if not m or line.lstrip().startswith("#") or re.search(r"\b(say|die|echo|print)\b|f\"", line):
                 continue
             found += 1
             req = m.group(1)
