@@ -66,6 +66,7 @@ instructions block text changed: run `agents-md --write` where self-improvement 
 
 **Fixed**
 
+- Self-improvement: the code job installs bubblewrap and checks that it starts before the code call. Claude Code needs it for the environment scrub the code call turns on; without it the first live code call stopped with `provider_error`.
 - The harness repo's own agent instructions blocks are current again, so HX-SELFIMPROVE no longer fails with `agent_instructions_stale`. A test now fails when the locked paths change without `agents-md --write`.
 - A branch with a newer harness attempt gives a job warning, not a red job, and the task is not stopped (correction to the beta.2 entry).
 - With the reader token, a switch kept as an organisation or environment variable now stops the job with "not a repository variable" instead of reading as off (SEC5-8).
