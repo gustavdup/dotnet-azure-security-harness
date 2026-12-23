@@ -559,6 +559,18 @@ def plan_paths_from_body(body: str) -> list:
     return out
 
 
+def _on_default_branch(gh, repo: str, default: str, base_ref: str, sha: str) -> bool:
+    """True only when the API proves the commit is reachable from the default branch (and the pull
+    request does not target it). Unknown counts as not (the commit is then counted: fail closed)."""
+    if not default or base_ref == default or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False
+    try:
+        cmp_ = gh.request("GET", f"/repos/{repo}/compare/{default}...{sha}") or {}
+    except Exception:  # noqa: BLE001 - not readable: counted
+        return False
+    return str(cmp_.get("status") or "") in ("behind", "identical")
+
+
 def task_from_pr(head_ref: str, body: str) -> tuple:
     """(issue number or None, note). From the reserved branch harness-si/<n>-... or the body
     (ghfacts.pr_task_claim: the marker on the first line, or on a copilot/ branch one closing keyword,
@@ -596,11 +608,23 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         want = pr.get("commits")
         if isinstance(want, int) and len(commits) < want:
             raise FactsError(f"{len(commits)} of {want} commits could be read")
+    agents = _logins(agent_logins) | set(KNOWN_AGENT_LOGINS)
+    default = str((event.get("repository") or {}).get("default_branch") or "")
+    base_ref = str((pr.get("base") or {}).get("ref") or "")
+    if commits and not default:
+        try:
+            default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        except Exception:  # noqa: BLE001 - not known: every commit counts
+            default = ""
     for c in commits:
-        for who in ("author", "committer"):
-            login = ((c or {}).get(who) or {}).get("login")
-            if login:
-                facts.commit_authors.append(str(login))
+        logins = [str(((c or {}).get(who) or {}).get("login")) for who in ("author", "committer")
+                  if ((c or {}).get(who) or {}).get("login")]
+        if _logins(logins) & agents and _on_default_branch(gh, repo, default, base_ref, str((c or {}).get("sha") or "")):
+            # Already on the default branch: reviewed and merged there (a branch that merges the default
+            # branch in carries it). Not this pull request's agent work.
+            facts.notes.append(f"commit {str(c.get('sha'))[:12]} by {', '.join(logins)} is already on {default}: not counted")
+            continue
+        facts.commit_authors += logins
     n, note = task_from_pr(facts.head_ref, str(pr.get("body") or ""))
     if n is None:
         facts.notes.append(note)

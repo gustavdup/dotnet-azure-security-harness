@@ -468,7 +468,8 @@ configured.
 HX-BOTPR (4.0.0, always blocks) judges every pull request by an agent or a bot: an author of type Bot,
 a login in `HARNESS_AGENT_LOGINS`, or a person's pull request on a branch the harness reserves for
 agents (`harness-si/`, `copilot/`). Dependabot's own pull requests are not judged unless an agent
-commit is on them. Identity comes from the event payload and the API only; labels never count. In the
+commit is on them. A commit that is already on the default branch (reviewed and merged there, such as in a
+pull request that merges the default branch into another branch) does not count. Identity comes from the event payload and the API only; labels never count. In the
 harness repo HX-BOTPR is decided by the base commit's code before any pull request code runs.
 
 | Reason | What it means | What a person does |

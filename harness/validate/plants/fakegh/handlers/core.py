@@ -315,6 +315,20 @@ def pull_commits(f, p, body, q):
     return (200, list(pr["commits"])) if pr else _nf()
 
 
+def compare(f, p, body, q):
+    """base...head: "behind" when head is on the base branch (a scenario lists the default branch's
+    commits in the repo's default_commits), "identical" when equal, else "diverged"."""
+    r = _repo(f, p)
+    if not r:
+        return _nf()
+    base, sep, head = p["basehead"].partition("...")
+    if not sep:
+        return 404, {"message": "Not Found"}
+    if base == head:
+        return 200, {"status": "identical"}
+    return 200, {"status": "behind" if head in r.get("default_commits", []) else "diverged"}
+
+
 def request_reviewers(f, p, body, q):
     r = _repo(f, p)
     pr = r and r["pulls"].get(p["number"])
@@ -350,5 +364,6 @@ ROUTES = [
     ("PATCH", R + "/pulls/{number}", update_pull),
     ("GET", R + "/pulls/{number}/files", pull_files),
     ("GET", R + "/pulls/{number}/commits", pull_commits),
+    ("GET", R + "/compare/{basehead}", compare),
     ("POST", R + "/pulls/{number}/requested_reviewers", request_reviewers),
 ]

@@ -438,7 +438,7 @@ quarantined test only.
   such edits early; they are a belt (a shell can bypass them), not the control.
 - **HX-BOTPR is the control** (locked, pr-gate policy job). It judges a pull request whose author is
   a bot other than Dependabot or a login in `HARNESS_AGENT_LOGINS`, any pull request with an agent
-  commit, and any pull request from `harness-si/` or `copilot/`, with identity from the event
+  commit (one already on the default branch, reviewed and merged there, does not count), and any pull request from `harness-si/` or `copilot/`, with identity from the event
   payload and the API only (labels never count). It fails with `protected_path`, `outside_category`,
   `no_go_ahead`, `check_weakened` (the weakening detector: a check removed or made optional, a lock
   set smaller, a rollout mode loosened or a date moved later, a suppression, baseline or allowlist
