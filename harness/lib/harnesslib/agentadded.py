@@ -50,8 +50,14 @@ _KEYS = {
     "scans": {"workflow", "languages", "added", "backlog_blocks_from", "issue", "owner", "note"},
 }
 _REQUIRED = {"checks": ("check",), "rules": ("check", "rule"), "scans": ("workflow", "languages")}
-CHECKOV_CUSTOM = "harness/github/pr-gate/pr-07-checkov/custom-checks/"
-_CHECKOV_ID = re.compile(r'\bid\s*=\s*"(HX_[A-Z0-9_]+)"')
+CHECKOV_CUSTOM = "harness/github/pr-gate/pr-07-checkov/custom-checks/"   # agentpaths.norm form (lower case)
+LOCKED_RULES_REL = "harness/config/locked-rules.yml"
+# The id an agent may give a new rule (SEC7-1). Semgrep reports a finding under the last dotted part of
+# its rule id and the community packs (fetched live, never listed here) use plain names, so an agent's
+# Semgrep rule must be harness-<name> (no dot): it can never equal a community rule's last part.
+AGENT_SEMGREP_ID = re.compile(r"^harness-[a-z0-9][a-z0-9-]*$")
+AGENT_CHECKOV_ID = re.compile(r"^HX_[A-Z0-9_]+$")
+_ANY_ID_TEXT = re.compile(r'\bid\s*[=:]\s*["\']([A-Za-z0-9_.-]+)["\']')   # base ids, text form (a superset)
 
 
 def window_dates(today: date) -> tuple[date, date]:
@@ -143,11 +149,14 @@ def _date(v, what: str) -> date:
     return P.to_date(v, what)
 
 
-def parse(doc, known_checks: set | None = None, where: str = FILE_NAME, need_owner: bool = True) -> AgentAdded:
+def parse(doc, known_checks: set | None = None, where: str = FILE_NAME, need_owner: bool = True,
+          today: date | None = None) -> AgentAdded:
     """The registry from its YAML document. Refuses (PolicyError, a configuration error like a bad
     rollout.yml): unknown keys, a missing key, a duplicate target, a value that is not a date, a check id
     checks.yml does not know (when known_checks is given), a stretched entry without an owner. Any date is
-    allowed (owner decision d): only an agent is held to added + 56 days."""
+    allowed (owner decision d): only an agent is held to added + 56 days. today: refuse an `added` later
+    than tomorrow (FIX7-4: `added` is the day the entry was first added; moving it forward would hide a
+    stretched date)."""
     if doc is None:
         return AgentAdded()
     if not isinstance(doc, dict):
@@ -181,6 +190,9 @@ def parse(doc, known_checks: set | None = None, where: str = FILE_NAME, need_own
                       check=str(raw.get("check") or ""), rule=str(raw.get("rule") or ""),
                       workflow=str(raw.get("workflow") or ""), languages=tuple(langs or ()) if kind == "scans" else (),
                       issue=issue, owner=str(raw.get("owner") or "").strip())
+            if today is not None and e.added > today + timedelta(days=1):
+                raise P.PolicyError(f"{at}: added {e.added} is in the future: added is the day the entry was first "
+                                    "added and never changes (move backlog_blocks_from, with an owner:, to postpone)")
             if need_owner and e.stretched and not e.owner:
                 raise P.PolicyError(f"{at}: backlog_blocks_from {e.backlog_blocks_from} is later than added + {BACKLOG_DAYS} "
                                     f"days ({e.added + timedelta(days=BACKLOG_DAYS)}): a stretched date needs an owner: "
@@ -203,9 +215,9 @@ def _known_checks(checks_path: Path | None) -> set | None:
             for c in ((body or {}).get("checks") or []) if isinstance(c, dict) and c.get("id")}
 
 
-def load(path: Path, checks_path: Path | None = None) -> AgentAdded:
+def load(path: Path, checks_path: Path | None = None, today: date | None = None) -> AgentAdded:
     """The registry file (a missing file is an empty registry). checks_path: checks.yml, to refuse an
-    unknown check id."""
+    unknown check id. today: refuse an `added` in the future (default: today, UTC)."""
     path = Path(path)
     if not path.exists():
         return AgentAdded()
@@ -213,7 +225,10 @@ def load(path: Path, checks_path: Path | None = None) -> AgentAdded:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise P.PolicyError(f"cannot read {path}: {exc}") from exc
-    return parse(doc, _known_checks(checks_path), path.name)
+    if today is None:
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).date()
+    return parse(doc, _known_checks(checks_path), path.name, today=today)
 
 
 def load_central(central_dir: Path | None = None) -> AgentAdded:
@@ -223,13 +238,34 @@ def load_central(central_dir: Path | None = None) -> AgentAdded:
     return load(d / FILE_NAME, d / "checks.yml")
 
 
+def added_moved(base_text: str | None, head_text: str | None) -> list[str]:
+    """FIX7-4: an entry's `added` never changes once it is merged, whoever edits it. It is the day the
+    entry was first added, so "stretched" (backlog_blocks_from later than added + 56 days, owner:
+    required, listed every nightly) always counts from that first day. To postpone a check a person
+    moves backlog_blocks_from, never added. The pull request gate compares the registry with the base
+    commit's (aggregate: a configuration error); HX-BOTPR refuses any change to an agent's entry."""
+    base, _ = _entries(base_text)
+    head, _ = _entries(head_text)
+    was = {t: e.added for e in base for t in e.targets()}
+    out = []
+    for e in head:
+        for t in e.targets():
+            if t in was and was[t] != e.added:
+                out.append(f"{FILE_NAME}: {target_text(t)}: added {e.added} differs from the base commit's {was[t]}: added "
+                           "is the day the entry was first added and never changes (to postpone, move "
+                           "backlog_blocks_from and name the owner:; every nightly lists it)")
+                break
+    return out
+
+
 def split(findings, changed) -> tuple[list, list]:
     """(new, backlog) for a check an agent adds: a finding whose `file` the pull request changes is new;
     every other one is backlog. changed None (not a pull request run): all are backlog."""
+    from .scanners import repo_path
     new, backlog = [], []
-    ch = None if changed is None else {str(c).lstrip("./") for c in changed}
+    ch = None if changed is None else {repo_path(c) for c in changed}
     for f in findings or []:
-        path = str((f or {}).get("file") or "").lstrip("./") if isinstance(f, dict) else ""
+        path = repo_path((f or {}).get("file")) if isinstance(f, dict) else ""
         (new if ch is not None and path in ch else backlog).append(f)
     return new, backlog
 
@@ -346,30 +382,262 @@ def _entries(text: str | None) -> tuple[list, str]:
         return [], str(exc)[:200]
 
 
-def added_targets(changed, base_root, head_root) -> list[tuple]:
+def _last(rule_id: str) -> str:
+    """The part of a Semgrep rule id a finding is reported (and windowed) under."""
+    return str(rule_id).rsplit(".", 1)[-1]
+
+
+def _checkov_ids(text: str | None) -> tuple[set, list]:
+    """(ids, problems) of a custom Checkov check, read from the Python syntax (SEC7-1): a string `id=`
+    keyword of a call, or a string assigned to `id` / `self.id`. A comment or a docstring never counts.
+    A file that does not parse, or an `id=` that is neither a string nor a name, is a problem."""
+    import ast
+    if text is None:
+        return set(), []
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError) as exc:
+        return set(), [f"does not parse as Python ({type(exc).__name__})"]
+    ids, problems = set(), []
+
+    def lit(v):
+        return v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "id":
+                    v = lit(kw.value)
+                    if v is not None:
+                        ids.add(v)
+                    elif not isinstance(kw.value, ast.Name):
+                        problems.append("a check id that is not a plain string")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            v = lit(node.value) if node.value is not None else None
+            for t in targets:
+                if v is not None and ((isinstance(t, ast.Name) and t.id == "id") or
+                                      (isinstance(t, ast.Attribute) and t.attr == "id")):
+                    ids.add(v)
+    return ids, problems
+
+
+def _is_custom_check(p: str) -> bool:
+    return p.startswith(CHECKOV_CUSTOM) and p.endswith(".py")
+
+
+def _rule_candidate(rel: str) -> bool:
+    from . import weaken
+    p = agentpaths_norm(rel)
+    return bool(p) and (weaken._is_rule_file(rel) or _is_custom_check(p) or p == LOCKED_RULES_REL)   # noqa: SLF001
+
+
+def agentpaths_norm(rel: str) -> str:
+    from . import agentpaths
+    return agentpaths.norm(str(rel)) or ""
+
+
+_SKIP_DIRS = {".git", "node_modules", "bin", "obj", "__pycache__", ".venv", "venv"}
+
+
+def _walk(root) -> list:
+    import os
+    if root is None or not Path(root).is_dir():
+        return []
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in _SKIP_DIRS]
+        for f in files:
+            out.append(Path(os.path.relpath(os.path.join(d, f), root)).as_posix())
+    return out
+
+
+def base_rule_ids(changed, base_root, head_root, tree_root=None) -> dict:
+    """Every rule id the scanners could load at the base (SEC7-1): {"semgrep": {last part}, "checkov":
+    {id}, "locked": {last part}}. A file the change does not touch is read from the full tree (tree_root,
+    else head_root: an untouched file is the same at both); a changed file from base_root (missing there:
+    new). Read as widely as possible (every Semgrep-style rule file, every custom check at any depth, the
+    text form of an id too): an id counts as added only when it is nowhere in the base."""
+    changed_n = {agentpaths_norm(c) for c in changed}
+    texts: dict = {}
+    for rel in _walk(tree_root if tree_root is not None else head_root):
+        if _rule_candidate(rel) and agentpaths_norm(rel) not in changed_n:
+            texts[rel] = _read(tree_root if tree_root is not None else head_root, rel)
+    for rel in {str(c) for c in changed}:
+        if _rule_candidate(rel):
+            t = _read(base_root, rel)
+            if t is not None:
+                texts[rel] = t
+    out = {"semgrep": set(), "checkov": set(), "locked": set()}
+    for rel, t in texts.items():
+        if t is None:
+            continue
+        p = agentpaths_norm(rel)
+        if p == LOCKED_RULES_REL:
+            out["locked"] |= {_last(x) for x in _strings(_y(t))}
+        elif _is_custom_check(p):
+            out["checkov"] |= _checkov_ids(t)[0] | set(_ANY_ID_TEXT.findall(t))
+        else:
+            out["semgrep"] |= {_last(r) for r in _rule_ids(t)} | {_last(x) for x in _ANY_ID_TEXT.findall(t)}
+    if not out["locked"]:
+        # The harness's own list as shipped with this code (the same file in the harness repo).
+        try:
+            from . import paths
+            out["locked"] |= {_last(x) for x in _strings(_y((paths.central_config() / "locked-rules.yml").read_text()))}
+        except OSError:
+            pass
+    return out
+
+
+def _strings(doc) -> list:
+    if isinstance(doc, str):
+        return [doc]
+    if isinstance(doc, dict):
+        return [s for v in doc.values() for s in _strings(v)]
+    if isinstance(doc, list):
+        return [s for v in doc for s in _strings(v)]
+    return []
+
+
+def _scan_jobs(text: str | None) -> dict:
+    """{job id: (job dict, [init `with` dicts], matrix dict)} of the jobs with a codeql init step."""
+    doc = _y(text)
+    out = {}
+    if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), dict):
+        return out
+    for jid, job in doc["jobs"].items():
+        if not isinstance(job, dict):
+            continue
+        strat = job.get("strategy") if isinstance(job.get("strategy"), dict) else {}
+        matrix = strat.get("matrix") if isinstance(strat.get("matrix"), dict) else {}
+        inits = [st.get("with") if isinstance(st.get("with"), dict) else {} for st in job.get("steps") or []
+                 if isinstance(st, dict) and str(st.get("uses") or "").lower().startswith("github/codeql-action/init@")]
+        if inits:
+            out[str(jid)] = (job, inits, matrix)
+    return out
+
+
+_MATRIX_LANG = re.compile(r"^\$\{\{\s*matrix\.language\s*\}\}$")
+
+
+def scan_job_problems(rel: str, base_text: str | None, head_text: str | None, base_scanned: set) -> list:
+    """Why an added or changed code scanning job could put another scan's alerts under a hold (SEC7-2).
+    EST-07 holds an alert by its category, which GitHub builds from the job's matrix (`/language:<value>`),
+    while the job analyses what its init step's `languages` says. So a job that adds a scan must (a) have
+    one init step whose `languages` is exactly ${{ matrix.language }}, with a matrix whose only key is
+    `language`, a list of plain ids (the category is then the language analysed), and (b) scan only
+    languages no base workflow scans (base_scanned: every (workflow, language) of the base), so no alert
+    of an existing scan can carry the new entry's category."""
+    out = []
+    base_jobs, head_jobs = _scan_jobs(base_text), _scan_jobs(head_text)
+    scanned_langs = {lang for _w, lang in base_scanned}
+    for jid, (job, inits, matrix) in head_jobs.items():
+        new_scans = scans_of(_job_doc(jid, job), rel) - scans_of(_job_doc(jid, base_jobs[jid][0]) if jid in base_jobs else None, rel)
+        if not new_scans:
+            continue
+        where = f"{rel} job {jid}"
+        if len(inits) != 1:
+            out.append(f"{where}: a code scanning job that adds a scan has one codeql init step")
+            continue
+        if not _MATRIX_LANG.match(str(inits[0].get("languages") or "").strip()):
+            out.append(f"{where}: init languages must be exactly ${{{{ matrix.language }}}} (the alert category comes "
+                       "from the matrix, so the matrix must say what the job analyses)")
+        vals = matrix.get("language")
+        if set(matrix) != {"language"} or not isinstance(vals, list) or not vals or \
+                not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9-]+", v) for v in vals):
+            out.append(f"{where}: the matrix must have the single key language, a list of language ids")
+        for st in job.get("steps") or []:
+            w = st.get("with") if isinstance(st, dict) and isinstance(st.get("with"), dict) else {}
+            if isinstance(st, dict) and str(st.get("uses") or "").lower().startswith("github/codeql-action/") and "category" in w:
+                out.append(f"{where}: a category input decouples the alert category from the language analysed")
+        langs = {lang for _w, lang in new_scans}
+        if jid not in base_jobs:
+            langs |= {lang for _w, lang in scans_of(_job_doc(jid, job), rel)}
+        again = sorted(langs & scanned_langs)
+        if again:
+            out.append(f"{where}: scans {', '.join(again)}, which a base workflow already scans (its alerts would "
+                       "fall under this job's hold)")
+    return out
+
+
+def _job_doc(jid, job) -> str | None:
+    if job is None:
+        return None
+    import yaml as _yaml
+    return _yaml.safe_dump({"jobs": {jid: job}})
+
+
+def base_scans(roots) -> set:
+    """{(workflow, language)} of every codeql init step in the base workflows (the first root holding a
+    .github/workflows folder)."""
+    for r in roots:
+        d = Path(r) / ".github" / "workflows" if r is not None else None
+        if d is not None and d.is_dir():
+            out = set()
+            for f in sorted(d.iterdir()):
+                if f.is_file() and f.suffix in (".yml", ".yaml"):
+                    rel = f".github/workflows/{f.name}"
+                    out |= scans_of(_read(r, rel), rel)
+            return out
+    return set()
+
+
+def added_targets(changed, base_root, head_root, base_ids: dict | None = None, problems: list | None = None) -> list[tuple]:
     """What the change adds, as registry targets: check ids (checks.yml), Semgrep rule ids (rule files),
-    Checkov custom check ids (PR-07 custom checks) and code scanning jobs (workflow, language)."""
+    Checkov custom check ids (PR-07 custom checks) and code scanning jobs (workflow, language).
+    base_ids (base_rule_ids): a rule id counts as added only when it is nowhere in the base (SEC7-1); a
+    collision, a repeat across files, an id of the wrong shape is put in problems and never added."""
     from . import agentpaths, scanners, weaken
     out: list[tuple] = []
+    probs = problems if problems is not None else []
+    ids = base_ids or {"semgrep": set(), "checkov": set(), "locked": set()}
+    seen_semgrep: dict = {}
+    seen_checkov: dict = {}
     for rel in sorted({str(c) for c in changed}):
-        p = agentpaths.norm(rel) or ""
+        p = agentpaths_norm(rel)
         base_t, head_t = _read(base_root, rel), _read(head_root, rel)
         if head_t is None:
             continue
         if p == "harness/config/checks.yml":
             out += [("checks", c) for c in sorted(_check_ids(head_t) - _check_ids(base_t))]
         elif weaken._is_rule_file(rel):   # noqa: SLF001 - same package
-            out += [("rules", scanners.semgrep_check(r), r) for r in sorted(_rule_ids(head_t) - _rule_ids(base_t))]
-        elif p.startswith(CHECKOV_CUSTOM) and p.endswith(".py"):
-            new = set(_CHECKOV_ID.findall(head_t)) - set(_CHECKOV_ID.findall(base_t or ""))
-            out += [("rules", "PR-07", r) for r in sorted(new)]
+            for r in sorted(_rule_ids(head_t) - _rule_ids(base_t)):
+                if r in seen_semgrep:
+                    probs.append(f"{rel}: rule id {r} is also added in {seen_semgrep[r]}")
+                    continue
+                seen_semgrep[r] = rel
+                if _last(r) in ids["semgrep"] | ids["locked"]:
+                    probs.append(f"{rel}: rule id {r} already exists (a rule file, or a community or locked rule "
+                                 "the scanners load): a new rule needs a new id")
+                elif not AGENT_SEMGREP_ID.match(r):
+                    probs.append(f"{rel}: a new Semgrep rule id must be harness-<name> (lower case, no dot); {r} is not")
+                else:
+                    out.append(("rules", scanners.semgrep_check(r), r))
+        elif _is_custom_check(p):
+            head_ids, bad = _checkov_ids(head_t)
+            probs += [f"{rel}: {b}" for b in bad]
+            new = head_ids - _checkov_ids(base_t)[0]
+            for r in sorted(new):
+                if r in seen_checkov:
+                    probs.append(f"{rel}: check id {r} is also added in {seen_checkov[r]}")
+                    continue
+                seen_checkov[r] = rel
+                if r in ids["checkov"]:
+                    probs.append(f"{rel}: check id {r} already exists in a custom check: a new check needs a new id")
+                elif not AGENT_CHECKOV_ID.match(r):
+                    probs.append(f"{rel}: a new custom check id must be HX_<NAME>; {r} is not")
+                elif p.count("/") != CHECKOV_CUSTOM.count("/"):
+                    probs.append(f"{rel}: a new custom check sits in the custom-checks folder itself, where the canary "
+                                 "reads the ids (scanners.custom_check_ids)")
+                else:
+                    out.append(("rules", "PR-07", r))
         elif agentpaths.is_workflow(rel):
             out += [("scans", w, lang) for w, lang in sorted(scans_of(head_t, rel) - scans_of(base_t, rel))]
     return out
 
 
 def change_problems(changed, base_root, head_root, today: date, created: date | None = None,
-                    tree_root=None) -> list[tuple]:
+                    tree_root=None, ref_root=None) -> list[tuple]:
     """[(reason, detail)] for an agent change in the harness repo (botpr._core): every check, rule or code
     scanning job it adds needs its own new agent-added.yml entry with added the day of the change and
     backlog_blocks_from exactly added + 56 days; a new entry must name something this change adds (else it
@@ -395,7 +663,17 @@ def change_problems(changed, base_root, head_root, today: date, created: date | 
     base_entries, _ = _entries(base_text)
     base_targets = {t for e in base_entries for t in e.targets()}
     head_by_target = {t: e for e in head_entries for t in e.targets()}
-    adds = added_targets(changed, base_root, head_root)
+    id_problems: list = []
+    bids = base_rule_ids(changed, base_root, head_root, tree_root)
+    locked = bids["locked"]
+    adds = added_targets(changed, base_root, head_root, bids, id_problems)
+    for d in id_problems:
+        fails.append(("check_weakened", str(weaken.Weakening("window_added", d.split(":", 1)[0], d))))
+    scanned = base_scans([ref_root, tree_root, base_root])
+    for rel in sorted({str(c) for c in changed}):
+        if agentpaths.is_workflow(rel):
+            for d in scan_job_problems(rel, _read(base_root, rel), _read(head_root, rel), scanned):
+                fails.append(("check_weakened", str(weaken.Weakening("window_added", rel, d))))
     for t in adds:
         if t not in head_by_target:
             fails.append(("outside_category", f"{target_text(t)} is added without an entry in {FILE_REL} "
@@ -408,6 +686,10 @@ def change_problems(changed, base_root, head_root, today: date, created: date | 
         if t not in adds:
             fails.append(("check_weakened", str(weaken.Weakening(
                 "window_added", FILE_REL, f"{target_text(t)}: not added by this change (a warn window for an existing check)"))))
+            continue
+        if t[0] == "rules" and _last(t[2]) in locked:
+            fails.append(("check_weakened", str(weaken.Weakening(
+                "window_added", FILE_REL, f"{target_text(t)}: a locked rule never gets a warn window"))))
             continue
         if not first <= e.added <= last:
             fails.append(("outside_category", f"{FILE_REL}: {target_text(t)}: added {e.added} is not the day of this "

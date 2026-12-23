@@ -162,6 +162,7 @@ jobs:
       pull-requests: read
     outputs:
       enabled: ${{ steps.switch.outputs.enabled }}
+      missed_secrets: ${{ steps.switch.outputs.missed_secrets }}
       route: ${{ steps.route.outputs.route }}
       issues: ${{ steps.route.outputs.issues }}
       issue: ${{ steps.route.outputs.issue }}
@@ -270,9 +271,9 @@ jobs:
     # AI here. The facts file holds no secret value (the list asks GitHub to hide it, and only listed
     # fields are kept, and only the alerts Gitleaks missed); the Gitleaks report is redacted and stays
     # on the runner. Without the App or its permission the job stays green and says what the owner
-    # must grant (the detector: not run).
+    # must grant (the detector: not run). missed_secrets.enabled: false skips the job (no token).
     needs: [si-switch]
-    if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'scan'
+    if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'scan' && needs.si-switch.outputs.missed_secrets == 'on'
     environment: harness-self-improve
     runs-on: ubuntu-24.04
     timeout-minutes: 30

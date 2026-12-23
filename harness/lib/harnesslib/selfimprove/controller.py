@@ -480,8 +480,12 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
             break
         if existing is None:
             opened += 1
-            capped += 1               # a missed secret takes a slot too, first
-            secrets_opened += 1 if security(s) else 0
+            # A missed secret counts against its own cap only (missed_secrets.issues_per_scan, SEC7-5): it is
+            # raised first, but never takes an issues_per_run slot from the other signals.
+            if security(s):
+                secrets_opened += 1
+            else:
+                capped += 1
         else:
             updated += 1
         left, retry = _roles_budget(step, int(n), s, existing is None)
@@ -718,8 +722,16 @@ def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
     if run.get("status") != "completed":
         return None
     for r in f.runs:
-        t = ghfacts.parse_time(r.get("created_at"))
-        if ghfacts.is_gate_run(r) and (t is None or t >= rec.at):
+        # Any run on the task branch still queued, waiting or in progress (a person's re-run of the gate
+        # keeps its id and creation time, SEC7-4) means the task is still being carried on.
+        if r.get("status") != "completed":
+            return None
+        if not ghfacts.is_gate_run(r):
+            continue
+        # A gate run that started, was re-run or ended after the record: judged by its latest attempt.
+        created = ghfacts.parse_time(r.get("created_at"))
+        later = [ghfacts.parse_time(r.get(k)) for k in ("run_started_at", "updated_at")]
+        if created is None or created >= rec.at or any(t is not None and t >= rec.at for t in later):
             return None
     return rec, run_id, str(run.get("conclusion") or "unknown")
 

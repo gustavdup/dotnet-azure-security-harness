@@ -211,6 +211,26 @@ def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
         return None
 
 
+def _base_agent_added(explicit_base: str = "") -> str | None:
+    """The harness repo's agent-added.yml at the pull request's base commit (FIX7-4: an entry's added never
+    moves), '' when the base has none; None on a push or outside the harness repo."""
+    if not paths.is_central():
+        return None
+    ref = _base(explicit_base)
+    if not ref:
+        return None
+    try:
+        rel = Path(os.path.relpath(CENTRAL / agentadded.FILE_NAME, REPO)).as_posix()
+    except ValueError:
+        return None
+    if rel.startswith("../") or not _git_exists(ref, rel):
+        return ""
+    p = _git("show", f"{ref}:{rel}")
+    if p.returncode != 0:
+        raise policy.PolicyError(f"{rel} could not be read at the base commit {ref[:12]}")
+    return p.stdout.decode("utf-8", "replace")
+
+
 def _policy_now(explicit_base: str = "") -> tuple[datetime, str]:
     """The clock for a verdict: now, moved so that "today" under the pull request's rollout.yml offset
     is "today" under the base commit's (G11). With the same offset, or on a push, plain now."""
@@ -1669,9 +1689,15 @@ def cmd_aggregate(a):
     base_off, note = _base_switched_off(getattr(a, "base_ref", "") or "")
     if note:
         print(f"::warning title=rollout.yml::{note}")
+    try:
+        base_reg = _base_agent_added(getattr(a, "base_ref", "") or "")
+    except policy.PolicyError as exc:
+        base_reg = None
+        print(f"::warning title=agent-added.yml::not compared with the base commit: {str(exc)[:200]}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light,
-                    base_switched_off=base_off, base_rollout=_base_rollout(getattr(a, "base_ref", "") or "") if base_off is not None else None)
+                    base_switched_off=base_off, base_rollout=_base_rollout(getattr(a, "base_ref", "") or "") if base_off is not None else None,
+                    base_agent_added=base_reg)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)

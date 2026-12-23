@@ -1117,7 +1117,8 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         # A PR-02-HX finding (a harness-* rule, or a locked rule once enforced) is never backlog: the
         # dated baseline does not cover it (3.3.0). Its only exception is a fingerprint suppression.
         kind = "backlog" if (not diff_aware and fp in baseline and check != "PR-02-HX") else "new"
-        until = (windows or {}).get((check, rule)) if not diff_aware and kind == "new" else None
+        # A locked community rule never gets a window (SEC7-1), whatever the registry says.
+        until = (windows or {}).get((check, rule)) if not diff_aware and kind == "new" and not state else None
         if until:
             kind = "window"
         buckets[check][kind].append(item)
@@ -1173,6 +1174,17 @@ def locked_findings(report: Path, locked: LockedRules, today: date, read_source=
 CHECKOV_CUSTOM_DIR = "harness/github/pr-gate/PR-07-checkov/custom-checks"
 CHECKOV_CUSTOM_DIR_IN_HOME = CHECKOV_CUSTOM_DIR.removeprefix("harness/")  # under HARNESS_HOME; /harness/... in the scanner container
 CHECKOV_CANARY = "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
+
+
+def repo_path(path) -> str:
+    """A repo-relative path in one form (SEC7-3): no leading ./ or /, no ./ or // inside, so a scan of the
+    repo root (app.yml infra_dir: .) gives main.bicep, as git diff does."""
+    import posixpath
+    p = str(path or "").strip().replace("\\", "/")
+    if not p:
+        return ""
+    p = posixpath.normpath(p).lstrip("/")
+    return "" if p == "." else p
 
 
 def custom_check_ids(custom_dir: Path) -> list[str]:
@@ -1240,7 +1252,9 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
 
     def where(c):
         fpath = c.get("file_path", "").lstrip("/")
-        return f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None
+        return repo_path(f"{scan_dir}/{fpath}" if scan_dir and fpath else fpath) or None
+
+    changed_n = None if changed is None else {repo_path(x) for x in changed}
 
     for run in runs:
         if not isinstance(run, dict):
@@ -1258,7 +1272,7 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
                 backlog_hits += 1
                 continue
             until = (windows or {}).get(str(c.get("check_id")))
-            if until and (changed is None or where(c) not in changed):
+            if until and (changed_n is None or where(c) not in changed_n):
                 window.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}")
                 found.append(window_finding({"file": where(c), "line": (c.get("file_line_range") or [None])[0],
                                              "rule": c.get("check_id"),

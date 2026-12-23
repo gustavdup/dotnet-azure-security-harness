@@ -102,6 +102,28 @@ and audit fixes.
   judged, not the default branch head.
 - **si-code, si-push and si-assign** look up their artifact first. When nothing started for an
   issue, they do nothing without a red "artifact not found" annotation.
+- **An agent can no longer give an existing rule or check a warn window** (review round 7, SEC7-1). A
+  rule or check id counts as added only when it is nowhere in the base tree: every Semgrep rule file,
+  every custom Checkov check (ids read from the Python code, never a comment) and every locked rule,
+  compared on the name Semgrep reports. A repeated or colliding id, a Semgrep id that is not
+  `harness-<name>`, a custom check id that is not `HX_<NAME>` or sits in a subfolder, and an entry for a
+  locked rule are refused (`window_added`); a locked rule's finding is never windowed.
+- **An agent-added code scanning job must scan what its alert category says** (SEC7-2): one init step
+  with `languages: ${{ matrix.language }}`, a matrix with the single key `language`, no `category`
+  input, and only languages no base workflow scans. EST-07 can no longer hold an existing scan's alerts.
+- **PR-07 with `infra_dir: .`** compares paths in one form (SEC7-3): a new finding of an agent-added
+  Checkov check in a changed file at the repo root blocks again instead of warning.
+- **Stranded-task recovery** never fires while a run on the task branch is queued or in progress (a
+  person's re-run of the gate keeps its id and creation time), and judges a gate run by its latest
+  attempt (SEC7-4).
+- **Missed secrets count against `missed_secrets.issues_per_scan` only** (SEC7-5): they are still raised
+  first, but no longer take the `issues_per_run` slots, so a run of new alerts cannot push every other
+  signal back.
+- **`missed_secrets.enabled: false` skips the `si-secret-alerts` job** (SEC7-6): no App token is minted
+  and no alert is read (new `si-switch` output `missed_secrets`).
+- **An `agent-added.yml` entry's `added` never changes** (FIX7-4): the pull request gate in the harness
+  repo refuses a changed `added` (a configuration error) and an `added` later than tomorrow, so a
+  postponed date is always "stretched" (needs an `owner:`, listed every nightly).
 
 ## 4.0.0-beta.3 (23 Dec 2026)
 
