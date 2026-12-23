@@ -48,7 +48,10 @@ def _write(root: Path, files: dict) -> None:
     for rel, text in files.items():
         if text is not None:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(text)
+            if isinstance(text, bytes):
+                (root / rel).write_bytes(text)
+            else:
+                (root / rel).write_text(text)
 
 
 def core(tmp_path, base: dict, head: dict, category: str, harness_repo=True, go_ahead=True, plan=()):
@@ -155,11 +158,10 @@ def test_the_comment_step_posts_nothing_for_a_base_other_than_the_default_branch
     assert "skip=true" in out and "HARNESS_HOME" not in out and not (tmp_path / "setup.ran").exists()
     assert "not the default branch" in r.stdout
     steps = _wf("pr-gate.yml")["jobs"]["comment"]["steps"]
-    post = next(s for s in steps if s.get("name") == "Post or update the comment")
-    assert post["if"] == "steps.harness.outputs.skip != 'true'"
-    for s in steps:
-        if s.get("name", "").startswith("Run archive"):
-            assert s["if"] == "steps.harness.outputs.skip != 'true'", s["name"]
+    after = steps[next(i for i, s in enumerate(steps) if s.get("id") == "harness") + 1:]
+    assert len(after) >= 3
+    for s in after:                                                    # every step after the harness step
+        assert "steps.harness.outputs.skip != 'true'" in str(s.get("if", "")), s.get("name")
 
 
 def test_the_comment_step_in_a_product_repo_uses_the_pinned_image(tmp_path):
@@ -784,3 +786,16 @@ def test_the_image_check_compares_with_the_commit_not_the_working_tree(tmp_path)
     (img / "lib" / "x.py").write_text("x = 'changed after checkout'\n")
     r = _check(img, repo)
     assert r.returncode == 1 and "differs from harness/lib/x.py" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("label,data", [
+    ("UTF-16 with a byte order mark", "\ufeff".encode("utf-16-le") + ("--extra-index-url https://packages.example.net/simple\n"
+                                                                       + BUMPED).encode("utf-16-le")),
+    ("a lone no-break space byte", b"\xa0--find-links harness/tests/wheels\n" + BUMPED.encode()),
+    ("a UTF-8 byte order mark", b"\xef\xbb\xbf" + BUMPED.encode()),
+])
+def test_requirements_bytes_that_are_not_plain_ascii_are_refused_on_the_byte_path(tmp_path, label, data):
+    # The guard reads the files from the trees (git checkout or the cloud agent's blobs) as bytes.
+    out = _dep(tmp_path, data)
+    assert any(r == "outside_category" and "requirements.txt" in d for r, d in out), (label, texts(out))
+    assert _req_check(tmp_path, data).returncode == 3, label
