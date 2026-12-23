@@ -1,7 +1,7 @@
 """4.0.0 D13 (owner decision 23 Dec 2026): agents may add a workflow, or add to one that is not locked, in
 the harness repo (agentworkflows.py, kind additive). Additive only; added steps use listed, pinned actions;
 no run:, no secrets, no new risky trigger, no wider permission. Every repo here is synthetic: made-up
-language ids (lang-a, lang-b) and made-up commit ids."""
+language ids (ruby, python) and made-up commit ids."""
 from __future__ import annotations
 
 import os
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [lang-a]
+        language: [ruby]
     steps:
       - uses: actions/checkout@{C} # v9
         with:
@@ -125,7 +125,7 @@ def test_the_rule_itself_says_nothing_and_hardening_passes(tmp_path):
 
 
 EXT_BASE = NEW
-WIDER = NEW.replace("language: [lang-a]", "language: [lang-a, lang-b]")
+WIDER = NEW.replace("language: [ruby]", "language: [ruby, python]")
 MORE_JOB = NEW + f"""  extra:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -153,11 +153,11 @@ def test_an_existing_unlocked_workflow_may_grow(tmp_path, after):
 
 
 def test_a_list_input_of_an_existing_step_may_gain_values(tmp_path):
-    base = NEW.replace("          languages: ${{ matrix.language }}\n", "          languages: lang-a\n")
+    base = NEW.replace("          languages: ${{ matrix.language }}\n", "          languages: ruby\n")
     add = dict(before=base, kinds=("additive",))
-    assert judge(tmp_path, base.replace("languages: lang-a", "languages: lang-a, lang-b"), **add).ok
-    refused(judge(tmp_path / "2", base.replace("languages: lang-a", "languages: lang-b"), **add), "removed")
-    refused(judge(tmp_path / "3", base.replace("languages: lang-a", "languages: lang-a, 'x;y'"), **add), "not allowed")
+    assert judge(tmp_path, base.replace("languages: ruby", "languages: ruby, python"), **add).ok
+    refused(judge(tmp_path / "2", base.replace("languages: ruby", "languages: python"), **add), "removed")
+    refused(judge(tmp_path / "3", base.replace("languages: ruby", "languages: ruby, 'x;y'"), **add), "not allowed")
 
 
 def test_a_new_trigger_may_be_added_to_a_push_only_workflow(tmp_path):
@@ -178,15 +178,15 @@ def test_a_pin_listed_in_the_action_list_counts(tmp_path, monkeypatch):
 def _harness_repo_with_gap(tmp_path):
     repo = product(tmp_path)
     (repo / ".github/workflows/ci.yml").write_text(PIN_SOURCE)
-    lang_files(repo, ".go", 4)
+    lang_files(repo, ".rb", 4)
     return repo
 
 
 def test_the_new_workflow_closes_a_coverage_gap(tmp_path, hx):
     repo = _harness_repo_with_gap(tmp_path)
-    assert "coverage:language:go:code-scanning" in [g.identity for g in gaps(repo, hx).gaps]
-    (repo / REL).write_text(NEW.replace("[lang-a]", "[go]"))
-    assert "coverage:language:go:code-scanning" not in [g.identity for g in gaps(repo, hx).gaps]
+    assert "coverage:language:ruby:code-scanning" in [g.identity for g in gaps(repo, hx).gaps]
+    (repo / REL).write_text(NEW.replace("[ruby]", "[ruby]"))
+    assert "coverage:language:ruby:code-scanning" not in [g.identity for g in gaps(repo, hx).gaps]
 
 
 # ---------------------------------------------------------------- refused (the adversarial list)
@@ -260,6 +260,9 @@ ADVERSARIAL = {
     "category": NEW.replace(STEP_END, STEP_END + "        with:\n          category: /language:csharp\n"),
     "packs": _init_with("          packs: x/y\n"),
     "build-mode-manual": NEW.replace("build-mode: none", "build-mode: manual"),
+    "build-mode-autobuild": NEW.replace("build-mode: none", "build-mode: autobuild"),
+    "build-mode-left-out": NEW.replace("          build-mode: none\n", ""),
+    "language-needs-a-build": NEW.replace("[ruby]", "[swift]"),
     "checkout-ref": NEW.replace("          persist-credentials: false\n", "          persist-credentials: false\n          ref: other\n"),
     "checkout-repo": NEW.replace("          persist-credentials: false\n", "          persist-credentials: false\n          repository: evil/x\n"),
     "checkout-token": NEW.replace("          persist-credentials: false\n", "          persist-credentials: false\n          token: x\n"),
@@ -271,12 +274,12 @@ ADVERSARIAL = {
     "no-timeout": NEW.replace("    timeout-minutes: 60\n", ""),
     "expr-in-with": _init_with("          threads: ${{ github.event.pull_request.title }}\n"),
     "expr-in-if": NEW.replace("if: vars.HARNESS_CODE_SECURITY == 'true'", "if: ${{ github.event.pull_request.title }}"),
-    "matrix-value-shell": NEW.replace("[lang-a]", "['a;b']"),
-    "matrix-include": NEW.replace("        language: [lang-a]\n", "        language: [lang-a]\n        include:\n          - language: x\n"),
+    "matrix-value-shell": NEW.replace("[ruby]", "['a;b']"),
+    "matrix-include": NEW.replace("        language: [ruby]\n", "        language: [ruby]\n        include:\n          - language: x\n"),
     "matrix-runs-on": NEW.replace("runs-on: ubuntu-24.04", "runs-on: ${{ matrix.language }}"),
     # HX-VERSIONS: listed runners and actions, the version comment
     "unlisted-runner": NEW.replace("runs-on: ubuntu-24.04", "runs-on: ubuntu-22.04"),
-    "unlisted-in-versions": _add_step(f"      - uses: actions/setup-go@{S} # v9\n"),
+    "unlisted-in-versions": _add_step(f"      - uses: actions/setup-java@{S} # v9\n"),
     "no-comment": NEW.replace(f"checkout@{C} # v9", f"checkout@{C}"),
     "wrong-comment": NEW.replace(f"checkout@{C} # v9", f"checkout@{C} # v8"),
     # 17. text tricks (a comment is fine: see the allowed cases)
@@ -289,7 +292,7 @@ ADVERSARIAL = {
     "bom": "﻿" + NEW,
     "tab": NEW.replace("name: Scan more", "name:\tScan more"),
     "bidi": NEW.replace("# Agent-added scan (synthetic).", "# Agent-added scan ‮(synthetic)."),
-    "look-alike": NEW.replace("[lang-a]", "[lаng-a]"),
+    "look-alike": NEW.replace("[ruby]", "[lаng-a]"),
     "yaml11-no": NEW.replace("persist-credentials: false", "persist-credentials: no"),
     "yaml-tag": NEW.replace("timeout-minutes: 60", "timeout-minutes: !!int 60"),
 }
@@ -304,7 +307,7 @@ def test_adversarial_new_workflow_is_refused(tmp_path, name):
 GROW = {
     # removal and narrowing of what exists
     "step-removed": NEW.replace(STEP_END, ""),
-    "matrix-value-removed": WIDER.replace("[lang-a, lang-b]", "[lang-b]"),
+    "matrix-value-removed": WIDER.replace("[ruby, python]", "[python]"),
     "persist-removed": NEW.replace("          persist-credentials: false\n", ""),
     "queries-removed": NEW.replace(WITH_INIT, ""),
     "trigger-removed": NEW.replace("  pull_request:\n", ""),
@@ -314,11 +317,11 @@ GROW = {
     "ignore-added": NEW.replace("    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['x/**']\n"),
     "if-changed": NEW.replace("== 'true'", "== 'yes-please'"),
     "needs-added": NEW.replace(JOB_HEAD, JOB_HEAD + "    needs: other\n"),
-    "matrix-key-added": NEW.replace("        language: [lang-a]\n", "        language: [lang-a]\n        os: [a]\n"),
+    "matrix-key-added": NEW.replace("        language: [ruby]\n", "        language: [ruby]\n        os: [a]\n"),
     "with-key-added": _init_with("          threads: '2'\n"),
     "with-value-changed": NEW.replace("build-mode: none", "build-mode: autobuild"),
     "step-inserted-first": NEW.replace("    steps:\n", f"    steps:\n      - uses: actions/setup-python@{S}\n"),
-    "init-appended": _add_step(f"      - uses: github/codeql-action/init@{Q}\n        with:\n          languages: lang-b\n"),
+    "init-appended": _add_step(f"      - uses: github/codeql-action/init@{Q}\n        with:\n          languages: python\n"),
     "permissions-wider": NEW.replace("      actions: read\n", "      actions: write\n"),
     "name-changed": NEW.replace("name: Scan more", "name: Scan less"),
     "deleted": None,
@@ -356,7 +359,7 @@ def test_locked_names_and_paths(tmp_path, rel):
 ])
 def test_a_workflow_locked_by_its_trigger_is_never_extended(tmp_path, extra):
     base = NEW.replace("  pull_request:\n", "  pull_request:\n" + extra)
-    refused(judge(tmp_path, base.replace("[lang-a]", "[lang-a, lang-b]"), before=base, kinds=("additive",)),
+    refused(judge(tmp_path, base.replace("[ruby]", "[ruby, python]"), before=base, kinds=("additive",)),
             "never agent-editable")
 
 
@@ -368,7 +371,7 @@ def test_a_workflow_locked_by_its_trigger_is_never_extended(tmp_path, extra):
 ])
 def test_a_workflow_locked_by_content_is_never_extended(tmp_path, change):
     base = change(NEW)
-    refused(judge(tmp_path, base.replace("[lang-a]", "[lang-a, lang-b]"), before=base, kinds=("additive",)),
+    refused(judge(tmp_path, base.replace("[ruby]", "[ruby, python]"), before=base, kinds=("additive",)),
             "never agent-editable")
 
 
@@ -522,7 +525,7 @@ def test_end_to_end_an_allowed_workflow_is_pushed_as_a_draft(tmp_path):
 
 def _central_gap(tmp_path, hx):
     repo = _harness_repo_with_gap(tmp_path)
-    g = next(g for g in gaps(repo, hx).gaps if g.identity == "coverage:language:go:code-scanning")
+    g = next(g for g in gaps(repo, hx).gaps if g.identity == "coverage:language:ruby:code-scanning")
     return repo, g
 
 
@@ -532,13 +535,22 @@ def test_route_names_the_scan_workflow_and_the_changelog(tmp_path, hx):
     assert s.category == Category.HARNESS_FIX.value and not s.issue_only
     assert s.allowed_paths == [AW.SCAN_WORKFLOW, "harness/CHANGELOG.md"]
     assert AW.SCAN_CRON in s.summary and "person makes it" not in s.summary
-    assert "go" not in AW.SCAN_WORKFLOW
 
 
 @pytest.mark.parametrize("kinds,harness_repo", [(("code-scanning",), True), ((), True), (KINDS, False)])
 def test_route_off_when_the_kind_is_off_or_in_a_product_repo(tmp_path, hx, kinds, harness_repo):
     repo, g = _central_gap(tmp_path, hx)
     s = detect_coverage.to_signal(g, "acme/harness" if harness_repo else "acme/app", harness_repo, "", repo, kinds)
+    assert AW.SCAN_WORKFLOW not in s.allowed_paths
+
+
+def test_route_off_for_a_language_only_a_build_can_scan(tmp_path, hx):
+    repo = product(tmp_path)
+    (repo / ".github/workflows/ci.yml").write_text(PIN_SOURCE)
+    lang_files(repo, ".swift", 4)
+    g = next(g for g in gaps(repo, hx).gaps if g.identity == "coverage:language:swift:code-scanning")
+    assert "codeql" in g.tools and AW.scan_route(g, "harness-fix", repo, True, KINDS) == []
+    s = detect_coverage.to_signal(g, "acme/harness", True, "", repo, KINDS)
     assert AW.SCAN_WORKFLOW not in s.allowed_paths
 
 

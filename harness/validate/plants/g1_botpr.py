@@ -214,7 +214,7 @@ jobs:
       security-events: write
     strategy:
       matrix:
-        language: [lang-b]
+        language: [ruby]
     steps:
       - uses: actions/checkout@1111111111111111111111111111111111111111 # v1
         with:

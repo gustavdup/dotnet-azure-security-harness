@@ -522,7 +522,9 @@ base commit, so a pull request never brings its own.
   list allows, each value matching its pattern. Never `run:`, `env:`, `shell:`, a local action or a
   Docker action. `actions/checkout` always with `persist-credentials: false` and no `ref`,
   `repository`, `path` or `token`. The code scanning `init` and `analyze` actions only in a new job,
-  with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts.
+  with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts;
+  `init` only with `build-mode: none` and the language ids that need no build (a build would run the
+  pull request's own build tooling before anyone reviews it).
 - **Every added job** sets its own permissions, at most `contents: read`, `actions: read` and
   `security-events: write`, a `timeout-minutes` (at most 360) and a GitHub-hosted runner; never
   `container`, `services`, `environment`, `env`, `defaults`, `continue-on-error`, `outputs` or a
@@ -547,9 +549,9 @@ base commit, so a pull request never brings its own.
   reaches a branch, the task stops with the reason on its issue (`protected_path` and the rule's
   words) and a person takes over. HX-BOTPR checks the pull request again from the base commit.
 - **The coverage detector's route.** A code scanning gap in the harness repo that a listed, pinned
-  action can read becomes a normal `harness-fix` task whose "May change:" line names
-  `.github/workflows/code-scan-extra.yml` and `harness/CHANGELOG.md` (with the kind off it stays a
-  person's issue). The guide lists that file's triggers and schedule, so the agent keeps to them.
+  action can read without a build becomes a normal `harness-fix` task whose "May change:" line names
+  `.github/workflows/code-scan-extra.yml` and `harness/CHANGELOG.md` (with the kind off, or for a
+  language only a build can scan, it stays a person's issue). The guide lists that file's triggers and schedule, so the agent keeps to them.
 - **Engines.** Built and tested for engine `runner`. Engine `cloud-agent` is judged by the same
   HX-BOTPR rule, but its agent hooks refuse workflow edits, so in practice it cannot use the exception.
 - **Later.** Added `run:` steps (scanners with no action) need a per-run approval by a person before

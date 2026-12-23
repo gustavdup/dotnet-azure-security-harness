@@ -24,12 +24,17 @@ actions:
       '*-version': '^[0-9A-Za-z.x*^~<>=| -]{1,40}$'
       distribution: '^[a-z0-9-]{1,30}$'
       architecture: '^[a-z0-9]{1,10}$'
+  # build-mode none only: autobuild or a manual build would run the pull request's own build tooling
+  # before anyone reviews it, in a job that can write code scanning results. So only the language ids
+  # that analyse without a build are listed; a gap only a build can cover stays a person's change.
   - uses: github/codeql-action/init
     inputs:
-      languages: '^[a-z][a-z0-9-]{0,30}$'
-      build-mode: '^(none|autobuild)$'
+      languages: '^(actions|csharp|java|java-kotlin|javascript|javascript-typescript|kotlin|python|ruby|rust|typescript)$'
+      build-mode: '^none$'
       queries: '^(security-extended|security-and-quality)$'
     list_inputs: [languages, queries]
+    require:
+      build-mode: 'none'
     new_jobs_only: true
   - uses: github/codeql-action/analyze
     inputs: {}

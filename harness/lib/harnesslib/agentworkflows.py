@@ -738,11 +738,19 @@ def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=(
     except Exception:  # noqa: BLE001 - unreadable: no route (the person route stays)
         return []
     pins = known_pins(repo_root, cfg)
+    lang = str(gap.item).rpartition(":")[2] if gap.area == "files" else str(gap.item)
     readable = False
     for tool in gap.tools:
-        uses = str(((caps.tools.get(tool) or {}).get("match") or {}).get("uses") or "").lower()
+        t = caps.tools.get(tool) or {}
+        uses = str((t.get("match") or {}).get("uses") or "").lower()
         entry = _entry_for(uses, cfg) if uses.count("/") >= 1 else None
-        if entry is not None and pins.get("/".join(uses.split("/")[:2])):
+        if entry is None or not pins.get("/".join(uses.split("/")[:2])):
+            continue
+        # A value of the tool's setting that covers the language and that the list allows for it.
+        setting = str((t.get("setting") or {}).get("input") or "")
+        rx = entry["inputs"].get(setting)
+        ids = [v for v, cov in (t.get("values") or {}).items() if lang in ((cov or {}).get("languages") or [])]
+        if rx is not None and any(rx.fullmatch(str(v)) for v in ids):
             readable = True
             break
     if not readable:
