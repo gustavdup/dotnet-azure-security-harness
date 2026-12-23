@@ -547,15 +547,23 @@ def _flaky(i):
                   title=f"Planted flaky test {i}", summary="planted", issue_only=True)
 
 
-def test_missed_secrets_take_the_issues_per_run_slots_first(tmp_path, monkeypatch):
+def test_missed_secrets_come_first_but_never_take_an_issues_per_run_slot(tmp_path, monkeypatch):
+    """SEC7-5: missed secrets count against missed_secrets.issues_per_scan only, so a run of new alerts can
+    never push every other signal back."""
     import si_c1_world as W
     from harnesslib.selfimprove import controller
-    secrets = _secrets(tmp_path, monkeypatch, [3, 4])
-    s = _settings(limits={"issues_per_run": 3})
-    # listed last, behind agent tasks and another issue-only signal: still first, and they use slots
+    secrets = _secrets(tmp_path, monkeypatch, [3, 4, 5])
+    s = _settings(limits={"issues_per_run": 1})
+    # listed last, behind agent tasks and another issue-only signal: still first, and no slot used
     out = controller.triage(W.World().step(s), [_agent_signal(1), _agent_signal(2), _flaky(1)] + secrets)
-    assert [t["signal"]["kind"] for t in out["tasks"]] == ["missed-secret", "missed-secret", "coverage"]
+    assert [t["signal"]["kind"] for t in out["tasks"]] == ["missed-secret"] * 3 + ["coverage"]
     assert sorted(x["why"] for x in out["skipped"]) == ["issues_per_run", "issues_per_run"]
+    # five alerts (the default cap) and the default issues_per_run 3: the other signals still get 3 slots
+    secrets = _secrets(tmp_path, monkeypatch, [11, 12, 13, 14, 15])
+    out = controller.triage(W.World().step(_settings(limits={"issues_per_run": 3})),
+                            [_agent_signal(1), _agent_signal(2), _flaky(1)] + secrets)
+    kinds = [t["signal"]["kind"] for t in out["tasks"]]
+    assert kinds.count("missed-secret") == 5 and len(kinds) == 8 and out["skipped"] == []
 
 
 def test_missed_secrets_have_their_own_cap_per_scan(tmp_path, monkeypatch):
@@ -567,7 +575,8 @@ def test_missed_secrets_have_their_own_cap_per_scan(tmp_path, monkeypatch):
     w = W.World()
     step = w.step(s)
     out = controller.triage(step, secrets + [_agent_signal(1)])
-    assert out["opened"] == 5 and all(t["signal"]["kind"] == "missed-secret" for t in out["tasks"])
+    # five missed secrets (their own cap), and the other signal still opens (SEC7-5)
+    assert out["opened"] == 6 and [t["signal"]["kind"] for t in out["tasks"]].count("missed-secret") == 5
     assert [x["why"] for x in out["skipped"]].count("missed_secret_cap") == 45
     assert any("missed_secrets.issues_per_scan (5)" in n for n in out["notes"])
     # the cap is a setting (1 to 20)

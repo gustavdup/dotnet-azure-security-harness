@@ -536,6 +536,15 @@ def _notice(text: str) -> None:
 def cmd_collect(a) -> int:
     """`self-improve secret-alerts`: the facts file and the commits to scan."""
     from . import gh as ghmod
+    from .cli import _settings
+    if ((getattr(_settings(), "missed_secrets", None) or {}).get("enabled", True)) is False:
+        # Switched off (SEC7-6; the job's condition skips it too): no API call, nothing to scan.
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps({"status": "off", "alerts": [], "notice": "missed_secrets.enabled: false"},
+                                          indent=1, sort_keys=True))
+        Path(a.commits).write_text("")
+        print("missed-secret detector switched off (missed_secrets.enabled: false): no alert read")
+        return 0
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     outcome = str(getattr(a, "app_token_outcome", "") or "").strip().lower()
     token = str(os.environ.get(ghmod.TOKEN_ENV, "")).strip()

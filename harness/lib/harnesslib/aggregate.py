@@ -224,6 +224,7 @@ def aggregate(
     light: bool = False,
     base_switched_off: set[str] | None = None,
     base_rollout: "P.Rollout | None" = None,
+    base_agent_added: str | None = None,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only.
@@ -240,6 +241,13 @@ def aggregate(
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
         added = agentadded.load_central(central_dir)       # D14: what self-improvement added (harness config only)
+        if base_agent_added is not None:
+            # FIX7-4: an entry's added never moves (the harness repo's pull requests; base_agent_added: the
+            # registry text at the base commit).
+            moved = agentadded.added_moved(base_agent_added, (central_dir / agentadded.FILE_NAME).read_text(encoding="utf-8")
+                                           if (central_dir / agentadded.FILE_NAME).is_file() else None)
+            if moved:
+                raise P.PolicyError("; ".join(moved))
         rollout = P.load_rollout(f("rollout.yml"), now, agent_added=added)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
         today = rollout.today(now)

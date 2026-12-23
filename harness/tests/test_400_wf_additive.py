@@ -157,7 +157,12 @@ def test_an_existing_unlocked_workflow_may_grow(tmp_path, after):
 def test_a_list_input_of_an_existing_step_may_gain_values(tmp_path):
     base = NEW.replace("          languages: ${{ matrix.language }}\n", "          languages: ruby\n")
     add = dict(before=base, kinds=("additive",))
-    assert judge(tmp_path, base.replace("languages: ruby", "languages: ruby, python"), **add).ok
+    assert judge(tmp_path, base.replace("queries: security-extended", "queries: security-extended, security-and-quality"),
+                 **add).ok
+    # a literal languages list may not gain a scan: the alert category comes from the matrix, so an added
+    # scan needs languages: ${{ matrix.language }} (SEC7-2)
+    v = judge(tmp_path / "4", base.replace("languages: ruby", "languages: ruby, python"), **add)
+    assert not v.ok and v.reason == "check_weakened" and "matrix.language" in " ".join(v.details), v
     refused(judge(tmp_path / "2", base.replace("languages: ruby", "languages: python"), **add), "removed")
     refused(judge(tmp_path / "3", base.replace("languages: ruby", "languages: ruby, 'x;y'"), **add), "not allowed")
 
