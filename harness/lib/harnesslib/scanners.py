@@ -9,6 +9,7 @@ import fnmatch
 import hashlib
 import json
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -398,9 +399,11 @@ def _node_key(nodeid: str) -> tuple[str, str, str]:
     return file, module, func
 
 
-def tests_not_run(base_nodeids: list[str], junit_cases: list[tuple[str, str]], tree: Path) -> list[str]:
+def tests_not_run(base_nodeids: list[str], junit_cases: list[tuple[str, str]], tree) -> list[str]:
     """Base node ids (one per function) whose file in `tree` still defines the function, with no JUnit
-    test case of that module and function. junit_cases: (classname, name) of every test case."""
+    test case of that module and function. junit_cases: (classname, name) of every test case.
+    tree: the suite folder, or a function file -> text that reads the file from the pull request's
+    commit (git show), never from a work tree the pull request's tests ran in (FIX5-3)."""
     ran = set()
     for cls, name in junit_cases:
         base = name.split("[", 1)[0]
@@ -414,11 +417,14 @@ def tests_not_run(base_nodeids: list[str], junit_cases: list[tuple[str, str]], t
             continue
         seen.add((module, func))
         if file not in texts:
-            f = tree / file
-            try:
-                texts[file] = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
-            except OSError:
-                texts[file] = ""
+            if callable(tree):
+                texts[file] = tree(file) or ""
+            else:
+                f = Path(tree) / file
+                try:
+                    texts[file] = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+                except OSError:
+                    texts[file] = ""
         if re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(func)}[ \t]*\(", texts[file], re.M):
             out.append(f"{file}::{func}")
     return out
@@ -443,8 +449,35 @@ def read_base_tests(base_dir: Path, suites: list[str]) -> dict[str, list[str]] |
     return out
 
 
+def git_reader(repo: Path, rev: str, prefix: str):
+    """file (relative to the suite folder prefix) -> its text at commit rev ('' when it has none)."""
+    def read(file: str) -> str:
+        rel = f"{prefix.strip('/')}/{file}" if prefix.strip("/") else file
+        p = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{rel}"], capture_output=True, check=False)
+        return p.stdout.decode("utf-8", errors="replace") if p.returncode == 0 else ""
+    return read
+
+
+def _tree_of(t):
+    return t if callable(t) else Path(t)
+
+
+def _added_file_of(classname: str, files: set) -> str:
+    """The added test file a JUnit classname (module, or module.Class) belongs to, or ''."""
+    parts = [x for x in str(classname).split(".") if x]
+    for i in range(len(parts), 0, -1):
+        cand = "/".join(parts[:i]) + ".py"
+        if cand in files:
+            return cand
+    return ""
+
+
+_TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
+
+
 def parse_junit(paths: list[Path], expected_suites: list[str] | None = None,
-                base_tests: dict[str, list[str]] | str | None = None, trees: dict[str, Path] | None = None) -> Outcome:
+                base_tests: dict[str, list[str]] | str | None = None, trees: dict | None = None,
+                added_paths: list[Path] | None = None, added_files: dict[str, set] | None = None) -> Outcome:
     """HX-SELFTEST: the harness's own test suites (pytest --junitxml). Same rules as parse_trx.
 
     One JUnit XML file per suite. A suite in `expected_suites` (the file stem) with no file is a
@@ -454,9 +487,20 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None,
     base_tests (a pull request): the base commit's collected node ids per suite (read_base_tests; a
     str is the reason they could not be read: ERROR), and trees the suite folders of the pull
     request's checkout. A base test still defined there that did not run is a FAIL, tests_not_run
-    (FIX4-5). Findings name the suite and the test; never the assertion message."""
+    (FIX4-5). Findings name the suite and the test; never the assertion message.
+    added_paths / added_files (a pull request, SEC5-4, FIX5-3): the test files the pull request adds
+    never run in the job that records HX-SELFTEST (they could change that job's run, its files or its
+    record step); their own job runs them and its JUnit files (<suite>.xml) are added_paths, with
+    added_files the added files per suite (relative to the suite folder). A case there that is not of
+    an added file, or an added test file with no result file for its suite, is ERROR."""
     if isinstance(base_tests, str):
         return Outcome("ERROR", "base_tests_unreadable", detail=base_tests[:300])
+    added_files = {k: set(v) for k, v in (added_files or {}).items() if v}
+    added_by_stem = {p.stem: p for p in added_paths or []}
+    lost = sorted(s_ for s_, fs in added_files.items() if any(_TEST_FILE.search(f) for f in fs) and s_ not in added_by_stem)
+    if lost:
+        return Outcome("ERROR", "added_tests_missing",
+                       detail="no results from the job that runs the added test files for suite " + ", ".join(lost))
     by_stem = {p.stem: p for p in paths}
     missing = [s for s in (expected_suites or []) if s not in by_stem]
     total = passed = 0
@@ -475,13 +519,34 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None,
             empty.append(p.stem)
         if base_tests is not None and p.stem in base_tests:
             for t in tests_not_run(base_tests[p.stem], [(tc.get("classname", ""), tc.get("name", "")) for tc in cases],
-                                   Path((trees or {}).get(p.stem, "."))):
+                                   _tree_of((trees or {}).get(p.stem, "."))):
                 hidden.append(f"{p.stem}: {t}")
                 findings.append({"file": None, "line": None, "test": f"{p.stem}: {t}",
                                  "message": f"test in the source but did not run (the base commit runs it): {p.stem}: {t}"})
         for tc in cases:
             total += 1
             name = f"{p.stem}: {tc.get('classname', '?')}.{tc.get('name', '?')}"
+            if tc.find("failure") is not None or tc.find("error") is not None:
+                failed.append(name)
+                findings.append({"file": None, "line": None, "test": name, "message": f"test failed: {name}"})
+            elif tc.find("skipped") is not None:
+                skipped.append(name)
+                findings.append({"file": None, "line": None, "test": name, "message": f"test not run, skip is not pass: {name}"})
+            else:
+                passed += 1
+    for p in added_paths or []:
+        try:
+            root = ET.parse(p).getroot()
+        except (ET.ParseError, OSError) as exc:
+            return Outcome("ERROR", "junit_unreadable", detail=f"added {p.name}: {exc}")
+        files = added_files.get(p.stem, set())
+        for tc in root.iter("testcase"):
+            cls = tc.get("classname", "")
+            if not _added_file_of(cls, files):
+                return Outcome("ERROR", "added_results_mismatch",
+                               detail=f"the added test files' results name {cls[:80]!r}, which is not an added test file")
+            total += 1
+            name = f"{p.stem} (added): {cls}.{tc.get('name', '?')}"
             if tc.find("failure") is not None or tc.find("error") is not None:
                 failed.append(name)
                 findings.append({"file": None, "line": None, "test": name, "message": f"test failed: {name}"})

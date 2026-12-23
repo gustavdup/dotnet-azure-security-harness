@@ -264,6 +264,8 @@ reasons:
   "HX-SELFIMPROVE:self_improve_off": "Self-improvement is off; the nightly still watches for activity while off. Nothing to do unless you want it on."
   # HX-SELFTEST floor (4.0.0 beta.3, FIX4-5).
   "HX-SELFTEST:tests_not_run": "Tests of the base commit that this pull request still defines did not run: something in the change (a test file that is a pytest plugin, a collection hook, a conftest change) drops them from the run. Remove that code; to retire a test, delete or rename it in the change."
+  "HX-SELFTEST:added_tests_missing": "The test files this pull request adds run in the job selftest-added, and its results are missing. Open that job's log; re-run the workflow. Each added test file name must use only letters, digits, _, ., / and -."
+  "HX-SELFTEST:added_results_mismatch": "The added test files' results name a test that is not in an added file. Something in the change wrote that job's results; remove it."
   "HX-SELFTEST:base_tests_unreadable": "The base commit's tests could not be collected, so the pull request's run has nothing to be compared with; this is never a pass. Open the job log (step \"The base commit's tests\") and re-run the job."
   # Any check switched off in rollout.yml (4.0.0, group N4).
   "*:switched_off": "Switched off in rollout.yml (enabled: false); remove that entry to run it again."

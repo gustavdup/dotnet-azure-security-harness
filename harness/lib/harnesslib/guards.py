@@ -662,7 +662,14 @@ UNTRUSTED_CONTEXT = tuple(p.split(".") for p in (
     "github.event.workflow_run.head_commit.author.email", "github.event.workflow_run.pull_requests.*.head.ref",
     "github.event.check_suite.head_branch", "github.event.check_run.check_suite.head_branch",
     "github.event.merge_group.head_commit.message",
+    # SEC5-9: label, milestone and release text, and the branch or tag name of the run.
+    "github.event.label.name", "github.event.label.description",
+    "github.event.milestone.title", "github.event.milestone.description",
+    "github.event.release.name", "github.event.release.body", "github.event.release.tag_name",
+    "github.ref_name",
 ))
+# Not followed (documented limit, CHECKS.md WF-02): `inputs.*` of a workflow_call or workflow_dispatch
+# (the caller or the person who starts it chose them) and step or job outputs.
 _INJ_EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 _EXPR_REF = re.compile(r"(?<![\w.'\"])(github|env)((?:\.[\w*-]+)*)", re.I)
 
@@ -685,6 +692,48 @@ def _untrusted_ref(ref: str) -> bool:
         if all(a == b or "*" in (a, b) for a, b in zip(parts[:n], u[:n])):
             return True
     return False
+
+
+def _expressions(text: str) -> list[str]:
+    """The bodies of the ${{ }} expressions in text. A string literal ('...', '' is a quote inside it)
+    may hold "}}" without ending the expression (SEC5-9)."""
+    out, i, n = [], 0, len(text)
+    while True:
+        start = text.find("${{", i)
+        if start < 0:
+            return out
+        j, quote = start + 3, False
+        while j < n:
+            c = text[j]
+            if quote:
+                if c == "'" and text[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                if c == "'":
+                    quote = False
+            elif c == "'":
+                quote = True
+            elif text.startswith("}}", j):
+                break
+            j += 1
+        out.append(text[start + 3:j])
+        i = j + 2
+
+
+def _only_a_comparison(expr: str) -> bool:
+    """True when the expression's value can only be true or false: a comparison at the top level with
+    no && or || there (those return one of their operands, which may be the event value)."""
+    bare = re.sub(r"'(?:[^']|'')*'", "''", expr)
+    depth, top = 0, []
+    for c in bare:
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif depth == 0:
+            top.append(c)
+    t = "".join(top)
+    return bool(re.search(r"==|!=|<=|>=|<|>", t)) and "&&" not in t and "||" not in t
 
 
 def _env_map(*levels) -> dict:
@@ -717,10 +766,20 @@ def injection_problems(path: str, doc: dict) -> list:
             if not scripts:
                 continue
             env = _env_map(doc.get("env"), job.get("env"), step.get("env"))
-            tainted = {k for k, v in env.items() if any(_untrusted_ref(r) for x in _INJ_EXPR.findall(v) for r in _expr_refs(x))}
+            # Followed to a fixed point (SEC5-9): B: ${{ env.A }} holds what A holds.
+            tainted: set = set()
+            while True:
+                more = {k for k, v in env.items() if k not in tainted and any(
+                    _untrusted_ref(r) or (r.startswith("env.") and r.split(".")[1] in tainted)
+                    for x in _expressions(v) if not _only_a_comparison(x) for r in _expr_refs(x))}
+                if not more:
+                    break
+                tainted |= more
             seen = set()
             for what, text in scripts:
-                for expr in _INJ_EXPR.findall(text):
+                for expr in _expressions(text):
+                    if _only_a_comparison(expr):
+                        continue
                     for ref in _expr_refs(expr):
                         bad = _untrusted_ref(ref) if ref.startswith("github") else \
                             ref.startswith("env.") and ref.split(".")[1] in tainted

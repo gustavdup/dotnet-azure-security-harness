@@ -267,3 +267,84 @@ def test_control_valid_forms_stay_allowed(tmp_path):
 ])
 def test_reserved_or_used_names_are_refused(tmp_path, text):
     refused(guard(tmp_path, text), "reserved or already used")
+
+
+# ---------------------------------------------------------------- SEC5-7: the task's own commits
+
+
+def _commit(**kw):
+    c = {"message": "harness-si: attempt 1 for #7\n", "author": {"name": "harness-app[bot]",
+         "email": "1000+harness-app[bot]@users.noreply.github.com"}, "committer": {"name": "GitHub"},
+         "verification": {"verified": True, "reason": "valid"}}
+    c.update(kw)
+    return c
+
+
+def test_own_commit_needs_githubs_signature_and_the_apps_address():
+    from harnesslib.selfimprove.engines import runner
+    w = {"harness-app[bot]"}
+    assert runner._own_commit(_commit(), 7, w)                                      # noqa: SLF001
+    # the review's proof: the harness's message and author name, made by a person (not signed by GitHub)
+    assert not runner._own_commit(_commit(verification={"verified": False, "reason": "unsigned"}), 7, w)  # noqa: SLF001
+    assert not runner._own_commit(_commit(committer={"name": "dev"}), 7, w)          # noqa: SLF001
+    assert not runner._own_commit(_commit(author={"name": "harness-app[bot]", "email": "dev@example.invalid"}), 7, w)  # noqa: SLF001
+    assert not runner._own_commit(_commit(), 8, w)                                  # noqa: SLF001
+
+
+# ---------------------------------------------------------------- SEC5-8: a switch that is not a repo variable
+
+
+def test_reader_token_404_with_a_run_value_says_not_a_repository_variable(monkeypatch):
+    from harnesslib.selfimprove import gh as ghmod
+
+    def answer(status):
+        def request(self, method, path, body=None, params=None, headers=None):
+            if status == 200:
+                return {"value": "on"}
+            raise ghmod.GitHubError(status, "x", path)
+        return request
+    env = {ghmod.VARS_TOKEN_ENV: "t", "GITHUB_ACTIONS": "true", "HARNESS_SELF_IMPROVE": "on"}
+    monkeypatch.setattr(ghmod.HttpGitHub, "request", answer(404))
+    with pytest.raises(ghmod.GitHubError, match="not a repository variable"):
+        ghmod.live_variable(None, "o/r", "HARNESS_SELF_IMPROVE", env)
+    # no run value: not set, as before (off)
+    assert ghmod.live_variable(None, "o/r", "HARNESS_SELF_IMPROVE", {**env, "HARNESS_SELF_IMPROVE": ""}) is None
+    monkeypatch.setattr(ghmod.HttpGitHub, "request", answer(200))
+    assert ghmod.live_variable(None, "o/r", "HARNESS_SELF_IMPROVE", env) == "on"
+
+
+# ---------------------------------------------------------------- SEC5-9: WF-02 misses and a false positive
+
+
+def _wf02(run: str, env: dict | None = None) -> list:
+    from harnesslib import guards
+    step = {"run": run, **({"env": env} if env else {})}
+    return guards.injection_problems("w.yml", {"jobs": {"j": {"steps": [step]}}})
+
+
+def test_wf02_follows_env_through_two_entries():
+    assert _wf02("echo ${{ env.B }}", {"A": "${{ github.event.issue.title }}", "B": "${{ env.A }}"})
+    assert not _wf02('echo "$B"', {"A": "${{ github.event.issue.title }}", "B": "${{ env.A }}"})   # the safe form
+
+
+def test_wf02_a_literal_with_braces_does_not_end_the_expression():
+    assert _wf02("echo ${{ format('}}{0}', github.event.issue.title) }}")
+
+
+def test_wf02_label_release_and_ref_name():
+    for ref in ("github.event.label.name", "github.event.release.body", "github.event.milestone.title", "github.ref_name"):
+        assert _wf02("echo ${{ " + ref + " }}"), ref
+
+
+def test_wf02_a_comparison_is_only_true_or_false():
+    assert not _wf02("test ${{ github.event.issue.title == 'x' }} = true")
+    assert _wf02("echo ${{ github.event.issue.title == 'x' || github.event.issue.title }}")
+
+
+def test_wf02_no_finding_on_the_harness_workflows():
+    import glob
+    import yaml
+    from harnesslib import guards
+    root = HARNESS.parent
+    for f in sorted(glob.glob(str(root / ".github/workflows/*.yml")) + glob.glob(str(HARNESS / "templates/caller/*.yml"))):
+        assert guards.injection_problems(f, yaml.safe_load(Path(f).read_text())) == [], f

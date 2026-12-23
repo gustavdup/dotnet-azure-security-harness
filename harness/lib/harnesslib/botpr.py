@@ -346,14 +346,26 @@ _RUN_CONTROL = (
 )
 
 
-def run_control_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+# A second line for every category (SEC5-4, FIX5-3): a Python test that reaches the test session or its
+# items (request.session.items, item.runtest = ..., config.hook) can drop or neuter the other tests
+# without any word above. The real fix is that added test files never run in the job that records
+# HX-SELFTEST (pr-gate selftest-added); this list cannot be complete.
+_RUN_CONTROL_ALL = (
+    ("python", (".py",), re.compile(
+        r"\bsession\s*\.\s*items\b|\brequest\s*\.\s*session\b|\bitem\s*\.\s*session\b|\.\s*runtest\s*=|"
+        r"\bconfig\s*\.\s*hook\b|\bpytest_plugins\b|\bdef\s+pytest_\w+")),
+)
+
+
+def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_categories: bool = False) -> str:
     """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
-    files only; conftest.py is a runner settings name there and never allowed). Other categories, whose
-    paths a plan or the harness repo decides, are not checked here."""
+    files only; conftest.py is a runner settings name there and never allowed). all_categories: only the
+    session and collection words of _RUN_CONTROL_ALL, for every other category (a plan or the harness
+    repo decides their paths)."""
     name = rel.rsplit("/", 1)[-1].lower()
     if head_t is None or name == "conftest.py" or not agentpaths.is_test_path(rel):
         return ""
-    for lang, exts, pat in _RUN_CONTROL:
+    for lang, exts, pat in (_RUN_CONTROL_ALL if all_categories else _RUN_CONTROL + _RUN_CONTROL_ALL):
         if name.endswith(exts):
             new = len(pat.findall(head_t)) - len(pat.findall(base_t or ""))
             if new > 0:
@@ -421,7 +433,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
-        why = run_control_problem(rel, base_t, head_t) if cat in new_files_only else ""
+        why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
