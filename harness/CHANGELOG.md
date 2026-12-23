@@ -10,6 +10,20 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.4 (unreleased)
+
+### Breaking changes
+
+None.
+
+### Upgrading from 4.0.0-beta.3
+
+Nothing to do.
+
+**Added**
+
+- **Python code scanning for the harness repo.** The new `.github/workflows/code-scan-extra.yml` scans the harness repo's own Python with CodeQL (build mode none, `security-extended` queries). It runs on pull requests, on pushes to `main` and on Mondays at 05:23 UTC, and only when the repo variable `HARNESS_CODE_SECURITY` is `true`. It reports to code scanning, not to the verdict. Before this, no code scan read the harness's Python files (coverage signal `coverage:language:python:code-scanning`).
+
 ## 4.0.0-beta.3 (23 Dec 2026)
 
 **The third beta of 4.0.0**: fixes from the beta.2 release review, a stricter WF-02, and agents that
