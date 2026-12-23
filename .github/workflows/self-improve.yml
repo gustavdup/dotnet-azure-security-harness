@@ -262,9 +262,114 @@ jobs:
           echo "text roles: $text; code: $code (engine $engine)"
 
   # ------------------------------------------------------------------ signals to issues
-  si-detect:
+  si-secret-alerts:
+    # The missed-secret detector's input, weekly scan only (detect_secrets.py): the GitHub secret
+    # scanning alerts, then the gate's own Gitleaks command over the commits they name. The job token
+    # cannot read secret scanning alerts, so the harness GitHub App's token reads them, scoped to
+    # Secret scanning alerts: read and nothing else; the App key is a secret of this environment. No
+    # AI here. The facts file holds no secret value (the list asks GitHub to hide it, and only listed
+    # fields are kept); the Gitleaks report is redacted and stays on the runner. Without the App or
+    # its permission the job stays green and says what the owner must grant (the detector: not run).
     needs: [si-switch]
-    if: needs.si-switch.outputs.enabled == 'on' && contains(fromJSON('["scan","manual","dependabot","check-error"]'), needs.si-switch.outputs.route)
+    if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'scan'
+    environment: harness-self-improve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read         # pull the harness image when its package is private
+    steps:
+      - # The default branch with its whole history: an alert names the commit the secret came in.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # The harness tree: the pinned harness image (HARNESS_IMAGE, set by the release), or this
+        # repo's own harness/ folder in the harness repo itself (a product repo always calls a
+        # release, WF-01). Then the job setup from that tree (no app file is read).
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
+            echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - # Secret scanning alerts: read, nothing else. A missing App or permission fails this step only;
+        # the next step then writes the notice naming what to grant.
+        name: App token (Secret scanning alerts read only)
+        id: app
+        if: vars.HARNESS_SI_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
+          private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-secret-scanning-alerts: read
+      - name: Secret scanning alerts (open, and resolved in the last 30 days; no secret value)
+        env:
+          GH_API_TOKEN: ${{ steps.app.outputs.token }}
+          HARNESS_SI_APP_ID: ${{ vars.HARNESS_SI_APP_ID }}
+          APP_OUTCOME: ${{ steps.app.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/secret-alerts" "$RUNNER_TEMP/secret-gitleaks"
+          python -m harnesslib self-improve secret-alerts --out "$RUNNER_TEMP/secret-alerts/facts.json" \
+            --commits "$RUNNER_TEMP/secret-gitleaks/commits.txt" --app-token-outcome "$APP_OUTCOME"
+      - # The gate's PR-04 command (git mode, the harness's rules, allow comments and ignore files never
+        # honoured), over exactly the commits the alerts name. The report is redacted, never uploaded.
+        name: Gitleaks over the alerts' commits (as the gate runs it)
+        run: |
+          set -euo pipefail
+          commits="$RUNNER_TEMP/secret-gitleaks/commits.txt"
+          [ -s "$commits" ] || { echo "no commit to scan"; exit 0; }
+          find . -name .gitleaksignore -not -path './.git/*' -print -delete
+          mkdir -p "$RUNNER_TEMP/gitleaks-noignore"
+          noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/secret-gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            git /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="--no-walk $(paste -sd' ' "$commits")" "${noallow[@]}" \
+            --report-format json --report-path /out/git.json --redact --exit-code 0 --no-banner
+      - name: Match the alerts with the Gitleaks report
+        run: |
+          python -m harnesslib self-improve secret-alerts-match --facts "$RUNNER_TEMP/secret-alerts/facts.json" \
+            --commits "$RUNNER_TEMP/secret-gitleaks/commits.txt" --report "$RUNNER_TEMP/secret-gitleaks/git.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: si-secret-alerts
+          path: ${{ runner.temp }}/secret-alerts/facts.json
+          retention-days: 7
+          overwrite: true
+
+  si-detect:
+    # always(): si-secret-alerts runs on the weekly scan only; on other routes it is skipped.
+    needs: [si-switch, si-secret-alerts]
+    if: always() && needs.si-switch.outputs.enabled == 'on' && contains(fromJSON('["scan","manual","dependabot","check-error"]'), needs.si-switch.outputs.route)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -363,9 +468,18 @@ jobs:
           id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow drills.yml --status completed -L 1 --json databaseId --jq '.[0].databaseId // empty')
           [[ "$id" =~ ^[0-9]{1,20}$ ]] || { echo "no finished drills run"; exit 0; }
           gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'harness-drills-*' -D "$RUNNER_TEMP/drills" || echo "drills run $id has no rows artifact"
+      - # The missed-secret detector's input (si-secret-alerts, weekly scan only; no secret value in it).
+        name: Secret scanning facts of si-secret-alerts
+        if: needs.si-switch.outputs.route == 'scan'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: si-secret-alerts
+          path: ${{ runner.temp }}/secret-alerts
       - name: Detect (code only; no AI, no write)
         id: detect
         env:
+          HARNESS_SI_SECRET_ALERTS: ${{ runner.temp }}/secret-alerts/facts.json
           GH_API_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           ROUTE: ${{ needs.si-switch.outputs.route }}

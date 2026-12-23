@@ -711,7 +711,13 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 (a job-level condition, so the run is skipped otherwise) and `.harness/self-improve.yml` says
 `enabled: true`. Triggers:
 
-- `schedule` (weekly): the scan with every detector, the health check and the status row;
+- `schedule` (weekly): the scan with every detector, the health check and the status row. The scan
+  also runs `si-secret-alerts` (environment `harness-self-improve`, no AI): the harness GitHub App's
+  token, scoped to Secret scanning alerts: read, lists the secret scanning alerts (the secret hidden),
+  and the gate's own Gitleaks command checks the commits they name. An alert Gitleaks does not report
+  becomes an issue for a person (rotate first, then decide on a Gitleaks rule; never the secret in
+  the issue). Without that App permission the job says what to grant and the detector does not run
+  ([SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md#what-finds-the-work-detectors));
 - `workflow_dispatch`, inputs `task` (`scan`, `manual`, `report` for the monthly lessons, `health`),
   and for `manual` either `category` and `text` (a short request) or `issue` (an existing issue
   number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty), and
