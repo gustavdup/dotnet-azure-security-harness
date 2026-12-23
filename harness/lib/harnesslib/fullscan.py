@@ -237,7 +237,8 @@ def cmd_secrets(a) -> int:
     if "error" in data:
         print(f"::error title=full scan::{data['error']}")
         return 3
-    for p in data.get("not_scannable") or []:
+    # The names come from the scan-prep manifest (paths only), never from a Gitleaks finding.
+    for p in not_scannable:
         print(f"::error title=file not scannable::{p} holds NUL bytes and is not UTF-8, UTF-16 or UTF-32 text: "
               f"no scanner read it. Save it as UTF-8.")
     n = len(data["groups"])
