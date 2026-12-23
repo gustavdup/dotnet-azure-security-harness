@@ -2320,7 +2320,9 @@ is assigned (SI-3). To give it more, a person in `go_ahead_by` adds `harness-rai
 attempts, never past 6) or `harness-raise:budget` (doubles the budget and the minutes).
 
 Overall (`limits`): `auto_starts_per_day` 3, `auto_starts_per_week` 8, `open_agent_prs` 2,
-`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30. When
+`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30.
+Signals an agent task may act on take the `issues_per_run` slots first; issue-only ones (a person
+makes the change, for example a `new-gate` gap found in a product repo) come after them. When
 one is reached new tasks wait for a person's go-ahead, and the status comment says which limit (for
 example "automatic starts today: 3 of 3"). A day is the UTC calendar day, a week the last 7 days, a
 month the UTC calendar month.
@@ -2354,8 +2356,9 @@ days ahead).
   `si-reject:style` or `si-reject:other` (a person's label only).
 - **Monthly lessons**: one issue per month, kept current, with the agent pull requests per category
   (merged, rejected, rolled back), the reasons given and proposed instruction changes for a person to
-  make. No AI call; the harness changes nothing itself. `workflow_dispatch` with `task: report` runs it
-  on demand.
+  make. No AI call; the harness changes nothing itself. The weekly run writes it in the first week of
+  a month, for the month before; `workflow_dispatch` with `task: report` on any other day writes the
+  current month so far, and the job's notice says so.
 
 ### Agent instructions (agents-md)
 

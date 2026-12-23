@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import names
-from .model import RISK, Category, Signal, Task, Usage
+from .model import HARNESS_REPO_ONLY, RISK, Category, Signal, Task, Usage
 
 SECTIONS = ("What failed or is missing", "Evidence", "Affected", "Suspected cause and proposed approach",
             "Acceptance criteria", "Category and risk", "Limits", "Who does what")
@@ -361,7 +361,9 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
         paths = "package manifests and lock files only (in the harness repo, never the gate's own code)"
     starts = settings.starts_on_its_own(cat.value)
     cat_lines = [names.MARK_SCOPE, f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
-                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else "")]
+                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else
+                                                   "; the fix lands in the harness repo, then a harness release"
+                                                   if cat in HARNESS_REPO_ONLY and not _central() else "")]
     if signal.issue_only:
         cat_lines += [f"- A person changes: {paths if signal.allowed_paths else 'what the summary above names'}",
                       ISSUE_ONLY_LINE, f"- State: label `{names.LABEL_NEEDS_HUMAN}`; no `harness-go-ahead` is asked for or used."]
@@ -714,8 +716,42 @@ def load_task_file(path: Path) -> dict:
     return data
 
 
+def role_columns(rec: dict | None, spec=None) -> dict:
+    """The audit columns of a text role's row (SI-6): provider, model and effort (the record's, else the
+    settings'), whether the effort was honoured, the prompt's hash and size (never its text), the spend."""
+    rec = rec if isinstance(rec, dict) else {}
+    cols = {k: str(rec.get(k) or getattr(spec, k, "") or "") for k in ("provider", "model", "effort")}
+    honoured = rec.get("honoured") if isinstance(rec.get("honoured"), dict) else {}
+    if isinstance(honoured.get("effort"), bool):
+        cols["effort_honoured"] = honoured["effort"]
+    if rec.get("prompt_sha256"):
+        cols["prompt_sha256"] = str(rec["prompt_sha256"])
+    if isinstance(rec.get("prompt_bytes"), int) and not isinstance(rec.get("prompt_bytes"), bool) and rec["prompt_bytes"] > 0:
+        cols["prompt_bytes"] = rec["prompt_bytes"]
+    u = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
+    try:
+        if u:
+            cols["spend_usd"] = float(u.get("usd") or 0)
+            cols["spend_estimated"] = bool(u.get("estimated", True))
+            cols["minutes"] = int(round(float(u.get("minutes") or 0)))
+    except (TypeError, ValueError):
+        pass
+    return {k: v for k, v in cols.items() if v != ""}
+
+
+# Why a text role gave no answer, as the row's reason: the record's own code when it is one of these,
+# else provider_error (the provider ran and failed or its answer was refused).
+ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved")
+
+
+def role_failure_reason(rec: dict | None) -> str:
+    rec = rec if isinstance(rec, dict) else {}
+    code = str(rec.get("error") or rec.get("refused") or "")
+    return code if code in ROLE_FAILURE_REASONS else "provider_error"
+
+
 def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs: dict, task: Task | None = None,
-            failed: dict | None = None, usage: dict | None = None) -> str:
+            failed: dict | None = None, usage: dict | None = None, records: dict | None = None) -> str:
     """Put the role outputs into the issue's explanation, proposal and concerns; the rest of the body
     is rendered again from the signal. Returns the new body. failed: role -> why it gave no answer
     (said in the status comment; a missing plan keeps work from starting). usage: role -> model.Usage
@@ -760,13 +796,22 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
             "; no work starts until the issue has a plan (the next scan asks again, or a person writes one)"
             if role == "plan" else ""))
     set_status(gh, repo, issue_number, task, lines)
+    records = records or {}
+
+    def spec(role):
+        try:
+            return settings.role(role)
+        except Exception:  # noqa: BLE001 - a row without the settings' names is still a row
+            return None
     for role in used:
         audit(stage="issue-review" if role.startswith("review_issue") else ("plan" if role == "plan" else "issue"),
-              outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo)
+              outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo,
+              **role_columns(records.get(role), spec(role)))
     for role, why in (failed or {}).items():
         audit(stage="issue-review" if role == "review_issue" else ("plan" if role == "plan" else "issue"),
-              outcome="error", reason="provider_error", issue_number=issue_number, dedup_key=signal.fingerprint,
-              category=signal.category, repo=repo)
+              outcome="error", reason=role_failure_reason(records.get(role)), issue_number=issue_number,
+              dedup_key=signal.fingerprint, category=signal.category, repo=repo,
+              **role_columns(records.get(role), spec(role)))
     return body
 
 
@@ -777,12 +822,13 @@ def cmd_publish(a) -> int:
         repo = data.get("repo") or signal.target_repo or _repo_env()
         n = int(data["issue_number"])
         task = Task.from_dict(data["task"]) if data.get("task") else None
-        outputs, failed, usage = {}, {}, {}
+        outputs, failed, usage, records = {}, {}, {}, {}
         for item in a.role_output or []:
             role, _, path = str(item).partition("=")
             if role not in ("create_issue", "review_issue", "plan") or not path:
                 raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
             rec = role_record(Path(path))
+            records[role] = rec
             why = role_failure(rec)
             if why:
                 failed[role] = why          # never published as if it were an answer
@@ -800,7 +846,8 @@ def cmd_publish(a) -> int:
             if role not in outputs and role not in failed:
                 failed[role] = "no output file (the AI job did not write one)"
         settings = _settings()
-        publish(writer(settings, repo), repo, n, signal, settings, outputs, task, failed=failed, usage=usage)
+        publish(writer(settings, repo), repo, n, signal, settings, outputs, task, failed=failed, usage=usage,
+                records=records)
         print(f"issue #{n}: published {', '.join(outputs) or 'nothing new'}")
         return 0
     return run_command("publish", go)

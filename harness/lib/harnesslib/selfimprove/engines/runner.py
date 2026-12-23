@@ -1012,6 +1012,29 @@ def cmd_code(a) -> int:
     return EXIT_OK
 
 
+def _engine_cols(meta: dict, facts: dict | None = None, commit: str = "") -> dict:
+    """The audit columns an engine runner row carries besides stage and outcome (SI-6): the run, the
+    commit, the task's category and fingerprint, the code role's provider, model, effort and whether
+    the effort was honoured, the prompt's hash and size (never its text) and the spend."""
+    facts = facts or {}
+    usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+    honoured = meta.get("honoured") if isinstance(meta.get("honoured"), dict) else {}
+    cols = {"workflow": os.environ.get("GITHUB_WORKFLOW", ""), "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+            "commit": commit or str(meta.get("base_sha") or ""), "category": str(facts.get("category") or ""),
+            "dedup_key": str(facts.get("fingerprint") or ""), "attempt": int(meta.get("attempt") or 1),
+            "provider": str(meta.get("provider") or ""), "model": str(meta.get("model") or ""),
+            "effort": str(meta.get("effort") or ""), "prompt_sha256": str(meta.get("prompt_sha256") or "")}
+    if "effort" in honoured:
+        cols["effort_honoured"] = bool(honoured["effort"])
+    if isinstance(meta.get("prompt_bytes"), int) and not isinstance(meta.get("prompt_bytes"), bool):
+        cols["prompt_bytes"] = int(meta["prompt_bytes"])
+    if usage:
+        cols["spend_usd"] = float(usage.get("usd") or 0)
+        cols["spend_estimated"] = bool(usage.get("estimated", True))
+        cols["minutes"] = int(round(float(usage.get("minutes") or 0)))
+    return {k: v for k, v in cols.items() if v != ""}
+
+
 def _row(rows: str, **values) -> None:
     if not rows:
         return
@@ -1045,7 +1068,7 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     for n in notes:
         print(f"note: {n}", file=sys.stderr)
     _row(rows, repo=repo, issue_number=issue_number, stage="attempt", actor="engine-runner", outcome="refused",
-         reason=reason, attempt=int(meta.get("attempt") or 1))
+         reason=reason, **_engine_cols(meta, meta.get("_task")))
     _outputs({"pushed": "false", "refused": reason, "handover": "true"})
     return EXIT_NO
 
@@ -1055,7 +1078,7 @@ USAGE_CAPS = {"usd": 1000, "minutes": 100_000, "tokens_in": 1_000_000_000, "toke
 
 _META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
                "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
-               "error": str, "answer": str}
+               "error": str, "answer": str, "prompt_sha256": str, "prompt_bytes": int}
 
 
 def _check_meta(meta) -> None:
@@ -1118,6 +1141,7 @@ def cmd_push(a) -> int:
         meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
         _check_meta(meta)
         meta.pop("usage_recorded", None)     # the push job's own mark, never the artifact's
+        meta.pop("_task", None)              # the same: the task's facts for the audit rows (SI-6)
     except (OSError, ValueError, TypeError) as exc:
         print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
         return EXIT_ERROR
@@ -1126,6 +1150,7 @@ def cmd_push(a) -> int:
         return EXIT_ERROR
     rows = getattr(a, "rows", "")
     client = None
+    facts: dict = {}
     try:
         inner = ghmod.client()
 
@@ -1138,6 +1163,7 @@ def cmd_push(a) -> int:
         # usage is recorded: it was spent.
         try:
             facts = task_facts(client, repo, int(a.issue), os.environ)
+            meta["_task"] = {"category": facts.get("category"), "fingerprint": facts.get("fingerprint")}
         except EngineError as exc:
             print(f"push: {str(exc)[:300]}: nothing pushed or written", file=sys.stderr)
             _outputs({"pushed": "false", "refused": "not_working"})
@@ -1171,7 +1197,7 @@ def cmd_push(a) -> int:
         # pushes nothing and stops nothing; the job shows a warning, not a silent green (FIX4-6).
         _warn(f"push: {str(exc)[:300]}. Nothing pushed; the task keeps its state and its pull request's newer attempt")
         _row(rows, repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner", outcome="refused",
-             reason="branch_moved", attempt=int(meta.get("attempt") or 1))
+             reason="branch_moved", **_engine_cols(meta, facts))
         _outputs({"pushed": "false", "refused": "branch_moved"})
         return EXIT_NO
     except EngineError as exc:
@@ -1182,9 +1208,12 @@ def cmd_push(a) -> int:
             return EXIT_ERROR
         try:
             return _handover(client, settings, repo, int(a.issue),
-                             {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                             {**{k: meta.get(k) for k in ("provider", "model", "effort", "honoured", "base_sha",
+                                                          "prompt_sha256", "prompt_bytes")},
+                              "refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
                               "attempt": meta.get("attempt"),
-                              "usage": None if meta.get("usage_recorded") else meta.get("usage")}, rows)
+                              "usage": None if meta.get("usage_recorded") else meta.get("usage"),
+                              "_task": meta.get("_task")}, rows)
         except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
             print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
             return EXIT_ERROR
@@ -1194,8 +1223,7 @@ def cmd_push(a) -> int:
     for n in out.notes:
         print(f"note: {n}", file=sys.stderr)
     common = dict(repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner",
-                  attempt=int(meta.get("attempt") or 1), provider=str(meta.get("provider") or ""),
-                  model=str(meta.get("model") or ""), effort=str(meta.get("effort") or ""))
+                  **_engine_cols(meta, facts, out.head_sha))
     if out.refused:
         for d in out.details:
             print(f"refused: {d}", file=sys.stderr)

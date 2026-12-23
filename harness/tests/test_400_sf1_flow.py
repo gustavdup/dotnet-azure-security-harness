@@ -235,7 +235,8 @@ def test_a04_a_failed_text_role_is_said_and_no_plan_means_no_start(tmp_path, rol
         assert d["start"] == "yes", d                         # the plan is there: work may start
         return
     assert not issues.has_plan(body)
-    assert (rc, d["start"], d["stop_reason"]) == (1, "no", "provider_error")
+    # the true reason (SI-8): the issue has no plan; no provider is blamed
+    assert (rc, d["start"], d["stop_reason"]) == (1, "no", "no_plan")
     assert names.LABEL_NEEDS_HUMAN in w.labels(n) and names.LABEL_WORKING not in w.labels(n)
     assert any("no plan" in c for c in w.comments(n))
     assert not w.provider_calls("code")
@@ -256,7 +257,7 @@ def test_a04_a_person_may_write_the_plan_and_an_unchanged_issue_is_not_asked_aga
     n = w.triage(F.missing_test())["tasks"][0]["issue_number"]
     w.roles(n)
     w.publish(n)
-    assert w.decide(n)[1]["stop_reason"] == "provider_error"
+    assert w.decide(n)[1]["stop_reason"] == "no_plan"
     body = w.issue(n)["body"]
     i = body.index(issues.PLAN_SECTION)
     j = body.index("\n## ", i + 1)

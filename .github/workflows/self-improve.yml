@@ -601,17 +601,44 @@ jobs:
         with:
           name: si-tasks
           path: ${{ runner.temp }}/si
-      - # The task for this issue, with the issue as GitHub has it now (read token only).
+      - # The task for this issue, with the issue as GitHub has it now (read token only). The read is
+        # tried twice (it changes nothing). A failure here is this job's, never the provider's (SI-8):
+        # the step says why in an error annotation, fails the job, and writes one record per role with
+        # error task_file_unreadable, so si-publish and the audit rows give that reason; no AI role runs.
         name: Task file
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ matrix.issue }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           d="$RUNNER_TEMP/si"
-          jq --argjson n "$N" '.tasks[] | select(.issue_number == $n)' "$d/tasks.json" > "$d/task-base.json"
-          gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '{title: .title, body: (.body // "")}' > "$d/issue.json"
-          jq -s '.[0] + {repo: env.GITHUB_REPOSITORY, issue: .[1]}' "$d/task-base.json" "$d/issue.json" > "$d/task.json"
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          fail() {
+            why=$(printf '%s' "$1" | tr '\r\n' '  ' | head -c 300)
+            echo "::error title=self-improve roles::issue #$N: the task file could not be built ($why); no AI role ran"
+            for role in create_issue review_issue plan; do
+              jq -n --arg role "$role" --arg n "$N" --arg why "$why" '{version: 1, role: $role, issue_number: ($n | tonumber? // null),
+                ok: false, refused: "", error: "task_file_unreadable",
+                detail: ("the role job could not build its task file (" + $why + "); no AI provider was called")}' > "$out/$role.json"
+            done
+            exit 1
+          }
+          jq -e --argjson n "$N" '[.tasks[] | select(.issue_number == $n)]
+            | if length > 0 then .[0] else error("si-tasks lists no task for this issue") end' \
+            "$d/tasks.json" > "$d/task-base.json" 2> "$d/jq.err" || fail "the task list: $(cat "$d/jq.err")"
+          ok=0
+          for try in 1 2; do
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '{title: .title, body: (.body // "")}' > "$d/issue.json" 2> "$d/gh.err"; then
+              ok=1
+              break
+            fi
+            echo "reading issue #$N, try $try: $(head -c 300 "$d/gh.err")"
+            if [ "$try" = 1 ]; then sleep "${SI_RETRY_SECONDS:-15}"; fi
+          done
+          [ "$ok" = 1 ] || fail "reading the issue from GitHub: $(cat "$d/gh.err")"
+          jq -s '.[0] + {repo: env.GITHUB_REPOSITORY, issue: .[1]}' "$d/task-base.json" "$d/issue.json" > "$d/task.json" 2> "$d/jq.err" \
+            || fail "joining the task and the issue: $(cat "$d/jq.err")"
       - # plan reads a throwaway checkout under RUNNER_TEMP (never_send files are deleted from it).
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1992,13 +2019,23 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - # The weekly backlog report is not AI: the repo nightly writes it, under its own switch
         # (HARNESS_FINDING_ISSUES), with the finding issues.
+        # The lessons for the month before run in the first week of a month. A task=report run on any
+        # other day writes this month's lessons so far (the same issue is kept current when the month
+        # is reported again), and the job says so; a scan on those days says when the next one runs (SI-9).
         name: The monthly lessons in the first week
         env:
           GH_API_TOKEN: ${{ github.token }}
+          ROUTE: ${{ needs.si-switch.outputs.route }}
         run: |
           set -euo pipefail
           if [ "$(date -u +%-d)" -le 7 ]; then
             python -m harnesslib self-improve lessons --month "$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"
+          elif [ "$ROUTE" = report ]; then
+            month=$(date -u +%Y-%m)
+            echo "::notice title=self-improve report::the monthly lessons run on days 1 to 7 for the month before; this task=report run writes $month so far"
+            python -m harnesslib self-improve lessons --month "$month"
+          else
+            echo "::notice title=self-improve report::no lessons today: they run on days 1 to 7 of a month (next on $(date -u -d "$(date -u +%Y-%m-01) +1 month" +%Y-%m-%d)); task=report writes this month so far"
           fi
       - # The audit rows of this job (self_improve_event, JSON lines); the sender is Z1's.
         name: Upload the audit rows
