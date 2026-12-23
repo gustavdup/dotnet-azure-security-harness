@@ -836,6 +836,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                                "auto-dismissed" if auto else _enum(a.get("dismissed_reason")))
     if tiers.get("code_security"):
         checked += 1
+        for e, reason in getattr(scan_windows, "suspended", None) or []:
+            # SEC9-3: a registered hold that does not apply says why (a NOTICE on every run, like the hold).
+            notes.append(f"agent-added code scanning job: {e.workflow} ({', '.join(e.languages)}) not held: {reason}; "
+                         f"its open alerts count like any scan's (registry date {e.backlog_blocks_from})")
         # Every page, oldest first (3.3.1, R2-331-3): an overdue alert is never on an unread page.
         code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=open&sort=created"
                                                              "&direction=asc&per_page=100")

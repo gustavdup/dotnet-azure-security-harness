@@ -108,6 +108,9 @@ def target_text(t: tuple) -> str:
 @dataclass
 class AgentAdded:
     entries: list = field(default_factory=list)
+    # SEC9-3: [(Entry, reason)] of the scans entries unshared_scans does not hold (their alerts count
+    # for EST-07 like any scan's), so EST-07, the nightly and the backlog report can say why.
+    suspended: list = field(default_factory=list)
 
     def of(self, kind: str) -> list:
         return [e for e in self.entries if e.kind == kind]
@@ -148,39 +151,80 @@ class AgentAdded:
 def unshared_scans(aa: AgentAdded, repo_root) -> AgentAdded:
     """The registry with each scans entry cut to the languages no other workflow of the checkout scans
     (SEC7-2, at run time): EST-07 holds only categories registered for a language no other scan covers,
-    whatever a later reviewed change did to the workflows. Workflows that cannot be read: no scan is held."""
+    whatever a later reviewed change did to the workflows. Workflows that cannot be read: no scan is held.
+    A registered workflow with a code scanning job of another shape than the guard allows (SEC9-4: one
+    init step, languages exactly ${{ matrix.language }}, a matrix with the single key language, no
+    category) holds nothing either. Each entry (or language) not held is in `suspended` with the reason
+    (SEC9-3)."""
     others = [e for e in aa.entries if e.kind != "scans"]
+    scans = aa.of("scans")
+
+    def none_held(reason: str) -> AgentAdded:
+        return AgentAdded(entries=others, suspended=[(e, reason) for e in scans])
+
     d = Path(repo_root) / ".github" / "workflows" if repo_root is not None else None
     if d is None or not d.is_dir():
-        return AgentAdded(entries=others)
+        return none_held("the checkout has no .github/workflows folder")
+    bad = _unreadable_workflows(d)
+    if bad:
+        return none_held(f".github/workflows/{bad} does not read as a workflow (it may hold any scan)")
     scanned = base_scans([repo_root])
-    if any(x == UNRESOLVED for _w, x in scanned) or _unreadable_workflows(d):
+    unnamed = sorted({w for w, x in scanned if x == UNRESOLVED})
+    if unnamed:
         # SEC8-1: a scan whose languages nobody can name (empty, detected, an expression) may cover any
         # language, its own workflow's included: hold nothing.
-        return AgentAdded(entries=others)
-    out = list(others)
-    for e in aa.of("scans"):
+        return none_held(f"{unnamed[0]} has a code scanning job whose languages are not named (empty, left to "
+                         "CodeQL to detect, or an expression), so it may scan any language")
+    out, suspended, shape = list(others), [], {}
+    for e in scans:
+        if e.workflow not in shape:
+            shape[e.workflow] = _workflow_shape_problem(repo_root, e.workflow)
+        if shape[e.workflow]:
+            suspended.append((e, shape[e.workflow]))
+            continue
         # SEC8-2: compared per extractor; the same workflow counts too when it scans the language under
         # another alias (a second alias job would otherwise get a fresh window for the same alerts).
-        keep = tuple(lang for lang in e.languages if not any(
-            canon(x) == canon(lang) and (w != e.workflow or x != lang) for w, x in scanned))
+        keep = []
+        for lang in e.languages:
+            also = sorted(f"{w} ({x})" for w, x in scanned
+                          if canon(x) == canon(lang) and (w != e.workflow or x != lang))
+            if also:
+                suspended.append((Entry(kind="scans", added=e.added, backlog_blocks_from=e.backlog_blocks_from,
+                                        workflow=e.workflow, languages=(lang,), issue=e.issue, owner=e.owner),
+                                  f"{also[0]} scans the same language"))
+            else:
+                keep.append(lang)
         if keep:
             out.append(Entry(kind="scans", added=e.added, backlog_blocks_from=e.backlog_blocks_from,
-                             workflow=e.workflow, languages=keep, issue=e.issue, owner=e.owner))
-    return AgentAdded(entries=out)
+                             workflow=e.workflow, languages=tuple(keep), issue=e.issue, owner=e.owner))
+    return AgentAdded(entries=out, suspended=suspended)
 
 
-def _unreadable_workflows(d: Path) -> bool:
-    """True when a workflow file of the folder does not read as a YAML mapping (it may hold any scan)."""
+def _workflow_shape_problem(repo_root, rel: str) -> str:
+    """SEC9-4: the first job-shape problem of a registered workflow ('' when every code scanning job in it
+    has the shape the guard allows). A workflow that is not in the checkout holds nothing."""
+    text = _read(repo_root, rel)
+    if text is None:
+        return f"{rel} is not in the checkout"
+    for jid, (job, inits, matrix) in _scan_jobs(text).items():
+        probs = _shape_problems(f"{rel} job {jid}", job, inits, matrix)
+        if probs:
+            return probs[0]
+    return ""
+
+
+def _unreadable_workflows(d: Path) -> str:
+    """The name of a workflow file of the folder that does not read as a YAML mapping (it may hold any
+    scan), or ''."""
     for f in sorted(d.iterdir()):
         if f.is_file() and f.suffix in (".yml", ".yaml"):
             try:
                 doc = yaml.safe_load(f.read_text())
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
-                return True
+                return f.name
             if not isinstance(doc, dict):
-                return True
-    return False
+                return f.name
+    return ""
 
 
 def _date(v, what: str) -> date:
@@ -333,7 +377,14 @@ def nightly_notes(aa: AgentAdded, today: date, days: int = NOTICE_DAYS, counts: 
             past = " (date passed)" if e.backlog_blocks_from <= today else ""
             out.append(f"agent-added {e.name}: backlog date stretched to {e.backlog_blocks_from}{past} "
                        f"(added {e.added}; an agent's date would be {e.added + timedelta(days=BACKLOG_DAYS)}) by {e.owner}")
+    out += suspended_notes(aa)
     return out
+
+
+def suspended_notes(aa: AgentAdded) -> list[str]:
+    """SEC9-3: one line per scans entry (or language) unshared_scans does not hold, with the reason."""
+    return [f"agent-added {e.name}: hold suspended ({reason}): its open alerts count for EST-07 now, like any "
+            f"scan's, not from {e.backlog_blocks_from}" for e, reason in aa.suspended]
 
 
 # ---------------------------------------------------------------- the guard rule (push guard, HX-BOTPR)
@@ -391,13 +442,18 @@ def canon(lang: str) -> str:
     return _CANON.get(s, s)
 
 
+def _trim(s: str) -> str:
+    """Trimmed as the action (JavaScript's trim) trims: Unicode white space and the byte order mark."""
+    return re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", s)
+
+
 def _resolve(value, matrix: dict) -> list:
     """The language ids of a codeql init `languages:` value, with ${{ matrix.<key> }} resolved. A missing,
     empty or blank value (CodeQL then detects the languages itself), a value that is not plain text, or a
     matrix value that is empty gives UNRESOLVED (SEC8-1): a scan of a language nobody can name."""
     if value is None or isinstance(value, bool) or not isinstance(value, (str, int)):
         return [UNRESOLVED]
-    s = str(value).strip()
+    s = _trim(str(value))
     m = re.fullmatch(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}", s)
     if m:
         vals = matrix.get(m.group(1)) if isinstance(matrix, dict) else None
@@ -405,12 +461,12 @@ def _resolve(value, matrix: dict) -> list:
         for inc in (matrix.get("include") or []) if isinstance(matrix, dict) else []:
             if isinstance(inc, dict) and inc.get(m.group(1)) is not None:
                 raw.append(inc[m.group(1)])
-        out = [str(x).strip() if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()
+        out = [_trim(str(x)) if isinstance(x, (str, int)) and not isinstance(x, bool) and _trim(str(x))
                else UNRESOLVED for x in raw]
         return out or [UNRESOLVED]
     if "${{" in s:
         return [UNRESOLVED]
-    out = [x.strip() for x in s.split(",") if x.strip()]
+    out = [_trim(x) for x in s.split(",") if _trim(x)]
     return out or [UNRESOLVED]
 
 
@@ -581,6 +637,25 @@ def _scan_jobs(text: str | None) -> dict:
 _MATRIX_LANG = re.compile(r"^\$\{\{\s*matrix\.language\s*\}\}$")
 
 
+def _shape_problems(where: str, job: dict, inits: list, matrix: dict) -> list:
+    """The job shape that makes an alert's category the language analysed (SEC7-2; at run time SEC9-4)."""
+    if len(inits) != 1:
+        return [f"{where}: a code scanning job that adds a scan has one codeql init step"]
+    out = []
+    if not _MATRIX_LANG.match(str(inits[0].get("languages") or "").strip()):
+        out.append(f"{where}: init languages must be exactly ${{{{ matrix.language }}}} (the alert category comes "
+                   "from the matrix, so the matrix must say what the job analyses)")
+    vals = matrix.get("language")
+    if set(matrix) != {"language"} or not isinstance(vals, list) or not vals or \
+            not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9-]+", v) for v in vals):
+        out.append(f"{where}: the matrix must have the single key language, a list of language ids")
+    for st in job.get("steps") or []:
+        w = st.get("with") if isinstance(st, dict) and isinstance(st.get("with"), dict) else {}
+        if isinstance(st, dict) and str(st.get("uses") or "").lower().startswith("github/codeql-action/") and "category" in w:
+            out.append(f"{where}: a category input decouples the alert category from the language analysed")
+    return out
+
+
 def scan_job_problems(rel: str, base_text: str | None, head_text: str | None, base_scanned: set) -> list:
     """Why an added or changed code scanning job could put another scan's alerts under a hold (SEC7-2).
     EST-07 holds an alert by its category, which GitHub builds from the job's matrix (`/language:<value>`),
@@ -597,20 +672,9 @@ def scan_job_problems(rel: str, base_text: str | None, head_text: str | None, ba
         if not new_scans:
             continue
         where = f"{rel} job {jid}"
+        out += _shape_problems(where, job, inits, matrix)
         if len(inits) != 1:
-            out.append(f"{where}: a code scanning job that adds a scan has one codeql init step")
             continue
-        if not _MATRIX_LANG.match(str(inits[0].get("languages") or "").strip()):
-            out.append(f"{where}: init languages must be exactly ${{{{ matrix.language }}}} (the alert category comes "
-                       "from the matrix, so the matrix must say what the job analyses)")
-        vals = matrix.get("language")
-        if set(matrix) != {"language"} or not isinstance(vals, list) or not vals or \
-                not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9-]+", v) for v in vals):
-            out.append(f"{where}: the matrix must have the single key language, a list of language ids")
-        for st in job.get("steps") or []:
-            w = st.get("with") if isinstance(st, dict) and isinstance(st.get("with"), dict) else {}
-            if isinstance(st, dict) and str(st.get("uses") or "").lower().startswith("github/codeql-action/") and "category" in w:
-                out.append(f"{where}: a category input decouples the alert category from the language analysed")
         langs = {lang for _w, lang in new_scans}
         if jid not in base_jobs:
             langs |= {lang for _w, lang in scans_of(_job_doc(jid, job), rel)}
@@ -736,6 +800,17 @@ def change_problems(changed, base_root, head_root, today: date, created: date | 
         if agentpaths.is_workflow(rel):
             for d in scan_job_problems(rel, _read(base_root, rel), _read(head_root, rel), scanned):
                 fails.append(("check_weakened", str(weaken.Weakening("window_added", rel, d))))
+    # SEC9-2: two ids of one extractor added in one change (one matrix, two jobs or two workflows) would each
+    # get an entry the run-time rule then cuts (the same code scanned twice): scan it under one id.
+    by_extractor: dict = {}
+    for t in adds:
+        if t[0] == "scans" and t[2] != UNRESOLVED:
+            by_extractor.setdefault(canon(t[2]), []).append(t)
+    for c, ts in sorted(by_extractor.items()):
+        if len(ts) > 1:
+            fails.append(("check_weakened", str(weaken.Weakening(
+                "window_added", ts[0][1], f"{', '.join(target_text(t) for t in ts)}: one CodeQL extractor ({c}) added "
+                                          "under more than one id in one change; scan it once, under one id"))))
     for t in adds:
         if t not in head_by_target:
             fails.append(("outside_category", f"{target_text(t)} is added without an entry in {FILE_REL} "
