@@ -1581,6 +1581,12 @@ is TODO row 9 in [TODO.md](TODO.md)):
 4. The estate tokens read every product repo they check: `ESTATE_GITHUB_TOKEN` (Contents: read on
    the repos in `.harness/estate.yml` `repos:`, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (Deployments:
    read, EST-05); see [Secrets](#secrets-names-only).
+5. Each product repo gets the secret `HARNESS_RELEASE_TOKEN` **before** the harness repo goes private:
+   a fine-grained token with Contents: read on the harness repo only, stored twice, as an Actions
+   secret and as a Dependabot secret (`gh secret set HARNESS_RELEASE_TOKEN -R OWNER/REPO` and
+   `gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/REPO`). Check that the pr-gate
+   caller passes it (the 4.0.0 template does). Without it WF-01 reads no harness release and is ERROR
+   on every pull request, Dependabot's too ([TO-CONFIGURE](TO-CONFIGURE.md)).
 
 ### One harness per organisation
 

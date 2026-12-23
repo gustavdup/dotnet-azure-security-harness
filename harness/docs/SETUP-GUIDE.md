@@ -129,7 +129,8 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
   virtual environment, so make one once: `python3.12 -m venv ~/.venvs/harness &&
   ~/.venvs/harness/bin/pip install --require-hashes -r harness/requirements.txt`, then run those
   commands with `~/.venvs/harness/bin/python` (or activate it, which also serves `setup.sh
-  self-improve`). `repo-baseline` needs no package.
+  self-improve`: it runs the `python3` first on PATH, and `setup.sh doctor` shows which one and its
+  version). `repo-baseline` needs no package.
 - Docker (for the local run and for Bicep builds)
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
@@ -143,8 +144,9 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 **Harness repo owner, once per release.** Check that "Mirror scanner images to ghcr.io" ran green on
 `main` (the merge starts it; if it did not run, Actions, Run workflow). The five `scanners/<tool>`
 packages are public while the harness repo is public. When it goes private, give each product repo
-read access to them under "Manage Actions access", as for the harness image. See
-[README, scanner mirror](../README.md#scanner-mirror).
+read access to them under "Manage Actions access", as for the harness image, and set the secret
+`HARNESS_RELEASE_TOKEN` in each product repo first (Appendix B; USING, "Private harness checklist"),
+or WF-01 is ERROR on every pull request. See [README, scanner mirror](../README.md#scanner-mirror).
 
 ### 0.5 Time
 
@@ -785,7 +787,7 @@ their fixes, and the checks not run, so a coding agent can read what to fix.
    them in a pull request:
    ```sh
    cd dotnet-azure-security-harness/harness/lib
-   HARNESS_REPO_ROOT=../../../APP python3 -m harnesslib agents-md --write
+   HARNESS_REPO_ROOT=../../../APP ~/.venvs/harness/bin/python -m harnesslib agents-md --write   # the Python of 0.4
    ```
    The block sits between two marker lines; text outside them is never changed. It holds these
    draft rules, how the repo builds and tests, what the gate checks and the paths an agent may not
@@ -920,7 +922,8 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    Environments > harness-self-improve > Environment secrets), never as a repo or organisation secret:
    `gh secret set HARNESS_SI_APP_PRIVATE_KEY --env harness-self-improve -R OWNER/APP` (it reads the
    value from your terminal). A repo-level one fails repo-baseline's `secrets.self_improve` row.
-7. **Agent instructions**: `python3 -m harnesslib agents-md --write` (1.13 step 2) and merge.
+7. **Agent instructions**: `~/.venvs/harness/bin/python -m harnesslib agents-md --write` (1.13 step 2; the
+   Python of 0.4) and merge.
 8. **Switch on**: `harness/azure/setup.sh self-improve on --repo OWNER/APP`. It shows the plan and asks;
    it is refused unless the default-branch `self-improve.yml` is valid, enabled and data-approved.
 9. **Prove it**: `harness/azure/setup.sh self-improve doctor --repo OWNER/APP` (add `--live` for one
@@ -2403,6 +2406,7 @@ Part 5, Fire drill
 | `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
+| `HARNESS_RELEASE_TOKEN` | Secret | Repo, twice: an Actions secret and a Dependabot secret of the same name | Only when the harness repo is private (set it before it goes private) | pr-gate WF-01 (the harness release lookup only) | Fine-grained token, **Contents: Read** on the harness repo only (`gh secret set HARNESS_RELEASE_TOKEN -R OWNER/APP` and `gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/APP`); without it WF-01 is ERROR on every pull request |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |
 | `HARNESS_AGENT_LOGINS` | Variable | Repo | Optional | pr-gate (full gate, HX-BOTPR), self-improve | Agent and machine user logins, comma separated; with self-improvement also the App's `<slug>[bot]` |
 | `HARNESS_FULL_DRAFT_AUTHORS` | Variable | Repo | Optional | pr-gate | Logins whose drafts get the full gate |
