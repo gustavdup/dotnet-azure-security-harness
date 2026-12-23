@@ -493,7 +493,8 @@ def test_every_wf_rule_is_classified():
     assert {r for r, _ in G.WF_RULES} | {"wf-dependabot-drift"} == G.WF_INTEGRITY_RULES | G.WF_HYGIENE_RULES
     assert not G.WF_INTEGRITY_RULES & G.WF_HYGIENE_RULES
     assert G.WF_HYGIENE_RULES == {"wf-timeout", "wf-top-permissions", "wf-persist-credentials", "wf-action-unpinned",
-                                  "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift"}
+                                  "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift",
+                                  "wf-expression-injection"}   # 4.0.0 (G-2)
     assert {"wf-verdict-continue-on-error", "wf-verdict-template", "wf-verdict-if", "wf-verdict-needs", "wf-verdict-output",
             "wf-verdict-duplicate", "wf-verdict-placement", "wf-verdict-name-expression", "wf-pull-request-target",
             "wf-harness-ref", "wf-harness-source", "wf-harness-image", "wf-harness-missing", "wf-runner",

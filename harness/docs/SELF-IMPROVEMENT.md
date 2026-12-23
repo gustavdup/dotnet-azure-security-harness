@@ -64,7 +64,11 @@ detect (code only) -> one open issue per root cause (fingerprint)
   gate runs the full gate on it anyway (an agent pull request always gets the full gate). It is
   marked ready only when it is green and the AI review passed; the full gate then runs once more on
   the final commit, and only when that is green are people asked to review. A red pull request is
-  never marked ready.
+  never marked ready. A gate that passed with warnings counts as green: the judge decides each
+  failed check as the gate does (the rollout mode on new and backlog findings), so a warning only,
+  for example one the default branch already has, is never sent back to the AI to fix (an unreadable
+  rollout keeps every failed check red). If GitHub refuses to mark the pull request ready (or to put
+  it back to draft), the task stops with `ready_refused` and GitHub's answer.
 - **When the loop stops early** the issue gets `harness-needs-human`, the pull request stays a
   draft, the status comment and one pull request comment say why with the numbers, and the issue is
   assigned per `handoff_to` (empty: `owners.yml` routing).
@@ -320,9 +324,13 @@ Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_pe
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
 Dependabot pull request turned green), `provider_error` (an AI call failed, no usable answer, or no
-plan), `data_not_approved`. What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error` or `data_not_approved`, take over the draft pull request, or close the
-issue.
+plan), `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
+the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
+the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
+missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
+go-ahead after `provider_error`, `data_not_approved` or `no_change` (added after the stop), fix the
+App's permissions and mark the pull request ready by hand after `ready_refused`, take over the draft
+pull request, or close the issue.
 
 The per-issue budget holds across calls: each AI call's cap is what is left of the issue's budget
 after every usage record since the start (the text roles of one scan share one running count), and
@@ -341,11 +349,18 @@ as open agent work from its start, before its pull request exists.
 | Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
 
 The variable is checked at the start of every run and again before each AI call and each write.
-A job reads it from the `vars` context as the job starts (GitHub answers 403 to a job token on the
-variables API, and an App token cannot ask for Variables), so switching off stops the next run, and
-a run in progress at the first job that starts with the new value (TO-TEST row 62). A live read
-happens only through a reader token with Variables: read (`HARNESS_SI_VARS_TOKEN`, not wired in
-4.0.0); one that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
+GitHub fixes the `vars` context when a run starts (seen live: a push job that started 41 seconds
+after the switch went off still read `on`), GitHub answers 403 to a job token on the variables API,
+and an App token cannot ask for Variables. So a run in progress is stopped only through the
+optional reader token `HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the
+repo, nothing else; an environment secret of `harness-self-improve`, passed by name by the caller):
+every job that calls the AI or writes (`si-roles`, `si-code`, `si-review`, `si-push`, `si-assign`)
+first runs `self-improve switch --live`, which reads the variable now, and its AI call and writes run
+only when that says on; the writer steps (push, publish, apply-review, judge, approve-runs) also read
+it now before each write. Off: the job stops there, exit 0, nothing written; a task in progress
+keeps its state (no stop is written while off). Without the reader token, switching off acts from
+the next run; each of those jobs prints `gh run cancel <run id>` to stop the run in progress. A
+live read that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
 Draft pull requests stay as they are for a person to close.
 
@@ -424,7 +439,7 @@ quarantined test only.
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
   A product repo's caller (`harness/templates/caller/self-improve.yml`) passes each secret by name
-  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other four):
+  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other five):
   GitHub gives a called job its environment's secret only when the caller passes the name, and a
   name not passed is an empty string with no error. Never `secrets: inherit`.
 - **Agent-locked paths** (`harnesslib/agentpaths.py`, `LOCKED_PATTERNS`): workflows and local

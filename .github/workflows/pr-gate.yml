@@ -1161,6 +1161,31 @@ jobs:
           (cd "$src/github/advisory-watch" && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
           (cd "$src/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
+      - name: The base commit's tests (the floor of HX-SELFTEST)
+        # FIX4-5: a test file can make itself a pytest plugin and drop the other tests from the run.
+        # The tests that must run are collected from the base commit's own code (a worktree), never
+        # the pull request's, after the pull request's tests ran. The base commit comes from the event
+        # (a step env wins over anything a test wrote to GITHUB_ENV). A pull request only.
+        if: always() && env.HARNESS_CENTRAL == '1' && github.event.pull_request.base.sha != ''
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          b="$RUNNER_TEMP/base-tests" t="$RUNNER_TEMP/base-tree"
+          rm -rf "$b" "$t"
+          mkdir -p "$b"
+          # A missing collection is ERROR at "Record HX-SELFTEST", never a pass.
+          git worktree add --detach "$t" "$BASE_SHA" >/dev/null 2>&1 || { echo "::error title=HX-SELFTEST::the base commit could not be checked out"; exit 0; }
+          clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR
+                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR
+                 -u HARNESS_CENTRAL -u HARNESS_BASE_REF)
+          for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
+          for pair in harness=harness advisory-watch=harness/github/advisory-watch repo-baseline=harness/github/repo-baseline; do
+            suite="${pair%%=*}" dir="${pair#*=}"
+            (cd "$t/$dir" && "${clean[@]}" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:cacheprovider --collect-only tests > "$b/$suite.txt" 2>&1
+             echo $? > "$b/$suite.rc")
+            echo "$suite: $(grep -c '::' "$b/$suite.txt") base tests (exit $(cat "$b/$suite.rc"))"
+          done
       - name: actionlint on the workflows and the caller templates (HX-ACTIONLINT)
         if: always() && env.HARNESS_CENTRAL == '1'
         run: |
@@ -1185,9 +1210,17 @@ jobs:
           fi
       - name: Record HX-SELFTEST
         if: always() && env.HARNESS_CENTRAL == '1'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
         run: |
+          floor=()
+          if [ -n "$BASE_SHA" ]; then
+            floor=(--base-tests "$RUNNER_TEMP/base-tests" --tree harness=harness
+                   --tree advisory-watch=harness/github/advisory-watch --tree repo-baseline=harness/github/repo-baseline)
+          fi
           python -m harnesslib parse-junit --check HX-SELFTEST --glob 'harness-out/selftest/*.xml' \
-            --expect harness --expect advisory-watch --expect repo-baseline
+            --expect harness --expect advisory-watch --expect repo-baseline \
+            "${floor[@]}"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()

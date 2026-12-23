@@ -67,6 +67,23 @@ def _defuse(s: str) -> str:
     return s
 
 
+# Code in AI text: a fenced block or an inline span whose opening backtick is not escaped.
+_AI_CODE = re.compile(r"(?<!\\)(`{3,}[^\n]*\n.*?\n`{3,}|`[^`\n]+`)", re.S)
+
+
+def _defuse_text(s: str) -> str:
+    """_defuse outside code. Inside code GitHub shows the characters as they are, where &lt; would show
+    as the five characters (SI-D1: `Repository&lt;User&gt;`); there a zero-width space after each <
+    keeps a tag or a hidden marker from forming, should GitHub read the span as text after all."""
+    out, pos = [], 0
+    for m in _AI_CODE.finditer(s):
+        out.append(_defuse(s[pos:m.start()]))
+        out.append(m.group(0).replace("<", "<\u200b"))
+        pos = m.end()
+    out.append(_defuse(s[pos:]))
+    return "".join(out)
+
+
 def code_span(value, limit: int = 200) -> str:
     """A name from outside (file, package, test) as an inline code span: inert markdown."""
     s = one_line(value, limit).replace("`", "'")
@@ -87,7 +104,7 @@ def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
     # stripped first, so a first line that starts with other white space loses its heading too (SIGATE2-7)
     s = re.sub(r"(?m)^(?:[ \t]*#)+[ \t]*", "", s)      # every leading # run, however long or spaced (SI-3)
     s = re.sub(r"(?m)^[ \t]*(?:~{3,}|`{3,})", "```", s)     # every fence plain, so an open one can be closed
-    s = _defuse(s).strip()
+    s = _defuse_text(s).strip()
     if len(re.findall(r"(?m)^```", s)) % 2:
         s += "\n```"
     if len(s) > limit:

@@ -290,6 +290,7 @@ STOP_WORDS = {
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
     StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
+    StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
 }
 
 
@@ -677,6 +678,10 @@ def _maybe_resume(step: Step, f: ghfacts.Facts, out: dict) -> None:
                 goahead.enforce(step.gh, step.repo, f.task.issue_number, label, ga)
                 f.labels = [x for x in f.labels if x != label]
                 step.row(Stage.MISUSE.value, "refused", "raise_not_valid", f.task, actor=ga.by)
+    lifts = RAISE_LIFTS.get(f.task.stop_reason)
+    for label in (names.LABEL_RAISE_ATTEMPTS, names.LABEL_RAISE_BUDGET):
+        if label in f.labels and label != lifts:
+            _raise_not_applied(step, f, label)
     if f.task.stop_reason in RETRY_BY_GO_AHEAD and _retry(step, f, out):
         return
     label = RAISE_LIFTS.get(f.task.stop_reason)
@@ -691,6 +696,26 @@ def _maybe_resume(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     by = ghfacts.last_labeled(f.events, label)
     _start(step, f, f"raise:{((by or {}).get('actor') or {}).get('login', '')}", out, kind="resume")
+
+
+def _raise_not_applied(step: Step, f: ghfacts.Facts, label: str) -> None:
+    """A valid raise label on a task whose stop it does not lift (SI-4): say so once, and take the label
+    off, so the person who added it gets an answer and the next event does not ask again."""
+    n, reason = f.task.issue_number, f.task.stop_reason or "unknown"
+    lifted = sorted(r for r, x in RAISE_LIFTS.items() if x == label)
+    text = (f"The label `{label}` was not applied: this task stopped with `{reason}` "
+            f"({STOP_WORDS.get(reason, reason.replace('_', ' '))}). `{label}` lifts only "
+            f"{' and '.join(f'`{r}`' for r in lifted)}, so the label is removed and nothing restarts.")
+    if reason in RETRY_BY_GO_AHEAD:
+        text += f" To retry, a person allowed to give the go-ahead adds `{names.LABEL_GO_AHEAD}` (remove it first if it is on)."
+    elif reason in RAISE_LIFTS:
+        text += f" This stop is lifted by `{RAISE_LIFTS[reason]}`."
+    else:
+        text += " A person takes over this task (the pull request, if any, stays draft)."
+    _labels(step, n, remove=[label])
+    f.labels = [x for x in f.labels if x != label]
+    step.gh.request("POST", f"/repos/{step.repo}/issues/{n}/comments", {"body": text})
+    step.row(Stage.GO_AHEAD.value, "refused", "raise_not_applicable", f.task)
 
 
 def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
@@ -940,7 +965,8 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     # no reviewers before the full loop (green, AI review, final verdict) has run on that commit.
     ready = any(r.kind == "ready" and r.fields.get("sha") == sha for r in f.records) and not f.pr.get("draft")
     if not f.pr.get("draft") and not ready:
-        to_draft(step, int(f.pr["number"]))
+        if not _ready_call(step, f, out, to_draft, "put back to draft"):
+            return
         f.pr["draft"] = True
         step.notes.append(f"the pull request was ready without the harness marking {sha[:7]} ready: back to draft")
     lim = step.limits_for(f)
@@ -1022,11 +1048,32 @@ def failure_text(task, lines: list) -> str:
             + "\n".join(lines) + "\n")
 
 
+def _ready_call(step: Step, f: ghfacts.Facts, out: dict, call, what: str) -> bool:
+    """mark_ready or to_draft; a refusal (the ready identity lacks a permission, the token is not set,
+    GitHub answers an error) stops the task as ready_refused, with GitHub's answer, instead of exit 2
+    with the task left working and nobody told. An unreadable switch stays red; off passes through."""
+    try:
+        call(step, int(f.pr["number"]))
+        return True
+    except ghmod.SwitchUnreadable:
+        raise
+    except ghmod.GitHubError as exc:
+        _stop(step, f, out, StopReason.READY_REFUSED.value, f"GitHub {exc.status}", [
+            f"GitHub refused to {what} pull request #{f.pr['number']}: {result.one_line(str(exc.message or exc))[:200]}.",
+            "The ready identity is the harness App's token with Pull requests and Contents write (engine runner) or "
+            "the agent token (engine cloud-agent), passed as HARNESS_SI_READY_TOKEN. Check the App's permissions and "
+            "installation, then a person marks the pull request ready."])
+        return False
+
+
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
     if not f.pr.get("draft"):
         # someone marked it ready already: back to draft first, so marking it ready fires the final gate run
-        to_draft(step, int(f.pr["number"]))
-    mark_ready(step, int(f.pr["number"]))
+        if not _ready_call(step, f, out, to_draft, "put back to draft"):
+            return
+        f.pr["draft"] = True
+    if not _ready_call(step, f, out, mark_ready, "mark ready for review"):
+        return
     ghfacts.record(step.gh, step.repo, f.task.issue_number, "ready",
                    f"Marked ready for review on {sha[:7]} ({why}). The full gate runs on this commit; reviewers are "
                    "asked when it is green.", sha=sha)
@@ -1035,8 +1082,8 @@ def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
 
 
 def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> None:
-    if not ready:
-        mark_ready(step, int(f.pr["number"]))
+    if not ready and not _ready_call(step, f, out, mark_ready, "mark ready for review"):
+        return
     reviewers = request_reviewers(step, f)
     task = f.task
     rows = [f"| {r.fields.get('attempt', '')} | {r.fields.get('sha', '')[:7]} | {r.fields.get('result', '')} | "

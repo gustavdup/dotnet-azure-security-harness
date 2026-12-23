@@ -396,12 +396,22 @@ script runs. Installed folders (`node_modules`, `wwwroot/lib` and similar) are s
   version in `package.json` instead (`"packageManager": "yarn@4.5.0"`); corepack on the runner fetches
   that version. `.yarnrc.yml` is read as YAML, as yarn reads it, so any spelling of these keys counts,
   and a `.yarnrc.yml` that does not read as YAML is a finding too.
-- The npm audit runs in a clean copy of the lock file's folder (the lock and package files only), so
+- A `.corepack.env` beside a yarn lock is a finding too and yarn is not run; the audit runs corepack
+  with `COREPACK_ENV_FILE=0` and the public registry.
+- The npm audit runs in a clean copy: the lock file and the `package.json` of every folder the lock
+  names outside `node_modules` (each workspace, wherever it is, a link read through when it stays in
+  the repo). A folder the lock names without its `package.json` is ERROR. A lock entry marked `dev`
+  that runtime dependencies reach is audited as runtime. So
   the repo's `.npmrc` (a proxy, `strict-ssl=false`, another certificate authority) never decides where
   the audit request goes. Yarn reads its settings from the repo, so for a yarn lock a proxy or
   certificate setting in `.yarnrc.yml` (`httpsProxy`, `httpProxy`, `enableStrictSsl`, `caFilePath`,
   `networkSettings` and the like), `.yarnrc` or `.npmrc` (`https-proxy`, `proxy`, `strict-ssl`,
   `cafile`) is a finding (`audit_switched_off`). A runner that needs a proxy sets it in its own config.
+- A `.yarnrc` is read as Yarn 1 reads it (`key value`, `key: value`, quoted keys, `a, b value`, a
+  JSON line). A `--` line Yarn 1 would pass to `yarn audit` (`--audit.level`, `--audit.summary`,
+  `--audit.groups`, `--level`, `--cwd`, ...) is a finding; network and output flags such as
+  `--network-timeout` and command flags for other commands (`--install.frozen-lockfile`) are not. An
+  audit summary that counts High or Critical advisories it does not list is ERROR.
 - A repo with no `package.json` shows it as not configured. A yarn 2 or later repo needs corepack on
   the runner; without it the step reports ERROR `audit_could_not_run`, never a pass.
 - An exception is a PR-01-JS suppression by GHSA id with an owner, a different approver and an expiry.
@@ -1059,6 +1069,7 @@ The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIE
 | `HARNESS_SI_ANTHROPIC_API_KEY` | Environment `harness-self-improve` only | Provider `claude` with a key | With `claude` |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` | Environment `harness-self-improve` only | Provider `claude-subscription`: a token from `claude setup-token`, tied to the person who made it and their Claude plan's limits; lasts one year | With `claude-subscription` |
 | `HARNESS_SI_APP_PRIVATE_KEY` | Environment `harness-self-improve` only | The harness GitHub App's private key (engine `runner`) | With `runner` |
+| `HARNESS_SI_VARS_TOKEN` | Environment `harness-self-improve` only | A fine-grained token with Variables: read on the repo, nothing else: the self-improvement jobs read `HARNESS_SELF_IMPROVE` now with it, so switching off stops a run in progress | Optional; without it switching off acts from the next run |
 | `HARNESS_DRILL_TOKEN` | Environment `harness-drills`, harness repo | The scheduled drills on the test repos (fine-grained, those repos only: Contents, Pull requests and Workflows read and write; Actions and Metadata read) | For the drills |
 
 A self-improvement secret at repo or organisation level is refused: repo-baseline's
@@ -2250,9 +2261,13 @@ Either switch off means no AI call, no issue, no pull request and no comment.
 
 **Kill switch.** `harness/azure/setup.sh self-improve off` (or set `HARNESS_SELF_IMPROVE` to anything
 but `on` in the repo's variables). It is never refused: every repo is tried, and the ones that could not be
-switched are listed at the end (exit 1). It takes effect at the next run, and in a run in progress at
-the first job that starts with the new value: each job reads the switch as it starts (from `vars`;
-a job token cannot read the variables API) and checks it before it writes. A Copilot cloud agent session already running is not stopped by
+switched are listed at the end (exit 1). It takes effect at the next run. GitHub fixes `vars` when a
+run starts (seen live: a job that started after the switch went off still read `on`), and a job
+token cannot read the variables API, so a run in progress stops only with the optional reader token
+`HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the repo, in the environment
+`harness-self-improve`): then every job that calls the AI or writes reads the switch now, first
+thing and again before each write, and stops there when it is off. Without it, cancel the run in
+progress: `gh run cancel <run id>` (each such job prints the command). A Copilot cloud agent session already running is not stopped by
 the variable: stop it in the repo's Agents tab; the harness ignores what it pushes from then on.
 Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 

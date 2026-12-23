@@ -182,7 +182,8 @@ si_switch_off() {  # never refused: every repo is tried, whatever its read or an
 
 si_off_note() {
   [ "$1" = off ] || return 0
-  say "Off: the next run does nothing; a run in progress stops at its first job that starts with the new value. A Copilot cloud agent session that is already"
+  say "Off: the next run does nothing. A run in progress stops before its next AI call or write only when the repo has the reader token HARNESS_SI_VARS_TOKEN;"
+  say "without it, cancel it: gh run list --workflow self-improve.yml --status in_progress, then gh run cancel <run id>. A Copilot cloud agent session that is already"
   say "running is not stopped by the variable: stop it in the repo's Agents tab; the harness ignores what it pushes."
 }
 
