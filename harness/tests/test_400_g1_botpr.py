@@ -419,3 +419,54 @@ def test_reasons_are_the_contract():
     v = B._verdict([("no_task", "x"), ("check_weakened", "y")])
     assert v.reason == "check_weakened" and v.reason in model.BOTPR_REASONS
     assert json.dumps(v.details)
+
+
+# ---------------------------------------------------------------- commits already on the default branch
+
+
+AGENT_SHA, PERSON_SHA = "a" * 40, "b" * 40
+
+
+def _link_pr(tmp_path, *, author="alice", author_type="User", head_ref="chore/link-main", base_ref="feature/next",
+             commits=(), on_default=(AGENT_SHA,), default_in_event=True, compare_fails=False):
+    """A pull request into a non-default branch whose range holds commits (sha, login)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    f, n, _issue, body = G.make_fake(HARNESS.parent, tmp_path / "gh.json", author=author, head_ref=head_ref, category=None)
+    r = f.repo(G.REPO)
+    r["pulls"][str(n)]["commits"] = [{"sha": sha, "author": {"login": who}, "committer": {"login": "web-flow"}}
+                                     for sha, who in commits]
+    real = f.request
+
+    def request(method, path, *a, **k):
+        # compare/main...<sha>: "behind" when the commit is on the default branch (a2_git serves real
+        # repos only; these commits exist in no repo).
+        if "/compare/" in path:
+            if compare_fails:
+                raise RuntimeError("down")
+            return {"status": "behind" if path.rsplit("...", 1)[1] in on_default else "diverged"}
+        return real(method, path, *a, **k)
+    f.request = request
+    ev = G.event(n, author, author_type, head_ref, "1" * 40, "2" * 40, body, commits=len(commits))
+    ev["pull_request"]["base"]["ref"] = base_ref
+    if default_in_event:
+        ev["repository"]["default_branch"] = "main"
+    facts = B.gather(f, G.REPO, ev, [], None, [G.AGENT_APP])
+    return facts, B.applies(facts, [G.AGENT_APP])
+
+
+def test_a_merged_agent_commit_from_the_default_branch_does_not_make_a_link_pr_an_agent_pr(tmp_path):
+    facts, judged = _link_pr(tmp_path, commits=[(AGENT_SHA, G.AGENT_APP), (PERSON_SHA, "alice")])
+    assert not judged and G.AGENT_APP not in facts.commit_authors and "already on main" in " ".join(facts.notes)
+    # The default branch read from the API when the event does not carry it.
+    assert not _link_pr(tmp_path / "2", commits=[(AGENT_SHA, G.AGENT_APP)], default_in_event=False)[1]
+
+
+@pytest.mark.parametrize("kw", [
+    dict(commits=[(PERSON_SHA, G.AGENT_APP)]),                                  # agent commit not on main
+    dict(commits=[(AGENT_SHA, G.AGENT_APP)], base_ref="main"),                  # a pull request into main itself
+    dict(commits=[(AGENT_SHA, G.AGENT_APP)], compare_fails=True),               # not provable: counted
+    dict(commits=[(AGENT_SHA, G.AGENT_APP), (PERSON_SHA, "alice")], head_ref="harness-si/3-x"),   # agent branch (D23)
+    dict(author=G.AGENT_APP, author_type="Bot", head_ref="harness-si/3-x", commits=[(AGENT_SHA, G.AGENT_APP)]),
+])
+def test_agent_work_is_still_caught(tmp_path, kw):
+    assert _link_pr(tmp_path, **kw)[1]

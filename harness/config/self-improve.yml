@@ -44,6 +44,10 @@ data:                           # AI calls stay off until the team approves send
   never_send: ["**/appsettings.Production.json", "**/*.pfx", "**/*.p12", "**/*.snk", "**/*.key"]
 accepted_gaps: []               # signal, owner, reason, expires (at most 180 days ahead)
 # Harness repo only (never read from a repo's own file): workflows an agent may change, with a
-# person's go-ahead, by adding values only (plan 4.2). Recognised by content, never by file name.
+# person's go-ahead. code-scanning: a code scanning workflow gains values only (plan 4.2, D5).
+# additive: a new-gate or harness-fix task adds a workflow, or adds to one that is not locked, when its
+# May change line names the file; added steps use only pinned actions from agent-workflow-actions.yml
+# (D13). Remove a line to turn that exception off.
 agent_editable_workflows:
   - kind: code-scanning
+  - kind: additive

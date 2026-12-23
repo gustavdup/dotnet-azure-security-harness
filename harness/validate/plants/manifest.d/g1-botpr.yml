@@ -36,5 +36,11 @@ suites:
       - botpr-new-gate-parser-redefined
       - botpr-new-gate-duplicate-skip-allowlist
       - botpr-dependency-fix-harness-requirements-ok
+      - botpr-additive-new-workflow-ok
+      - botpr-additive-run-step
+      - botpr-additive-checkout-ref
+      - botpr-additive-write-token
+      - botpr-additive-not-named
+      - botpr-additive-step-removed
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

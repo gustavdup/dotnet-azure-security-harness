@@ -270,7 +270,7 @@ stops with the reason.
 | `handoff_to` | `[]` (`owners.yml` routing) | who is assigned when a task stops |
 | `data` | empty approval; `never_send` key and certificate files and `appsettings.Production.json` | nothing is sent to any provider until `approved_by` and `approved_on` are filled in |
 | `accepted_gaps` | `[]` | `signal`, `owner`, `reason`, `expires` (at most 180 days ahead): a known gap that is not raised |
-| `agent_editable_workflows` | `kind: code-scanning` | harness repo only, central file only (section 7) |
+| `agent_editable_workflows` | `kind: code-scanning` and `kind: additive` | harness repo only, central file only (section 7); remove a line to turn that exception off |
 
 Ceilings in code, not in the file: at most 6 attempts (raises included) and at most 2 review rounds.
 
@@ -438,7 +438,7 @@ quarantined test only.
   such edits early; they are a belt (a shell can bypass them), not the control.
 - **HX-BOTPR is the control** (locked, pr-gate policy job). It judges a pull request whose author is
   a bot other than Dependabot or a login in `HARNESS_AGENT_LOGINS`, any pull request with an agent
-  commit, and any pull request from `harness-si/` or `copilot/`, with identity from the event
+  commit (one already on the default branch, reviewed and merged there, does not count), and any pull request from `harness-si/` or `copilot/`, with identity from the event
   payload and the API only (labels never count). It fails with `protected_path`, `outside_category`,
   `no_go_ahead`, `check_weakened` (the weakening detector: a check removed or made optional, a lock
   set smaller, a rollout mode loosened or a date moved later, a suppression, baseline or allowlist
@@ -448,13 +448,15 @@ quarantined test only.
   settings file with a key written twice, a Python function or class defined twice) or `no_task`.
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
-- **The one workflow exception** (harness repo only, decision D5): some coverage gaps can only be
-  closed in a workflow file. An agent pull request may change a workflow whose jobs use only the
-  code scanning actions (recognised by content, never by name; never the gate, release,
-  self-improve or nightly workflows) only with a person's go-ahead, and only by adding values to a
-  step's `with:` block or a job's matrix: no new step, job, trigger, secret reference, environment,
-  permission or expression, nothing removed, actions pinned. Any other workflow change arrives as a
-  `workflow-job.yml` snippet a reviewer pastes.
+- **The workflow exceptions** (harness repo only). Both need a `new-gate` or `harness-fix` task with
+  a person's go-ahead (never an automatic start) and are judged from the base commit's code, by the
+  runner's guard before anything is pushed and again by HX-BOTPR. Any other workflow change arrives as
+  a `workflow-job.yml` snippet a reviewer pastes.
+  - Kind `code-scanning` (decision D5): a workflow whose jobs use only the code scanning actions
+    (recognised by content, never by name) may gain values in a step's `with:` block or a job's
+    matrix: no new step, job, trigger, secret reference, environment, permission or expression,
+    nothing removed, actions pinned. Never a reusable (`workflow_call`) workflow.
+  - Kind `additive` (decision D13): see [Workflows an agent may add to](#workflows-an-agent-may-add-to).
 - **Untrusted text** (Dependabot bodies, commit messages, issue and pull request text, tool output,
   logs) is never interpolated into a `run:` line, never reaches a role with tools, and is passed to
   a model only as quoted data. What the coder is told is written by the harness from structured
@@ -499,6 +501,61 @@ quarantined test only.
   (`task: health`, and the weekly scan) is a log-only preview without the environment
   `harness-self-improve`: it reports the credentials as not checked in that job
   (`--no-credentials`), never as missing. Missing self-improvement labels are a note.
+
+### Workflows an agent may add to
+
+Owner decision 23 Dec 2026 (DECISIONS-4.0 D13): an agent may add steps and jobs, never remove any. The
+rule is `harnesslib/agentworkflows.py`; the actions it allows are listed in
+`harness/config/agent-workflow-actions.yml`. Both are agent-locked, and the rule always runs from the
+base commit, so a pull request never brings its own.
+
+- **When.** Harness repo only; a `new-gate` or `harness-fix` task; a person's go-ahead; the task's
+  harness-written "May change:" line names the workflow's exact path (a pattern never counts); the
+  central setting `agent_editable_workflows` has `kind: additive`.
+- **What.** Add a workflow file directly in `.github/workflows/` (lower-case name), or extend one that
+  is not locked: new jobs, steps at the end of an existing job, new matrix values, new values in a
+  list input (such as code scanning `languages`), new `schedule` entries, a new `push` or
+  `pull_request` trigger. Nothing that exists is removed, narrowed or changed; a workflow is never
+  deleted or renamed.
+- **Every added step** only `uses:` an action from the list, pinned to a full commit id that a workflow
+  of the base commit already pins for that action (or that the list names), with only the inputs the
+  list allows, each value matching its pattern. Never `run:`, `env:`, `shell:`, a local action or a
+  Docker action. `actions/checkout` always with `persist-credentials: false` and no `ref`,
+  `repository`, `path` or `token`. The code scanning `init` and `analyze` actions only in a new job,
+  with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts;
+  `init` only with `build-mode: none` and the language ids that need no build (a build would run the
+  pull request's own build tooling before anyone reviews it).
+- **Every added job** sets its own permissions, at most `contents: read`, `actions: read` and
+  `security-events: write`, a `timeout-minutes` (at most 360) and a GitHub-hosted runner; never
+  `container`, `services`, `environment`, `env`, `defaults`, `continue-on-error`, `outputs` or a
+  reusable call. A new file has `permissions: {}` at the top and no `concurrency` (a fixed group could
+  cancel another workflow's run).
+- **No secrets and no expressions.** No `secrets` anywhere in the added text, and no `${{ }}` other than
+  `${{ matrix.<name> }}`; a matrix value that feeds an input must match that input's pattern, and new
+  matrix values may not reach a `run:`, `env:` or `runs-on:` line.
+- **Text read one way only.** No byte order mark, carriage return or tab; added lines printable ASCII;
+  no YAML anchor, alias, tag, merge key, duplicate key or second document; no value that YAML 1.1 and
+  GitHub read differently (`yes`, `no`, `on`, `off`, octal); the file is not executable. The result
+  must also pass WF-01 (pins, permissions, timeouts, the reserved "Final verdict" name).
+- **Locked whatever the task.** By name: the gate, release, self-improve (and every `self-improve*`
+  and `release*` file), nightly, watch, full-scan, auto-merge and `codeql` workflows. By content: any
+  reusable workflow (`workflow_call`, shared with product repos), any workflow with a trigger other
+  than `push`, `pull_request`, `schedule`, `workflow_dispatch` or `merge_group`, or that reads a
+  secret, names an environment, calls a reusable workflow or holds a permission beyond the three
+  above. The gate, full scan and CodeQL workflows are locked both ways, so the harness repo's own
+  extra scanning goes in a new file.
+- **Refused before it runs.** A pull request's workflows run before anyone reviews it, so the
+  runner's guard applies this rule to the patch before it is pushed: a rule-breaking workflow never
+  reaches a branch, the task stops with the reason on its issue (`protected_path` and the rule's
+  words) and a person takes over. HX-BOTPR checks the pull request again from the base commit.
+- **The coverage detector's route.** A code scanning gap in the harness repo that a listed, pinned
+  action can read without a build becomes a normal `harness-fix` task whose "May change:" line names
+  `.github/workflows/code-scan-extra.yml` and `harness/CHANGELOG.md` (with the kind off, or for a
+  language only a build can scan, it stays a person's issue). The guide lists that file's triggers and schedule, so the agent keeps to them.
+- **Engines.** Built and tested for engine `runner`. Engine `cloud-agent` is judged by the same
+  HX-BOTPR rule, but its agent hooks refuse workflow edits, so in practice it cannot use the exception.
+- **Later.** Added `run:` steps (scanners with no action) need a per-run approval by a person before
+  they run; not built.
 
 ## 8. Azure rows and alerts
 
@@ -576,4 +633,4 @@ scenarios.
 |---|---|
 | Automatic repair of settings and ruleset drift | Needs an admin token in a workflow; a stolen or misused token could switch the gate off. Drift is detected nightly and repaired by a person with `repo-baseline plan --apply`. |
 | Auto-merge of any harness, security or agent pull request | A person reviews and merges every change; no harness identity can approve or merge. |
-| An agent editing workflows, rollout, suppressions or its own instructions | Those decide what the gate does; only the narrow code scanning exception above exists. |
+| An agent editing workflows, rollout, suppressions or its own instructions | Those decide what the gate does; only the two workflow exceptions in section 7 exist (values added to a code scanning workflow, and additions under the additive rule), never a removal, a `run:` step or a secret. |

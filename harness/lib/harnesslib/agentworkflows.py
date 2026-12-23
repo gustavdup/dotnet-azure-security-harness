@@ -1,0 +1,765 @@
+"""Workflows an agent may add to (4.0.0, owner decision 23 Dec 2026, DECISIONS-4.0 D13). Agent-locked.
+
+In the harness repo only, a task of category new-gate or harness-fix with a person's go-ahead may add a
+workflow file, or extend one that is not locked, when the task's harness-written "May change:" line
+names that exact path. Additive only: nothing that exists is removed, narrowed or changed. HX-BOTPR and
+the runner's guard before push (botpr.workflow_edit_problems) call problems(); the rule always runs
+from the base commit's harness code, so a pull request can never bring its own rule.
+
+What an added part may hold, because a pull request's workflows run before anyone reviews it:
+- steps that only `uses:` an action from harness/config/agent-workflow-actions.yml (locked), pinned
+  to a full commit id the base commit's workflows already use for that action (or listed there),
+  with only the inputs that file allows; never `run:`, `env:`, `shell:` or a local or Docker action;
+- jobs with their own permissions, at most contents: read, actions: read, security-events: write,
+  a timeout, a hosted runner; never `container`, `services`, `environment`, `env` or a reusable call;
+- triggers push, pull_request and schedule only; filters only on a new trigger; an existing trigger
+  stays as it is, except that schedule may gain entries;
+- no `secrets`, and no expression other than `${{ matrix.<name> }}` (whose values must then pass the
+  input's own pattern).
+Locked whatever the task: self-improve*, release* and every gate workflow by name; by content any
+workflow that is reusable (workflow_call, shared with product repos), has a trigger other than push,
+pull_request, schedule, workflow_dispatch or merge_group, reads a secret, names an environment, calls
+a reusable workflow or holds any write permission other than security-events.
+
+Text is checked before YAML is read: no byte order mark, carriage return or tab, added lines printable
+ASCII, no anchor, alias, tag, merge key, duplicate key or second document, no YAML 1.1-only scalar
+(yes, no, on, off, octal, sexagesimal) a GitHub parser would read differently.
+"""
+from __future__ import annotations
+
+import difflib
+import fnmatch
+import re
+from pathlib import Path, PurePosixPath
+
+import yaml
+
+KIND = "additive"
+HARNESS_HOME = Path(__file__).resolve().parents[2]
+CONFIG_REL = "harness/config/agent-workflow-actions.yml"
+CONFIG = HARNESS_HOME / "config" / "agent-workflow-actions.yml"
+# HX-VERSIONS lists every action and runner a workflow may use (agent-locked); an added part must use listed ones.
+VERSIONS = HARNESS_HOME / "versions.yml"
+WORKFLOWS_DIR = ".github/workflows"
+# The workflow the coverage detector names for a code scanning gap an allowlisted action can read.
+SCAN_WORKFLOW = ".github/workflows/code-scan-extra.yml"
+# Its guide entry (harness/docs/USING.md) lists this schedule; a different cron would leave the guide stale.
+SCAN_CRON = "23 5 * * 1"
+
+NEVER_EDITABLE = frozenset({"pr-gate", "gate", "release", "self-improve", "repo-nightly", "repo-watch",
+                            "full-scan", "full-scan-harness", "dependabot-auto-merge", "codeql"})
+NEVER_PREFIXES = ("self-improve", "release")
+SAFE_TRIGGERS = frozenset({"push", "pull_request", "schedule", "workflow_dispatch", "merge_group"})
+NEW_TRIGGERS = ("push", "pull_request", "schedule")
+FILTER_LISTS = ("branches", "tags", "paths", "types")
+ALLOWED_PERMISSIONS = {"contents": {"read", "none"}, "actions": {"read", "none"},
+                       "security-events": {"read", "write", "none"}}
+NEW_FILE_TOP = ("name", "on", "permissions", "jobs")
+NEW_JOB_KEYS = ("name", "runs-on", "permissions", "needs", "if", "strategy", "timeout-minutes", "steps")
+NEW_STEP_KEYS = ("name", "id", "uses", "with", "timeout-minutes")
+MAX_TIMEOUT = 360
+
+_PATH = re.compile(r"^\.github/workflows/[a-z0-9][a-z0-9-]{0,60}\.ya?ml$")
+_USES = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$")
+_PIN_IN_TEXT = re.compile(r"uses:\s*['\"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_./-]*)?@([0-9a-f]{40})['\"]?"
+                          r"(?:[ ]+#[ ]*(\S+))?")
+_MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+_RUNNER = re.compile(r"^(ubuntu|windows|macos)-[a-z0-9.]{1,12}$")
+_CRON = re.compile(r"^[0-9*/,-]+( [0-9*/,-]+){4}$")
+_PLAIN = re.compile(r"^[A-Za-z0-9_.+/*-]{1,80}$")
+_IF = re.compile(r"^[A-Za-z0-9_.' =!&|()-]{1,200}$")
+_NAME = re.compile(r"^[A-Za-z0-9_ .,:()/+-]{1,80}$")
+_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,50}$")
+_YAML11 = re.compile(r"^(?:y|n|yes|no|on|off|[-+]?0[0-7]+|[-+]?0x[0-9a-fA-F]+|[-+]?0b[01]+|[-+]?\d+(?::\d+)+(?:\.\d*)?|"
+                     r"[-+]?\.(?:inf|nan))$", re.I)
+
+
+class Refused(Exception):
+    """The text cannot be read in one safe way: nothing about it can be proven."""
+
+
+# ---------------------------------------------------------------- the action list (harness tree only)
+
+
+def load_actions(path: Path | None = None) -> dict:
+    """The allowlist, checked. Unreadable or malformed raises Refused: no action is then allowed."""
+    p = Path(path or CONFIG)
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise Refused(f"{CONFIG_REL} cannot be read ({type(exc).__name__})") from None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("actions"), list):
+        raise Refused(f"{CONFIG_REL}: version 1 and an actions list are needed")
+    actions = []
+    for i, a in enumerate(data["actions"]):
+        if not isinstance(a, dict) or not set(a) <= {"uses", "inputs", "list_inputs", "require", "new_jobs_only"} \
+                or not isinstance(a.get("uses"), str) or not isinstance(a.get("inputs") or {}, dict):
+            raise Refused(f"{CONFIG_REL}: actions[{i}] is not an action entry")
+        try:
+            inputs = {str(k): re.compile(str(v)) for k, v in (a.get("inputs") or {}).items()}
+        except re.error:
+            raise Refused(f"{CONFIG_REL}: actions[{i}] has a pattern that is not a regular expression") from None
+        actions.append({"uses": a["uses"].lower(), "inputs": inputs, "list_inputs": [str(x) for x in a.get("list_inputs") or []],
+                        "require": {str(k): str(v) for k, v in (a.get("require") or {}).items()},
+                        "new_jobs_only": a.get("new_jobs_only") is True})
+    pins: dict = {}
+    for i, p_ in enumerate(data.get("pins") or []):
+        if not isinstance(p_, dict) or not re.fullmatch(r"[0-9a-f]{40}", str(p_.get("sha") or "")) \
+                or not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", str(p_.get("action") or "").lower()):
+            raise Refused(f"{CONFIG_REL}: pins[{i}] needs action (owner/repo) and sha (40 characters)")
+        pins.setdefault(str(p_["action"]).lower(), set()).add(str(p_["sha"]))
+    return {"actions": actions, "pins": pins}
+
+
+def _entry_for(action: str, cfg: dict) -> dict | None:
+    for a in cfg["actions"]:
+        if fnmatch.fnmatchcase(action, a["uses"]) and action.count("/") == a["uses"].count("/"):
+            return a
+    return None
+
+
+def listed_in_versions(path: Path | None = None) -> tuple:
+    """({action owner/repo}, {runner labels}) harness/versions.yml lists. Unreadable raises Refused."""
+    try:
+        data = yaml.safe_load(Path(path or VERSIONS).read_text(encoding="utf-8"))
+        comps = [c for c in data["components"] if isinstance(c, dict)]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise Refused(f"harness/versions.yml cannot be read ({type(exc).__name__})") from None
+    return ({str(c.get("id")).lower() for c in comps if c.get("type") == "action"},
+            {str(c.get("id")).lower() for c in comps if c.get("type") == "runner"})
+
+
+def known_pins(root, cfg: dict | None = None) -> dict:
+    """{owner/repo: {commit id: {version comments}}} the workflows in root's .github/workflows pin,
+    plus the list's pins (no comment known: any `vX...` comment)."""
+    out: dict = {}
+    for k, v in ((cfg or {}).get("pins") or {}).items():
+        for sha in v:
+            out.setdefault(k, {}).setdefault(sha, set())
+    d = Path(root) / WORKFLOWS_DIR if root is not None else None
+    if d is not None and d.is_dir() and not d.is_symlink():
+        for f in sorted(d.iterdir()):
+            if f.suffix in (".yml", ".yaml") and f.is_file() and not f.is_symlink():
+                for m in _PIN_IN_TEXT.finditer(f.read_bytes().decode("utf-8", "replace")):
+                    got = out.setdefault(m.group(1).lower(), {}).setdefault(m.group(2), set())
+                    if m.group(3):
+                        got.add(m.group(3))
+    return out
+
+
+def _workflow_names(root) -> list:
+    d = Path(root) / WORKFLOWS_DIR if root is not None else None
+    if d is None or not d.is_dir():
+        return []
+    return [f.name for f in d.iterdir()]
+
+
+# ---------------------------------------------------------------- reading the text
+
+
+class _Strict(yaml.SafeLoader):
+    pass
+
+
+def _mapping(loader, node, deep=False):
+    seen = set()
+    for k, _v in node.value:
+        if k.tag == "tag:yaml.org,2002:merge":
+            raise Refused("a merge key (<<)")
+        key = loader.construct_object(k, deep=deep)
+        if key in seen:
+            raise Refused(f"the key {str(key)[:40]!r} appears twice in one mapping")
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def _plain_scalars(node, out, key=False):
+    if isinstance(node, yaml.ScalarNode):
+        if node.style is None and not key:
+            out.append(node.value)
+    elif isinstance(node, yaml.SequenceNode):
+        for x in node.value:
+            _plain_scalars(x, out)
+    elif isinstance(node, yaml.MappingNode):
+        for k, v in node.value:
+            if not (isinstance(k, yaml.ScalarNode) and k.value == "on"):
+                _plain_scalars(k, out, key=False)
+            _plain_scalars(v, out)
+
+
+def parse(text: str) -> dict:
+    """The workflow as one mapping, read strictly (see the module text). Raises Refused."""
+    if text.startswith("﻿"):
+        raise Refused("a byte order mark")
+    if "\r" in text:
+        raise Refused("a carriage return")
+    if "\t" in text:
+        raise Refused("a tab character")
+    try:
+        for tok in yaml.scan(text):
+            if isinstance(tok, (yaml.AnchorToken, yaml.AliasToken, yaml.TagToken)):
+                raise Refused("an anchor, alias or tag")
+            if isinstance(tok, (yaml.DocumentEndToken, yaml.DirectiveToken)):
+                raise Refused("a document end or directive")
+        nodes = list(yaml.compose_all(text, Loader=_Strict))
+        if len(nodes) != 1 or nodes[0] is None:
+            raise Refused("not exactly one YAML document")
+        odd: list = []
+        _plain_scalars(nodes[0], odd)
+        bad = [x for x in odd if _YAML11.match(x)]
+        if bad:
+            raise Refused(f"a value YAML parsers read differently: {bad[0][:20]!r} (quote it)")
+        doc = yaml.load(text, Loader=_Strict)  # noqa: S506 - _Strict is a SafeLoader
+    except yaml.YAMLError as exc:
+        raise Refused(f"not valid YAML ({str(exc).splitlines()[0][:80]})") from None
+    if not isinstance(doc, dict):
+        raise Refused("not a mapping")
+    return doc
+
+
+def triggers(doc: dict) -> dict:
+    on = doc.get("on", doc.get(True))
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {str(t): None for t in on}
+    if isinstance(on, dict):
+        return {str(k): v for k, v in on.items()}
+    return {}
+
+
+def _walk_strings(v):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            yield str(k)
+            yield from _walk_strings(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _walk_strings(x)
+    elif isinstance(v, str):
+        yield v
+
+
+def _permission_problems(perm, where: str) -> list:
+    if perm is None or perm == {}:
+        return []
+    if not isinstance(perm, dict):
+        return [f"{where}: permissions {str(perm)[:20]} (a write-all or read-all token)"]
+    out = []
+    for k, v in perm.items():
+        if str(v) not in ALLOWED_PERMISSIONS.get(str(k), {"none"}):
+            out.append(f"{where}: {k}: {v}")
+    return out
+
+
+def locked_by_content(text: str) -> str:
+    """Why a workflow is never agent-editable by what it holds ('' when it is not locked that way)."""
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return "it is not valid YAML"
+    if not isinstance(doc, dict):
+        return "it is not a workflow mapping"
+    trig = set(triggers(doc))
+    if "workflow_call" in trig:
+        return "a reusable workflow (workflow_call): shared with product repos"
+    other = sorted(trig - SAFE_TRIGGERS)
+    if other:
+        return f"it runs on {', '.join(other)}"
+    if re.search(r"\bsecrets\b", text):
+        return "it reads secrets"
+    if re.search(r"(?m)^\s*environment\s*:", text):
+        return "it uses an environment"
+    perms = _permission_problems(doc.get("permissions"), "top level")
+    for jid, job in (doc.get("jobs") or {}).items() if isinstance(doc.get("jobs"), dict) else ():
+        if isinstance(job, dict):
+            if "uses" in job:
+                return f"job {jid} calls a reusable workflow"
+            perms += _permission_problems(job.get("permissions"), f"job {jid}")
+    if perms:
+        return f"it holds a permission beyond contents: read, actions: read and security-events: write ({perms[0][:80]})"
+    return ""
+
+
+def locked_by_name(rel: str) -> str:
+    stem = PurePosixPath(rel).stem.lower()
+    if stem in NEVER_EDITABLE or stem.startswith(NEVER_PREFIXES):
+        return "a gate, release or self-improvement workflow"
+    return ""
+
+
+# ---------------------------------------------------------------- what an added part may hold
+
+
+def _expr_problems(value, where: str) -> list:
+    out = []
+    for s in _walk_strings(value):
+        rest = _MATRIX_REF.sub("", s)
+        if "${{" in rest or "}}" in rest:
+            out.append(f"{where}: an expression other than ${{{{ matrix.<name> }}}}: {s[:60]!r}")
+        if re.search(r"\bsecrets\b", s, re.I):
+            out.append(f"{where}: names secrets")
+    return out
+
+
+def _scalar_text(v) -> str | None:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, str)) and not isinstance(v, bool):
+        return str(v)
+    return None
+
+
+def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, added_matrix: dict | None = None) -> list:
+    """One with: value of an added step (or the added part of an existing list input)."""
+    rx = next((r for k, r in entry["inputs"].items() if fnmatch.fnmatchcase(key, k)), None)
+    if rx is None:
+        return [f"{where}: input {key!r} is not allowed for {entry['uses']} ({CONFIG_REL})"]
+    text = _scalar_text(value)
+    if text is None:
+        return [f"{where}: input {key} is not a plain value"]
+    m = _MATRIX_REF.fullmatch(text.strip())
+    if m:
+        name = m.group(1)
+        if name not in matrix:
+            return [f"{where}: input {key} names matrix.{name}, which the job does not have"]
+        vals = (added_matrix or {}).get(name, matrix[name]) if added_matrix is not None else matrix[name]
+        values = [_scalar_text(x) for x in vals]
+    elif "${{" in text:
+        return [f"{where}: input {key}: an expression inside a longer value"]
+    elif key in entry["list_inputs"]:
+        values = [t for t in re.split(r"[\s,]+", text) if t]
+    else:
+        values = [text]
+    bad = [v for v in values if v is None or not rx.fullmatch(v)]
+    if bad:
+        return [f"{where}: input {key}: value {str(bad[0])[:40]!r} is not allowed"]
+    return []
+
+
+def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, matrix: dict) -> list:
+    if not isinstance(step, dict):
+        return [f"{where}: not a step mapping"]
+    extra = sorted(set(map(str, step)) - set(NEW_STEP_KEYS))
+    if extra:
+        return [f"{where}: {', '.join(extra)} (an added step only uses an action: name, id, uses, with, timeout-minutes)"]
+    uses = str(step.get("uses") or "")
+    m = _USES.match(uses)
+    if not m:
+        return [f"{where}: uses {uses[:80]!r} is not owner/repo@<40-character commit id>"]
+    repo = f"{m.group(1)}/{m.group(2)}".lower()
+    action = (repo + m.group(3)).lower()
+    entry = _entry_for(action, cfg)
+    if entry is None:
+        return [f"{where}: {action} is not in {CONFIG_REL}"]
+    out = []
+    if repo not in cfg.get("versions_actions", ()):
+        out.append(f"{where}: {repo} is not listed in harness/versions.yml (HX-VERSIONS would fail)")
+    if m.group(4) not in pins.get(repo, {}):
+        out.append(f"{where}: {action}@{m.group(4)[:12]} is a commit no workflow of the base commit pins for {repo}")
+    if entry["new_jobs_only"] and not new_job:
+        out.append(f"{where}: {action} may only be added in a new job")
+    with_ = step.get("with") or {}
+    if not isinstance(with_, dict):
+        return out + [f"{where}: with is not a mapping"]
+    for k, v in with_.items():
+        out += _input_problems(entry, str(k), v, f"{where}.with", matrix)
+    for k, v in entry["require"].items():
+        if _scalar_text(with_.get(k)) != v:
+            out.append(f"{where}: {action} needs with: {k}: {v}")
+    if "timeout-minutes" in step and not (isinstance(step["timeout-minutes"], int) and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
+        out.append(f"{where}: timeout-minutes must be 1 to {MAX_TIMEOUT}")
+    for k in ("name", "id"):
+        if k in step and not (_NAME if k == "name" else _ID).match(_MATRIX_REF.sub("x", str(step[k]))):
+            out.append(f"{where}: {k} {str(step[k])[:40]!r} has characters that are not allowed")
+    return out
+
+
+def _matrix_of(job: dict, where: str, out: list) -> dict:
+    strat = job.get("strategy")
+    if strat is None:
+        return {}
+    if not isinstance(strat, dict) or not set(map(str, strat)) <= {"matrix", "fail-fast", "max-parallel"}:
+        out.append(f"{where}.strategy: only matrix, fail-fast and max-parallel")
+        return {}
+    mx = strat.get("matrix") or {}
+    if not isinstance(mx, dict):
+        out.append(f"{where}.strategy.matrix: not a mapping")
+        return {}
+    for k, v in mx.items():
+        if str(k) in ("include", "exclude") or not isinstance(v, list) or not v:
+            out.append(f"{where}.strategy.matrix.{k}: only plain lists of values")
+        elif any(_scalar_text(x) is None or not _PLAIN.match(_scalar_text(x)) for x in v):
+            out.append(f"{where}.strategy.matrix.{k}: a value that is not plain")
+    return {str(k): v for k, v in mx.items() if isinstance(v, list)}
+
+
+def _new_job_problems(jid, job, cfg: dict, pins: dict) -> list:
+    where = f"jobs.{jid}"
+    if not isinstance(job, dict):
+        return [f"{where}: not a job mapping"]
+    out = []
+    if not _ID.match(str(jid)) or str(jid).lower() == "verdict":
+        out.append(f"{where}: the job id is not allowed")
+    extra = sorted(set(map(str, job)) - set(NEW_JOB_KEYS))
+    if extra:
+        out.append(f"{where}: {', '.join(extra)} (an added job holds only {', '.join(NEW_JOB_KEYS)})")
+    if not isinstance(job.get("permissions"), dict):
+        out.append(f"{where}: an added job sets its own permissions")
+    else:
+        out += _permission_problems(job["permissions"], where)
+    t = job.get("timeout-minutes")
+    if not (isinstance(t, int) and not isinstance(t, bool) and 0 < t <= MAX_TIMEOUT):
+        out.append(f"{where}: timeout-minutes 1 to {MAX_TIMEOUT} is needed")
+    if not _RUNNER.match(str(job.get("runs-on") or "")) or str(job.get("runs-on")).lower() not in cfg.get("versions_runners", ()):
+        out.append(f"{where}: runs-on must be a GitHub-hosted runner listed in harness/versions.yml "
+                   f"({', '.join(sorted(cfg.get('versions_runners', ()))) or 'none'})")
+    if "if" in job and not _IF.match(str(job["if"])):
+        out.append(f"{where}: if has characters that are not allowed")
+    needs = job.get("needs", [])
+    if not all(isinstance(n, str) and _ID.match(n) for n in (needs if isinstance(needs, list) else [needs])):
+        out.append(f"{where}: needs must name jobs")
+    if "name" in job and not _NAME.match(_MATRIX_REF.sub("x", str(job["name"]))):
+        out.append(f"{where}: name has characters that are not allowed")
+    matrix = _matrix_of(job, where, out)
+    steps = job.get("steps")
+    if not isinstance(steps, list) or not steps:
+        out.append(f"{where}: an added job needs steps")
+        steps = []
+    for i, s in enumerate(steps):
+        out += _new_step_problems(s, f"{where}.steps[{i}]", cfg, pins, True, matrix)
+    return out
+
+
+# ---------------------------------------------------------------- growth of what exists
+
+
+def _trigger_problems(b: dict, h: dict) -> list:
+    out = []
+    for name, bc in b.items():
+        if name not in h:
+            out.append(f"on.{name}: removed")
+            continue
+        hc = h[name]
+        if bc == hc:
+            continue
+        if name == "schedule":
+            if not isinstance(bc, list) or not isinstance(hc, list) or any(x not in hc for x in bc):
+                out.append("on.schedule: an existing entry was removed or changed")
+            else:
+                out += _schedule_problems([x for x in hc if x not in bc])
+            continue
+        out.append(f"on.{name}: changed (an existing trigger stays as it is; only schedule may gain entries)")
+    for name, hc in h.items():
+        if name in b:
+            continue
+        if name not in NEW_TRIGGERS:
+            out.append(f"on.{name}: an agent may add only {', '.join(NEW_TRIGGERS)}")
+        elif name == "schedule":
+            out += _schedule_problems(hc if isinstance(hc, list) else [hc])
+        elif hc is not None:
+            if not isinstance(hc, dict) or not set(map(str, hc)) <= set(FILTER_LISTS) \
+                    or any(not isinstance(v, list) or any(not isinstance(x, str) or not _PLAIN.match(x) for x in v)
+                           for v in hc.values()):
+                out.append(f"on.{name}: only lists of plain branches, tags, paths or types")
+    return out
+
+
+def _schedule_problems(entries) -> list:
+    return [f"on.schedule: {str(e)[:40]} is not one cron entry" for e in entries
+            if not (isinstance(e, dict) and set(e) == {"cron"} and isinstance(e["cron"], str) and _CRON.match(e["cron"]))]
+
+
+def _existing_job_problems(jid, bj, hj, cfg: dict, pins: dict) -> list:
+    where = f"jobs.{jid}"
+    if not isinstance(bj, dict) or not isinstance(hj, dict):
+        return [] if bj == hj else [f"{where}: changed"]
+    out = []
+    for k in bj:
+        if k not in hj:
+            out.append(f"{where}.{k}: removed")
+    for k in hj:
+        if k not in bj:
+            out.append(f"{where}.{k}: added to an existing job (only steps at its end and matrix values may be added)")
+    added_matrix: dict = {}
+    for k in set(bj) & set(hj):
+        if bj[k] == hj[k]:
+            continue
+        if k == "strategy":
+            out += _matrix_growth(bj[k], hj[k], where, added_matrix)
+        elif k != "steps":
+            out.append(f"{where}.{k}: changed")
+    matrix = {}
+    strat = hj.get("strategy")
+    if isinstance(strat, dict) and isinstance(strat.get("matrix"), dict):
+        matrix = {str(k): v for k, v in strat["matrix"].items() if isinstance(v, list)}
+    bs, hs = bj.get("steps") or [], hj.get("steps") or []
+    if not isinstance(bs, list) or not isinstance(hs, list) or len(hs) < len(bs):
+        return out + [f"{where}.steps: removed"]
+    for i, (x, y) in enumerate(zip(bs, hs)):
+        out += _existing_step_problems(x, y, f"{where}.steps[{i}]", cfg, matrix)
+    for i, s in enumerate(hs[len(bs):], start=len(bs)):
+        out += _new_step_problems(s, f"{where}.steps[{i}]", cfg, pins, False, matrix)
+    # New matrix values reach whatever reads them: each use must be an input of a listed action (whose
+    # pattern every new value must pass) or a name. Anything else (run:, env:, runs-on:, if:) is refused.
+    if added_matrix:
+        out += _matrix_use_problems(hj, where, cfg, matrix, added_matrix)
+    return out
+
+
+def _paths_of(v, path=()):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            yield from _paths_of(x, path + (str(k),))
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            yield from _paths_of(x, path + (i,))
+    elif isinstance(v, str):
+        yield path, v
+
+
+def _matrix_use_problems(job: dict, where: str, cfg: dict, matrix: dict, added: dict) -> list:
+    out = []
+    names = "|".join(re.escape(n) for n in added)
+    use = re.compile(r"\bmatrix\.(" + names + r")\b")
+    for path, s in _paths_of({k: v for k, v in job.items() if k != "strategy"}):
+        if not use.search(s):
+            continue
+        at = f"{where}.{'.'.join(map(str, path))}"
+        if path and path[-1] == "name":
+            continue
+        if len(path) == 4 and path[0] == "steps" and path[2] == "with":
+            step = job["steps"][path[1]]
+            m = _USES.match(str(step.get("uses") or "")) if isinstance(step, dict) else None
+            entry = _entry_for(f"{m.group(1)}/{m.group(2)}{m.group(3)}".lower(), cfg) if m else None
+            ref = _MATRIX_REF.fullmatch(s.strip())
+            if entry is not None and ref:
+                out += _input_problems(entry, str(path[3]), s, at.rsplit(".", 1)[0], matrix, added)
+                continue
+        out.append(f"{at}: reads matrix values that gained values; only an input of an action in {CONFIG_REL} may")
+    return out
+
+
+def _matrix_growth(bs, hs, where: str, added: dict) -> list:
+    if not isinstance(bs, dict) or not isinstance(hs, dict) or set(bs) != set(hs):
+        return [f"{where}.strategy: changed (only matrix lists may gain values)"]
+    out = []
+    for k in bs:
+        if bs[k] == hs[k]:
+            continue
+        if k != "matrix" or not isinstance(bs[k], dict) or not isinstance(hs[k], dict) or set(bs[k]) != set(hs[k]):
+            out.append(f"{where}.strategy.{k}: changed")
+            continue
+        for mk in bs[k]:
+            bv, hv = bs[k][mk], hs[k][mk]
+            if bv == hv:
+                continue
+            if str(mk) in ("include", "exclude") or not isinstance(bv, list) or not isinstance(hv, list) \
+                    or any(x not in hv for x in bv):
+                out.append(f"{where}.strategy.matrix.{mk}: changed or a value removed")
+                continue
+            new = [x for x in hv if x not in bv]
+            if any(_scalar_text(x) is None or not _PLAIN.match(_scalar_text(x)) for x in new):
+                out.append(f"{where}.strategy.matrix.{mk}: an added value that is not plain")
+            added[str(mk)] = new
+    return out
+
+
+def _existing_step_problems(bs, hs, where: str, cfg: dict, matrix: dict) -> list:
+    if bs == hs:
+        return []
+    if not isinstance(bs, dict) or not isinstance(hs, dict) or set(bs) != set(hs):
+        return [f"{where}: changed (an existing step may only gain values in a list input)"]
+    out = []
+    for k in bs:
+        if bs[k] == hs[k]:
+            continue
+        if k != "with" or not isinstance(bs[k], dict) or not isinstance(hs[k], dict) or set(bs[k]) != set(hs[k]):
+            out.append(f"{where}.{k}: changed")
+            continue
+        m = _USES.match(str(bs.get("uses") or ""))
+        entry = _entry_for((f"{m.group(1)}/{m.group(2)}{m.group(3)}").lower(), cfg) if m else None
+        for ik in bs[k]:
+            bv, hv = bs[k][ik], hs[k][ik]
+            if bv == hv:
+                continue
+            if entry is None or ik not in entry["list_inputs"] or "${{" in str(bv) + str(hv):
+                out.append(f"{where}.with.{ik}: changed (only a list input of an action in {CONFIG_REL} may gain values)")
+                continue
+            bt = [t for t in re.split(r"[\s,]+", str(bv)) if t]
+            ht = [t for t in re.split(r"[\s,]+", str(hv)) if t]
+            if any(t not in ht for t in bt):
+                out.append(f"{where}.with.{ik}: a value was removed")
+                continue
+            out += _input_problems(entry, str(ik), ", ".join(t for t in ht if t not in bt), f"{where}.with", matrix)
+    return out
+
+
+# ---------------------------------------------------------------- the rule
+
+
+def _comment_problems(lines: list, pins: dict) -> list:
+    """Each added `uses:` line carries the `# vX.Y.Z` comment HX-VERSIONS reads, the one the base commit
+    uses for the same commit (any `v...` when the base has none for it)."""
+    out = []
+    for line in lines:
+        if not re.match(r"^\s*(-\s+)?uses:", line):
+            continue
+        m = _PIN_IN_TEXT.search(line)
+        if not m:
+            continue          # not a pinned action: the step check names it
+        known = pins.get(m.group(1).lower(), {}).get(m.group(2), set())
+        c = m.group(3) or ""
+        if not re.fullmatch(r"v\d[0-9A-Za-z.+-]{0,30}", c) or (known and c not in known):
+            want = " or ".join(sorted(known)) if known else "vX.Y.Z"
+            out.append(f"{line.strip()[:70]}: needs the version comment '# {want}' after the pin")
+    return out
+
+
+def _added_lines(base_text: str | None, head_text: str) -> list:
+    if base_text is None:
+        return head_text.split("\n")
+    sm = difflib.SequenceMatcher(None, base_text.split("\n"), head_text.split("\n"), autojunk=False)
+    hl = head_text.split("\n")
+    return [line for tag, _i1, _i2, j1, j2 in sm.get_opcodes() if tag in ("replace", "insert") for line in hl[j1:j2]]
+
+
+def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=(), ref_root=None,
+             head_executable: bool = False, actions_file: Path | None = None) -> list:
+    """Why this change to a workflow is not an additive change an agent may make ([] when it is).
+    base_text None: the file is new. ref_root: a tree with the base commit's .github/workflows (the
+    pins and the names in use). The category, go-ahead, repo and kind checks are botpr's."""
+    rel = str(rel or "")
+    if not _PATH.match(rel):
+        return [f"an agent adds or extends only a workflow directly in {WORKFLOWS_DIR}/ with a lower-case name "
+                "(letters, digits, hyphens; .yml or .yaml)"]
+    if rel not in {str(p) for p in plan_paths or () if not any(c in str(p) for c in "*?[")}:
+        return ["the task's May change line does not name this workflow (exactly, not by a pattern)"]
+    if head_text is None:
+        return ["a workflow may not be deleted"]
+    why = locked_by_name(rel)
+    if why:
+        return [f"never agent-editable: {why}"]
+    if base_text is not None:
+        why = locked_by_content(base_text)
+        if why:
+            return [f"never agent-editable: {why}"]
+    else:
+        stem = PurePosixPath(rel).stem.lower()
+        twin = [n for n in _workflow_names(ref_root) if PurePosixPath(n).stem.lower() == stem and n != PurePosixPath(rel).name]
+        if twin:
+            return [f"a workflow named {twin[0]} already exists: extend that file"]
+    if head_executable:
+        return ["the workflow file is executable (mode 100755)"]
+    try:
+        cfg = load_actions(actions_file)
+        cfg["versions_actions"], cfg["versions_runners"] = listed_in_versions()
+        h = parse(head_text)
+        b = parse(base_text) if base_text is not None else None
+    except Refused as exc:
+        return [f"the workflow cannot be read in one safe way: {exc}"]
+    bad = [line for line in _added_lines(base_text, head_text) if any(not (" " <= c <= "~") for c in line)]
+    if bad:
+        return [f"an added line has a character outside printable ASCII: {bad[0][:60]!r}"]
+    why = locked_by_content(head_text)
+    if why:
+        return [f"the change makes it a workflow agents may not hold: {why}"]
+    pins = known_pins(ref_root, cfg)
+    out: list = []
+    if b is None:
+        extra = sorted(set(map(str, h)) - set(NEW_FILE_TOP) - {"True"})
+        if extra:
+            out.append(f"top level: {', '.join(extra)} (a new workflow holds only {', '.join(NEW_FILE_TOP)})")
+        if h.get("permissions", None) != {}:
+            out.append("top level: permissions must be {} (each job sets its own)")
+        if "name" in h and not _NAME.match(str(h["name"])):
+            out.append("top level: name has characters that are not allowed")
+        out += _trigger_problems({}, triggers(h))
+        bj: dict = {}
+    else:
+        for k in b:
+            if k not in h:
+                out.append(f"top level: {k} removed")
+        for k in h:
+            if k in ("on", True, "jobs"):
+                continue
+            if k not in b:
+                out.append(f"top level: {k} added")
+            elif b[k] != h[k]:
+                out.append(f"top level: {k} changed")
+        out += _trigger_problems(triggers(b), triggers(h))
+        bj = b.get("jobs") or {}
+        if not isinstance(bj, dict):
+            return ["jobs is not a mapping"]
+    if not triggers(h):
+        out.append("on: no trigger")
+    hj = h.get("jobs")
+    if not isinstance(hj, dict) or not hj:
+        return out + ["jobs: none"]
+    for jid in bj:
+        if jid not in hj:
+            out.append(f"jobs.{jid}: removed")
+    for jid, job in hj.items():
+        if jid in bj:
+            out += _existing_job_problems(jid, bj[jid], job, cfg, pins)
+        else:
+            out += _new_job_problems(jid, job, cfg, pins)
+            out += _expr_problems(job, f"jobs.{jid}")
+    new_on = {k: v for k, v in triggers(h).items() if b is None or k not in triggers(b) or triggers(b)[k] != v}
+    out += _expr_problems(new_on, "on")
+    if any(re.search(r"\bsecrets\b", line) for line in _added_lines(base_text, head_text)):
+        out.append("an added line names secrets")
+    out += _comment_problems(_added_lines(base_text, head_text), pins)
+    if not out:
+        from . import guards
+        res = guards.workflow_hardening({rel: head_text})
+        if res.status != "PASS":
+            out.append(f"WF-01 would fail: {res.detail[:200]}")
+    return list(dict.fromkeys(out))
+
+
+# ---------------------------------------------------------------- the coverage detector's route
+
+
+def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> list:
+    """detect_coverage.AGENT_FIX_ROUTES: a code scanning gap in the harness repo that an action of the
+    list can read (the capability table names a tool whose action is listed, and a base workflow pins
+    it) becomes a normal task: May change SCAN_WORKFLOW and the CHANGELOG. [] when it does not apply."""
+    if not is_harness_repo or KIND not in tuple(editable_kinds or ()) or cat not in ("harness-fix", "new-gate") \
+            or repo_root is None or gap.needs != "code-scanning" or gap.area not in ("language", "files") or not gap.tools:
+        return []
+    try:
+        cfg = load_actions()
+        from . import coverage
+        caps = coverage.load_capabilities(HARNESS_HOME)
+    except Exception:  # noqa: BLE001 - unreadable: no route (the person route stays)
+        return []
+    pins = known_pins(repo_root, cfg)
+    lang = str(gap.item).rpartition(":")[2] if gap.area == "files" else str(gap.item)
+    readable = False
+    for tool in gap.tools:
+        t = caps.tools.get(tool) or {}
+        uses = str((t.get("match") or {}).get("uses") or "").lower()
+        entry = _entry_for(uses, cfg) if uses.count("/") >= 1 else None
+        if entry is None or not pins.get("/".join(uses.split("/")[:2])):
+            continue
+        # A value of the tool's setting that covers the language and that the list allows for it.
+        setting = str((t.get("setting") or {}).get("input") or "")
+        rx = entry["inputs"].get(setting)
+        ids = [v for v, cov in (t.get("values") or {}).items() if lang in ((cov or {}).get("languages") or [])]
+        if rx is not None and any(rx.fullmatch(str(v)) for v in ids):
+            readable = True
+            break
+    if not readable:
+        return []
+    p = Path(repo_root) / SCAN_WORKFLOW
+    if p.is_symlink() or (p.exists() and not p.is_file()):
+        return []
+    if p.is_file():
+        text = p.read_bytes().decode("utf-8", "replace")
+        if locked_by_content(text) or problems(text, text, SCAN_WORKFLOW, (SCAN_WORKFLOW,), repo_root):
+            return []
+    return [SCAN_WORKFLOW, "harness/CHANGELOG.md"]
