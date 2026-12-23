@@ -96,10 +96,12 @@ def trees(tmp_path, base: dict, head: dict, ref: dict | None = None):
     return b, h, sorted(set(base) | set(head))
 
 
-def judge(tmp_path, head_text, before=None, rel=REL, kinds=KINDS, harness_repo=True, ref=None, **kw):
-    b, h, ch = trees(tmp_path, {rel: before}, {rel: head_text}, ref)
+def judge(tmp_path, head_text, before=None, rel=REL, kinds=KINDS, harness_repo=True, ref=None, window=True, **kw):
+    """window: the change also writes the agent-added.yml entry for each scan it adds (D14), as an agent must."""
+    head = {rel: head_text, **(G.window_for({rel: before}, {rel: head_text}) if window else {})}
+    b, h, ch = trees(tmp_path, {rel: before}, head, ref)
     if "allowed_paths" not in kw:
-        kw["allowed_paths"] = [rel, "harness/CHANGELOG.md"]
+        kw["allowed_paths"] = [rel, "harness/CHANGELOG.md", G.REGISTRY]
     return B.judge(facts(changed_files=ch, **kw), b, h, harness_repo, kinds)
 
 
@@ -158,6 +160,22 @@ def test_a_list_input_of_an_existing_step_may_gain_values(tmp_path):
     assert judge(tmp_path, base.replace("languages: ruby", "languages: ruby, python"), **add).ok
     refused(judge(tmp_path / "2", base.replace("languages: ruby", "languages: python"), **add), "removed")
     refused(judge(tmp_path / "3", base.replace("languages: ruby", "languages: ruby, 'x;y'"), **add), "not allowed")
+
+
+def test_added_scan_job_needs_registry_entry(tmp_path):
+    v = judge(tmp_path, NEW, window=False)
+    assert v.reason == "outside_category" and "code scanning job .github/workflows/scan-more.yml (ruby)" in " ".join(v.details)
+
+
+def test_added_language_needs_registry_entry(tmp_path):
+    v = judge(tmp_path, WIDER, before=EXT_BASE, window=False)
+    assert v.reason == "outside_category" and "is added without an entry" in " ".join(v.details)
+    assert judge(tmp_path / "2", WIDER, before=EXT_BASE).ok
+
+
+def test_scan_route_names_the_registry(tmp_path, hx):
+    repo, g = _central_gap(tmp_path, hx)
+    assert "harness/config/agent-added.yml" in AW.scan_route(g, "harness-fix", repo, True, KINDS)
 
 
 def test_a_new_trigger_may_be_added_to_a_push_only_workflow(tmp_path):
@@ -463,8 +481,11 @@ def _patch(tmp_path, base: dict, head: dict) -> tuple:
 
 
 def test_guard_patch_passes_the_new_workflow_and_refuses_a_run_step(tmp_path):
-    repo, patch = _patch(tmp_path / "ok", {}, {REL: NEW})
-    assert B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, plan_paths=(REL,)).ok
+    repo, patch = _patch(tmp_path / "ok", {}, {REL: NEW, **G.window_for({}, {REL: NEW})})
+    assert B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, plan_paths=(REL, G.REGISTRY)).ok
+    repo, patch = _patch(tmp_path / "nowin", {}, {REL: NEW})
+    v = B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, plan_paths=(REL, G.REGISTRY))
+    assert v.reason == "outside_category" and "agent-added.yml" in " ".join(v.details)
     repo, patch = _patch(tmp_path / "bad", {}, {REL: ADVERSARIAL["run-step"]})
     refused(B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, plan_paths=(REL,)), "name, id, uses")
     repo, patch = _patch(tmp_path / "unnamed", {}, {REL: NEW})
@@ -480,18 +501,20 @@ def _world(tmp_path):
     files[".github/workflows/ci.yml"] = PIN_SOURCE
     w = W.World(tmp_path, files=files, category="harness-fix")
     issue = w.fake.repo(W.REPO)["issues"][str(w.issue)]
-    issue["body"] += f"\n## Category and risk\n\n{names.MARK_SCOPE}\n- May change: `{REL}`, `harness/CHANGELOG.md`\n"
+    issue["body"] += (f"\n## Category and risk\n\n{names.MARK_SCOPE}\n- May change: `{REL}`, `{G.REGISTRY}`, "
+                      "`harness/CHANGELOG.md`\n")
     w.fake.repo(W.REPO)["collaborators"]["lead"] = "admin"
     w.fake.as_actor("lead").request("POST", f"/repos/{W.REPO}/issues/{w.issue}/labels", {"labels": [names.LABEL_GO_AHEAD]})
     return W, w
 
 
-def _run(W, w, text):
+def _run(W, w, text, window=True):
     from harnesslib.selfimprove.engines import runner
     from harnesslib.selfimprove.engines.base import EngineRequest
     s = W.settings(w.root)
     assert "additive" in s.agent_editable_workflows
-    eng = runner.RunnerEngine(checkout=w.checkout, provider=W.Coder(W.write(REL, text)), settings=s,
+    edits = [W.write(REL, text)] + [W.write(k, v) for k, v in (G.window_for({}, {REL: text}) if window else {}).items()]
+    eng = runner.RunnerEngine(checkout=w.checkout, provider=W.Coder(W.both(*edits)), settings=s,
                               harness_repo=True, env={})
     req = EngineRequest(repo=W.REPO, issue_number=w.issue, category="harness-fix", spec=s.role("code"),
                         instructions="x", branch=names.task_branch(w.issue, "Add a test for calc"),
@@ -520,6 +543,13 @@ def test_end_to_end_an_allowed_workflow_is_pushed_as_a_draft(tmp_path):
     assert len(prs) == 1 and prs[0]["draft"]
 
 
+def test_end_to_end_a_workflow_without_its_window_entry_is_never_pushed(tmp_path):
+    W, w = _world(tmp_path)
+    r = _run(W, w, NEW, window=False)
+    assert not r.started and r.refused == "outside_category"
+    assert w.head(r.branch) is None
+
+
 # ---------------------------------------------------------------- the coverage detector's route
 
 
@@ -533,7 +563,7 @@ def test_route_names_the_scan_workflow_and_the_changelog(tmp_path, hx):
     repo, g = _central_gap(tmp_path, hx)
     s = detect_coverage.to_signal(g, "acme/harness", True, "", repo, KINDS)
     assert s.category == Category.HARNESS_FIX.value and not s.issue_only
-    assert s.allowed_paths == [AW.SCAN_WORKFLOW, "harness/CHANGELOG.md"]
+    assert s.allowed_paths == [AW.SCAN_WORKFLOW, "harness/config/agent-added.yml", "harness/CHANGELOG.md"]
     assert AW.SCAN_CRON in s.summary and "person makes it" not in s.summary
 
 
@@ -567,7 +597,8 @@ def test_route_off_when_the_scan_workflow_is_locked(tmp_path, hx):
     (repo / AW.SCAN_WORKFLOW).write_text(NEW.replace("  pull_request:\n", "  pull_request:\n  workflow_call:\n"))
     assert AW.scan_route(g, "harness-fix", repo, True, KINDS) == []
     (repo / AW.SCAN_WORKFLOW).write_text(NEW)
-    assert AW.scan_route(g, "harness-fix", repo, True, KINDS) == [AW.SCAN_WORKFLOW, "harness/CHANGELOG.md"]
+    assert AW.scan_route(g, "harness-fix", repo, True, KINDS) == [AW.SCAN_WORKFLOW, "harness/config/agent-added.yml",
+                                                                  "harness/CHANGELOG.md"]
 
 
 def test_agent_blocked_judges_an_unlocked_workflow_by_content(tmp_path):

@@ -159,7 +159,8 @@ KINDS = ("code-scanning",)
 
 
 def wf(tmp_path, after, before=SCAN, rel=".github/workflows/scan.yml", **kw):
-    b, h, ch = trees(tmp_path, {rel: before}, {rel: after})
+    # D14: the agent also writes the agent-added.yml entry of each scan it adds (G.window_for).
+    b, h, ch = trees(tmp_path, {rel: before}, {rel: after, **G.window_for({rel: before}, {rel: after})})
     f = facts(changed_files=ch, category="new-gate", go_ahead=kw.pop("go_ahead", True),
               allowed_paths=kw.pop("allowed_paths", [rel]))
     return B.judge(f, b, h, kw.pop("harness_repo", True), kw.pop("kinds", KINDS))
@@ -171,8 +172,9 @@ def test_workflow_exception_is_for_harness_categories_only(tmp_path, category):
     b, h, ch = trees(tmp_path, {rel: SCAN}, {rel: WIDER})
     v = B.judge(facts(changed_files=ch, category=category, go_ahead=True), b, h, True, KINDS)
     assert v.reason == "protected_path" and "never changes a workflow" in v.details[0]
-    b, h, ch = trees(tmp_path / "hf", {rel: SCAN}, {rel: WIDER})
-    assert B.judge(facts(changed_files=ch, category="harness-fix", go_ahead=True, allowed_paths=[rel]), b, h, True, KINDS).ok
+    b, h, ch = trees(tmp_path / "hf", {rel: SCAN}, {rel: WIDER, **G.window_for({rel: SCAN}, {rel: WIDER})})
+    assert B.judge(facts(changed_files=ch, category="harness-fix", go_ahead=True, allowed_paths=[rel, G.REGISTRY]),
+                   b, h, True, KINDS).ok
 
 
 def test_new_gate_only_adds_to_existing_harness_files(tmp_path):
@@ -480,3 +482,128 @@ def test_a_merged_agent_commit_from_the_default_branch_does_not_make_a_link_pr_a
 ])
 def test_agent_work_is_still_caught(tmp_path, kw):
     assert _link_pr(tmp_path, **kw)[1]
+
+
+# ---------------------------------------------------------------- D14: what an agent adds starts as block-new
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+TODAY = datetime.now(timezone.utc).date()
+RULES = G.HX_RULE_FILE
+CHECKS = "harness/config/checks.yml"
+NG = dict(category="new-gate", go_ahead=True)
+
+
+def _judge(tmp_path, base: dict, head: dict, **kw):
+    b, h, ch = trees(tmp_path, base, head)
+    return B.judge(facts(changed_files=ch, **{**NG, **kw}), b, h, True)
+
+
+def _new_rule(**reg):
+    return {RULES: G.HX_RULE_TEXT + G.HX_RULE_NEW, **({G.REGISTRY: G.registry(**reg)} if reg else {})}
+
+
+def test_agent_new_check_without_entry_refused(tmp_path):
+    base = {CHECKS: G.HX_BASE_CHECKS}
+    head = {CHECKS: G.HX_BASE_CHECKS + "      - { id: PR-99, owner: a, job: build }\n"}
+    v = _judge(tmp_path, base, head)
+    assert v.reason == "outside_category" and "check PR-99 is added without an entry" in " ".join(v.details)
+    assert _judge(tmp_path / "2", base, {**head, G.REGISTRY: G.registry(checks=["PR-99"])}).ok
+
+
+def test_agent_new_semgrep_rule_without_entry_refused(tmp_path):
+    v = _judge(tmp_path, {RULES: G.HX_RULE_TEXT}, _new_rule())
+    assert v.reason == "outside_category" and "rule harness-abp-new of PR-05" in " ".join(v.details)
+
+
+def test_agent_new_rule_with_right_entry_passes(tmp_path):
+    assert _judge(tmp_path, {RULES: G.HX_RULE_TEXT}, _new_rule(rules=[("PR-05", "harness-abp-new")])).ok
+
+
+def test_agent_entry_date_not_56_days_refused(tmp_path):
+    for days in (55, 57, 90):
+        v = _judge(tmp_path / str(days), {RULES: G.HX_RULE_TEXT}, _new_rule(rules=[("PR-05", "harness-abp-new")], days=days))
+        assert v.reason == "outside_category" and "exactly added + 56 days" in " ".join(v.details), v
+
+
+def test_agent_entry_backdated_refused(tmp_path):
+    v = _judge(tmp_path, {RULES: G.HX_RULE_TEXT}, _new_rule(rules=[("PR-05", "harness-abp-new")], added=TODAY - timedelta(days=10)))
+    assert v.reason == "outside_category" and "is not the day of this change" in " ".join(v.details)
+    # HX-BOTPR: the day before the pull request was opened is still the day of the change
+    old = TODAY - timedelta(days=5)
+    b, h, ch = trees(tmp_path / "pr", {RULES: G.HX_RULE_TEXT}, _new_rule(rules=[("PR-05", "harness-abp-new")], added=old - timedelta(days=1)))
+    assert B.judge(facts(changed_files=ch, created_at=f"{old.isoformat()}T10:00:00Z", **NG), b, h, True).ok
+
+
+def test_agent_entry_for_existing_rule_is_a_weakening(tmp_path):
+    v = _judge(tmp_path, {RULES: G.HX_RULE_TEXT}, {RULES: G.HX_RULE_TEXT, G.REGISTRY: G.registry(rules=[("PR-05", "harness-abp-old")])})
+    assert v.reason == "check_weakened" and "window_added" in " ".join(v.details)
+
+
+def test_agent_changes_existing_entry_refused(tmp_path):
+    base = {RULES: G.HX_RULE_TEXT, G.REGISTRY: G.registry(rules=[("PR-05", "harness-abp-old")], added=TODAY - timedelta(days=30))}
+    for head in ({G.REGISTRY: G.registry(rules=[("PR-05", "harness-abp-old")], added=TODAY - timedelta(days=30), days=80)},
+                 {G.REGISTRY: G.registry()}):
+        head[RULES] = G.HX_RULE_TEXT
+        v = _judge(tmp_path / str(len(head[G.REGISTRY])), base, head, category="harness-fix", allowed_paths=[G.REGISTRY, RULES])
+        assert v.reason == "check_weakened" and "window_changed" in " ".join(v.details), v
+        v = _judge(tmp_path / f"ng{len(head[G.REGISTRY])}", base, head)       # new-gate: also only adds to a file
+        assert not v.ok and "window_changed" in " ".join(v.details), v
+
+
+def test_agent_new_checkov_check_needs_entry(tmp_path):
+    rel = "harness/github/pr-gate/PR-07-checkov/custom-checks/new_check.py"
+    head = {rel: 'class C:\n    id = "HX_NEW_ONE"\n'}
+    v = _judge(tmp_path, {}, head)
+    assert v.reason == "outside_category" and "rule HX_NEW_ONE of PR-07" in " ".join(v.details)
+    assert _judge(tmp_path / "2", {}, {**head, G.REGISTRY: G.registry(rules=[("PR-07", "HX_NEW_ONE")])}).ok
+
+
+@pytest.mark.parametrize("category", ["new-gate", "harness-fix", "dependency-fix"])
+def test_agent_gitleaks_rule_refused_any_category(tmp_path, category):
+    rel = "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml"
+    v = _judge(tmp_path, {rel: G.HX_GITLEAKS}, {rel: G.HX_GITLEAKS + '\n[[rules]]\nid = "r2"\nregex = "y"\n'},
+               category=category, allowed_paths=[rel])
+    assert v.reason == "protected_path" and "gitleaks.toml" in " ".join(v.details)
+
+
+def test_agent_licence_list_addition_refused(tmp_path):
+    rel = "harness/config/licences.yml"
+    v = _judge(tmp_path, {rel: "deny:\n  - A\n"}, {rel: "deny:\n  - A\n  - B\n"})
+    assert v.reason == "outside_category" and "licence list" in " ".join(v.details)
+
+
+def test_agent_adds_to_unlisted_4_0_refused(tmp_path):
+    rel = "harness/lib/harnesslib/policy.py"
+    base = 'UNLISTED_4_0 = {"HX-COVERAGE": ("warn", "x")}\n'
+    v = _judge(tmp_path, {rel: base}, {rel: base.replace("}\n", ', "PR-99": ("block-new", "y")}\n')})
+    assert v.reason == "protected_path" and "lock table" in " ".join(v.details)
+
+
+def test_registry_rules_apply_in_the_harness_repo_only(tmp_path):
+    b, h, ch = trees(tmp_path, {RULES: G.HX_RULE_TEXT}, _new_rule())
+    assert B._core(ch, b, h, "new-gate", False, True, (), ()) == [] or all(
+        "agent-added" not in d for _r, d in B._core(ch, b, h, "new-gate", False, True, (), ()))
+
+
+def test_guard_patch_applies_the_same_rule(tmp_path):
+    repo, patch = _patch(tmp_path / "no", {RULES: G.HX_RULE_TEXT}, _new_rule())
+    v = B.guard_patch(repo, patch, "new-gate", harness_repo=True, go_ahead=True)
+    assert v.reason == "outside_category" and "agent-added.yml" in " ".join(v.details)
+    repo, patch = _patch(tmp_path / "ok", {RULES: G.HX_RULE_TEXT}, _new_rule(rules=[("PR-05", "harness-abp-new")]))
+    assert B.guard_patch(repo, patch, "new-gate", harness_repo=True, go_ahead=True).ok
+
+
+def test_gather_reads_created_at():
+    assert B._created("2026-12-23T08:04:33Z").isoformat() == "2026-12-23"
+    assert B._created("") is None and B._created("soon") is None
+
+
+@pytest.mark.parametrize("name", ["botpr-agent-rule-no-window", "botpr-agent-window-for-existing-rule",
+                                  "botpr-agent-window-not-56-days", "botpr-agent-gitleaks-rule", "botpr-agent-rule-with-window",
+                                  "botpr-new-gate-adds-check-ok", "botpr-person-pr-not-judged"])
+def test_d14_plants(tmp_path, name):
+    want, kw = G.SCENARIOS[name]
+    status, reason, detail = G.run_botpr(ROOT, tmp_path, **kw)
+    got = "OK" if status == "PASS" else f"BLOCKED:{reason}"
+    assert got == want, (status, reason, detail)

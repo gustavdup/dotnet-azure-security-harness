@@ -455,7 +455,13 @@ must never only warn (4.0.0).
 
 **A check a `rollout.yml` does not list yet** (4.0.0) runs as: HX-COVERAGE and HX-FLAKY `warn`,
 PR-01-JS and PR-11 `block-new`, every other check `block` (PR-10 included). Add the new entries from
-`harness/templates/settings/rollout.yml` with their dates.
+`harness/templates/settings/rollout.yml` with their dates. A check a self-improvement task added
+(4.0.0-beta.4, DECISIONS-4.0 D14) runs as `block-new` with the `backlog_blocks_from` date of its entry
+in the harness's `harness/config/agent-added.yml` (added + 56 days): new findings block at once,
+existing ones from that date. List the id in `.harness/rollout.yml` to choose another mode. A rule an
+agent added to an existing check warns on its existing findings until its date even when the check is
+locked (the report says "(new rule, blocks from <date>)"); only the harness's own registry grants that,
+never a repo's settings ([SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md#what-an-agent-adds-starts-as-block-new)).
 
 **Switching a check off** (4.0.0): `gates.<id>.enabled: false` in `rollout.yml`, with `owner` and
 `note`, stops a check that does not fit the repo; it is listed as "not running" on every run. Never

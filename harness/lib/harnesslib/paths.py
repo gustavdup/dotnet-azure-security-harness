@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-CENTRAL_ONLY = ("checks.yml", "fix-hints.yml")
+CENTRAL_ONLY = ("checks.yml", "fix-hints.yml", "agent-added.yml")
 
 
 def home() -> Path:

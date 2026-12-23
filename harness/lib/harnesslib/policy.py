@@ -285,6 +285,9 @@ class Rollout:
     offset_hours: float
     gates: dict[str, Gate]
     default: Gate
+    # 4.0.0 beta.4 (D14): check id -> backlog date of every check a self-improvement agent added
+    # (agentadded.py, harness/config/agent-added.yml). Unlisted, such a check is block-new until that date.
+    agent_added: dict = field(default_factory=dict)
 
     def switched_off(self) -> dict[str, Gate]:
         """check id -> its gate, for every check rollout.yml switches off (enabled: false)."""
@@ -308,6 +311,12 @@ class Rollout:
             # and unknown licences, which are backlog).
             kind, note = UNLISTED_4_0[check_id]
             own = Gate(check_id, kind, owner="[Dev lead]", note=note)
+        if own is None and check_id in self.agent_added and check_id not in LOCKED:
+            # D14: a check a self-improvement task added. New findings block at once; existing ones warn
+            # until the registry's date, then block like any other check. A rollout.yml line wins.
+            d = self.agent_added[check_id]
+            own = Gate(check_id, "block-new", backlog_blocks_from=d, owner="[Dev lead]",
+                       note=f"Added by a self-improvement task: new findings block, existing ones from {d.isoformat()}")
         if own is None:
             return Gate(check_id, "block")
         return own
@@ -445,9 +454,11 @@ def switched_off_problems(rollout: Rollout, registry: "Registry") -> list[str]:
     return out
 
 
-def load_rollout(path: Path, now: datetime | None = None) -> Rollout:
+def load_rollout(path: Path, now: datetime | None = None, agent_added=None) -> Rollout:
     """Parse and validate rollout.yml. A value the lock table does not allow raises PolicyError
-    (validate(), with "today" from `now`, the run's clock)."""
+    (validate(), with "today" from `now`, the run's clock). agent_added: the agentadded.AgentAdded
+    registry (None: the harness's own, harness/config/agent-added.yml; an unreadable one is a
+    PolicyError like a bad rollout.yml)."""
     data = load_yaml(path)
     gates_raw = data.get("gates") or {}
     if not isinstance(gates_raw, dict):
@@ -462,7 +473,11 @@ def load_rollout(path: Path, now: datetime | None = None) -> Rollout:
         # "Today" decides every date (suppression expiry, warn windows, locked-rule dates): a real
         # UTC offset only, so the file cannot move the policy date by years.
         raise PolicyError(f"rollout.yml: timezone_offset_hours {offset:g} is not a real UTC offset (-12 to 14)")
-    r = Rollout(offset, gates, default)
+    if agent_added is None:
+        from . import agentadded
+        agent_added = agentadded.load_central()
+    r = Rollout(offset, gates, default,
+                agent_added={e.check: e.backlog_blocks_from for e in agent_added.of("checks")})
     r.validate(r.today(now))
     return r
 

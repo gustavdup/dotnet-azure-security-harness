@@ -51,6 +51,9 @@ LOCKED_PATTERNS = (
     "**/guard.yml",
     "**/locked-rules.yml",
     "**/.gitleaksignore",
+    # secret detection rules: a person's change only, never an agent's, in any category (D14, owner decision c)
+    "**/gitleaks.toml",
+    "**/.gitleaks.toml",
     "**/.semgrepignore",
     "**/.trivyignore",
     "harness/lib/harnesslib/agentpaths.py",
@@ -58,6 +61,7 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/agentworkflows.py",
     "harness/config/agent-workflow-actions.yml",
     "harness/lib/harnesslib/weaken.py",
+    "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",
     "harness/lib/harnesslib/selfimprove/**",
     "harness/lib/harnesslib/aggregate.py",

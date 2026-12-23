@@ -10,6 +10,46 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.4 (unreleased)
+
+**What an agent adds starts as block-new** (owner decision 23 Dec 2026, DECISIONS-4.0 D14): a check,
+rule or code scanning job added by a self-improvement task blocks new findings at once; findings in code
+that was already there warn for 56 days, then count like any other check's.
+
+### Breaking changes
+
+- **What an agent adds starts as block-new** (D14): a check, rule or code scanning job added by a
+  self-improvement task blocks new findings at once; findings in code that was already there warn for 56
+  days, then block like any other check of its kind. The dates are in `harness/config/agent-added.yml`;
+  the push guard and HX-BOTPR refuse an agent change without its own new entry, with another date than
+  added + 56 days, with an entry for something it does not add (`window_added`) or a change to an existing
+  entry (`window_changed`). A person may set any date; a date later than added + 56 days needs an `owner:`.
+- **A check your rollout.yml does not list** is block-new until its date when an agent added it (before:
+  block). List the id in `.harness/rollout.yml` to choose another mode.
+- **Agents may not add or change secret detection rules**: the Gitleaks configuration (`gitleaks.toml`,
+  `.gitleaks.toml`) is agent-locked in every category, and an agent may not add to a licence list.
+  `UNLISTED_4_0` (the modes of unlisted 4.0.0 checks) is part of the lock table: an agent may not change it.
+- **EST-07** holds the open alerts of an agent-added code scanning job until its date.
+  `code-scan-extra.yml` (added 23 Dec 2026): its alerts fail EST-07 from 17 Feb 2027 (before: 23 Jan 2027).
+- **New result key `WINDOW_FINDINGS`** and reason `agent_rule_window`: findings of an agent-added rule in
+  code the pull request does not change, before the rule's date. A FAIL with only these warns, even in a
+  locked check; the report says "(new rule, blocks from <date>)" and "Blocks soon" lists the rule.
+  `parse-checkov` reads the pull request's changed files from its base commit (`--base-ref` or
+  `HARNESS_BASE_REF`) for this.
+- **Advance warning and postponed dates in the nightly**: from 14 days before an agent-added check's,
+  rule's or scan's date, HX-SELFIMPROVE's detail names it and the date (EST-07 counts a scan's held alerts;
+  the gate's Blocks soon list counts a check's or rule's findings). Every entry whose date is later than
+  added + 56 days is listed there with its date and owner, so a postponed check is never silent.
+- The self-improvement prompts give the agent the two dates (`$window_added`, `$window_date`); the
+  coverage route for a code scanning gap may change `harness/config/agent-added.yml`.
+
+### Upgrading from 4.0.0-beta.3
+
+- With self-improvement in use, run `python -m harnesslib agents-md --write` (the locked path list
+  changed: `agentadded.py` and the Gitleaks configuration) and merge the change by pull request.
+- A repo that wants another mode for an agent-added check lists the id in `.harness/rollout.yml`.
+- Nothing else: no setting, secret or Azure template changed.
+
 ## 4.0.0-beta.3 (23 Dec 2026)
 
 **The third beta of 4.0.0**: fixes from the beta.2 release review, a stricter WF-02, and agents that

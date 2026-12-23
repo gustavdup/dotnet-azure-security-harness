@@ -47,6 +47,8 @@ RULES = (
     "workflow_step_removed", "workflow_trigger_narrowed",
     "dependabot_entry_removed", "dependabot_ignore_added", "updates_turned_off",
     "scope_narrowed", "name_redefined",
+    # 4.0.0 beta.4 (D14): agent-added.yml, the warn windows of what an agent adds
+    "window_added", "window_changed",
 )
 
 # ---------------------------------------------------------------- reading
@@ -229,7 +231,11 @@ LOCK_SETS_SHRINK = ("LOCKED", "NEW_ALWAYS_BLOCKS", "NEVER_WARN_ONLY", "SECRET_CH
 LOCK_SETS_GROW = ("PERMANENT_WARN_OK",)
 LOCK_NUMBERS = ("MAX_WARN_DAYS",)
 LOCK_DICTS = ("MAX_LIFE_DAYS", "MAX_LIFE_DAYS_BY_CHECK")
-LOCK_NAMES = LOCK_SETS_SHRINK + LOCK_SETS_GROW + LOCK_NUMBERS + LOCK_DICTS
+# Frozen: any change at all is the lock table changing (botpr: protected_path). UNLISTED_4_0 gives a
+# check a repo does not list a mode other than block; an agent-added check gets block-new from
+# agent-added.yml instead (D14), never from here.
+LOCK_FROZEN = ("UNLISTED_4_0",)
+LOCK_NAMES = LOCK_SETS_SHRINK + LOCK_SETS_GROW + LOCK_NUMBERS + LOCK_DICTS + LOCK_FROZEN
 
 
 def policy_constants(text: str | None) -> dict:
@@ -288,6 +294,9 @@ def _rule_policy(rel, base, head, out):
         elif name in LOCK_NUMBERS:
             if not isinstance(hv, (int, float)) or hv > bv:
                 out.append(Weakening("lock_set_smaller", rel, f"{name}: {bv} -> {hv}"))
+        elif name in LOCK_FROZEN:
+            if hv != bv:
+                out.append(Weakening("lock_set_smaller", rel, f"{name} changed"))
         elif name in LOCK_DICTS and isinstance(bv, dict):
             if not isinstance(hv, dict):
                 out.append(Weakening("lock_set_smaller", rel, f"{name} changed"))
@@ -846,11 +855,29 @@ def _rule_app(rel, base, head, out):
             out.append(Weakening("scope_narrowed", rel, "coverage.min_files is not a number"))
 
 
+# ---------------------------------------------------------------- agent-added.yml (D14)
+
+
+def _rule_agent_added(rel, base, head, out):
+    """An entry of the agent-added registry that exists on the base is changed or removed: its date or
+    target would move (a later attempt, or any agent, never rewrites a window; a person does)."""
+    from . import agentadded
+    if (agentpaths.norm(rel) or "") != agentadded.FILE_REL or base is None:
+        return
+    _yaml(base)
+    if head is not None:
+        _yaml(head)
+    gone = Counter(agentadded.registry_entries_json(base)) - Counter(agentadded.registry_entries_json(head))
+    if gone:
+        out.append(Weakening("window_changed", rel, f"{sum(gone.values())} existing entr{'ies' if sum(gone.values()) != 1 else 'y'} "
+                                                    "changed or removed"))
+
+
 # ---------------------------------------------------------------- the detector
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
-          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined)
+          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
