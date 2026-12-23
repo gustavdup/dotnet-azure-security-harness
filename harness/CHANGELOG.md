@@ -163,6 +163,20 @@ to 4.0.0-beta.4").
   `javascript-typescript` (also `c`/`cpp`/`c-cpp`, `java`/`kotlin`/`java-kotlin`, `csharp`/`c#`) are
   compared as one when an agent adds a scan and when EST-07 holds alerts, so a second alias never gets a
   fresh 56-day window.
+- **A list input of a scan step is read as CodeQL reads it** (review round 9, SEC9-1): `languages` and
+  `queries` are split on commas only, so an agent change that writes `security-extended
+  security-and-quality`, one value per line, a leading or trailing comma or a repeated value (which
+  would stop the scan at its init step) is refused, on a new step and on the init step of a scan that
+  exists. An existing step may only gain well-formed values.
+- **Two aliases of one CodeQL extractor added in one change are refused** (SEC9-2), such as a
+  `javascript` and a `typescript` job: the run-time rule would hold neither.
+- **EST-07 says why an agent-added scan's hold does not apply** (SEC9-3): a notice names the cause (a
+  workflow that does not read, a scan whose languages are not named, another workflow scanning the same
+  language), and the nightly and the weekly backlog report list the entry as "hold suspended" instead
+  of a date still ahead.
+- **EST-07 applies the guard's job shape at run time** (SEC9-4): a registered workflow with a code
+  scanning job whose matrix and `languages` differ, or that sets a `category`, holds none of its alerts
+  (a notice says so). A `languages` of only a byte order mark counts as not named.
 
 ## 4.0.0-beta.3 (23 Dec 2026)
 

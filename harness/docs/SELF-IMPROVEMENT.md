@@ -636,7 +636,9 @@ base commit, so a pull request never brings its own.
   central setting `agent_editable_workflows` has `kind: additive`.
 - **What.** Add a workflow file directly in `.github/workflows/` (lower-case name), or extend one that
   is not locked: new jobs, steps at the end of an existing job, new matrix values, new values in a
-  list input (such as code scanning `languages`), new `schedule` entries, a new `push` or
+  list input (such as code scanning `queries`; values separated by commas, as the action splits them:
+  an empty value, a value holding white space or a repeated value is refused, also on a step that
+  exists), new `schedule` entries, a new `push` or
   `pull_request` trigger. Nothing that exists is removed, narrowed or changed; a workflow is never
   deleted or renamed.
 - **Every added step** only `uses:` an action from the list, pinned to a full commit id that a workflow
@@ -762,7 +764,10 @@ HX-BOTPR, from the base commit's code, refuse an agent change:
   count as one language), so no existing scan's alert can fall under the new hold (`window_added`). A
   missing, empty or blank `languages` (CodeQL then detects the languages itself) is a scan of a
   language nobody can name: refused, and while any workflow of the checkout has such a scan EST-07
-  holds no agent-added scan's alerts at all;
+  holds no agent-added scan's alerts at all. Two ids of one extractor added in one change are refused
+  too. At run time EST-07 also holds nothing for a registered workflow that has a code scanning job of
+  another shape (a person's change). A hold that does not apply is never silent: EST-07 names the cause
+  in a notice, and the nightly and the backlog report list the entry as "hold suspended" with it;
 - that changes or removes an existing entry (`check_weakened`, `window_changed`): a later attempt never
   rewrites a window; the task stops for a person;
 - that adds or changes a secret detection (Gitleaks) rule, in any category (the Gitleaks configuration

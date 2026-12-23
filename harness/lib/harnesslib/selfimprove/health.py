@@ -646,7 +646,9 @@ def agent_added_for_this_repo(aa):
     and rules only (FIX7-1: no notice there about a scan it does not run)."""
     from .. import agentadded
     if paths.is_central():
-        return aa
+        # SEC9-3: as EST-07 holds it (agentadded.unshared_scans): a hold that does not apply is listed as
+        # suspended, with the reason, not as a date still ahead.
+        return agentadded.unshared_scans(aa, paths.repo())
     return agentadded.AgentAdded(entries=[e for e in aa.entries if e.kind != "scans"])
 
 
