@@ -1118,7 +1118,8 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         # dated baseline does not cover it (3.3.0). Its only exception is a fingerprint suppression.
         kind = "backlog" if (not diff_aware and fp in baseline and check != "PR-02-HX") else "new"
         # A locked community rule never gets a window (SEC7-1), whatever the registry says.
-        until = (windows or {}).get((check, rule)) if not diff_aware and kind == "new" and not state else None
+        is_locked = bool(locked) and rule in locked.rules
+        until = (windows or {}).get((check, rule)) if not diff_aware and kind == "new" and not is_locked else None
         if until:
             kind = "window"
         buckets[check][kind].append(item)

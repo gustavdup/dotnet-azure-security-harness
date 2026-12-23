@@ -145,6 +145,24 @@ class AgentAdded:
         return None
 
 
+def unshared_scans(aa: AgentAdded, repo_root) -> AgentAdded:
+    """The registry with each scans entry cut to the languages no other workflow of the checkout scans
+    (SEC7-2, at run time): EST-07 holds only categories registered for a language no other scan covers,
+    whatever a later reviewed change did to the workflows. Workflows that cannot be read: no scan is held."""
+    others = [e for e in aa.entries if e.kind != "scans"]
+    d = Path(repo_root) / ".github" / "workflows" if repo_root is not None else None
+    if d is None or not d.is_dir():
+        return AgentAdded(entries=others)
+    scanned = base_scans([repo_root])
+    out = list(others)
+    for e in aa.of("scans"):
+        keep = tuple(lang for lang in e.languages if not any(w != e.workflow and x == lang for w, x in scanned))
+        if keep:
+            out.append(Entry(kind="scans", added=e.added, backlog_blocks_from=e.backlog_blocks_from,
+                             workflow=e.workflow, languages=keep, issue=e.issue, owner=e.owner))
+    return AgentAdded(entries=out)
+
+
 def _date(v, what: str) -> date:
     return P.to_date(v, what)
 

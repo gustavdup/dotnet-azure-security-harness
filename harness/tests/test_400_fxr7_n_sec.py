@@ -472,3 +472,58 @@ def test_moving_added_forward_is_a_configuration_error(tmp_path, config_dir):
     results.mkdir()
     v = A.aggregate(results, config_dir, "pr-gate", "pull_request", {}, central_dir=central, base_agent_added=shipped)
     assert v.overall == "CONFIG_ERROR" and any("never changes" in x for x in v.errors), v.errors
+
+
+def test_the_gate_reads_the_base_registry_and_passes_it_to_the_verdict(tmp_path, monkeypatch):
+    """FIX7-4 wiring: cmd_aggregate reads agent-added.yml at the base commit (harness repo only)."""
+    import argparse
+    from harnesslib import __main__ as M
+    from harnesslib import paths
+    repo = tmp_path / "repo"
+    rel = "harness/config/" + AA.FILE_NAME
+    write(repo, {rel: "version: 1\n# base\n"})
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    sha = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    write(repo, {rel: "version: 1\n# head\n"})
+    monkeypatch.setattr(M, "REPO", repo)
+    monkeypatch.setattr(M, "CENTRAL", repo / "harness" / "config")
+    monkeypatch.setattr(M, "_BASE_OK", set())
+    monkeypatch.setattr(paths, "is_central", lambda: True)
+    assert M._base_agent_added(sha) == "version: 1\n# base\n"
+    monkeypatch.setattr(paths, "is_central", lambda: False)
+    assert M._base_agent_added(sha) is None
+    monkeypatch.setattr(paths, "is_central", lambda: True)
+    assert M._base_agent_added("") is None                       # a push: nothing to compare
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake(*a, **k):
+        seen.update(k)
+        raise Stop
+    monkeypatch.setattr(M.A, "aggregate", fake)
+    monkeypatch.setattr(M, "_base_switched_off", lambda ref: (None, ""))
+    monkeypatch.setattr(M, "_policy_now", lambda ref: (datetime.now(timezone.utc), ""))
+    with pytest.raises(Stop):
+        M.cmd_aggregate(argparse.Namespace(digest=None, base_ref=sha, results=str(tmp_path), workflow="pr-gate",
+                                           event="pull_request", findings="", draft=False, light=False))
+    assert seen["base_agent_added"] == "version: 1\n# base\n"
+
+
+def test_est07_holds_only_languages_no_other_workflow_scans(tmp_path):
+    """SEC7-2 at run time: whatever a later change did to the workflows, an entry's language that another
+    workflow scans is not held; the honest case stays held; unreadable workflows hold nothing."""
+    aa = AA.parse(yaml.safe_load(scan_entry("lang-n", "lang-q")))
+    write(tmp_path, {WF: wf(job("more", "lang-n", "${{ matrix.language }}"), job("q", "lang-q", "${{ matrix.language }}")),
+                     OTHER: wf(job("own", "lang-p", "${{ matrix.language }}"))})
+    held = AA.unshared_scans(aa, tmp_path)
+    assert held.scan_until(f"{WF}:more", f"{WF}:more/language:lang-n", TODAY) == D56
+    write(tmp_path, {OTHER: wf(job("own", "lang-n", "${{ matrix.language }}"))})
+    held = AA.unshared_scans(aa, tmp_path)
+    assert held.scan_until(f"{WF}:more", f"{WF}:more/language:lang-n", TODAY) is None
+    assert held.scan_until(f"{WF}:q", f"{WF}:q/language:lang-q", TODAY) == D56
+    assert AA.unshared_scans(aa, tmp_path / "missing").of("scans") == []

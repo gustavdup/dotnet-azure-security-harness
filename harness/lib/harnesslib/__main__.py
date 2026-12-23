@@ -1428,7 +1428,7 @@ def cmd_estate(a):
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
                                      kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)),
                                      # D14: an agent-added code scanning job's alerts wait for its date (harness repo only)
-                                     scan_windows=agentadded.load_central(CENTRAL) if paths.is_central() else None,
+                                     scan_windows=agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO) if paths.is_central() else None,
                                      today=_today())
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
