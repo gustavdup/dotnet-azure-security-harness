@@ -93,12 +93,12 @@ def update_ref(f, p, body, q):
 
 def get_commit(f, p, body, q):
     d, _ = _dir(f, p)
-    out = _git(d, "show", "-s", "--format=%T%n%P%n%B", p["sha"]) if d else None
+    out = _git(d, "show", "-s", "--format=%T%n%P%n%an%n%ae%n%B", p["sha"]) if d else None
     if not out or out.returncode != 0:
         return 404, {"message": "Not Found"}
-    tree, parents, *msg = out.stdout.decode().split("\n")
+    tree, parents, name, email, *msg = out.stdout.decode().split("\n")
     return 200, {"sha": p["sha"], "tree": {"sha": tree}, "parents": [{"sha": x} for x in parents.split() if x],
-                 "message": "\n".join(msg).strip()}
+                 "author": {"name": name, "email": email}, "message": "\n".join(msg).strip()}
 
 
 def create_blob(f, p, body, q):

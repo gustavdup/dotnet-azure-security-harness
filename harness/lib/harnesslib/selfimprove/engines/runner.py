@@ -230,14 +230,18 @@ def parse_patch(raw: bytes, never_send=None) -> list:
 
 
 def guard(workdir, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple = (), plan_paths: tuple = ()) -> None:
-    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all."""
+          editable_workflow_kinds: tuple = (), plan_paths: tuple = (), task_added: tuple = ()) -> None:
+    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all.
+    task_added: the files the task's own earlier attempts added (task_added_files, SI-10)."""
     try:
         from ... import botpr
         fn = botpr.guard_patch
         kw = {"editable_workflow_kinds": tuple(editable_workflow_kinds)}
-        if "plan_paths" in inspect.signature(fn).parameters:
+        params = inspect.signature(fn).parameters
+        if "plan_paths" in params:
             kw["plan_paths"] = tuple(plan_paths)
+        if task_added and "task_added" in params:
+            kw["task_added"] = tuple(task_added)
         verdict = fn(str(workdir), str(patch_path), category, bool(harness_repo), bool(go_ahead), **kw)
     except NotImplementedError:
         raise Refusal(StopReason.PATCH_REFUSED.value, ["the guard is not built: nothing is pushed unchecked"]) from None
@@ -649,6 +653,59 @@ def _moved(gh, repo: str, branch_head: str, what: str, issue_number: int | None 
 
 # GitHub's compare answer lists at most this many files; a longer list cannot prove the patch's files untouched.
 COMPARE_FILES_CAP = 300
+# task_added_files reads at most this many commits of a task branch; a longer branch counts no file as the task's.
+TASK_COMMITS_CAP = 50
+
+
+def _own_commit(commit: dict, issue_number: int, writers) -> bool:
+    """A commit the harness made for this task: the push job's message for this issue, by the App."""
+    first = str(commit.get("message") or "").split("\n", 1)[0].strip()
+    ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
+    who = str((commit.get("author") or {}).get("name") or "")
+    return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers
+
+
+def task_added_files(gh, repo: str, branch_head: str, issue_number: int, writers) -> frozenset:
+    """The files this task's own attempts added on its branch since the default branch commit the task
+    started from (SI-10): added between the merge base and the branch head, less every file that a
+    commit not made by the harness for this task touched (a person's push, Dependabot's commit on a
+    dependency fix branch). The push guard judges these as new files, as HX-BOTPR judges them against
+    the pull request's base, so a later attempt may edit the test file an earlier one added; a person's
+    file stays protected. Anything that cannot be read, a merge commit or a branch longer than
+    TASK_COMMITS_CAP gives no file (fail closed: the guard then judges against the branch, as before)."""
+    try:
+        default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not default:
+            return frozenset()
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{default}...{branch_head}") or {}
+        base = str((cmp.get("merge_base_commit") or {}).get("sha") or "")
+        files = cmp.get("files")
+        if not base or not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
+            return frozenset()
+        added = {str(f.get("filename") or "") for f in files if isinstance(f, dict) and f.get("status") == "added"}
+        added.discard("")
+        if not added:
+            return frozenset()
+        foreign: set = set()
+        sha = branch_head
+        for _ in range(TASK_COMMITS_CAP):
+            if sha == base:
+                return frozenset(added - foreign)
+            commit = gh.request("GET", f"/repos/{repo}/git/commits/{sha}") or {}
+            parents = [str(p.get("sha") or "") for p in commit.get("parents") or [] if isinstance(p, dict)]
+            if len(parents) != 1 or not parents[0]:
+                return frozenset()                    # a merge commit or a root: not provable
+            if not _own_commit(commit, issue_number, writers):
+                one = gh.request("GET", f"/repos/{repo}/compare/{parents[0]}...{sha}") or {}
+                touched = one.get("files")
+                if not isinstance(touched, list) or len(touched) >= COMPARE_FILES_CAP:
+                    return frozenset()
+                foreign |= {str(f.get(k) or "") for f in touched if isinstance(f, dict)
+                            for k in ("filename", "previous_filename")}
+            sha = parents[0]
+        return frozenset()
+    except Exception:  # noqa: BLE001 - unreadable: no file is the task's (fail closed)
+        return frozenset()
 
 
 def catch_up(gh, repo: str, start: str, head: str, paths: list) -> None:
@@ -738,9 +795,12 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
             catch_up(gh, repo, head, parent, out.files)
             notes.append(f"the default branch moved from {head[:12]} to {parent[:12]} while the AI worked; "
                          "no merged change touches the patch's files, so the branch starts at the new head")
+        # Attempt 2 and later: the files earlier attempts of this task added are new files to the guard,
+        # judged against the default branch the task started from, not against its own branch (SI-10).
+        own = () if create else tuple(sorted(task_added_files(gh, repo, parent, issue_number, _writers(env))))
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
               tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
-              plan_paths(facts["issue"].get("body", "")))
+              plan_paths(facts["issue"].get("body", "")), task_added=own)
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
         out.refused, out.details = r.stop_reason, list(r.details)

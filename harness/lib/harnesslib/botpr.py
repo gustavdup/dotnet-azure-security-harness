@@ -478,11 +478,16 @@ def _patch_modes(raw: bytes) -> list:
 
 
 def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-                editable_workflow_kinds: tuple = (), plan_paths=()) -> Verdict:
+                editable_workflow_kinds: tuple = (), plan_paths=(), task_added=()) -> Verdict:
     """The same rules on a patch before it is pushed (engine runner, group A2). The patch is applied
     to a copy of the changed files, never to repo_root. A patch that cannot be read or applied is
-    refused (reason protected_path, detail "patch not applied: ..."): nothing about it can be proven."""
+    refused (reason protected_path, detail "patch not applied: ..."): nothing about it can be proven.
+    task_added: the files this task's own earlier attempts added on its branch since the default branch
+    commit the task started from (SI-10). They are judged as new files, as HX-BOTPR judges them against
+    the pull request's base: attempt 2 may edit the test file attempt 1 added. A file a person's or any
+    other commit on the branch touched is never in it (the push job leaves it out)."""
     repo_root = Path(repo_root)
+    own = {str(x) for x in (task_added or ())}
     try:
         raw = Path(patch_path).read_bytes()
     except OSError as exc:
@@ -530,7 +535,7 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
                 bad.append(f"protected_path: {rel}: a symlink, submodule or folder in the checkout")
                 continue
             if src.is_file():
-                for d in (base, head):
+                for d in ((head,) if rel in own else (base, head)):     # an own file is new at the base (SI-10)
                     (d / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, d / rel)
         if bad:
