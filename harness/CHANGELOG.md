@@ -12,6 +12,23 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ## 4.0.0-beta.5 (unreleased)
 
+### Breaking changes
+
+- **PR-04, PR-02, PR-02-HX and PR-05 need the scan-prep manifest** (FR10-1): without it they are
+  ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
+  is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
+  branch and in the Full security scan). The reusable workflows run the step; nothing to change in a
+  caller. Files marked `-diff` or `binary` in any `.gitattributes` are now read by Gitleaks git mode,
+  so a secret they hid now fails PR-04.
+
+### Upgrading from 4.0.0-beta.4
+
+1. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
+   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
+   now has `**/.gitattributes` and `**/.git/**`. Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale`.
+2. A file the gate names as `file_not_scannable`: save it as UTF-8 (or remove it if it is not text).
+
 ### Fixed
 
 - **A file saved as UTF-16 or UTF-32 is scanned** (review 10 FR10-1): Gitleaks (PR-04) and Semgrep
@@ -34,11 +51,6 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   and `**/.git/**` in the agent-locked list, the agent hook and the Claude Code deny rules;
   `repo-baseline verify` probes a nested one in CODEOWNERS. The coverage inventory reads only the root
   `.gitattributes` (a nested `linguist-generated` never shrank it; a test now holds that).
-
-### Upgrade
-
-- Run `python -m harnesslib agents-md --write` (with `PYTHONPATH=harness/lib`) in each product repo:
-  the agent instructions block lists `**/.gitattributes` and `**/.git/**` now.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 
