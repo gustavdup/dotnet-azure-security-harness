@@ -342,7 +342,7 @@ the ready identity, the App's token with Pull requests and Contents write, or th
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
 SEC6-3). What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved`, `no_change` or `push_blocked` (added after the stop), fix the
+go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
@@ -375,7 +375,15 @@ publish, apply-review, judge, approve-runs) also read it now before each write. 
 outside the environment (`si-triage` (opens and updates issues), `si-decide` (the start record and labels), `si-outcome`, `si-rollback`, `si-ignore` and `si-report`) cannot see the token and act on the value the run started with.
 The token expires: once it has expired or lost Variables: read, every job above fails red at its
 switch read until a new one is stored. Off: the job stops there, exit 0, nothing written; a task in progress
-keeps its state (no stop is written while off). Without the reader token, switching off acts from
+keeps its state (no stop is written while off). A task left stranded that way (labelled
+`harness-working`, but the run that last started work on it has ended with no pull request, gate run,
+attempt or stop after it; also a run cancelled or failed before it wrote anything) is noticed by the
+next decision on its issue once the switch is back on (a go-ahead, or a scan that triages it): the
+harness writes the stop it could not write (`switched_off`, with the run's id), which frees its open
+agent work slot. A go-ahead given after that run started resumes the task at once; otherwise the task
+is handed to a person and a new go-ahead retries it. A run still in progress, a run the harness cannot
+read, and the cloud-agent engine (its session works on after its run ends) are never called stranded.
+Without the reader token, switching off acts from
 the next run; each of those jobs prints `gh run cancel <run id>` to stop the run in progress. A
 live read that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
@@ -661,9 +669,12 @@ Every step writes one `self_improve_event` row: stage (`detect`, `issue`, `issue
 fingerprint as `dedup_key`, with `category` and `attempt` where the step has a task. The AI steps
 add `provider`, `model`, `effort`, `effort_honoured` (when the provider says), the prompt's
 `prompt_sha256` and `prompt_bytes` (never its text) and the spend (`spend_usd`, `spend_estimated`,
-`minutes`): the text roles on their `issue`, `issue-review` and `plan` rows, the code role on the
+`minutes`): the text roles on their `issue`, `issue-review` and `plan` rows, the review role on its `review`
+row, the code role on the
 push job's `attempt` row, which also carries the `commit` (the pushed one, else the one the AI
-started from). Triage writes a `detect` row for each signal it takes or skips (the skip reason as
+started from). The rows of the judge and apply-review steps (`attempt`, `review`, `ready`, `stop`,
+`handoff`) carry the pull request's head commit they judged as `commit`, not the default branch head
+of the `workflow_run` event. Triage writes a `detect` row for each signal it takes or skips (the skip reason as
 `reason`); every stop, a refused patch included, writes a `stop` and a `handoff` row. The nightly
 sends one `self_improve_status` row per repo, also while switched off.
 `python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
