@@ -1,0 +1,29 @@
+# What a self-improvement agent added, and when its existing findings start to block
+# (owner decision 23 Dec 2026, harness/docs/DECISIONS-4.0.md D14; harnesslib agentadded.py).
+#
+# Every check, rule or code scanning job a self-improvement task adds starts as block-new:
+#   - a finding in code the pull request changes (a new finding) blocks at once;
+#   - a finding in code that was already there (backlog) warns until backlog_blocks_from, then counts
+#     like any other finding of its kind. No commit is needed on that day.
+# The agent writes one new entry per thing it adds, with added = the day of the change and
+# backlog_blocks_from = added + 56 days exactly; the push guard and HX-BOTPR refuse anything else, and
+# refuse any change to an entry that is here. A person may set any date with a reviewed change; a date
+# later than added + 56 days needs an owner:, and every nightly lists it (HX-SELFIMPROVE). From 14 days
+# before a date the nightly and the gate's "Blocks soon" list warn.
+# Read from the harness's own config only: a product repo's settings folder never holds this file.
+#
+# checks: { check, added, backlog_blocks_from, issue?, owner?, note? }   a new check id (checks.yml)
+# rules:  { check, rule, added, backlog_blocks_from, ... }              a Semgrep rule id or a Checkov HX_ id
+# scans:  { workflow, languages, added, backlog_blocks_from, ... }      a code scanning job (EST-07 holds its alerts)
+version: 1
+# Each section is a list; append a new entry under its key (an empty section stays a bare key, so an
+# agent's first entry is a pure addition).
+checks:
+rules:
+scans:
+  - workflow: .github/workflows/code-scan-extra.yml
+    languages: [python]
+    added: 2026-12-23
+    backlog_blocks_from: 2027-02-17
+    issue: 270
+    note: "Added by a self-improvement task (DECISIONS-4.0 D13); its open alerts count for EST-07 from this date"

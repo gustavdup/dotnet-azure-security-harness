@@ -982,7 +982,8 @@ def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=
 def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> list:
     """detect_coverage.AGENT_FIX_ROUTES: a code scanning gap in the harness repo that an action of the
     list can read (the capability table names a tool whose action is listed, and a base workflow pins
-    it) becomes a normal task: May change SCAN_WORKFLOW and the CHANGELOG. [] when it does not apply."""
+    it) becomes a normal task: May change SCAN_WORKFLOW, the agent-added registry (its new entry starts the
+    job's alerts as block-new, D14) and the CHANGELOG. [] when it does not apply."""
     if not is_harness_repo or KIND not in tuple(editable_kinds or ()) or cat not in ("harness-fix", "new-gate") \
             or repo_root is None or gap.needs != "code-scanning" or gap.area not in ("language", "files") or not gap.tools:
         return []
@@ -1017,4 +1018,4 @@ def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=(
         text = p.read_bytes().decode("utf-8", "replace")
         if locked_by_content(text) or problems(text, text, SCAN_WORKFLOW, (SCAN_WORKFLOW,), repo_root):
             return []
-    return [SCAN_WORKFLOW, "harness/CHANGELOG.md"]
+    return [SCAN_WORKFLOW, "harness/config/agent-added.yml", "harness/CHANGELOG.md"]

@@ -3,6 +3,7 @@
 # harness Python with build-mode none, so nothing from the repository runs. Results go to the
 # Security tab, not to the verdict. Like codeql.yml, it runs only when the repo variable
 # HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought).
+# Block-new (D14): its entry in harness/config/agent-added.yml holds its open alerts out of EST-07 until 2027-02-17.
 name: Extra code scan
 
 on:

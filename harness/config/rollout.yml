@@ -23,6 +23,10 @@
 #   New findings always block (block or block-new only): PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02,
 #     GH-ACCESS.
 #   default must be block.
+# A check this file does not list blocks, except (4.0.0) HX-COVERAGE and HX-FLAKY (warn), PR-01-JS and
+# PR-11 (block-new), and a check a self-improvement task added: block-new with the backlog date of its
+# entry in harness/config/agent-added.yml (added + 56 days, D14). A line here wins. A rule an agent added
+# to an existing check warns on existing findings until its date, even in a locked check.
 # Any other value is a configuration error (3.3.0): the verdict blocks and says the line to write.
 #
 # The dates below are examples. Size the backlog on your repo first (the first runs show the counts),

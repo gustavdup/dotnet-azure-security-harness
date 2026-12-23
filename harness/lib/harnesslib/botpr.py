@@ -40,7 +40,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from . import agentpaths, agentworkflows, weaken
+from . import agentadded, agentpaths, agentworkflows, weaken
 
 CHECK_ID = "HX-BOTPR"
 
@@ -83,6 +83,7 @@ class PrFacts:
     started_by_policy: bool = False  # the start policy let this task begin without a person (low risk)
     allowed_paths: list = field(default_factory=list)    # harness-fix: the globs the issue's plan names
     notes: list = field(default_factory=list)            # how the facts were found (shown in the detail)
+    created_at: str = ""           # the pull request's created_at (event payload): agent-added.yml dates (D14)
 
 
 @dataclass
@@ -448,7 +449,7 @@ def _pytest_block(text: str) -> str:
 
 
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None) -> list:
+          editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None, created=None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
     tree_root: the full checkout at the base when base_root and head_root hold only the changed files
     (the project files a new test file sits in are read from it). ref_root: a tree with the workflows of
@@ -517,7 +518,21 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
+    if harness_repo:
+        # D14: what an agent adds starts as block-new, with its own agent-added.yml entry (added + 56 days).
+        from datetime import datetime, timezone
+        fails += agentadded.change_problems(changed, base_root, head_root, datetime.now(timezone.utc).date(), created,
+                                            tree_root=tree_root)
     return fails
+
+
+def _created(value: str):
+    """The date of an ISO time (the pull request's created_at), or None."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(value or "").replace("Z", "+00:00")).date() if value else None
+    except ValueError:
+        return None
 
 
 def _doc_or_test(rel: str) -> bool:
@@ -542,7 +557,7 @@ def judge(facts: PrFacts, base_root, head_root, harness_repo: bool, editable_wor
     as they are at the base commit and at the head (a file missing from a root was added or deleted)."""
     category = facts.category if facts.task_issue is not None else ""
     fails = _core(facts.changed_files, base_root, head_root, category, harness_repo, bool(facts.go_ahead),
-                  editable_workflow_kinds, facts.allowed_paths)
+                  editable_workflow_kinds, facts.allowed_paths, created=_created(facts.created_at))
     if facts.task_issue is None:
         fails.append(("no_task", "no harness task issue matches this pull request"))
     elif not (facts.go_ahead or facts.started_by_policy):
@@ -742,7 +757,7 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
     user = pr.get("user") or {}
     facts = PrFacts(repo=repo, pr_number=pr["number"], author_login=str(user.get("login") or ""),
                     author_type=str(user.get("type") or ""), head_ref=str((pr.get("head") or {}).get("ref") or ""),
-                    changed_files=list(changed))
+                    changed_files=list(changed), created_at=str(pr.get("created_at") or ""))
     if not facts.author_login or facts.author_type not in ("Bot", "User", "Organization"):
         raise FactsError("the event names no pull request author")
     if applies(facts, list(agent_logins)):

@@ -40,6 +40,7 @@ import re
 import string
 import sys
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
@@ -97,7 +98,9 @@ def facts(signal: Signal | None, task: dict) -> dict:
     Category(category)
     globs = [g for g in (signal.allowed_paths if signal else []) if isinstance(g, str) and _GLOB.match(g)]
     attempt = task.get("attempt", 1)
-    return {"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
+    from .. import agentadded
+    w_added, w_date = agentadded.window_dates(datetime.now(timezone.utc).date())
+    return {"window_added": w_added.isoformat(), "window_date": w_date.isoformat(),"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
             "allowed_paths": ", ".join(globs) if globs else "the paths the issue names",
             "attempt": str(int(attempt) if isinstance(attempt, int) and not isinstance(attempt, bool) else 1)}
 
