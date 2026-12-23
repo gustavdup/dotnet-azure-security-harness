@@ -114,7 +114,7 @@ permissions: {}
 env:
   # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
   # repo's own harness/ folder. The release replaces this line (harness/bin/pin-image.sh).
-  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  HARNESS_IMAGE: 'ghcr.io/gustavdup/dotnet-azure-security-harness:4.0.0-beta.3@sha256:dd22214e2cbcec35bc3014d7a4670a8240e3f4c200118b906524c3a7e11eb156' # harness-image
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
   PYTHONSAFEPATH: "1"
   PYTHONNOUSERSITE: "1"
