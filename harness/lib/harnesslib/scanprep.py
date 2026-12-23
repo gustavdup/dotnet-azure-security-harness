@@ -57,8 +57,10 @@ TEXT_EXTENSIONS = frozenset("""
 .yml .yaml .toml .ini .cfg .conf .env .properties .txt .md .rst .csv .tsv .sql .graphql .gql .proto
 .ps1 .psm1 .psd1 .sh .bash .zsh .bat .cmd .py .rb .go .java .kt .kts .scala .rs .php .pl .lua .swift
 .c .h .cpp .hpp .cc .m .mm .js .mjs .cjs .ts .tsx .jsx .vue .svelte .html .htm .css .scss .less .svg
-.bicep .bicepparam .tf .tfvars .hcl .dockerfile .pem .key .crt .cer .pub .asc .ovpn .npmrc .pypirc .netrc
+.bicep .bicepparam .tf .tfvars .hcl .dockerfile .ovpn .npmrc .pypirc .netrc
 """.split())
+# Not here: .pem, .key, .crt, .cer, .pub, .asc (often DER or another binary form, in test fixtures
+# above all; the key-file check reads them). A byte order mark makes any file text, whatever its name.
 TEXT_NAMES = frozenset({"dockerfile", "makefile", "jenkinsfile", "vagrantfile", "procfile", "gemfile", "rakefile",
                         ".env", ".npmrc", ".pypirc", ".netrc", ".gitconfig", ".git-credentials", ".htpasswd"})
 

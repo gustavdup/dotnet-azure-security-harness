@@ -93,6 +93,12 @@ def test_binary_is_binary_and_undecodable_source_is_unreadable():
     assert scanprep.classify(junk, "appsettings.json") == ("unreadable", None)
 
 
+@pytest.mark.parametrize("name", ["certs/test.cer", "certs/test.crt", "keys/test.key", "keys/id.pub", "certs/test.pem"])
+def test_der_certificates_and_keys_are_binary_never_unscannable(name):
+    der = bytes([0x30, 0x82, 0x03, 0x0A, 0x30, 0x82, 0x01, 0xF2, 0xA0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x00]) + bytes(range(256)) * 3
+    assert scanprep.classify(der, name) == ("binary", None)
+
+
 def test_a_binary_with_a_source_name_is_not_read_as_utf16_by_chance():
     # A key blob is mostly not NUL: never rewritten (PR-04-KEYS reads .snk bytes after scan-prep).
     blob = bytes([7, 2, 0, 0, 0, 36, 0, 0]) + b"RSA2" + bytes((i * 37) % 251 + 1 for i in range(600))
@@ -313,7 +319,7 @@ def test_pr_gate_semgrep_job_prepares_before_the_ignore_file():
     t = (WF / "pr-gate.yml").read_text()
     s = _step(t, "  semgrep:\n", "- name: Results digest")
     assert s.index("harnesslib scan-prep") < s.index("semgrep-ignorefile") < s.index("semgrep scan")
-    assert 'range=(--range "$PR_BASE..HEAD")' in s and "parse-semgrep --prep" in s
+    assert 'range=(--range "$PR_BASE..HEAD")' in s and re.search(r"parse-semgrep --report \S+ --prep ", s)
 
 
 def test_full_scan_jobs_prepare_and_read_the_manifest():
@@ -322,7 +328,7 @@ def test_full_scan_jobs_prepare_and_read_the_manifest():
     assert s.index("scan-prep") < s.index("find . -name .gitleaksignore") < s.index("git /repo") < s.index("dir /encoded")
     assert "--all-refs --scope-all" in s and "--prep" in s and '--encoded "$raw/encoded.json"' in s
     s = _step(t, "  semgrep:\n", "  dotnet:\n")
-    assert s.index("scan-prep") < s.index("semgrep-ignorefile") and "parse-semgrep --prep" in s
+    assert s.index("scan-prep") < s.index("semgrep-ignorefile") and re.search(r"parse-semgrep --report \S+ --prep ", s)
 
 
 def test_self_improve_secret_alert_scan_neutralises_attributes_as_the_gate():
@@ -334,7 +340,7 @@ def test_self_improve_secret_alert_scan_neutralises_attributes_as_the_gate():
 def test_run_local_prepares_copies_and_passes_the_manifest():
     t = (HARNESS / "validate" / "run-local.sh").read_text()
     assert "scan-prep" in t and "--copies-out" in t and "/.git/info/attributes" in t
-    assert 'parse-gitleaks --prep "$TOOLS/prep.json"' in t and 'parse-semgrep --prep "$TOOLS/prep.json"' in t
+    assert 'parse-gitleaks --prep "$TOOLS/prep.json"' in t and 'parse-semgrep --report "$TOOLS/semgrep.json" --prep "$TOOLS/prep.json"' in t
     assert subprocess.run(["bash", "-n", str(HARNESS / "validate" / "run-local.sh")]).returncode == 0
 
 

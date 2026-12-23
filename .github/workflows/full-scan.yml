@@ -194,7 +194,7 @@ jobs:
       - name: Record PR-02, PR-02-HX and PR-05 (every finding, the dated baseline marked)
         if: always()
         run: |
-          python -m harnesslib.fullscan cmd parse-semgrep --prep "$RUNNER_TEMP/semgrep/prep.json" --report "$RUNNER_TEMP/semgrep/semgrep.json" --baseline "$(python -m harnesslib path baseline:semgrep)"
+          python -m harnesslib.fullscan cmd parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --prep "$RUNNER_TEMP/semgrep/prep.json" --baseline "$(python -m harnesslib path baseline:semgrep)"
           # The artefact keeps rule, file, line and severity only: never the matched text (3.3.0 fix M7).
           python -m harnesslib.fullscan raw --kind semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --out harness-out/raw/semgrep.json
       - *upload

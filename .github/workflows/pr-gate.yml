@@ -398,7 +398,7 @@ jobs:
             semgrep "${extra[@]}" || { tail -n 40 "$RUNNER_TEMP/semgrep/semgrep.log"; exit 3; }
       - name: Record PR-02, PR-02-HX and PR-05
         if: always()
-        run: python -m harnesslib parse-semgrep --prep "$RUNNER_TEMP/semgrep/prep.json" --report "$RUNNER_TEMP/semgrep/semgrep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
+        run: python -m harnesslib parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --prep "$RUNNER_TEMP/semgrep/prep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()

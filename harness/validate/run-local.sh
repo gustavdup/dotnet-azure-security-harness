@@ -144,7 +144,7 @@ if h semgrep-rules; then
      --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \
     semgrep ${extra[@]+"${extra[@]}"} || { echo "semgrep failed: $TOOLS/semgrep.log" >&2; rm -f "$TOOLS/semgrep.json"; }
 fi
-h parse-semgrep --prep "$TOOLS/prep.json" --report "$TOOLS/semgrep.json" ${diff[@]+"${diff[@]}"} --baseline "$(h path baseline:semgrep)"
+h parse-semgrep --report "$TOOLS/semgrep.json" --prep "$TOOLS/prep.json" ${diff[@]+"${diff[@]}"} --baseline "$(h path baseline:semgrep)"
 
 echo "== PR-07 checkov, PR-07-BASICAUTH"
 h start PR-07; h start PR-07-BASICAUTH
