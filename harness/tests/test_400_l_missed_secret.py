@@ -142,8 +142,40 @@ def test_cmd_collect_picks_the_state_from_the_app_step(tmp_path, monkeypatch):
 
 
 def test_commits_to_scan_leaves_out_commits_the_checkout_does_not_hold():
-    facts = {"alerts": [{"locations": [{"commit_sha": C1}, {"commit_sha": C2}]}, {"locations": [{"commit_sha": C1}]}]}
-    assert S.commits_to_scan(facts, has_commit=lambda s: s == C1) == [C1]
+    facts = {"alerts": [{"locations": [loc(), loc(sha=C2)]}, {"locations": [loc(path="moved.cs")]}]}
+    assert S.commits_to_scan(facts, has_commit=lambda s: s == C1, adds_line=lambda sha, p, n: p != "moved.cs") == [C1]
+    got = [x["scannable"] for a in facts["alerts"] for x in a["locations"]]
+    assert got == [True, False, False]       # C2 not held; moved.cs: the commit adds no line there
+
+
+def test_a_location_whose_commit_adds_no_line_is_never_missed():
+    # Gitleaks git mode reads the lines a commit adds (-U0): a merge or a rename adds none, so it cannot
+    # report them; such a location stays unchecked instead of a false "missed".
+    facts = facts_with(fa(1, {**loc(), "scannable": False}), fa(2, {**loc(path="b.cs"), "scannable": True}))
+    facts = S.match(facts, [C1], [])
+    assert [a["number"] for a in facts["alerts"] if S.missed(a)] == [2]
+    assert S.added_ranges("@@ -0,0 +3,2 @@\n+x\n+y\n@@ -9 +11 @@\n+z\n@@ -4,1 +4,0 @@\n") == [(3, 4), (11, 11)]
+    assert S.added_ranges("@@@ -1,2 -1,2 +1,3 @@@\n") == []
+    two = "+++ b/a.cs\n@@ -0,0 +1,2 @@\n+x\n+y\n+++ b/b.cs\n@@ -0,0 +7 @@\n+z\n+++ /dev/null\n@@ -1 +0,0 @@\n"
+    assert S.added_ranges(two, "b.cs") == [(7, 7)] and S.added_ranges(two, "a.cs") == [(1, 2)]
+
+
+def test_adds_line_reads_the_commit_diff(tmp_path, monkeypatch):
+    import subprocess
+
+    def g(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=tmp_path,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q")
+    (tmp_path / "a.txt").write_text("one\ntwo\nthree\n")
+    g("add", "."), g("commit", "-qm", "1")
+    first = g("rev-parse", "HEAD")
+    g("mv", "a.txt", "b.txt"), g("commit", "-qm", "2")
+    moved = g("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    assert S._adds_line(first, "a.txt", 3) and not S._adds_line(first, "a.txt", 4)
+    assert not S._adds_line(moved, "b.txt", 3)           # a pure rename adds no line
+    assert S._has_commit(first) and not S._has_commit("e" * 40)
 
 
 # ---------------------------------------------------------------- matching the Gitleaks report
@@ -213,14 +245,17 @@ def test_cmd_match_updates_the_facts_file(tmp_path):
     c.write_text(C1 + "\n")
     a = type("A", (), {"facts": str(f), "commits": str(c), "report": str(report_file(tmp_path, [finding()]))})
     assert S.cmd_match(a) == 0
-    facts = json.loads(f.read_text())
-    assert [x["number"] for x in facts["alerts"] if S.missed(x)] == [2]
+    text = f.read_text()
+    facts = json.loads(text)
+    # only the missed alert is passed on (the file is a workflow artifact); the reported one is a count
+    assert [x["number"] for x in facts["alerts"]] == [2] and facts["reported_alerts"] == 1
+    assert "src/Settings.cs" not in text
     # nothing to scan: Gitleaks is "ok" but no location is checked, so nothing is missed
     c.write_text("")
     f.write_text(json.dumps(facts_with(fa(1, loc()))))
     S.cmd_match(a)
     facts = json.loads(f.read_text())
-    assert facts["gitleaks"] == "ok: no commit to scan" and not S.missed(facts["alerts"][0])
+    assert facts["gitleaks"] == "ok: no commit to scan" and facts["alerts"] == [] and facts["unchecked_alerts"] == 1
 
 
 # ---------------------------------------------------------------- the detector
@@ -261,10 +296,10 @@ def test_one_signal_per_missed_alert_issue_only_for_a_person(tmp_path, monkeypat
     assert [s.identity for s in run.signals] == ["missed-secret:alert:3"]
     s = run.signals[0]
     assert s.kind == "missed-secret" and s.issue_only and s.allowed_paths == [] and s.target_repo == ""
-    assert s.locked_class == LockedClass.SECRETS.value and s.category == Category.NEW_GATE.value
+    assert s.locked_class == LockedClass.SECRETS.value and s.category == Category.REPO_CONFIG.value
     assert s.links == ["https://github.com/acme/app/security/secret-scanning/3"]
     assert s.data["push_protection_bypassed"] is True
-    assert any("not in the checkout" in n for n in run.no_input) and any("outside commits" in n for n in run.no_input)
+    assert any("1 alerts not compared" in n for n in run.no_input) and any("outside commits" in n for n in run.no_input)
     # the harness repo: harness-fix, same route
     h = detect.run(ctx(tmp_path, harness=True), [SignalKind.MISSED_SECRET.value]).signals[0]
     assert h.category == Category.HARNESS_FIX.value and h.issue_only
@@ -274,7 +309,7 @@ def test_one_issue_per_alert_ever_but_a_snooze_brings_it_back(tmp_path, monkeypa
     import si_c1_world as W
     write_facts(tmp_path, monkeypatch, {**facts_with(fa(3, loc(checked=True))), "gitleaks": "ok: 1"})
     w = W.World()
-    cat = Category.NEW_GATE.value
+    cat = Category.REPO_CONFIG.value
     fp = fingerprint(cat, "acme/app", S.identity(3))
     h = w.as_(W.HARNESS)
     i = h.request("POST", "/repos/acme/app/issues", {"title": "t", "body": names.issue_marker(fp) + "\nbody\n"})
@@ -313,6 +348,16 @@ def test_the_secret_and_the_bypasser_never_reach_facts_signal_or_issue(tmp_path,
         assert want in title + body, want
     assert issues.PLAN_MISSING not in body and issues.PERSON_PLAN in body
     assert names.LABEL_NEEDS_HUMAN in body and "May change:" not in body
+
+
+def test_the_product_issue_says_the_work_is_here_not_in_the_harness_repo(tmp_path, monkeypatch):
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")
+    s = S.to_signal(fa(3, loc(checked=True)), "acme/app", False)
+    _title, body = issues.render(s, dataclasses.replace(config.load(), enabled=True))
+    found = next(line for line in body.splitlines() if "Found in" in line)
+    assert found == "- Found in: `acme/app`" and "harness release" not in body
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
+    assert S.to_signal(fa(3, loc(checked=True)), "acme/harness", True).category == Category.HARNESS_FIX.value
 
 
 def test_triage_opens_it_for_a_person_and_a_go_ahead_cannot_start_it(tmp_path, monkeypatch):

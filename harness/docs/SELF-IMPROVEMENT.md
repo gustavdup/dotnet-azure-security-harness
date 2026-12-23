@@ -128,7 +128,7 @@ outcomes and rollback.
 | Deprecations | An action pin archived or two majors behind; runner deprecation notices by fixed pattern; `Deprecation` and `Sunset` API headers; a model id the provider no longer accepts | `harness-fix` |
 | Flaky tests (`HX-FLAKY`) | A test that passed and failed on the same commit, or flips on the default branch with no change | an issue only (a quarantine proposal), never an agent change |
 | Drills | A monthly drill that was not blocked, or blocked for the wrong reason (harness repo only) | `harness-fix` |
-| Missed secret | A GitHub secret scanning alert (open, or resolved in the last 30 days other than as a false positive or by a changed custom pattern) at a commit location the harness's own Gitleaks scan does not report: the gate let the secret through. Weekly scan only | an issue only for a person, never an agent change (`harness-fix` in the harness repo, `new-gate` in a product repo; both go to the Security owner) |
+| Missed secret | A GitHub secret scanning alert (open, or resolved in the last 30 days other than as a false positive or by a changed custom pattern) at a commit location the harness's own Gitleaks scan does not report: the gate let the secret through. Weekly scan only | an issue only for a person, never an agent change (`harness-fix` in the harness repo, assigned to the Security owner; `repo-config` in a product repo, where the secret is rotated: the Dev lead, with the Security owner reviewing) |
 | Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access. For an issue, its title and body become the request, quoted as evidence and capped like the dispatch text; an issue that cannot be read, or has neither, is refused and no task is opened | the chosen category |
 
 The coverage detector knows no specific gap. It builds two inventories and compares them: what
@@ -171,10 +171,12 @@ Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the 
   the harness's rules, redacted report kept on the runner) over the commits the alerts name. A
   location counts as reported when a Gitleaks finding has the same path and commit and overlapping
   lines; an alert is missed when at least one of its commit locations was scanned and none was
-  reported. Locations in issues, pull requests or wikis, and commits the default branch's history
-  does not hold, are noted and never counted as missed. Without the App, or without its Secret
-  scanning alerts permission, the job stays green, writes a notice naming what to grant, and the
-  detector is listed as not run.
+  reported. Locations in issues, pull requests or wikis, commits the default branch's history does
+  not hold, and commits whose own diff adds no line at the location (a merge, a rename: Gitleaks git
+  mode reads only the lines a commit adds) are noted and never counted as missed. The facts the job
+  hands to the detector hold only the missed alerts (a workflow artifact, kept one day). Without the
+  App, or without its Secret scanning alerts permission, the job stays green, writes a notice naming
+  what to grant, and the detector is listed as not run.
 - With the shipped workflows, no language or file-type code scanning gap is agent-fixable: the
   harness's own scanning workflows are never-editable or carry a `run:` step, and a product repo's
   workflows are always agent-locked. Those gaps are a person's change until an agent route for them

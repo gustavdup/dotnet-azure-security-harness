@@ -268,8 +268,9 @@ jobs:
     # cannot read secret scanning alerts, so the harness GitHub App's token reads them, scoped to
     # Secret scanning alerts: read and nothing else; the App key is a secret of this environment. No
     # AI here. The facts file holds no secret value (the list asks GitHub to hide it, and only listed
-    # fields are kept); the Gitleaks report is redacted and stays on the runner. Without the App or
-    # its permission the job stays green and says what the owner must grant (the detector: not run).
+    # fields are kept, and only the alerts Gitleaks missed); the Gitleaks report is redacted and stays
+    # on the runner. Without the App or its permission the job stays green and says what the owner
+    # must grant (the detector: not run).
     needs: [si-switch]
     if: needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.route == 'scan'
     environment: harness-self-improve
@@ -363,7 +364,7 @@ jobs:
         with:
           name: si-secret-alerts
           path: ${{ runner.temp }}/secret-alerts/facts.json
-          retention-days: 7
+          retention-days: 1          # only the missed alerts are in it, and only for si-detect of this run
           overwrite: true
 
   si-detect:

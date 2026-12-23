@@ -189,12 +189,19 @@ def collect(gh, repo: str, now: datetime | None = None, app: str = "ok") -> dict
     return facts
 
 
-def commits_to_scan(facts: dict, has_commit=None) -> list[str]:
-    """The location commits the checkout holds (sorted, unique). A commit that is not there (force
-    pushed away, another fork) is left unchecked: never counted as missed."""
+def commits_to_scan(facts: dict, has_commit=None, adds_line=None) -> list[str]:
+    """The location commits the checkout holds (sorted, unique), and each location marked scannable
+    when that commit's own diff adds its line (what Gitleaks git mode reads: -U0, the lines a commit
+    adds). A commit that is not there (force pushed away, another fork), a merge, or a rename or move
+    that adds no line is left unchecked: never counted as missed."""
     has_commit = has_commit or _has_commit
+    adds_line = adds_line or _adds_line
     shas = sorted({loc["commit_sha"] for a in facts.get("alerts", []) for loc in a.get("locations", [])})
-    return [s for s in shas if has_commit(s)]
+    present = {s for s in shas if has_commit(s)}
+    for a in facts.get("alerts", []):
+        for loc in a.get("locations", []):
+            loc["scannable"] = loc["commit_sha"] in present and adds_line(loc["commit_sha"], loc["path"], loc["start_line"])
+    return sorted(present)
 
 
 def _has_commit(sha: str) -> bool:
@@ -203,6 +210,39 @@ def _has_commit(sha: str) -> bool:
                               timeout=30).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def added_ranges(diff: str, path: str = "") -> list[tuple[int, int]]:
+    """(first, last) new-file lines each -U0 hunk of a plain diff adds, in the file `path` when given
+    (the `+++ b/<path>` section). A combined (merge) diff, whose hunks start with @@@, and a pure rename
+    add nothing here."""
+    out = []
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            name = line[4:]
+            current = name[2:] if name.startswith("b/") else None
+            continue
+        m = _HUNK.match(line)
+        if m and (not path or current == path):
+            start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
+            if count:
+                out.append((start, start + count - 1))
+    return out
+
+
+def _adds_line(sha: str, path: str, line: int) -> bool:
+    """Whether the commit's diff adds this line, read the way Gitleaks git mode reads it: the whole
+    commit (no path limit, so a rename is seen as a rename), -U0."""
+    try:
+        p = subprocess.run(["git", "show", "--format=", "-U0", "--no-color", "--no-ext-diff", sha],
+                           capture_output=True, text=True, timeout=120, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0 and any(a <= line <= b for a, b in added_ranges(p.stdout, path))
 
 
 # ------------------------------------------------------------------ matching the Gitleaks report
@@ -242,9 +282,21 @@ def match(facts: dict, scanned: list[str], report: list[dict] | None) -> dict:
     scanned = set(scanned)
     for a in facts.get("alerts", []):
         for loc in a.get("locations", []):
-            loc["checked"] = loc["commit_sha"] in scanned
+            loc["checked"] = loc["commit_sha"] in scanned and loc.get("scannable", True) is True
             loc["reported"] = loc["checked"] and any(_covers(f, loc) for f in report)
     facts["gitleaks"] = f"ok: {len(scanned)} commits scanned"
+    return facts
+
+
+def keep_missed(facts: dict) -> dict:
+    """Only the missed alerts, with counts of the others: the facts file is a workflow artifact, which
+    anyone who can read the repo may download, and alerts Gitleaks did report (or that could not be
+    compared) need no issue, so their places are not passed on."""
+    alerts = [a for a in facts.get("alerts", []) if isinstance(a, dict)]
+    facts["unchecked_alerts"] = sum(1 for a in alerts if a.get("locations")
+                                    and not any(loc.get("checked") for loc in a["locations"]))
+    facts["reported_alerts"] = sum(1 for a in alerts if any(loc.get("reported") for loc in a.get("locations") or []))
+    facts["alerts"] = [a for a in alerts if missed(a)]
     return facts
 
 
@@ -260,10 +312,12 @@ def identity(number: int) -> str:
 
 
 def category(is_harness_repo: bool) -> str:
-    """harness-fix in the harness repo; new-gate in a product repo (a rule, if a person decides one is
-    needed, lands in the harness repo). Both are a Security owner's (routing.DEFAULTS)."""
+    """harness-fix in the harness repo; repo-config in a product repo: the secret is rotated there, so
+    the issue says the work is in that repo (new-gate would say the fix lands in the harness repo).
+    routing.DEFAULTS: the Security owner is assigned in the harness repo; in a product repo the Dev
+    lead is, with the Security owner among the reviewers."""
     from .model import Category
-    return (Category.HARNESS_FIX if is_harness_repo else Category.NEW_GATE).value
+    return (Category.HARNESS_FIX if is_harness_repo else Category.REPO_CONFIG).value
 
 
 def missed(alert: dict) -> bool:
@@ -351,8 +405,10 @@ def detect(ctx) -> list:
             if n is not None:
                 continue
         out.append(to_signal(alert, ctx.repo, ctx.is_harness_repo))
+    unchecked += _int(facts.get("unchecked_alerts")) or 0
     if unchecked:
-        ctx.notes.append(f"{unchecked} alerts whose commits are not in the checkout: not compared")
+        ctx.notes.append(f"{unchecked} alerts not compared (their commits are not in the default branch's history, "
+                         "or their commit adds no line there: a merge, a rename)")
     if facts.get("other_locations"):
         ctx.notes.append(f"{facts['other_locations']} alert locations outside commits (issues, pull requests, "
                          "wikis): Gitleaks does not read those")
@@ -414,6 +470,8 @@ def cmd_match(a) -> int:
         facts["gitleaks"] = "ok: no commit to scan"
     else:
         facts = match(facts, scanned, read_report(a.report))
+    if str(facts.get("gitleaks", "")).startswith("ok"):
+        facts = keep_missed(facts)
     Path(a.facts).write_text(json.dumps(facts, indent=1, sort_keys=True))
     gone = sum(1 for al in facts.get("alerts", []) if missed(al))
     print(f"gitleaks {facts['gitleaks']}; {gone} alerts not reported by Gitleaks", file=sys.stdout)
