@@ -36,6 +36,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **A key written twice** (SEC10-4): refused in any YAML file an agent changes (outside test folders),
   by the settings loader and by the release config; add-only changes (`new-gate`, `repo-config`) are
   judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
+  A settings file in your settings folder with a key written twice now fails to load (the check
+  reports ERROR): remove the repeated key.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

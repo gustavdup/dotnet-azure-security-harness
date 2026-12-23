@@ -91,15 +91,16 @@ def test_the_comment_job_harness_step_is_not_the_shared_one_and_prefers_the_base
     # The harness repo's branch comes first: the image input (built from the pull request) is never read there.
     assert run.index('if [ "$central" = 1 ]') < run.index('elif [ -n "$HARNESS_IMAGE" ]')
     assert 'home="$GITHUB_WORKSPACE/harness"' in run and "rev-parse HEAD" in run
-    assert "env -u GH_TOKEN" in run
 
 
-def _fake_bin(tmp_path: Path) -> Path:
+def _fake_bin(tmp_path: Path, docker_ok=False) -> Path:
     b = tmp_path / "bin"
     b.mkdir()
-    for tool in ("docker",):
-        (b / tool).write_text(f'#!/bin/sh\necho "$0 $*" >> "{tmp_path}/{tool}.called"\nexit 1\n')
-        (b / tool).chmod(0o755)
+    # A docker stand-in: records each call; with docker_ok, `docker cp` copies a small harness tree out.
+    ok = (f'case "$1" in create) echo cid1;; cp) mkdir -p "$3/bin"; echo x > "$3/VERSION"; '
+          f'printf "#!/bin/bash\\necho \\"home=\\$HARNESS_HOME\\" > {tmp_path}/setup.ran\\n" > "$3/bin/setup-job.sh";; esac\nexit 0\n')
+    (b / "docker").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/docker.called"\n' + (ok if docker_ok else "exit 1\n"))
+    (b / "docker").chmod(0o755)
     return b
 
 
@@ -137,7 +138,25 @@ def test_the_comment_step_runs_the_base_tree_never_the_pull_request_image(tmp_pa
     assert f"HARNESS_HOME={ws}/harness" in genv and "HARNESS_CENTRAL=1" in genv
     assert not (tmp_path / "docker.called").exists(), "the image built from the pull request was pulled"
     ran = (tmp_path / "setup.ran").read_text()
-    assert f"home={ws}/harness" in ran and "token=none" in ran and "--no-app" in ran
+    assert f"home={ws}/harness" in ran and "--no-app" in ran
+
+
+def test_the_comment_step_in_a_product_repo_uses_the_pinned_image(tmp_path):
+    env = {"PATH": f"{_fake_bin(tmp_path, docker_ok=True)}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(tmp_path / "ws"),
+           "GITHUB_ENV": str(tmp_path / "env"), "GITHUB_OUTPUT": str(tmp_path / "out"), "RUNNER_TEMP": str(tmp_path / "rt"),
+           "GH_TOKEN": "t", "SAME_REPO": "false", "IMAGE_INPUT": "", "HARNESS_SETTINGS": ".harness", "BASE_SHA": "b" * 40,
+           "HARNESS_IMAGE": "ghcr.io/acme/harness:4.0.0@sha256:" + "a" * 64, "GITHUB_ACTOR": "x"}
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "rt").mkdir()
+    r = subprocess.run(["bash", "-c", _comment_harness_step()["run"]], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"HARNESS_HOME={tmp_path}/rt/harness" in (tmp_path / "env").read_text() and "HARNESS_CENTRAL=0" in (tmp_path / "env").read_text()
+    assert "pull -q ghcr.io/acme/harness:4.0.0@sha256:" in (tmp_path / "docker.called").read_text()
+    # A product repo may not pass its own image.
+    env["IMAGE_INPUT"] = "ghcr.io/evil/harness:x"
+    (tmp_path / "env").write_text("")
+    r = subprocess.run(["bash", "-c", _comment_harness_step()["run"]], env=env, capture_output=True, text=True)
+    assert r.returncode == 3 and "only for the harness repo" in r.stdout
 
 
 def test_the_comment_step_refuses_a_checkout_that_is_not_the_base_commit(tmp_path):

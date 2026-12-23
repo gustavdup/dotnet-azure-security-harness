@@ -1993,8 +1993,9 @@ jobs:
           test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
           { echo "home=$home"; echo "settings=$HARNESS_SETTINGS"; echo "central=$central"; } >> "$GITHUB_OUTPUT"
-          # GH_TOKEN is not passed on: the setup script installs the tree's hash-pinned packages only.
-          env -u GH_TOKEN HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+          # Trusted code on both branches (the base commit's tree or the pinned image); the setup script
+          # uses the token only to pull the scanner image copies from a private mirror.
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - name: Run archive from verdict
         continue-on-error: true          # no archive: the comment says the verdict did not finish
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
