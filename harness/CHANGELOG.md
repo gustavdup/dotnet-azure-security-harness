@@ -14,7 +14,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 **What an agent adds starts as block-new** (owner decision 23 Dec 2026, DECISIONS-4.0 D14): a check,
 rule or code scanning job added by a self-improvement task blocks new findings at once; findings in code
-that was already there warn for 56 days, then count like any other check's.
+that was already there warn for 56 days, then count like any other check's. Also: self-improvement stop
+and audit fixes.
 
 ### Breaking changes
 
@@ -48,7 +49,24 @@ that was already there warn for 56 days, then count like any other check's.
 - With self-improvement in use, run `python -m harnesslib agents-md --write` (the locked path list
   changed: `agentadded.py` and the Gitleaks configuration) and merge the change by pull request.
 - A repo that wants another mode for an agent-added check lists the id in `.harness/rollout.yml`.
-- Nothing else: no setting, secret or Azure template changed.
+- No other setting, secret or Azure template changed.
+- For the stop and audit fixes: nothing beyond re-pinning the callers. A task left `harness-working` by a
+  switch-off in beta.3 is handed over (or resumed by a new go-ahead) at the next decision on its issue.
+
+**Fixed**
+
+- **A task stopped by the live switch-off is no longer stranded.** The next decision on its issue
+  (a go-ahead, or a scan that triages it) sees that the run which last started work on it ended with
+  nothing after it, and writes the stop that run could not write (`switched_off`, with the run's id).
+  This frees the open agent work slot. A go-ahead given since resumes the task at once. Otherwise
+  the task goes to a person, and a go-ahead added after the stop retries it. A run cancelled or
+  failed before it wrote anything is recovered the same way. Runs still in progress, unreadable runs
+  and the cloud-agent engine are left alone.
+- **AI review audit rows** now carry provider, model, effort, effort honoured, prompt hash and size,
+  and spend. The rows of the judge and apply-review steps name the pull request head commit they
+  judged, not the default branch head.
+- **si-code, si-push and si-assign** look up their artifact first. When nothing started for an
+  issue, they do nothing without a red "artifact not found" annotation.
 
 ## 4.0.0-beta.3 (23 Dec 2026)
 

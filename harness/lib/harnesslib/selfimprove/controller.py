@@ -77,6 +77,8 @@ class Step:
     rows: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     ready_gh: object = None         # the identity that marks a pull request ready (ready_client), guarded too
+    commit: str = ""                # the commit the rows are about (the pull request head a judge or review
+                                    # step works on), else GITHUB_SHA (SI-12: a workflow_run's is main's)
 
     @classmethod
     def from_env(cls, env: dict | None = None, settings=None, client=None, now: datetime | None = None) -> "Step":
@@ -102,7 +104,7 @@ class Step:
 
     def row(self, stage: str, outcome: str, reason: str = "", task=None, **kw) -> dict:
         values = dict(repo=self.repo, workflow=self.env.get("GITHUB_WORKFLOW", ""), run_id=self.env.get("GITHUB_RUN_ID", ""),
-                      commit=self.env.get("GITHUB_SHA", ""), stage=Stage(stage).value, outcome=outcome, reason=reason,
+                      commit=self.commit or self.env.get("GITHUB_SHA", ""), stage=Stage(stage).value, outcome=outcome, reason=reason,
                       actor=self.env.get("GITHUB_ACTOR", ""))
         if task is not None:
             values.update(issue_number=int(task.issue_number), dedup_key=task.fingerprint, category=task.category,
@@ -655,10 +657,78 @@ def _decide(step: Step, n: int, out: dict) -> None:
         _maybe_resume(step, f, out)
         return
     if f.started and names.LABEL_WORKING in f.labels:
+        stranded = _stranded(step, f)
+        if stranded:
+            _recover(step, f, out, *stranded)
+            return
         out["why"] = "already started"
         out["started_by"] = task.started_by
         return
     _decide_open(step, f, out)
+
+
+def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
+    """A task labelled working with no run left to carry it on (SI-11): (record, run id, conclusion), else
+    None. The run that last started work on it (its start, resume, attempt or review record) finished,
+    and nothing came after it: no stop, no done, no gate run on the task branch. That is what a run
+    switched off mid-way leaves (its jobs stop before any write, so they cannot record the stop), and
+    also a run cancelled or failed before it wrote anything. Fails closed: anything unknown (no run id,
+    the run not readable, this same run, the cloud-agent engine whose agent works on after its run
+    finished, a pull request already marked ready) means the task is still being worked on."""
+    if f.task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value):
+        return None
+    begin = ghfacts.last(f.records, "start", "resume")
+    if begin is None or "cloud-agent" in (str(begin.fields.get("engine") or ""), step.settings.role("code").engine):
+        return None
+    rec = ghfacts.last(f.records, *ghfacts.WORK_START_KINDS, "stop", "done")
+    if rec is None or rec.kind in ("stop", "done"):
+        return None
+    run_id = str(rec.fields.get("run") or "")
+    if not run_id.isdigit() or run_id == str(ghfacts.run_id(step.env) or ""):
+        return None
+    try:
+        run = step.reader.request("GET", f"/repos/{step.repo}/actions/runs/{run_id}") or {}
+    except ghmod.GitHubError:
+        return None
+    if run.get("status") != "completed":
+        return None
+    for r in f.runs:
+        t = ghfacts.parse_time(r.get("created_at"))
+        if ghfacts.is_gate_run(r) and (t is None or t >= rec.at):
+            return None
+    return rec, run_id, str(run.get("conclusion") or "unknown")
+
+
+def _recover(step: Step, f: ghfacts.Facts, out: dict, rec, run_id: str, conclusion: str) -> None:
+    """Write the stop the stranded run could not (reason switched_off, retried by a go-ahead), so the task
+    no longer holds its working label and its open agent work slot. A valid go-ahead given after that
+    run started work resumes the task at once (one go-ahead, not two); without one a person is told."""
+    from . import issues
+    task, n = f.task, f.task.issue_number
+    reason = StopReason.SWITCHED_OFF.value
+    numbers = (f"run {run_id} ended ({_one_line(conclusion)}) before it pushed, judged or stopped the task: "
+               "self-improvement was switched off during it, or the run was cancelled or failed")
+    ga = None
+    ev = ghfacts.last_labeled(f.events, names.LABEL_GO_AHEAD)
+    at = ghfacts.parse_time((ev or {}).get("created_at"))
+    if at is not None and at > rec.at and issues.has_plan(f.issue.get("body") or ""):
+        ga = goahead.check(step.reader, step.repo, n, step.settings)
+        if not ga.valid:
+            goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, ga)
+            f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+            step.row(Stage.MISUSE.value, "refused", "go_ahead_not_valid", task, actor=ga.by)
+            ga = None
+    if ga is None:
+        handoff(step, f, reason, numbers)
+        out.update(start="no", stop_reason=reason, why=f"{STOP_WORDS[reason]} ({numbers}); a go-ahead given now retries")
+        return
+    # Resumed at once: the stop record and its row say what happened, no hand-over to a person.
+    ghfacts.record(step.gh, step.repo, n, "stop",
+                   f"The harness stopped this task: {STOP_WORDS[reason]} ({numbers}). A go-ahead given since "
+                   "resumes it now.", reason=reason)
+    task.stop_reason = reason
+    step.row(Stage.STOP.value, "stopped", reason, task)
+    _start(step, f, f"retry:{ga.by}", out, kind="resume")
 
 
 def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
@@ -729,7 +799,7 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -1023,6 +1093,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if str((f.pr.get("head") or {}).get("sha", "")) != sha:
         out["why"] = "a newer commit is on the pull request; this run is stale"
         return
+    step.commit = sha                       # the rows of this step are about the judged commit (SI-12)
     if _ignored(f):
         out["why"] = "the suggestion is snoozed or dismissed by a person: no more attempts"
         return
@@ -1276,6 +1347,19 @@ def apply_review(step: Step, issue_number: int, raw) -> dict:
     return out
 
 
+def _review_columns(step: Step, raw) -> dict:
+    """The review role's audit facts for its row (SI-12), as the text roles' rows have them: provider, model,
+    effort, effort honoured, the prompt's hash and size, the spend. From the role output file; a bare answer
+    (no file around it) gives the settings' provider, model and effort only."""
+    from . import issues
+    rec = raw if isinstance(raw, dict) and "verdict" not in raw and "_unreadable" not in raw else None
+    try:
+        spec = step.settings.role("review")
+    except (KeyError, ValueError):
+        spec = None
+    return issues.role_columns(rec, spec)
+
+
 def head_green(step: Step, f: ghfacts.Facts) -> bool:
     sha = str((f.pr.get("head") or {}).get("sha", ""))
     runs = [r for r in f.runs if ghfacts.is_gate_run(r) and r.get("head_sha") == sha and r.get("status") == "completed"]
@@ -1295,7 +1379,9 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
         return
     out["pr_number"] = int(f.pr["number"])
     out["attempt"] = task.attempts          # the fix after the review is the next attempt (SI-21)
+    step.commit = str((f.pr.get("head") or {}).get("sha", "")) or step.commit    # the reviewed commit (SI-12)
     review, usage = parse_review(raw)
+    role = _review_columns(step, raw)
     if usage is not None:
         ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
         task.usage = task.usage + usage
@@ -1303,6 +1389,8 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     out.update(category=task.category, budget_left_usd=budget_left(task, lim))
     if review is None:
         reason, numbers = _review_failure(raw)
+        if usage is not None or role.get("prompt_sha256"):
+            step.row(Stage.REVIEW.value, "refused", reason, task, **role)     # an AI call was made (SI-12)
         _stop(step, f, out, reason, numbers)
         return
     sha = str((f.pr.get("head") or {}).get("sha", ""))
@@ -1314,7 +1402,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
                    f" ({len(review['findings'])} findings).", round=rnd, verdict=review["verdict"], sha=sha,
                    findings=len(review["findings"]), run=ghfacts.run_id(step.env))
     task.review_rounds = rnd
-    step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task)
+    step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task, **role)
     if review["verdict"] == "pass":
         if not head_green(step, f):
             out["why"] = "the gate is not green on the head commit: the pull request is not marked ready"
