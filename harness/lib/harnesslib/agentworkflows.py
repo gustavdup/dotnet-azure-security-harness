@@ -38,6 +38,8 @@ KIND = "additive"
 HARNESS_HOME = Path(__file__).resolve().parents[2]
 CONFIG_REL = "harness/config/agent-workflow-actions.yml"
 CONFIG = HARNESS_HOME / "config" / "agent-workflow-actions.yml"
+# HX-VERSIONS lists every action and runner a workflow may use (agent-locked); an added part must use listed ones.
+VERSIONS = HARNESS_HOME / "versions.yml"
 WORKFLOWS_DIR = ".github/workflows"
 # The workflow the coverage detector names for a code scanning gap an allowlisted action can read.
 SCAN_WORKFLOW = ".github/workflows/code-scan-extra.yml"
@@ -59,7 +61,8 @@ MAX_TIMEOUT = 360
 
 _PATH = re.compile(r"^\.github/workflows/[a-z0-9][a-z0-9-]{0,60}\.ya?ml$")
 _USES = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$")
-_PIN_IN_TEXT = re.compile(r"uses:\s*['\"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_./-]*)?@([0-9a-f]{40})\b")
+_PIN_IN_TEXT = re.compile(r"uses:\s*['\"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_./-]*)?@([0-9a-f]{40})['\"]?"
+                          r"(?:[ ]+#[ ]*(\S+))?")
 _MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
 _RUNNER = re.compile(r"^(ubuntu|windows|macos)-[a-z0-9.]{1,12}$")
 _CRON = re.compile(r"^[0-9*/,-]+( [0-9*/,-]+){4}$")
@@ -115,17 +118,32 @@ def _entry_for(action: str, cfg: dict) -> dict | None:
     return None
 
 
+def listed_in_versions(path: Path | None = None) -> tuple:
+    """({action owner/repo}, {runner labels}) harness/versions.yml lists. Unreadable raises Refused."""
+    try:
+        data = yaml.safe_load(Path(path or VERSIONS).read_text(encoding="utf-8"))
+        comps = [c for c in data["components"] if isinstance(c, dict)]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise Refused(f"harness/versions.yml cannot be read ({type(exc).__name__})") from None
+    return ({str(c.get("id")).lower() for c in comps if c.get("type") == "action"},
+            {str(c.get("id")).lower() for c in comps if c.get("type") == "runner"})
+
+
 def known_pins(root, cfg: dict | None = None) -> dict:
-    """{owner/repo: {commit ids}} the workflows in root's .github/workflows pin, plus the list's pins."""
+    """{owner/repo: {commit id: {version comments}}} the workflows in root's .github/workflows pin,
+    plus the list's pins (no comment known: any `vX...` comment)."""
     out: dict = {}
     for k, v in ((cfg or {}).get("pins") or {}).items():
-        out.setdefault(k, set()).update(v)
+        for sha in v:
+            out.setdefault(k, {}).setdefault(sha, set())
     d = Path(root) / WORKFLOWS_DIR if root is not None else None
     if d is not None and d.is_dir() and not d.is_symlink():
         for f in sorted(d.iterdir()):
             if f.suffix in (".yml", ".yaml") and f.is_file() and not f.is_symlink():
                 for m in _PIN_IN_TEXT.finditer(f.read_bytes().decode("utf-8", "replace")):
-                    out.setdefault(m.group(1).lower(), set()).add(m.group(2))
+                    got = out.setdefault(m.group(1).lower(), {}).setdefault(m.group(2), set())
+                    if m.group(3):
+                        got.add(m.group(3))
     return out
 
 
@@ -338,7 +356,9 @@ def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, m
     if entry is None:
         return [f"{where}: {action} is not in {CONFIG_REL}"]
     out = []
-    if m.group(4) not in pins.get(repo, set()):
+    if repo not in cfg.get("versions_actions", ()):
+        out.append(f"{where}: {repo} is not listed in harness/versions.yml (HX-VERSIONS would fail)")
+    if m.group(4) not in pins.get(repo, {}):
         out.append(f"{where}: {action}@{m.group(4)[:12]} is a commit no workflow of the base commit pins for {repo}")
     if entry["new_jobs_only"] and not new_job:
         out.append(f"{where}: {action} may only be added in a new job")
@@ -394,8 +414,9 @@ def _new_job_problems(jid, job, cfg: dict, pins: dict) -> list:
     t = job.get("timeout-minutes")
     if not (isinstance(t, int) and not isinstance(t, bool) and 0 < t <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes 1 to {MAX_TIMEOUT} is needed")
-    if not _RUNNER.match(str(job.get("runs-on") or "")):
-        out.append(f"{where}: runs-on must be a GitHub-hosted runner (ubuntu-, windows- or macos-)")
+    if not _RUNNER.match(str(job.get("runs-on") or "")) or str(job.get("runs-on")).lower() not in cfg.get("versions_runners", ()):
+        out.append(f"{where}: runs-on must be a GitHub-hosted runner listed in harness/versions.yml "
+                   f"({', '.join(sorted(cfg.get('versions_runners', ()))) or 'none'})")
     if "if" in job and not _IF.match(str(job["if"])):
         out.append(f"{where}: if has characters that are not allowed")
     needs = job.get("needs", [])
@@ -580,6 +601,24 @@ def _existing_step_problems(bs, hs, where: str, cfg: dict, matrix: dict) -> list
 # ---------------------------------------------------------------- the rule
 
 
+def _comment_problems(lines: list, pins: dict) -> list:
+    """Each added `uses:` line carries the `# vX.Y.Z` comment HX-VERSIONS reads, the one the base commit
+    uses for the same commit (any `v...` when the base has none for it)."""
+    out = []
+    for line in lines:
+        if not re.match(r"^\s*(-\s+)?uses:", line):
+            continue
+        m = _PIN_IN_TEXT.search(line)
+        if not m:
+            continue          # not a pinned action: the step check names it
+        known = pins.get(m.group(1).lower(), {}).get(m.group(2), set())
+        c = m.group(3) or ""
+        if not re.fullmatch(r"v\d[0-9A-Za-z.+-]{0,30}", c) or (known and c not in known):
+            want = " or ".join(sorted(known)) if known else "vX.Y.Z"
+            out.append(f"{line.strip()[:70]}: needs the version comment '# {want}' after the pin")
+    return out
+
+
 def _added_lines(base_text: str | None, head_text: str) -> list:
     if base_text is None:
         return head_text.split("\n")
@@ -617,6 +656,7 @@ def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=
         return ["the workflow file is executable (mode 100755)"]
     try:
         cfg = load_actions(actions_file)
+        cfg["versions_actions"], cfg["versions_runners"] = listed_in_versions()
         h = parse(head_text)
         b = parse(base_text) if base_text is not None else None
     except Refused as exc:
@@ -672,6 +712,7 @@ def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=
     out += _expr_problems(new_on, "on")
     if any(re.search(r"\bsecrets\b", line) for line in _added_lines(base_text, head_text)):
         out.append("an added line names secrets")
+    out += _comment_problems(_added_lines(base_text, head_text), pins)
     if not out:
         from . import guards
         res = guards.workflow_hardening({rel: head_text})
