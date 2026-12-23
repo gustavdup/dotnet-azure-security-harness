@@ -97,12 +97,48 @@ def facts(signal: Signal | None, task: dict) -> dict:
         raise ValueError("task: repo must be owner/name")
     Category(category)
     globs = [g for g in (signal.allowed_paths if signal else []) if isinstance(g, str) and _GLOB.match(g)]
+    # The scope the issue holds now (its harness-written `May change:` line) wins: it is what the push
+    # guard and HX-BOTPR hold the change to, and a re-plan has no signal (SI-13).
+    globs = issue_scope(task) or globs
     attempt = task.get("attempt", 1)
     from .. import agentadded
     w_added, w_date = agentadded.window_dates(datetime.now(timezone.utc).date())
     return {"window_added": w_added.isoformat(), "window_date": w_date.isoformat(),"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
             "allowed_paths": ", ".join(globs) if globs else "the paths the issue names",
+            "registry_rules": registry_rules(globs),
             "attempt": str(int(attempt) if isinstance(attempt, int) and not isinstance(attempt, bool) else 1)}
+
+
+def issue_scope(task: dict) -> list:
+    """The globs of the issue's harness-written `May change:` line (botpr.plan_paths_from_body), [] when
+    the task carries no issue text or the line names none."""
+    issue = task.get("issue")
+    body = str(issue.get("body") or "") if isinstance(issue, dict) else ""
+    if not body:
+        return []
+    from ..botpr import plan_paths_from_body
+    return [g for g in plan_paths_from_body(body) if isinstance(g, str) and _GLOB.match(g)][:30]
+
+
+def registry_rules(globs: list) -> str:
+    """The agent-added registry rules for the plan and code prompts (D14), from agentadded's own
+    constants: which file, which sections and keys, the dates, and whether the task's paths include it."""
+    from .. import agentadded
+    if not paths.is_central():
+        return ("not used in this repository: the agent-added registry is the harness repo's own, so add no "
+                "registry entry here.")
+    req = agentadded._REQUIRED  # noqa: SLF001 - the registry's own required keys
+    keys = "; ".join(f"{sec}: {', '.join(req[sec])}" for sec in agentadded.SECTIONS)
+    inside = any(fnmatch.fnmatchcase(agentadded.FILE_REL, g) for g in globs)
+    text = (f"{agentadded.FILE_REL}. Every check, rule or code scanning job the change adds needs its own new entry "
+            f"there, in one of the sections {', '.join(agentadded.SECTIONS)} (required keys: {keys}), with added: the "
+            f"day the code step runs and backlog_blocks_from: exactly {agentadded.BACKLOG_DAYS} days later; it starts "
+            "as block-new, and an entry that is there already is never changed. ")
+    if inside:
+        return text + "The registry is inside the allowed paths, so plan its entry with the change."
+    return text + ("The registry is NOT inside the allowed paths: a change that adds a check, rule or code scanning job "
+                   "cannot be made within them, so say so and that a person adds the registry to the issue's "
+                   "`May change:` line.")
 
 
 def _signal(task: dict) -> Signal | None:
@@ -313,9 +349,25 @@ def _fp(task: dict) -> str:
     return str(task.get("fingerprint") or s.get("fingerprint") or "")
 
 
+def made_for(workdir: str = "") -> dict:
+    """What a plan is made for (SI-13): the harness version that ran the role, and the commit of the
+    checkout the role read ('' when none, or not a commit)."""
+    import subprocess
+    base = ""
+    if workdir:
+        try:
+            base = subprocess.run(["git", "-C", workdir, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  timeout=30, check=False).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            base = ""
+    from .replan import harness_version
+    return {"harness_version": harness_version(), "base": base if re.fullmatch(r"[0-9a-f]{40}", base) else ""}
+
+
 def _record(role: str, task: dict, meta: dict, out: RoleOutput | None = None, refused: str = "", error: str = "",
             detail: str = "") -> dict:
-    return {"version": 1, "role": role, "fingerprint": _fp(task), "issue_number": task.get("issue_number"),
+    extra = {"made_for": made_for(str(task.get("workdir") or ""))} if role == "plan" and out is not None else {}
+    return {**extra, "version": 1, "role": role, "fingerprint": _fp(task), "issue_number": task.get("issue_number"),
             "provider": meta.get("provider", ""), "model": meta.get("model", ""), "effort": meta.get("effort", ""),
             "ok": out is not None, "refused": refused, "error": error, "detail": detail,
             "text": out.text if out else "", "json": out.json if out else None,

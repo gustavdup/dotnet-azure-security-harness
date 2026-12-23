@@ -36,6 +36,7 @@ limits:                         # when one is reached, new issues wait for a per
   spend_usd_per_month: 50
   issues_per_run: 3
   reopen_cooldown_days: 30
+  plan_max_age_days: 14          # a go-ahead on an older plan makes it again first
 go_ahead_by: []                 # logins who may give the go-ahead and raise limits; empty = repo admins
 handoff_to: []                  # who is assigned when a task stops; empty = owners.yml routing
 data:                           # AI calls stay off until the team approves sending this repo's code

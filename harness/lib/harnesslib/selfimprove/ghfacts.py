@@ -22,6 +22,11 @@ harness App's bot login). A person or an agent writing the same marker changes n
     ready   sha                                           the controller marked the PR ready
     done    sha                                           final gate green, reviewers asked
     stop    reason=<StopReason>                           the loop stopped; handed to a person
+    plan    version, base, hash                           a plan was published (replan.py: the harness version
+                                                          and base commit it was made for)
+    replan  reason, by                                    a person's go-ahead or /replan made the plan again;
+                                                          it clears the stop before it
+    scope   key (paths in the text)                       the detector's scope for a task that already started
 
 Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
 pull request with a finished gate run, minutes are run durations, wall time starts at the start
@@ -42,7 +47,8 @@ DEFAULT_WRITERS = ("github-actions[bot]",)
 WRITERS_ENV = names.VAR_WRITER_LOGINS            # extra harness bot logins (the harness App), comma separated
 GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templates/caller/pr-gate.yml); gate.yml in the harness repo
 MARK_PREFIX = "<!-- harness-si:c1 "
-KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot")
+KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot",
+         "plan", "replan", "scope")
 _MARK = re.compile(r"^<!-- harness-si:c1 kind=([a-z]+)((?: [a-z_]+=[A-Za-z0-9._:/@+\-\[\]]*)*) -->$")
 _FIELD = re.compile(r" ([a-z_]+)=([A-Za-z0-9._:/@+\-\[\]]*)")
 _VALUE = re.compile(r"[^A-Za-z0-9._:/@+\-\[\]]+")
@@ -382,7 +388,7 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     use.minutes += sum(run_minutes(r) for r in f.runs if since is None or (parse_time(r.get("created_at")) or since) >= since)
     task.usage = use
 
-    stop = last(recs, "stop", "start", "resume")
+    stop = last(recs, "stop", "start", "resume", "replan")       # a re-plan clears the stop before it
     if stop and stop.kind == "stop":
         task.stop_reason = stop.fields.get("reason", "")
     wait = last(recs, "wait", "start", "resume")

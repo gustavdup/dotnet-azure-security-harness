@@ -294,7 +294,8 @@ STOP_WORDS = {
     StopReason.CONFIRMATION_RED.value: "the full gate on the ready pull request was red twice",
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
-    StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
+    StopReason.NO_CHANGE.value: ("the AI changed no file (its answer is quoted below); a go-ahead given after the stop "
+                                 "makes a new plan first (a plan a person wrote is retried as it is)"),
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
     StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
@@ -805,6 +806,8 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     if names.LABEL_GO_AHEAD in f.labels:
         ga = goahead.check(step.reader, step.repo, n, step.settings)
+        if ga.valid and _plan_not_read(step, f, out):
+            return
         if ga.valid:
             step.row(Stage.GO_AHEAD.value, "ok", "", task, actor=ga.by)
             _start(step, f, f"go-ahead:{ga.by}", out)
@@ -926,7 +929,21 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
     if not issues.has_plan(f.issue.get("body") or ""):
         out.update(why="stopped: the issue has no plan", stop_reason=f.task.stop_reason)
         return True
+    if _plan_not_read(step, f, out):
+        return True
     _start(step, f, f"retry:{ga.by}", out, kind="resume")
+    return True
+
+
+def _plan_not_read(step: Step, f: ghfacts.Facts, out: dict) -> bool:
+    """True (and said) when the go-ahead on the issue was given before its last re-plan (SI-13): it
+    was for the earlier plan, so no code starts on the new one until a person gives it again."""
+    from . import replan
+    why = replan.go_ahead_problem(f)
+    if not why:
+        return False
+    out.update(start="no", why=why)
+    step.row(Stage.GO_AHEAD.value, "refused", "go_ahead_before_replan", f.task)
     return True
 
 

@@ -85,7 +85,9 @@ detect (code only) -> one open issue per root cause (fingerprint)
   the text roles again (while the issue's budget lasts), and a person may also write the plan in the
   section "Suspected cause and proposed approach". Once the issue has a plan the stop clears by
   itself. A task that stopped with `provider_error` or `data_not_approved` after it started is
-  retried by a new `harness-go-ahead` from someone allowed to give it (added after the stop).
+  retried by a new `harness-go-ahead` from someone allowed to give it (added after the stop). A
+  go-ahead on a stale plan (made for another harness version, older than `plan_max_age_days`, or
+  one the AI could not follow) makes a new plan first: see [Re-planning](#re-planning).
 - **A commit a person pushes to the task branch counts as an attempt** (the gate runs on it). When
   the task resumes, the resume record names each counted commit that no attempt record names, with
   who made it, so the count can be checked.
@@ -102,7 +104,7 @@ The whole loop is one reusable workflow, `self-improve.yml`, called from a small
 (`harness/templates/caller/self-improve.yml`). Its triggers: weekly (Monday 03:41 UTC: the scan and
 the health check), by hand (`task`: scan, manual, report, health), a finished gate run (an agent
 pull request's attempt, a red Dependabot pull request, a red default-branch or scheduled run), issue
-labels and `/snooze` or `/wontfix` comments, and `pull_request_target` on agent pull requests only
+labels and `/snooze`, `/wontfix` or `/replan` comments, and `pull_request_target` on agent pull requests only
 (run approval for the cloud agent, outcomes, rollback; it never checks out pull request code).
 
 `pull_request_target` comes through a second caller, `self-improve-pr.yml`
@@ -311,7 +313,7 @@ stops with the reason.
 | `roles.<role>` | `model: auto`; effort `medium` for `create_issue`, `high` for the rest | per role: `provider`, `model`, `effort`; `engine` for `code`; `copilot_code_review` (`off`, `lite`, `balanced`, `max`) for `review` |
 | `categories.<name>.enabled` | `true` | a switched-off category is reported, not acted on; `per_issue` may be overridden per category |
 | `per_issue` | 3 attempts, USD 5, 90 Actions minutes, 24 hours, 2 review rounds | the issue's limits (below) |
-| `limits` | 3 automatic starts a day, 8 a week, 2 open agent pull requests, USD 10 a day, USD 50 a month, 3 issues per run, 30 days reopen cooldown | the global limits (below) |
+| `limits` | 3 automatic starts a day, 8 a week, 2 open agent pull requests, USD 10 a day, USD 50 a month, 3 issues per run, 30 days reopen cooldown, plans older than 14 days re-planned (`plan_max_age_days`, 1 to 365) | the global limits (below); `plan_max_age_days`: [Re-planning](#re-planning) |
 | `go_ahead_by` | `[]` (repo admins) | who may give the go-ahead, raise limits, ask for work and roll back; never a bot |
 | `handoff_to` | `[]` (`owners.yml` routing) | who is assigned when a task stops |
 | `data` | empty approval; `never_send` key and certificate files and `appsettings.Production.json` | nothing is sent to any provider until `approved_by` and `approved_on` are filled in |
@@ -450,6 +452,54 @@ Only repo writers may snooze or dismiss; a bot or agent never can. The secrets, 
 and build classes cannot be dismissed, only snoozed, at most 30 days. An issue closed as not
 planned any other way stays closed for `reopen_cooldown_days`; a root cause that comes back after
 its issue was closed as completed gets a new issue.
+
+### Re-planning
+
+A plan is written once, when the issue is opened, for one harness version and one commit of the
+default branch. The rules an agent change must pass can change after that (a harness upgrade can add
+one, such as the agent-added registry entry for a new scan), and so can the code. A go-ahead on such
+a plan would run the code role on it, and the AI rightly changes nothing (`no_change`). So every
+plan the harness publishes gets a `plan` record on the issue (the harness version, the commit the
+plan role read and a hash of the plan), and a person's go-ahead checks it first.
+
+A go-ahead makes a **new plan** instead of starting work when the plan was made for another harness
+version (a plan from before 4.0.0-beta.5 has no record and counts as one), when the task stopped on
+it with `no_change`, `patch_refused`, `protected_path`, `outside_category` or `check_weakened` (the
+AI could not follow it, or the guard refused what it led to), when it is older than
+`limits.plan_max_age_days` (default 14), when the detector's latest scan names another scope than
+the issue holds, or when the issue has no plan. A stop such as `provider_error`, `push_blocked` or
+`switched_off` says nothing about the plan: a go-ahead after it retries the same plan, as before.
+A plan a person wrote in the section, or edited after the harness published it, is never replaced
+by a go-ahead.
+
+**`/replan`**: a comment whose first word is `/replan` asks for a new plan whatever the checks say,
+also for a plan a person wrote. The same people who may give the go-ahead may ask (`go_ahead_by`,
+else a repo admin; write access now; never a bot or an agent identity); anyone else gets a reply
+saying why, and a `misuse` audit row.
+
+A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`):
+
+1. The old plan moves into a collapsed block "Earlier plans" at the end of the section, with the
+   date, the harness version it was made for and why it was replaced (the newest 3 are kept). It is
+   there for people: engine `runner` takes it out of the issue text the code role gets, and its
+   summary tells the cloud agent (engine `cloud-agent`, which reads the issue itself) that it is not
+   the plan to follow.
+2. When the detector's latest scan of the task named another scope (it writes a `scope` record for a
+   task that already started, whose scope it does not rewrite), the `May change:` line takes it.
+3. The go-ahead is taken off: it was given for the old plan. `harness-needs-human` and the stop are
+   cleared, and a `replan` record says who asked and why.
+4. The plan role runs (only that role) with the issue's current scope and the agent-added registry
+   rules (which file, the sections and keys, the dates, and whether the scope includes the
+   registry), and `si-publish` writes the new plan with its `plan` record.
+5. `si-decide` then treats the task like any task with a new plan: under start policy `never` it
+   waits for a person to read the plan and give the go-ahead again; a category the policy starts on
+   its own starts within the limits. Work on a new plan counts its attempts, minutes and wall time
+   from the new start; the issue's AI budget for the text roles is not reset.
+
+Nothing is re-planned while work runs or a task pull request is open (close it first), nor when the
+issue's AI budget is used up: then the go-ahead is taken off with a note, and a person may write the
+plan in the section instead. A go-ahead given before the latest re-plan never starts work. When the
+re-plan step fails, `si-decide` does not run in that run, so no code starts on the old plan.
 
 **Outcomes and lessons.** When an agent pull request is merged, closed unmerged or gets changes
 requested, the harness records it on the task issue with an audit row and asks once for one reason

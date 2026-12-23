@@ -54,7 +54,7 @@ SECRET_FILES = ("**/.env", "**/.env.*", "**/*.pfx", "**/*.p12", "**/*.key", "**/
                 "**/*.publishsettings", "**/secrets.json", "**/id_rsa*", "**/id_ecdsa*", "**/id_ed25519*",
                 "**/.npmrc", "**/.pypirc", "**/.netrc", "**/.git-credentials", "**/*.kdbx")
 LIMIT_KEYS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day",
-              "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days")
+              "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days", "plan_max_age_days")
 EDITABLE_WORKFLOW_KINDS = ("code-scanning", "additive")
 MISSED_SECRETS_DEFAULT = {"enabled": True, "issues_per_scan": 5}
 MISSED_SECRETS_MAX_PER_SCAN = 20
@@ -255,6 +255,8 @@ def validate(raw: dict, where: str, central: bool, today: date | None = None, al
                 _num(f"{where} limits.{k}", v, 1, 20)
             elif k == "reopen_cooldown_days":
                 _num(f"{where} limits.{k}", v, 0, 365)
+            elif k == "plan_max_age_days":
+                _num(f"{where} limits.{k}", v, 1, 365)     # a go-ahead re-plans an older plan (SI-13)
             elif k.startswith("spend_"):
                 _num(f"{where} limits.{k}", v, 0, 100000, integer=False)
             else:

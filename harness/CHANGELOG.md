@@ -10,6 +10,38 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Breaking changes
+
+- **A go-ahead on a stale plan makes a new plan instead of starting work** (SI-13). Before, a go-ahead
+  after a `no_change` stop ran the code role again on the same plan, which the AI could not follow.
+  Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
+  policy `never`). A plan a person wrote is still retried as it is.
+
+### Upgrading from 4.0.0-beta.4
+
+- Nothing to do. Every plan written before this release counts as made for another harness version,
+  so the next go-ahead on a task that has not finished makes its plan again. `limits.plan_max_age_days`
+  (default 14, 1 to 365) in `self-improve.yml` sets how old a plan may be.
+
+### Added
+
+- **Re-planning** (SI-13, SELF-IMPROVEMENT.md "Re-planning"): every plan the harness publishes is
+  recorded with the harness version and the commit it was made for. A person's go-ahead makes a new
+  plan, before any code runs, when the plan was made for another harness version, the task stopped on
+  it because the AI changed nothing or the guard refused the change, the plan is older than
+  `plan_max_age_days`, the detector's latest scan names another scope, or there is no plan. The old
+  plan stays on the issue in a collapsed "Earlier plans" block that the code role does not follow, the
+  scope the detector saw last is applied, and the go-ahead is taken off (it was for the old plan).
+  Only the plan role runs, in the go-ahead's own run.
+- **`/replan`**: a comment on a task issue asks for a new plan at any time, also for a plan a person
+  wrote. The same people who may give the go-ahead may ask; anyone else gets a reply and a misuse row.
+- **The plan role gets the issue's scope and the agent-added registry rules**: the `May change:` line
+  the guard holds the change to (not only the detector's paths), and the registry's file, sections,
+  keys and dates, with whether the scope includes the registry. A plan for a new scan or rule now
+  plans its registry entry, or says that the registry is outside the scope.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
