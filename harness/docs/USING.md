@@ -2146,9 +2146,13 @@ after `releasecheck verify` says OK; tags are permanent). (4) **Publish**: run `
 | `PYTHONPATH=. python3.12 -P -m harnesslib.channel` (from `harness/lib`; `show`, `set --channel beta\|stable`) | Dev lead | Opts a repo in or out of beta releases ([Beta releases](#beta-releases-opt-in)) |
 | `python -m harnesslib licences --sbom-out FILE` | Developer | Writes the CycloneDX SBOM of the build locally |
 
-Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, and since 4.0.0 the
-self-improvement helpers `ai-role.sh`, `si-route.sh`, `si-start-record.sh`, `si-parent.sh`,
-`si-exclude.sh`, `si-dependabot.sh`) are run by the workflows, never by people. The agent hooks in
+Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, `image-tree-check.sh` (the
+release's and the gate's check that the built harness image holds exactly the source tree, since
+4.0.0 beta.5), `req-check.sh` (refuses a requirements file that is not plain ASCII, holds a
+coding comment or names anything but versions and hashes, before every `pip install -r`, since 4.0.0
+beta.5), and since 4.0.0 the self-improvement helpers `ai-role.sh`, `si-route.sh`,
+`si-start-record.sh`, `si-parent.sh`, `si-exclude.sh`, `si-dependabot.sh`) are run by the workflows,
+never by people. The agent hooks in
 `harness/selfimprove/hooks/` are loaded by Copilot and Claude Code inside the self-improvement jobs.
 
 ## 26. Troubleshooting and FAQ

@@ -22,7 +22,11 @@ for d in harness-out harness-state; do
     exit 3
   fi
 done
-python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$HARNESS_HOME/requirements.txt"
+# SEC10-6: the requirements file names versions and hashes only: plain ASCII, no coding declaration,
+# no option, URL or path line (bin/req-check.sh, run before every pip install -r of the harness).
+req="$HARNESS_HOME/requirements.txt"
+bash "$HARNESS_HOME/bin/req-check.sh" "$req" || exit 3
+python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$req"
 mkdir -p "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/archive"
 export PYTHONPATH="$HARNESS_HOME/lib" HARNESS_REPO_ROOT="$GITHUB_WORKSPACE"
 echo "Harness $(cat "$HARNESS_HOME/VERSION") from ${HARNESS_SOURCE_LABEL:-$HARNESS_HOME}; settings ${HARNESS_SETTINGS_DIR:-harness/config}"
