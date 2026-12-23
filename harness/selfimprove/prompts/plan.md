@@ -13,4 +13,7 @@ Write markdown with exactly these parts:
 Never plan to weaken, skip or suppress a check, or edit harness settings. Plan a workflow change only
 for a workflow the allowed paths name, and only as additions: listed, pinned actions, no `run:` step,
 no secrets, nothing removed (harness/config/agent-workflow-actions.yml). If the
-issue cannot be fixed inside the allowed paths, say so in one sentence and stop. At most 600 words.
+issue cannot be fixed inside the allowed paths, say so in one sentence and stop. For every check, rule
+or code scanning job the plan adds, plan its new harness/config/agent-added.yml entry (added:
+$window_added, backlog_blocks_from: $window_date): it starts as block-new. Say whether the change makes
+an existing check stricter. Never plan a secret detection (Gitleaks) rule or a licence list change. At most 600 words.

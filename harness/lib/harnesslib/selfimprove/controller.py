@@ -967,6 +967,10 @@ def warned(results: dict, now: datetime | None = None) -> set:
             continue
         gate = rollout.gate(cid)
         try:
+            from ..aggregate import window_count   # D14: only an agent-added rule's window findings: the gate warns
+            if not int(r.new_findings or 0) and not int(r.backlog_findings or 0) and window_count(r) > 0:
+                out.add(cid)
+                continue
             if gate.kind == "off" or gate.decide("FAIL", int(r.new_findings or 0), int(r.backlog_findings or 0), today) != "block":
                 out.add(cid)
         except (ValueError, TypeError):

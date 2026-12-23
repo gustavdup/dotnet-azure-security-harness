@@ -42,5 +42,10 @@ suites:
       - botpr-additive-write-token
       - botpr-additive-not-named
       - botpr-additive-step-removed
+      - botpr-agent-rule-no-window
+      - botpr-agent-window-for-existing-rule
+      - botpr-agent-window-not-56-days
+      - botpr-agent-gitleaks-rule
+      - botpr-agent-rule-with-window
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

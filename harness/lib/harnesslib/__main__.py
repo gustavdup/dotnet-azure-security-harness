@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
+from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -880,8 +880,9 @@ def cmd_parse_semgrep(a):
     if a.baseline and Path(a.baseline).exists():
         baseline = set(json.loads(Path(a.baseline).read_text(encoding="utf-8")).get("fingerprints") or [])
     suppressed = policy.fingerprint_suppressions(active)
+    windows = agentadded.load_central(CENTRAL).rule_windows(scanners.SEMGREP_CHECKS, today)   # D14
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
-                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO))
+                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows)
     for cid, o in outs.items():
         _finish(cid, o)
     if not a.diff_aware and Path(a.report).is_file():
@@ -925,8 +926,12 @@ def cmd_parse_checkov(a):
                 keys = _baseline_keys("checkov")
         else:
             keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-        sup = policy.load_suppressions(S("suppressions.yml"), _today())
-        o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active)
+        today = _today()
+        sup = policy.load_suppressions(S("suppressions.yml"), today)
+        # D14: a custom check an agent added warns on files the pull request does not change, until its date.
+        windows = {r: d for (_c, r), d in agentadded.load_central(CENTRAL).rule_windows("PR-07", today).items()}
+        o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active,
+                                   windows=windows, changed=_changed_since(base) if (windows and base) else None)
         # Bicep outside infra_dir (G3): Checkov never saw it. Backlog findings (owner decision 4).
         return scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
                                            "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
@@ -1137,6 +1142,15 @@ BASELINE_NAMES = ("checkov", "semgrep", "workflows")
 def _rollout_rel() -> str | None:
     folder = _settings_rel()
     return None if folder is None else ("rollout.yml" if folder == "." else f"{folder}/rollout.yml")
+
+
+def _changed_since(base_ref: str) -> set:
+    """The repo-relative files the pull request changes (base commit to HEAD). A diff that cannot be read
+    is every file: nothing is treated as untouched (D14 windows then never apply to a pull request)."""
+    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    if out.returncode != 0:
+        raise policy.PolicyError(f"the pull request's changed files could not be read from {base_ref[:12]}")
+    return {f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f}
 
 
 def _only_baseline_change(base_ref: str) -> bool:
@@ -1392,7 +1406,10 @@ def cmd_estate(a):
             o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
                                      estate.suppression_claims(sup.active), gh_graphql=lambda q, v: gh_graphql(q, v, reader),
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
-                                     kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)))
+                                     kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)),
+                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only)
+                                     scan_windows=agentadded.load_central(CENTRAL) if paths.is_central() else None,
+                                     today=_today())
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
