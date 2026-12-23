@@ -97,6 +97,7 @@ LOCKED_PATTERNS = (
     "**/*.dockerignore",
     "harness/*dockerfile*",
     "harness/bin/image-tree-check.sh",
+    "harness/bin/req-check.sh",
     # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
     "harness/config/release.yml",
     "**/estate.yml",

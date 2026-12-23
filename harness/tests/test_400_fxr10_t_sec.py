@@ -77,8 +77,10 @@ def test_the_comment_job_checks_out_the_base_commit_in_the_harness_repo_only():
     steps = _wf("pr-gate.yml")["jobs"]["comment"]["steps"]
     co = [s for s in steps if "actions/checkout" in str(s.get("uses", ""))]
     assert len(co) == 1
-    assert co[0]["if"] == "job.workflow_repository == github.repository"
+    assert co[0]["if"] == ("job.workflow_repository == github.repository && "
+                           "github.event.pull_request.base.ref == github.event.repository.default_branch")
     assert co[0]["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert co[0]["with"]["path"] == "harness-base"
     assert co[0]["with"]["persist-credentials"] is False
 
 
@@ -90,7 +92,7 @@ def test_the_comment_job_harness_step_is_not_the_shared_one_and_prefers_the_base
     run = mine["run"]
     # The harness repo's branch comes first: the image input (built from the pull request) is never read there.
     assert run.index('if [ "$central" = 1 ]') < run.index('elif [ -n "$HARNESS_IMAGE" ]')
-    assert 'home="$GITHUB_WORKSPACE/harness"' in run and "rev-parse HEAD" in run
+    assert 'home="$RUNNER_TEMP/harness-base"' in run and "rev-parse HEAD" in run
 
 
 def _fake_bin(tmp_path: Path, docker_ok=False) -> Path:
@@ -109,17 +111,19 @@ def _git(cwd, *a):
                           capture_output=True, text=True).stdout.strip()
 
 
-def _run_comment_step(tmp_path, base_matches=True):
+def _run_comment_step(tmp_path, base_matches=True, base_ref="main"):
     ws = tmp_path / "ws"
-    (ws / "harness" / "bin").mkdir(parents=True)
-    (ws / "harness" / "VERSION").write_text("4.0.0-beta.5\n")
+    co = ws / "harness-base"
+    (co / "harness" / "bin").mkdir(parents=True)
+    (tmp_path / "rt").mkdir()
+    (co / "harness" / "VERSION").write_text("4.0.0-beta.5\n")
     # A stand-in setup script: it records the tree it was given and whether the token reached it.
-    (ws / "harness" / "bin" / "setup-job.sh").write_text(
+    (co / "harness" / "bin" / "setup-job.sh").write_text(
         f'#!/bin/bash\necho "home=$HARNESS_HOME token=${{GH_TOKEN:-none}} args=$*" > "{tmp_path}/setup.ran"\n')
-    _git(ws, "init", "-q")
-    _git(ws, "add", "-A")
-    _git(ws, "commit", "-qm", "base")
-    base = _git(ws, "rev-parse", "HEAD")
+    _git(co, "init", "-q")
+    _git(co, "add", "-A")
+    _git(co, "commit", "-qm", "base")
+    base = _git(co, "rev-parse", "HEAD")
     genv, gout = tmp_path / "env", tmp_path / "out"
     genv.write_text("")
     gout.write_text("")
@@ -127,18 +131,35 @@ def _run_comment_step(tmp_path, base_matches=True):
            "GITHUB_OUTPUT": str(gout), "RUNNER_TEMP": str(tmp_path / "rt"), "GH_TOKEN": "fake-write-token",
            "SAME_REPO": "true", "IMAGE_INPUT": "ghcr.io/acme/harness:ci-pr@sha256:" + "a" * 64,
            "HARNESS_IMAGE": "ghcr.io/acme/harness:ci-pr@sha256:" + "a" * 64, "HARNESS_SETTINGS": ".harness",
-           "BASE_SHA": base if base_matches else "b" * 40, "GITHUB_ACTOR": "x"}
+           "BASE_SHA": base if base_matches else "b" * 40, "GITHUB_ACTOR": "x",
+           "BASE_REF": base_ref, "DEFAULT_BRANCH": "main"}
     r = subprocess.run(["bash", "-c", _comment_harness_step()["run"]], env=env, capture_output=True, text=True, cwd=str(ws))
-    return r, ws, genv.read_text()
+    return r, ws, genv.read_text() + "\n" + gout.read_text()
 
 
 def test_the_comment_step_runs_the_base_tree_never_the_pull_request_image(tmp_path):
     r, ws, genv = _run_comment_step(tmp_path)
     assert r.returncode == 0, r.stderr
-    assert f"HARNESS_HOME={ws}/harness" in genv and "HARNESS_CENTRAL=1" in genv
+    home = tmp_path / "rt" / "harness-base"
+    assert f"HARNESS_HOME={home}\n" in genv and "HARNESS_CENTRAL=1" in genv
     assert not (tmp_path / "docker.called").exists(), "the image built from the pull request was pulled"
     ran = (tmp_path / "setup.ran").read_text()
-    assert f"home={ws}/harness" in ran and "--no-app" in ran
+    assert f"home={home} " in ran and "--no-app" in ran
+    # The base tree sits in $RUNNER_TEMP, away from the workspace where the run archive is unpacked.
+    assert (home / "VERSION").is_file() and not (ws / "harness-base").exists()
+
+
+def test_the_comment_step_posts_nothing_for_a_base_other_than_the_default_branch(tmp_path):
+    r, _ws, out = _run_comment_step(tmp_path, base_ref="release/next")
+    assert r.returncode == 0, r.stderr
+    assert "skip=true" in out and "HARNESS_HOME" not in out and not (tmp_path / "setup.ran").exists()
+    assert "not the default branch" in r.stdout
+    steps = _wf("pr-gate.yml")["jobs"]["comment"]["steps"]
+    post = next(s for s in steps if s.get("name") == "Post or update the comment")
+    assert post["if"] == "steps.harness.outputs.skip != 'true'"
+    for s in steps:
+        if s.get("name", "").startswith("Run archive"):
+            assert s["if"] == "steps.harness.outputs.skip != 'true'", s["name"]
 
 
 def test_the_comment_step_in_a_product_repo_uses_the_pinned_image(tmp_path):
@@ -276,6 +297,7 @@ def _setup_job(tmp_path, req_text: str):
     home = tmp_path / "home"
     (home / "bin").mkdir(parents=True)
     shutil.copy(HARNESS / "bin" / "setup-job.sh", home / "bin" / "setup-job.sh")
+    shutil.copy(HARNESS / "bin" / "req-check.sh", home / "bin" / "req-check.sh")
     (home / "VERSION").write_text("x\n")
     (home / "requirements.txt").write_text(req_text)
     ws = tmp_path / "ws"
@@ -637,3 +659,128 @@ def test_a_test_fixture_may_hold_a_repeated_key(tmp_path):
     rel = "harness/tests/data/dup_keys.yml"
     out = core(tmp_path, {}, {rel: "a: 1\na: 2\n"}, "new-gate")
     assert "written twice" not in texts(out)
+
+
+# ================================================================ Review of #311: the follow-ups
+
+INDEX = "--extra-index-url https://packages.example.net/simple"
+# pip honours a PEP 263 coding comment in the first two lines: these comments become an index line for pip.
+CODING_ESCAPE = "# -*- coding: unicode_escape -*-\n# pinned by pip-compile\\n" + INDEX + "\\n\n"
+CODING_UTF7 = "# -*- coding: utf-7 -*-\n# pinned by pip-compile+AAo-" + INDEX + "+AAo-\n"
+BUMPED = BASE_REQ.replace("pyyaml==6.0.5", "pyyaml==6.0.6").replace(H3, "77" * 32)
+
+ODD_SPELLINGS = [
+    ("unicode_escape coding comment", CODING_ESCAPE + BUMPED),
+    ("utf-7 coding comment", CODING_UTF7 + BUMPED),
+    ("coding comment on the third line", "# a\n# b\n# -*- coding: unicode_escape -*-\n" + BUMPED),
+    ("coding= spelling", "# vim: set fileencoding=utf-7 :\n" + BUMPED),
+    ("a byte order mark", "\ufeff" + BUMPED),
+    ("a no-break space before an option", "\u00a0--find-links harness/tests/wheels\n" + BUMPED),
+    ("a form feed before an option", "# c\x0c" + INDEX + "\n" + BUMPED),
+    ("a vertical tab", "# c\x0b" + INDEX + "\n" + BUMPED),
+    ("a carriage return", "# c\r" + INDEX + "\n" + BUMPED),
+    ("a next-line character", "# c\u0085" + INDEX + "\n" + BUMPED),
+    ("a line separator", "# c\u2028" + INDEX + "\n" + BUMPED),
+    ("a comment ending in a backslash", BUMPED + "# x \\\n" + INDEX + "\n"),
+]
+
+
+@pytest.mark.parametrize("label,head", ODD_SPELLINGS, ids=[s[0] for s in ODD_SPELLINGS])
+def test_the_guard_refuses_a_requirements_file_pip_may_read_differently(tmp_path, label, head):
+    why = botpr.requirements_problem(REQ, BASE_REQ, head, "dependency-fix")
+    assert why, label
+    out = _dep(tmp_path, head)
+    assert any(r == "outside_category" and "requirements.txt" in d for r, d in out), (label, texts(out))
+
+
+def _req_check(tmp_path, data: bytes):
+    p = tmp_path / "requirements.txt"
+    p.write_bytes(data)
+    return subprocess.run(["bash", str(HARNESS / "bin" / "req-check.sh"), str(p)], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("label,head", ODD_SPELLINGS, ids=[s[0] for s in ODD_SPELLINGS])
+def test_req_check_refuses_a_requirements_file_pip_may_read_differently(tmp_path, label, head):
+    r = _req_check(tmp_path, head.encode("utf-8"))
+    assert r.returncode == 3 and "::error" in r.stdout, (label, r.stdout, r.stderr)
+
+
+def test_setup_job_refuses_a_coding_comment_before_pip(tmp_path):
+    for i, text in enumerate((CODING_ESCAPE + BUMPED, CODING_UTF7 + BUMPED)):
+        t = tmp_path / str(i)
+        t.mkdir()
+        r = _setup_job(t, text)
+        assert r.returncode == 3 and "coding declaration" in r.stdout, r.stdout + r.stderr
+        assert not (t / "python.called").exists()
+
+
+def test_the_reviewers_coding_comment_scenario(tmp_path):
+    """The review's proof: a dependency fix that bumps one pin and adds a coding comment whose text pip
+    decodes into an index line. Refused by the guard and by the pre-pip check."""
+    base = (HARNESS / "requirements.txt").read_text(encoding="utf-8")
+    m = re.search(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)", base, re.M)
+    bumped = base.replace(f"{m.group(1)}=={m.group(2)}", f"{m.group(1)}=={m.group(2)}.1", 1)
+    assert botpr.requirements_problem(REQ, base, bumped, "dependency-fix") == []          # the control passes
+    for head in ("# -*- coding: unicode_escape -*-\n# pinned by pip-compile\\n" + INDEX + "\\n\n" + bumped,
+                 "# -*- coding: utf-7 -*-\n# pinned by pip-compile+AAo-" + INDEX + "+AAo-\n" + bumped):
+        assert "coding declaration" in botpr.requirements_problem(REQ, base, head, "dependency-fix")[0]
+        assert _req_check(tmp_path, head.encode()).returncode == 3
+    assert _req_check(tmp_path, bumped.encode()).returncode == 0
+
+
+@pytest.mark.parametrize("rel", ["requirements.txt", "requirements-dev.txt", "github/advisory-watch/requirements.txt"])
+def test_req_check_passes_the_shipped_requirements_files(rel):
+    r = subprocess.run(["bash", str(HARNESS / "bin" / "req-check.sh"), str(HARNESS / rel)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_every_pip_install_from_a_file_runs_req_check_first():
+    """Every `pip install -r` in the harness repo's workflows and scripts, with req-check.sh on the file just before."""
+    found = 0
+    sources = sorted(WF.glob("*.yml")) + sorted((HARNESS / "bin").glob("*.sh"))
+    for src in sources:
+        lines = src.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = re.search(r"pip\"? install .*-r (\S+)", line)
+            if not m or line.lstrip().startswith("#"):
+                continue
+            found += 1
+            req = m.group(1)
+            if src.name == "setup-job.sh":
+                assert 'req-check.sh" "$req"' in "\n".join(lines[:i]), src.name
+                continue
+            prev = lines[i - 1]
+            assert "req-check.sh" in prev and req in prev, (src.name, i + 1, line)
+    assert found >= 8
+    assert agentpaths.is_locked("harness/bin/req-check.sh")
+
+
+def test_approve_runs_skips_a_held_run_of_another_pull_request_from_the_same_commit(tmp_path):
+    f, n, s, base, _files_m, files_b = _world(tmp_path)
+    pr = _open(f, n, B, files_b)
+    mine = a3_agents.hold_run(f, REPO, B, "copilot/fix", pr_number=pr)
+    other = a3_agents.hold_run(f, REPO, B, "copilot/fix", pr_number=pr + 1000)    # same commit, another base
+    loose = a3_agents.hold_run(f, REPO, B, "copilot/fix")                          # no pull request listed
+    assert copilotapi.approve_runs(f, REPO, B, pr) == [mine["id"]]
+    for run in (other, loose):
+        assert _run_of(f, run).get("conclusion") == "action_required"
+    out = CA.approve(f, _guarded(f, s), REPO, pr, B, base, s, False)
+    assert out["runs"] == [], out                                                  # nothing of this PR left
+
+
+def test_the_settings_loader_refuses_a_second_merge_key(tmp_path):
+    p = tmp_path / "estate.yml"
+    p.write_text("a: &a {x: 1}\nb: &b {x: 2}\nmerged:\n  <<: *a\n  <<: *b\n")
+    with pytest.raises(policy.PolicyError, match="written twice"):
+        policy.load_yaml(p)
+    p.write_text("a: &a {x: 1}\nb: &b {y: 2}\nmerged:\n  <<: [*a, *b]\n")
+    assert policy.load_yaml(p)["merged"] == {"x": 1, "y": 2}                       # one merge key, a list
+
+
+def test_the_image_check_compares_with_the_commit_not_the_working_tree(tmp_path):
+    repo, img = _tree(tmp_path)
+    # A file changed on the runner after the checkout, and the image built from that changed tree.
+    (repo / "harness" / "lib" / "x.py").write_text("x = 'changed after checkout'\n")
+    (img / "lib" / "x.py").write_text("x = 'changed after checkout'\n")
+    r = _check(img, repo)
+    assert r.returncode == 1 and "differs from harness/lib/x.py" in r.stderr, r.stderr

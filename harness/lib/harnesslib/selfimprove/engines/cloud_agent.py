@@ -417,8 +417,8 @@ def approve(reader, writer, repo: str, pr_number: int, head_sha: str, base_root:
         return {"approved": False, "reason": "stale_head", "runs": [],
                 "notes": [f"the pull request moved while it was judged (head {now_sha[:12] or '-'}, judged {head_sha[:12]}): "
                           "nothing is approved; the next push's event judges the new head"]}
-    # Only runs of exactly the judged commit (approve_runs filters on head_sha).
-    runs = copilotapi.approve_runs(writer, repo, head_sha)
+    # Only runs of exactly the judged commit and of this pull request.
+    runs = copilotapi.approve_runs(writer, repo, head_sha, int(pr_number))
     return {"approved": True, "reason": "", "runs": runs,
             "notes": [f"guard passed on {head_sha[:12]} (task #{facts.task_issue or '-'}, category {facts.category or 'strictest'})"]}
 

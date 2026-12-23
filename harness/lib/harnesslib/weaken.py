@@ -75,9 +75,15 @@ class _NoDuplicateKeys(yaml.SafeLoader):
 
 def _no_duplicates(loader, node, deep=False):
     seen = set()
+    merges = 0
     for key_node, _ in node.value:
         if key_node.tag == "tag:yaml.org,2002:merge":
-            continue           # `<<: *anchor`: merged keys may be overridden, that is what merge is for
+            # `<<: *anchor`: merged keys may be overridden, that is what merge is for. A second `<<:`
+            # in one mapping is a key written twice like any other (`<<: [*a, *b]` merges several).
+            merges += 1
+            if merges > 1:
+                raise yaml.constructor.ConstructorError(None, None, "the key '<<' is written twice", key_node.start_mark)
+            continue
         key = loader.construct_object(key_node, deep=deep)
         try:
             dup = key in seen

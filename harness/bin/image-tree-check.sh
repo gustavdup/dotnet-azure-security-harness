@@ -2,7 +2,8 @@
 # What is in a built harness image, compared with the source tree it was built from (SEC10-2).
 #   image-tree-check.sh <image-harness-dir> <repo-root>
 # <image-harness-dir>: the image's /harness, copied out (docker create + docker cp). <repo-root>: the
-# checkout the image was built from, after the build wrote harness/SOURCE.
+# checkout the image was built from, after the build wrote harness/SOURCE. Files are compared with the
+# blobs of the checked-out commit (HEAD), so a file changed on the runner after the checkout fails too.
 # The image must hold exactly: every file git tracks under harness/ (same bytes), SOURCE (the same as
 # harness/SOURCE in the checkout) and workflows/<name>.yml for every tracked .github/workflows/*.yml
 # (same bytes). Nothing more, nothing less: a line added to an ignore file (.dockerignore,
@@ -25,21 +26,22 @@ bad=0
 TAB=$'\t'
 fail() { echo "::error title=harness image::$*" >&2; bad=1; }
 
-# What the image must hold: <path in the image>\t<path in the checkout>, one per line.
-git -C "$repo" ls-files -z -- harness | tr '\0' '\n' | grep -v '^$' > "$work/tracked" || true
+# What the image must hold, from the commit (HEAD), not the working tree: a file changed on the runner
+# after the checkout is a difference too. One line each: <path in the image>\t<path in the repo>\t<blob>\t<mode>.
+git -C "$repo" ls-tree -r -z HEAD -- harness .github/workflows | tr '\0' '\n' | grep -v '^$' > "$work/tree" || true
+sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}\(harness/.*\)\$|\3|p" "$work/tree" > "$work/tracked"
 if [ ! -s "$work/tracked" ]; then
-  echo "::error title=harness image::git lists no file under harness/ in $repo" >&2
+  echo "::error title=harness image::the commit holds no file under harness/ in $repo" >&2
   exit 1
 fi
-if grep -q $'[\t]' "$work/tracked"; then
-  echo "::error title=harness image::a tracked path under harness/ holds a tab; cannot compare" >&2
+if [ -n "$(awk -F'\t' 'NF != 2' "$work/tree")" ]; then
+  echo "::error title=harness image::a path in the commit holds a tab or a line break; cannot compare" >&2
   exit 1
 fi
 {
-  sed "s|^harness/\(.*\)\$|\1${TAB}harness/\1|" "$work/tracked"
-  printf 'SOURCE\tharness/SOURCE\n'
-  git -C "$repo" ls-files -z -- '.github/workflows/*.yml' | tr '\0' '\n' | grep -v '^$' | grep -v '^\.github/workflows/.*/' |
-    sed "s|^\.github/workflows/\(.*\)\$|workflows/\1${TAB}.github/workflows/\1|" || true
+  sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}harness/\(.*\)\$|\3${TAB}harness/\3${TAB}\2${TAB}\1|p" "$work/tree"
+  printf 'SOURCE\tharness/SOURCE\t-\t-\n'
+  sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}\.github/workflows/\([^/]*\.yml\)\$|workflows/\3${TAB}.github/workflows/\3${TAB}\2${TAB}\1|p" "$work/tree"
 } | sort -u > "$work/expected"
 cut -f1 "$work/expected" | sort -u > "$work/want"
 (cd "$img" && find . \( -type f -o -type l \) -print | sed 's|^\./||' | sort -u) > "$work/have"
@@ -53,18 +55,28 @@ if [ -n "$extra" ]; then
   fail "$(printf '%s\n' "$extra" | wc -l | tr -d ' ') file(s) in the image are not in the source tree: $(printf '%s\n' "$extra" | head -20 | tr '\n' ' ')"
 fi
 
-# The same bytes for every file both hold.
-changed=0
-while IFS=$'\t' read -r in_img in_repo; do
-  [ -e "$img/$in_img" ] || [ -L "$img/$in_img" ] || continue
-  if [ -L "$img/$in_img" ] || [ -L "$repo/$in_repo" ]; then
-    [ "$(readlink "$img/$in_img" 2>/dev/null)" = "$(readlink "$repo/$in_repo" 2>/dev/null)" ] && continue
-  elif [ -f "$repo/$in_repo" ] && cmp -s "$img/$in_img" "$repo/$in_repo"; then
-    continue
+# The same bytes as the commit's blob for every file both hold (SOURCE: the file the build wrote).
+: > "$work/diff"
+: > "$work/hashme"
+while IFS=$'\t' read -r in_img in_repo blob mode; do
+  if [ ! -e "$img/$in_img" ] && [ ! -L "$img/$in_img" ]; then continue; fi
+  if [ "$blob" = "-" ]; then
+    { [ -f "$repo/$in_repo" ] && [ ! -L "$img/$in_img" ] && cmp -s "$img/$in_img" "$repo/$in_repo"; } || echo "$in_img${TAB}$in_repo" >> "$work/diff"
+  elif [ "$mode" = 120000 ] || [ -L "$img/$in_img" ]; then
+    { [ "$mode" = 120000 ] && [ -L "$img/$in_img" ] &&
+      [ "$(readlink "$img/$in_img")" = "$(git -C "$repo" cat-file blob "$blob")" ]; } || echo "$in_img${TAB}$in_repo" >> "$work/diff"
+  else
+    printf '%s\t%s\t%s\n' "$in_img" "$in_repo" "$blob" >> "$work/hashme"
   fi
-  changed=$((changed + 1))
-  [ "$changed" -le 20 ] && fail "$in_img in the image differs from $in_repo"
 done < "$work/expected"
+if [ -s "$work/hashme" ]; then
+  cut -f1 "$work/hashme" | sed "s|^|$img/|" | git -C "$repo" hash-object --no-filters --stdin-paths > "$work/got"
+  paste "$work/hashme" "$work/got" | awk -F'\t' '$3 != $4 { print $1 "\t" $2 }' >> "$work/diff"
+fi
+changed=$(wc -l < "$work/diff" | tr -d ' ')
+while IFS=$'\t' read -r in_img in_repo; do
+  fail "$in_img in the image differs from $in_repo"
+done < <(head -20 "$work/diff")
 [ "$changed" -le 20 ] || fail "... and $((changed - 20)) more file(s) differ"
 
 # Rule folders and rule counts.

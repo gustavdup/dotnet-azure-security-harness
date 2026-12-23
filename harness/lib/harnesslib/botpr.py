@@ -523,6 +523,16 @@ def requirements_problem(rel: str, base_t: str | None, head_t: str | None, categ
     if head_t is None or base_t == head_t or not is_requirements_file(rel):
         return []
     out = []
+    # pip re-reads a file in the encoding a PEP 263 coding comment names (unicode_escape, utf-7 turn a
+    # comment's text into an option line), and splits and strips lines on more characters than this
+    # parser: only plain ASCII (tab and line feed the only control characters), no BOM, no coding comment.
+    odd = sorted({f"U+{ord(c):04X}" for c in head_t if not (c in "\t\n" or " " <= c <= "~")})
+    if odd:
+        return [f"{rel}: not plain ASCII text ({', '.join(odd[:5])}); pip may read it differently"]
+    if re.search(r"coding\s*[:=]", head_t, re.IGNORECASE):
+        return [f"{rel}: a coding declaration (pip would re-read the file in another encoding)"]
+    if re.search(r"(?m)^\s*#.*\\$", head_t):
+        return [f"{rel}: a comment line ending in a backslash (it may join the next line)"]
     bp, bopts, _ = parse_requirements(base_t, rel)
     hp, hopts, problems = parse_requirements(head_t, rel)
     out += [f"{rel}: {x}" for x in problems]

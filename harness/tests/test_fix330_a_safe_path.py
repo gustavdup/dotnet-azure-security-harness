@@ -103,7 +103,8 @@ def test_verdict_and_comment_jobs_run_python_outside_the_checkout():
                 assert not re.search(r"(?<![/\w])harness-out/", str(step["run"])), f"{jname}: {step.get('name')} uses a relative harness-out path"
     checkout = next(s for s in wf["jobs"]["comment"]["steps"] if "actions/checkout" in str(s.get("uses", "")))
     # SEC10-5: only the harness repo checks out, and only the base commit's harness/ (never the pull request).
-    assert checkout.get("if") == "job.workflow_repository == github.repository", "comment: no checkout in a product repo"
+    assert checkout.get("if") == ("job.workflow_repository == github.repository && github.event.pull_request.base.ref"
+                                  " == github.event.repository.default_branch"), "comment: no checkout in a product repo"
     assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
 
 

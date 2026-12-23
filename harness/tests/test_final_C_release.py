@@ -292,6 +292,7 @@ def _bash(run, tmp_path, env):
     chk = tmp_path / "harness" / "bin" / "image-tree-check.sh"
     chk.parent.mkdir(parents=True, exist_ok=True)
     chk.write_text('echo "image-tree-check $*" >> "$SHIM_LOG"\n')
+    (chk.parent / "req-check.sh").write_text('echo "req-check $*" >> "$SHIM_LOG"\n')
     r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], capture_output=True,
                        text=True, env=full, cwd=tmp_path)
     log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""

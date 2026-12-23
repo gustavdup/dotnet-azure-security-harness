@@ -229,12 +229,16 @@ decides anything: "Final verdict" does.
 - The job needs `actions: read` for the job log links (without it the links point to the run)
   and `pull-requests: write` for the comment. It reads no secrets. With a pinned harness image
   (every product repo) it checks nothing out. In the harness repo it runs the harness of the pull
-  request's **base commit** (a checkout of `harness/` at the base, never the pull request's tree or
-  the image the gate built from it): since 4.0 a pull request from `harness-si/` is written by an
-  agent, so no code from a pull request runs beside this write token (SEC10-5). The run archive the
-  verdict job wrote is read as data. A pull request that changes the archive format or
-  `bin/archive-digest.sh` can make this display-only job say the verdict did not finish; the
-  verdict itself is not affected. The token is passed to the one posting step only.
+  request's **base commit** (a checkout of `harness/` at the base, copied to `$RUNNER_TEMP` away
+  from the run archive; never the pull request's tree or the image the gate built from it): since
+  4.0 a pull request from `harness-si/` is written by an agent, so no code from a pull request runs
+  beside this write token (SEC10-5). The run archive the verdict job wrote is read as data. A pull
+  request that changes the archive format or `bin/archive-digest.sh` can make this display-only job
+  say the verdict did not finish; the verdict itself is not affected. The token goes to the harness
+  step (it pulls the scanner mirror, which may be private) and to the posting step.
+- In the harness repo, a pull request into a branch other than the default branch gets no comment:
+  that base is not reviewed code, so its harness is not run beside the write token. The verdict and
+  its job summary are the same; only the comment is not posted.
 - What each kind of row says:
   - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
     is a direct or a transitive reference. PR-03 names the package, version, advisory and the
@@ -1447,7 +1451,7 @@ IaC, policy, the verdict, the comment) take Python and the harness path from `$G
 only the harness step writes there; only the build and security test jobs need the fixed paths
 above. The verdict and comment jobs also run their Python steps from `$RUNNER_TEMP`, outside the
 checkout, and the comment job checks nothing out when the harness image is pinned (in the harness
-repo it checks out the base commit's `harness/` only).
+repo it checks out the base commit's `harness/` only, for a pull request into the default branch).
 
 | Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
 |---|---|---|

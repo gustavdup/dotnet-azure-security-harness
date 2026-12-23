@@ -22,20 +22,10 @@ for d in harness-out harness-state; do
     exit 3
   fi
 done
-# SEC10-6: the requirements file names versions and hashes only. An option line (an index, find-links,
-# a trusted host, an include, an editable install) or a URL or path requirement would say where the code
-# comes from, and --require-hashes proves nothing when the same change writes the hash: refused here,
-# before pip reads the file.
-# Captured first, then tested with here-strings: no grep -q at the end of a pipe (SIGPIPE under pipefail).
+# SEC10-6: the requirements file names versions and hashes only: plain ASCII, no coding declaration,
+# no option, URL or path line (bin/req-check.sh, run before every pip install -r of the harness).
 req="$HARNESS_HOME/requirements.txt"
-req_lines=$(LC_ALL=C grep -vE '^[[:space:]]*(#.*)?$' "$req" || true)
-req_opts=$(LC_ALL=C grep -E '^[[:space:]]*-' <<< "$req_lines" || true)
-if [ -n "$(LC_ALL=C grep -vE '^[[:space:]]*--hash=sha256:[0-9a-f]{64}[[:space:]]*\\?[[:space:]]*$' <<< "$req_opts" | grep -v '^$' || true)" ]; then
-  echo "::error title=harness::$req holds an option line (only name==version and --hash=sha256: lines); nothing is installed"; exit 3
-fi
-if [ -n "$(LC_ALL=C grep -E '://|@|^[[:space:]]*[./~]' <<< "$req_lines" || true)" ]; then
-  echo "::error title=harness::$req holds a URL or path requirement (only name==version and --hash=sha256: lines); nothing is installed"; exit 3
-fi
+bash "$HARNESS_HOME/bin/req-check.sh" "$req" || exit 3
 python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$req"
 mkdir -p "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/archive"
 export PYTHONPATH="$HARNESS_HOME/lib" HARNESS_REPO_ROOT="$GITHUB_WORKSPACE"

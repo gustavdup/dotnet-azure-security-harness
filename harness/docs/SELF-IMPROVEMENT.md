@@ -494,23 +494,28 @@ quarantined test only.
 - **No pull request code runs beside a write token in the harness repo's gate.** The gate of a
   harness repo pull request otherwise runs that pull request's own harness (the image built from it),
   which is how the harness tests itself; a pull request from `harness-si/` is written by an agent.
-  So the comment job (`pull-requests: write`) runs the base commit's harness, the image build job
+  So the comment job (`pull-requests: write`) runs the base commit's harness (and posts nothing for
+  a pull request into a branch other than the default branch), the image build job
   (`packages: write`) runs only the locked Dockerfile's `COPY` and the locked image check, and the
   jobs that do run the pull request's harness hold read-only tokens and no secrets. A pip
   requirements file an agent changes may hold only `name==version` and `--hash=sha256:` lines: no
   index, link, trusted host, include, editable, URL or path line, the same version keeps its hashes,
-  and only a task with a person's go-ahead (`new-gate`, `harness-fix`) may add a package (SEC10-6);
-  `setup-job.sh` also refuses an option or URL line before pip reads the file.
+  and only a task with a person's go-ahead (`new-gate`, `harness-fix`) may add a package (SEC10-6).
+  The file must be plain ASCII with no coding comment, since pip re-reads a file in the encoding a
+  coding comment names. The locked `harness/bin/req-check.sh` applies the same rules before every
+  `pip install -r` in the harness workflows and in `setup-job.sh`.
 - **What ships in the harness image** is decided by the locked Dockerfile and ignore files
   (`.dockerignore`, `*.dockerignore`, every Dockerfile in the harness repo are agent-locked), and the
   release (and the gate's image build) compares the built image with the source tree: exactly the
-  tracked `harness/` files with the same bytes, `SOURCE` and the workflows, and every rule folder
+  tracked `harness/` files with the same bytes as the checked-out commit's blobs, `SOURCE` and the
+  workflows, and every rule folder
   with as many rule files as the source (`harness/bin/image-tree-check.sh`). An emptied rule folder
   fails the build instead of switching the harness's own Semgrep rules off (SEC10-2).
 - **Cloud agent run approval judges the approved commit** (SEC10-1): the files come from the compare
   of the pull request's base with the event's commit, never the pull request's live file list; a
   pull request into another branch than the default is never approved; the head is read again after
-  the guard and nothing is approved when it moved.
+  the guard and nothing is approved when it moved; only the held runs GitHub lists for that pull
+  request are approved.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to Pull requests and Contents write, the judge and publish jobs
   that mark a pull request ready or put it back to draft (GitHub refuses both calls without Contents
