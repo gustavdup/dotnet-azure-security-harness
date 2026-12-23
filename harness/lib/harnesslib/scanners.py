@@ -37,6 +37,8 @@ class Outcome:
     # rule's agent-added.yml date. Written as the extra key WINDOW_FINDINGS (only when above 0); a FAIL
     # with only these warns (aggregate._classify), whatever the check's mode.
     window_findings: int = 0
+    # FIX7-1: lines shown on every run, also on PASS (result.NOTICE_KEY; the report's Notices list).
+    notice: list[str] = field(default_factory=list)
 
     def finish_kwargs(self) -> dict:
         out = {"status": self.status, "reason": self.reason, "passed": self.passed, "total": self.total,
@@ -44,6 +46,9 @@ class Outcome:
                "detail": self.detail[:400]}
         if self.window_findings > 0:
             out["window_findings"] = self.window_findings
+        if self.notice:
+            from .result import notice_value
+            out["notice"] = notice_value(self.notice)
         return out
 
 

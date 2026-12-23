@@ -128,7 +128,7 @@ outcomes and rollback.
 | Deprecations | An action pin archived or two majors behind; runner deprecation notices by fixed pattern; `Deprecation` and `Sunset` API headers; a model id the provider no longer accepts | `harness-fix` |
 | Flaky tests (`HX-FLAKY`) | A test that passed and failed on the same commit, or flips on the default branch with no change | an issue only (a quarantine proposal), never an agent change |
 | Drills | A monthly drill that was not blocked, or blocked for the wrong reason (harness repo only) | `harness-fix` |
-| Missed secret | A GitHub secret scanning alert (open, or resolved in the last 30 days other than as a false positive or by a changed custom pattern) at a commit location the harness's own Gitleaks scan does not report: the gate let the secret through. Weekly scan only | an issue only for a person, never an agent change (`harness-fix` in the harness repo, assigned to the Security owner; `repo-config` in a product repo, where the secret is rotated: the Dev lead, with the Security owner reviewing) |
+| Missed secret | A GitHub secret scanning alert (open, or resolved in the last 30 days as revoked: a false positive, used in tests, won't fix or a changed custom pattern is a person's decision and is not raised) at a commit location the harness's own Gitleaks scan does not report: the gate let the secret through. Weekly scan only | an issue only for a person, never an agent change (`harness-fix` in the harness repo, assigned to the Security owner; `repo-config` in a product repo, where the secret is rotated: assigned to the Security owner beside the Dev lead) |
 | Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access. For an issue, its title and body become the request, quoted as evidence and capped like the dispatch text; an issue that cannot be read, or has neither, is refused and no task is opened | the chosen category |
 
 The coverage detector knows no specific gap. It builds two inventories and compares them: what
@@ -768,9 +768,12 @@ the person's review are the control there.
 
 **A person** may set any date with a reviewed change. An entry whose date is later than added + 56 days
 (stretched) needs an `owner:` (the gate refuses the file otherwise), and **every nightly lists it**
-(HX-SELFIMPROVE's detail: the check, its date, the date an agent would have written and the owner), so a
-postponed check is never silent. **From 14 days before a date** the nightly warns: HX-SELFIMPROVE names
-the check, rule or scan and the date, and EST-07 says how many held alerts of a scan then start to count;
+(the run summary's **Notices** list, from HX-SELFIMPROVE: the check, its date, the date an agent would
+have written and the owner; shown also when the check passes), so a postponed check is never silent.
+**From 14 days before a date** the nightly warns in the same list: HX-SELFIMPROVE names the check, rule
+or scan and the date, and EST-07 says how many held alerts of a scan then start to count (a scan is a
+harness repo workflow, so a product repo's nightly names only checks and rules). The weekly backlog
+report issue lists the same lines, 30 days ahead;
 the pull request gate's "Blocks soon" list counts a check's or rule's existing findings on every run
 (rules on every run, checks from 14 days before). A file that cannot be read is a configuration error
 (the verdict blocks), like a bad `rollout.yml`.

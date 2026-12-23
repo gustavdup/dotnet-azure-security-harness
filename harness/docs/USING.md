@@ -199,6 +199,12 @@ Two rows are the verdict's own, not checks in `checks.yml`:
 
 More in the comment: a pass with warned checks reads "PASSED WITH n WARNINGS" and gets the label
 `harness: warnings`; from 14 days before a gate flips, a "Blocks soon" line names the date and the count.
+The run summary of a verdict (the nightly's too) has a **Notices** list: lines a check asks to show on
+every run, also when it passes (result key `NOTICE`, since 4.0.0-beta.4). Today these are what
+self-improvement added: from 14 days before an agent-added check's, rule's or scan's date HX-SELFIMPROVE
+names it and the date (EST-07 counts a scan's held alerts in the harness repo), and every date a person
+stretched past added + 56 days is listed with its owner, so a postponed check is never silent. The weekly
+backlog report issue has the same lines under "Agent-added checks: blocking soon or postponed".
 Pull requests from forks (and Dependabot pull requests whose token stays read-only) get the report in the
 job summary instead of a comment.
 
@@ -1436,8 +1442,8 @@ code a pull request does not change warn until the date, "(new rule, blocks from
 (`workflow` and `languages`: EST-07 holds the job's open alerts until the date). Each entry: `added`,
 `backlog_blocks_from`, optional `issue`, `owner`, `note`. An agent writes a new entry with exactly added
 + 56 days and never changes one; a person may set any `backlog_blocks_from` by a reviewed pull request,
-and a date later than added + 56 days needs an `owner:` (every nightly lists it in HX-SELFIMPROVE's
-detail). `added` never changes once merged and is never later than tomorrow: the pull request gate
+and a date later than added + 56 days needs an `owner:` (every nightly lists it in the run summary's
+Notices list, and the weekly backlog report issue too). `added` never changes once merged and is never later than tomorrow: the pull request gate
 refuses a changed `added` (a configuration error), so a postponed check is never silent. Read from the
 harness's own config only, never from a repo's settings folder.
 
@@ -1731,6 +1737,37 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    and loses a go-ahead given for the old scope; an issue-only issue an earlier beta opened moves to
    the person's state (`harness-needs-human`). A task that started keeps its scope. Stopped draft pull
    requests from beta.2 are not migrated: close them, or take them over.
+
+**Upgrading from 4.0.0-beta.3 to 4.0.0-beta.4**, for a product repo on the beta channel, in this order
+(the harness repo and the Azure install first: step 4 is a redeploy):
+
+1. `install-callers --version 4.0.0-beta.4 --apply` (above) re-pins the callers. No caller gains a
+   line this time.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` and merge the change by a
+   person's pull request ([Agent instructions](#agent-instructions-agents-md)): the locked path list
+   changed (`agentadded.py`, the Gitleaks configuration). Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale` while self-improvement is on.
+3. The harness GitHub App needs one more repository permission, **Secret scanning alerts: Read**, for
+   the missed-secret detector. Add it in the App's settings (Permissions and events), then accept the
+   changed permissions on each installation (Settings > GitHub Apps > the App > Configure). Without it
+   the weekly scan shows a notice and a red step annotation every week, and that detector does not
+   run; everything else works.
+4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 8), from a
+   clone of the release. Without it the Harness health dashboard has no **Issues** row. No other Azure
+   template changed (no step `core` redeploy: the new issue rows use columns the results table has).
+5. Nothing to set for the missed-secret detector: `missed_secrets` in `.harness/self-improve.yml` is on
+   by default (`enabled: true`, `issues_per_scan: 5`), so issues for a person start with the first
+   weekly scan after step 3 (at most `issues_per_scan` a scan, never counted against `issues_per_run`).
+   Alerts already resolved as a false positive, used in tests or won't fix are not raised;
+   `missed_secrets.enabled: false` switches the detector and its `si-secret-alerts` job off.
+6. `HARNESS_SI_WRITER_LOGINS` must hold the App's bot login (`<app-slug>[bot]`), as the gate already
+   needs: the nightly status now reads it to count the issues the App opened.
+7. A repo that wants another mode for a check an agent added lists the id in `.harness/rollout.yml`
+   (an unlisted agent-added check is block-new until its date, then counts like any other check).
+8. Read the nightly summary's new **Notices** list ([Reading a verdict and the report](#reading-a-verdict-and-the-report)):
+   from 14 days before an agent-added date, and for every date a person stretched, it names the
+   check and the date. A task left `harness-working` by a switch-off in beta.3 is handed over (or
+   resumed by a new go-ahead) at the next decision on its issue: nothing to do by hand.
 
 ### Beta releases (opt in)
 

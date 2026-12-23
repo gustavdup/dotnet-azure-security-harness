@@ -23,8 +23,9 @@ The bypasser of push protection is kept as yes or no only, never a login.
 Route: always an issue for a person (issue_only, label harness-needs-human, State "needs a person",
 no plan, no agent task), locked class secrets (snooze at most 30 days, never dismiss). Rotate the
 secret first; then a person decides whether Gitleaks needs a rule. An agent never writes or changes a
-secret-detection rule. One issue per alert number, ever: an alert whose issue was closed (other than
-by a snooze, which brings it back on its date) is not raised again.
+secret-detection rule. One issue per alert number at a time (raised_before): while its issue is open the
+alert updates it; closed as not planned, it is not raised again; closed as completed, it is raised once
+more if the alert is still open 30 days after the close; a snooze brings it back on its date.
 """
 from __future__ import annotations
 
@@ -43,9 +44,11 @@ ENVIRONMENT = "harness-self-improve"
 RESOLVED_DAYS = 30            # "recently resolved": resolved in the last 30 days
 MAX_ALERTS = 50               # alerts read per run (newest first)
 MAX_LOCATIONS = 10            # commit locations kept per alert
-# Resolved alerts that still count. false_positive: GitHub was told it is not a secret.
+# Resolved alerts that no longer count. false_positive: GitHub was told it is not a secret.
 # pattern_edited, pattern_deleted: the custom pattern behind the alert no longer matches.
-SKIPPED_RESOLUTIONS = frozenset({"false_positive", "pattern_edited", "pattern_deleted"})
+# used_in_tests, wont_fix: a person already looked at it and decided (FIX7-7); "rotate it first" would be
+# wrong there. revoked still counts: the secret was rotated, but Gitleaks still missed it.
+SKIPPED_RESOLUTIONS = frozenset({"false_positive", "pattern_edited", "pattern_deleted", "used_in_tests", "wont_fix"})
 
 GRANT = (f"the harness GitHub App ({APP_ID_VAR}, {APP_KEY_SECRET} in environment {ENVIRONMENT}) needs the "
          "repository permission \"Secret scanning alerts: Read\": add it in the App's settings (Permissions "
@@ -366,8 +369,8 @@ def identity(number: int) -> str:
 def category(is_harness_repo: bool) -> str:
     """harness-fix in the harness repo; repo-config in a product repo: the secret is rotated there, so
     the issue says the work is in that repo (new-gate would say the fix lands in the harness repo).
-    routing.DEFAULTS: the Security owner is assigned in the harness repo; in a product repo the Dev
-    lead is, with the Security owner among the reviewers."""
+    The Security owner is assigned in both (issues._route adds them to a missed secret's assignees,
+    whatever the category's default owner)."""
     from .model import Category
     return (Category.HARNESS_FIX if is_harness_repo else Category.REPO_CONFIG).value
 

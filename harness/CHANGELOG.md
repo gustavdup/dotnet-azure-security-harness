@@ -12,10 +12,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ## 4.0.0-beta.4 (unreleased)
 
-**What an agent adds starts as block-new** (owner decision 23 Dec 2026, DECISIONS-4.0 D14): a check,
-rule or code scanning job added by a self-improvement task blocks new findings at once; findings in code
-that was already there warn for 56 days, then count like any other check's. Also: self-improvement stop
-and audit fixes.
+**The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
+DECISIONS-4.0 D14), a missed-secret detector that compares GitHub secret scanning with the gate's own
+Gitleaks scan, an **Issues** report on the Harness health dashboard, and self-improvement stop and audit
+fixes. Like the earlier betas, only a product repo with `harness_channel: beta` in `.harness/updates.yml`
+takes it. The upgrade needs a person: a new App permission, `agents-md --write` and a dashboard redeploy
+(below).
 
 ### Breaking changes
 
@@ -37,43 +39,62 @@ and audit fixes.
   locked check; the report says "(new rule, blocks from <date>)" and "Blocks soon" lists the rule.
   `parse-checkov` reads the pull request's changed files from its base commit (`--base-ref` or
   `HARNESS_BASE_REF`) for this.
-- **Advance warning and postponed dates in the nightly**: from 14 days before an agent-added check's,
-  rule's or scan's date, HX-SELFIMPROVE's detail names it and the date (EST-07 counts a scan's held alerts;
-  the gate's Blocks soon list counts a check's or rule's findings). Every entry whose date is later than
-  added + 56 days is listed there with its date and owner, so a postponed check is never silent.
+- **New result key `NOTICE`** and a **Notices** list in every verdict report: lines a check asks to show on
+  every run, also when it passes. From 14 days before an agent-added check's, rule's or scan's date the
+  nightly's Notices list names it and the date (HX-SELFIMPROVE; EST-07 counts a scan's held alerts in the
+  harness repo; the gate's Blocks soon list counts a check's or rule's findings), and every entry whose
+  date is later than added + 56 days is listed with its date and owner, so a postponed check is never
+  silent. Before, these lines sat in a passing row's detail, which no summary shows. A product repo's
+  nightly names checks and rules only (an agent-added scan is a harness repo workflow).
 - The self-improvement prompts give the agent the two dates (`$window_added`, `$window_date`); the
   coverage route for a code scanning gap may change `harness/config/agent-added.yml`.
 
 ### Upgrading from 4.0.0-beta.3
 
-- With self-improvement in use, run `python -m harnesslib agents-md --write` (the locked path list
-  changed: `agentadded.py` and the Gitleaks configuration) and merge the change by pull request.
-- A repo that wants another mode for an agent-added check lists the id in `.harness/rollout.yml`.
-- No other setting, secret or Azure template changed.
-- For the stop and audit fixes: nothing beyond re-pinning the callers. A task left `harness-working` by a
-  switch-off in beta.3 is handed over (or resumed by a new go-ahead) at the next decision on its issue.
-- For the new missed-secret detector: give the harness GitHub App the repository permission
-  "Secret scanning alerts: Read" and accept the changed permissions on each installation. Without it
-  the weekly scan says so and that detector does not run; everything else works as before.
+In this order; the same list, with the reasons, is in USING section 11 ("Upgrading from 4.0.0-beta.3
+to 4.0.0-beta.4").
+
+1. Re-pin the callers: `install-callers --version 4.0.0-beta.4 --apply`. No caller gains a line.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` (the locked path list
+   changed: `agentadded.py` and the Gitleaks configuration) and merge the change by a person's pull
+   request. Without it the nightly HX-SELFIMPROVE fails `agent_instructions_stale` while
+   self-improvement is on.
+3. Give the harness GitHub App the repository permission **"Secret scanning alerts: Read"** and accept
+   the changed permissions on each installation. Without it the weekly scan shows a notice and a red step
+   annotation every week and the missed-secret detector does not run; everything else works.
+4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 7 to 8), from a
+   clone of the release. Without it the Harness health dashboard has no Issues row. No other Azure
+   template changed: the issue rows use columns the results table already has (no step `core`).
+5. The missed-secret detector is on by default (new setting `missed_secrets` in `self-improve.yml`:
+   `enabled: true`, `issues_per_scan: 5`): issues for a person start with the first weekly scan after
+   step 3, nothing to opt in.
+6. `HARNESS_SI_WRITER_LOGINS` must hold the App's bot login (`<app-slug>[bot]`), as the gate already
+   requires: the nightly status step now reads it.
+7. A repo that wants another mode for an agent-added check lists the id in `.harness/rollout.yml`.
+8. For the stop and audit fixes: nothing. A task left `harness-working` by a switch-off in beta.3 is
+   handed over (or resumed by a new go-ahead) at the next decision on its issue.
+
+### Since beta.3
 
 **Added**
 
 - **Missed-secret detector (self-improvement).** The weekly scan compares GitHub secret scanning
-  alerts (open, or resolved in the last 30 days other than as a false positive) with what the gate's
-  own Gitleaks scan reports at the same commit, path and line. An alert Gitleaks does not report
-  becomes one issue for a person (issue only, `harness-needs-human`, locked class `secrets`, no AI
-  role, no agent task; the Security owner assigned; `repo-config` in a product repo, `harness-fix` in
-  the harness repo), one per alert number. It says to rotate the secret first, then have a person
-  decide whether Gitleaks needs a rule, and never holds the secret or any part of it. In a private or
-  internal repo it names the path, line, commit and whether push protection was bypassed; in a public
-  repo (or when the visibility cannot be read) only the alert number, link and type. Missed secrets
-  take the `issues_per_run` slots first, within their own cap (new setting `missed_secrets`:
-  `enabled: true`, `issues_per_scan: 5`); a switched-off category does not silence them. The alerts
-  are read in the new job `si-secret-alerts` (environment `harness-self-improve`, no AI) with the
-  harness GitHub App's token scoped to Secret scanning alerts: read only.
-
-**Added**
-
+  alerts (open, or resolved as revoked in the last 30 days) with what the gate's own Gitleaks scan
+  reports at the same commit, path and line. An alert Gitleaks does not report becomes an issue for a
+  person (issue only, `harness-needs-human`, locked class `secrets`, no AI role, no agent task; the
+  Security owner assigned; `repo-config` in a product repo, `harness-fix` in the harness repo). One issue
+  per alert at a time: closed as not planned it is not raised again; closed as completed it is raised
+  once more if the alert is still open 30 days later. The issue says to rotate the secret first, then
+  have a person decide whether Gitleaks needs a rule, and never holds the secret or any part of it. In a
+  private or internal repo it names the path, line, commit and whether push protection was bypassed; in
+  a public repo (or when the visibility cannot be read) only the alert number, link and type. Alerts a
+  person resolved as a false positive, used in tests or won't fix are not raised. Missed secrets are
+  raised first and count only against their own cap (new setting `missed_secrets`: `enabled: true`,
+  `issues_per_scan: 5`), never against `issues_per_run`, so a run of new alerts cannot push the other
+  signals back; a switched-off category does not silence them. The alerts are read in the new job
+  `si-secret-alerts` (environment `harness-self-improve`, no AI) with the harness GitHub App's token
+  scoped to Secret scanning alerts: read only; `missed_secrets.enabled: false` skips that job (no App
+  token minted, no alert read; `si-switch` output `missed_secrets`).
 - **An "Issues" report on the Harness health dashboard** (a new row): the harness's own issues as of
   each repo's nightly listing, by state (new, waiting for go-ahead, working, ready for review, stopped,
   needs a person) and category; per repo the open count, the oldest and how many need a person; the
@@ -87,6 +108,11 @@ and audit fixes.
   They use columns the results table already has: no new schema, no step `core` redeploy. The repo
   nightly's status step now reads `HARNESS_SI_WRITER_LOGINS`, so issues the harness App opened are
   counted.
+- **The weekly backlog report issue** has a section "Agent-added checks: blocking soon or postponed"
+  (30 days ahead, and every stretched date with its owner).
+- **The planted suites run on every pull request of the harness repo**: every quick T2 suite except
+  `baseline` runs in HX-SELFTEST (in parallel, about 30 seconds), so a stale plant or control fails the
+  pull request that makes it stale.
 
 **Fixed**
 
@@ -101,7 +127,16 @@ and audit fixes.
   and spend. The rows of the judge and apply-review steps name the pull request head commit they
   judged, not the default branch head.
 - **si-code, si-push and si-assign** look up their artifact first. When nothing started for an
-  issue, they do nothing without a red "artifact not found" annotation.
+  issue, they do nothing without a red "artifact not found" annotation. A lookup that finds nothing is
+  asked once more after 10 seconds, and a leg that does nothing says so in a notice on the run page.
+- **The AI review no longer asks to move an agent-added entry to today**: the review prompt accepts an
+  `added` date written on an earlier attempt (HX-BOTPR checks the exact range), and the plan prompt no
+  longer bakes in literal dates, which the code step read days later.
+- **Two planted controls were stale** (red on the beta.3 release commit): `botpr-codescan-value-goahead`
+  (no May change line, a language outside the allowlist, a base workflow WF-01 refuses) and
+  `botpr-additive-new-workflow-ok` (a job name the base fixture already used). Both pass again, so the
+  D5 value addition and the D13 new workflow are proven end to end.
+- `test_start_policy_table_for_every_category` no longer depends on the directory pytest starts in.
 - **An agent can no longer give an existing rule or check a warn window** (review round 7, SEC7-1). A
   rule or check id counts as added only when it is nowhere in the base tree: every Semgrep rule file,
   every custom Checkov check (ids read from the Python code, never a comment) and every locked rule,
@@ -116,11 +151,6 @@ and audit fixes.
 - **Stranded-task recovery** never fires while a run on the task branch is queued or in progress (a
   person's re-run of the gate keeps its id and creation time), and judges a gate run by its latest
   attempt (SEC7-4).
-- **Missed secrets count against `missed_secrets.issues_per_scan` only** (SEC7-5): they are still raised
-  first, but no longer take the `issues_per_run` slots, so a run of new alerts cannot push every other
-  signal back.
-- **`missed_secrets.enabled: false` skips the `si-secret-alerts` job** (SEC7-6): no App token is minted
-  and no alert is read (new `si-switch` output `missed_secrets`).
 - **An `agent-added.yml` entry's `added` never changes** (FIX7-4): the pull request gate in the harness
   repo refuses a changed `added` (a configuration error) and an `added` later than tomorrow, so a
   postponed date is always "stretched" (needs an `owner:`, listed every nightly).

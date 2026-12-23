@@ -640,6 +640,16 @@ def stale_instructions(home: Path, root: Path) -> str | None:
         "the agent instructions block in AGENTS.md is stale: run `python -m harnesslib agents-md --write` and merge the change")
 
 
+def agent_added_for_this_repo(aa):
+    """The registry as it concerns this repo: a code scanning job an agent added (`scans`) is a workflow of
+    the harness repo itself (D13), held only by the harness repo's EST-07; a product repo sees the checks
+    and rules only (FIX7-1: no notice there about a scan it does not run)."""
+    from .. import agentadded
+    if paths.is_central():
+        return aa
+    return agentadded.AgentAdded(entries=[e for e in aa.entries if e.kind != "scans"])
+
+
 def agent_added_notes(today=None) -> list:
     """D14 (owner additions e and f): what self-improvement added and is about to block (from 14 days
     before its date), and every date a person stretched past added + 56 days, with its owner. Shown on
@@ -648,7 +658,7 @@ def agent_added_notes(today=None) -> list:
     from .. import policy as P
     try:
         today = today or P.today_local(P.load_rollout(paths.setting("rollout.yml")).offset_hours)
-        return agentadded.nightly_notes(agentadded.load_central(), today)
+        return agentadded.nightly_notes(agent_added_for_this_repo(agentadded.load_central()), today)
     except Exception as exc:  # noqa: BLE001 - shown, never a crash of the health check
         return [f"agent-added.yml could not be read: {str(exc)[:200]}"]
 
@@ -734,21 +744,25 @@ def cmd_health(a) -> int:
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):
         notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
-    notes += agent_added_notes()
+    # FIX7-1: also the result's NOTICE, which the report shows on every run, also on PASS (a PASS row's
+    # detail is shown nowhere): the 14-day warning and every stretched date reach a person.
+    aa = agent_added_notes()
+    notes += aa
+    notice = {"notice": result.notice_value(aa)} if aa else {}
     result.write_findings(findings_dir, CHECK_ID, [
         {"file": None, "line": None, "rule": f"{CHECK_ID}:{r}", "message": d} for r, d in fails])
     detail = "; ".join([d for _r, d in fails] + notes)[:900]
     if fails:
         result.finish(results_dir, CHECK_ID, "FAIL", fails[0][0], passed=max(0, total - len(fails)), total=total,
-                      new_findings=len(fails), detail=detail)
+                      new_findings=len(fails), detail=detail, **notice)
         print(f"{CHECK_ID}: FAIL {fails[0][0]}: {detail}")
         return 1
     if not on:
         off = (f"self-improvement is off ({s['switch_reason']}); watched for harness activity while off and "
                f"for merges by a harness identity: none found")
-        result.finish(results_dir, CHECK_ID, "NOT_RUN", OFF_REASON, detail="; ".join([off] + notes)[:900])
+        result.finish(results_dir, CHECK_ID, "NOT_RUN", OFF_REASON, detail="; ".join([off] + notes)[:900], **notice)
         print(f"{CHECK_ID}: off: {off}")
         return 0
-    result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen")
+    result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen", **notice)
     print(f"{CHECK_ID}: PASS")
     return 0

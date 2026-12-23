@@ -93,6 +93,17 @@ def _local(rep: Report, settings_dir: Path, central_dir: Path, settings) -> None
     except P.PolicyError as exc:
         rep.problems.append(f"rollout.yml: {one_line(exc, 300)}")
 
+    # FIX7-1 (D14 e and f): what self-improvement added and starts to block within the window, and every
+    # date a person stretched past added + 56 days, with its owner. From the harness's own registry.
+    added = rep.sections.setdefault("Agent-added checks: blocking soon or postponed", [])
+    try:
+        from .. import agentadded
+        from .health import agent_added_for_this_repo
+        aa = agent_added_for_this_repo(agentadded.load_central(central_dir))
+        added += [one_line(x, 300) for x in agentadded.nightly_notes(aa, today, days=days)]
+    except Exception as exc:  # noqa: BLE001 - listed as unreadable, never a crash of the report
+        rep.problems.append(f"agent-added.yml: {one_line(exc, 300)}")
+
     gaps = rep.sections.setdefault("Accepted gaps expiring", [])
     for g in getattr(settings, "accepted_gaps", ()) or ():
         try:

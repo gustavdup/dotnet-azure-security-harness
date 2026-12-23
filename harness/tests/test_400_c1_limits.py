@@ -101,7 +101,10 @@ CATS = [c.value for c in model.Category]
 
 @pytest.mark.parametrize("policy", ["never", "low-risk", "always"])
 @pytest.mark.parametrize("category", CATS)
-def test_start_policy_table_for_every_category(policy, category):
+def test_start_policy_table_for_every_category(policy, category, monkeypatch):
+    # The harness repo's table (new-gate and harness-fix are harness-only categories). Set, not inferred
+    # from the current directory: pytest started outside the clone made them issue only (FIX7-6).
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
     w = W.World()
     n = w.task_issue(category)
     out = controller.decide(w.step(W.settings(start=policy)), n)

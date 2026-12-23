@@ -1085,13 +1085,21 @@ jobs:
           NAME: si-start-${{ matrix.issue }}
         run: |
           set -uo pipefail
-          # Unreadable: try the download as before (a failed lookup never hides work).
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
-          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          # Unreadable: try the download as before (a failed lookup never hides work). A zero is asked
+          # once more after a pause (FIX7-8: the list can lag behind an upload of this run), and a leg
+          # that does nothing says so as a notice on the run page, not only in the log.
+          look() {
+            local n
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+            case "$n" in ''|*[!0-9]*) n=1 ;; esac
+            echo "$n"
+          }
+          n=$(look)
+          if [ "$n" -eq 0 ]; then sleep 10; n=$(look); fi
           if [ "$n" -gt 0 ]; then
             echo "found=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Nothing started for this issue in this run: this leg does nothing."
+            echo "::notice title=Nothing to do in this leg::no $NAME artifact in this run (looked twice, 10 s apart): nothing started for this issue, so this leg does nothing"
           fi
       - name: Start record (from decide, judge or the review)
         id: record
@@ -1302,13 +1310,21 @@ jobs:
           NAME: si-patch-${{ matrix.issue }}
         run: |
           set -uo pipefail
-          # Unreadable: try the download as before (a failed lookup never hides work).
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
-          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          # Unreadable: try the download as before (a failed lookup never hides work). A zero is asked
+          # once more after a pause (FIX7-8: the list can lag behind an upload of this run), and a leg
+          # that does nothing says so as a notice on the run page, not only in the log.
+          look() {
+            local n
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+            case "$n" in ''|*[!0-9]*) n=1 ;; esac
+            echo "$n"
+          }
+          n=$(look)
+          if [ "$n" -eq 0 ]; then sleep 10; n=$(look); fi
           if [ "$n" -gt 0 ]; then
             echo "found=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Nothing started for this issue in this run: this leg does nothing."
+            echo "::notice title=Nothing to do in this leg::no $NAME artifact in this run (looked twice, 10 s apart): nothing started for this issue, so this leg does nothing"
           fi
       - name: Patch from the AI job
         id: patch
@@ -1496,13 +1512,21 @@ jobs:
           NAME: si-start-${{ matrix.issue }}
         run: |
           set -uo pipefail
-          # Unreadable: try the download as before (a failed lookup never hides work).
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
-          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          # Unreadable: try the download as before (a failed lookup never hides work). A zero is asked
+          # once more after a pause (FIX7-8: the list can lag behind an upload of this run), and a leg
+          # that does nothing says so as a notice on the run page, not only in the log.
+          look() {
+            local n
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+            case "$n" in ''|*[!0-9]*) n=1 ;; esac
+            echo "$n"
+          }
+          n=$(look)
+          if [ "$n" -eq 0 ]; then sleep 10; n=$(look); fi
           if [ "$n" -gt 0 ]; then
             echo "found=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Nothing started for this issue in this run: this leg does nothing."
+            echo "::notice title=Nothing to do in this leg::no $NAME artifact in this run (looked twice, 10 s apart): nothing started for this issue, so this leg does nothing"
           fi
       - name: Start record (from decide, judge or the review)
         id: record

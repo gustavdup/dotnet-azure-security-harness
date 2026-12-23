@@ -107,10 +107,12 @@ def test_collect_takes_open_and_recently_resolved_alerts_but_not_false_positives
     resolved = [alert(1, "resolved", "revoked", "2026-12-20T10:00:00Z"),
                 alert(2, "resolved", "false_positive", "2026-12-20T10:00:00Z"),
                 alert(3, "resolved", "wont_fix", "2026-10-01T10:00:00Z"),     # older than 30 days
-                alert(4, "resolved", "used_in_tests", "2026-12-01T10:00:00Z")]
+                alert(4, "resolved", "used_in_tests", "2026-12-01T10:00:00Z"),
+                alert(6, "resolved", "wont_fix", "2026-12-18T10:00:00Z")]
     facts = S.collect(gh_with([alert(5)], resolved), "acme/app", NOW)
-    assert sorted(a["number"] for a in facts["alerts"]) == [1, 4, 5]
-    assert facts["skipped_resolved"] == 1
+    # FIX7-7: used in tests and won't fix were decided by a person; revoked still counts (Gitleaks missed it)
+    assert sorted(a["number"] for a in facts["alerts"]) == [1, 5]
+    assert facts["skipped_resolved"] == 3
 
 
 @pytest.mark.parametrize("status,want", [(404, "not_enabled"), (403, "no_access"), (401, "no_access"), (502, "error")])
@@ -647,3 +649,4 @@ def test_the_security_owner_is_assigned_in_a_product_repo_too(tmp_path, monkeypa
     assert issues._route(s).assignees == ["dev-lead", "sec-owner"]
     other = dataclasses.replace(_agent_signal(1), category=Category.REPO_CONFIG.value)
     assert issues._route(other).assignees == ["dev-lead"]
+
