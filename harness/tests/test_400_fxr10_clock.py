@@ -4,7 +4,8 @@ The suites that judge dates (quarantine expiry, dated baselines, the settings te
 it, the planted controls that copy it) run here again with the clock moved 60 and 400 days ahead, in the
 test process and in every Python it starts. A test that holds a fixed date the real clock will pass (a
 quarantine entry, a baseline expiry) then fails here, on the pull request that adds it, not on the day
-the date passes.
+the date passes. Only the suites listed in DATE_SUITES and DATE_PLANTS run here (the whole suite at
++400 days takes close to an hour): a new test that judges a date with the real clock belongs in the list.
 
 The clock is moved by a throw-away virtual environment whose site-packages holds a `.pth` file: it
 shifts datetime.date.today(), datetime.datetime.now() and utcnow() by N days. Children started with

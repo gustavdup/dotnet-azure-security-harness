@@ -17,8 +17,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
   key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
   scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
-  (a copy of the 4.0.0-beta.4 template has them); until then EST-07 is ERROR `configuration_error`
-  with that message. Any other unknown key under `github_alerts` is refused the same way.
+  (a copy of the 4.0.0-beta.4 template has them); until then EST-07 in the nightly is ERROR
+  `configuration_error` with that message (no pull request check reads these keys). Any other unknown key under `github_alerts` is refused the same way.
 
 ### Upgrading from 4.0.0-beta.4
 
@@ -31,8 +31,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
   that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set
   the baselines' `expires` from the day they judge by, and a new test runs the date-sensitive suites and
-  the `pipeline` planted suite with the clock 60 and 400 days ahead, so a new fixed date fails on the pull
-  request that adds it.
+  the `pipeline` planted suite with the clock 60 and 400 days ahead (`DATE_SUITES` and `DATE_PLANTS` in
+  `tests/test_400_fxr10_clock.py`), so a new fixed date in those suites fails on the pull request that adds
+  it. A date-sensitive suite added elsewhere must be added to those lists.
 - **Shipped backlog dates moved** (both `harness/config/rollout.yml` and the settings template):
   PR-05 backlog and PR-07-BASICAUTH from 28 Dec 2026 to **8 Feb 2027**; PR-01-CA, PR-01-MED, the PR-02
   backlog and the Semgrep baseline from 11 Jan to **22 Feb 2027**; the PR-01 and PR-07 backlog and the
