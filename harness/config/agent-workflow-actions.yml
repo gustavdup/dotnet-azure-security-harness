@@ -8,6 +8,7 @@
 #                  value (or each value of a list input) must match. A key not listed is refused.
 #   list_inputs:   inputs that hold a list (comma or space separated): an existing step may only gain values.
 #   require:       inputs an added step must set to exactly this value.
+#   need:          inputs an added step must set (to a value its pattern allows).
 #   new_jobs_only: true when the action may only be added in a job that is new in the same change.
 # An added step's pin must be a full commit id that a workflow of the base commit already uses for the
 # same owner/repo, or one listed under pins: (owner/repo and the 40-character commit id).
@@ -24,17 +25,21 @@ actions:
       '*-version': '^[0-9A-Za-z.x*^~<>=| -]{1,40}$'
       distribution: '^[a-z0-9-]{1,30}$'
       architecture: '^[a-z0-9]{1,10}$'
-  # build-mode none only: autobuild or a manual build would run the pull request's own build tooling
-  # before anyone reviews it, in a job that can write code scanning results. So only the language ids
-  # that analyse without a build are listed; a gap only a build can cover stays a person's change.
+  # build-mode none only, and only languages whose extraction runs nothing from the repository: a
+  # pull request's workflows run before anyone reviews it, in a job that can write code scanning results.
+  # GitHub's reference for build mode none says the extractors of compiled languages may still run
+  # build logic from the tree (a package restore, Gradle or Maven, build scripts), and autobuild or a
+  # manual build runs the build itself. So only interpreted languages are listed, `languages` must be set (no
+  # autodetect), and a gap of any other language stays a person's change.
   - uses: github/codeql-action/init
     inputs:
-      languages: '^(actions|csharp|java|java-kotlin|javascript|javascript-typescript|kotlin|python|ruby|rust|typescript)$'
+      languages: '^(actions|javascript|javascript-typescript|python|ruby|typescript)$'
       build-mode: '^none$'
       queries: '^(security-extended|security-and-quality)$'
     list_inputs: [languages, queries]
     require:
       build-mode: 'none'
+    need: [languages]
     new_jobs_only: true
   - uses: github/codeql-action/analyze
     inputs: {}
