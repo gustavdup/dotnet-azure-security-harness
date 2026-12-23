@@ -539,8 +539,8 @@ def test_fix4_5_other_languages_exit_calls_are_refused(tmp_path, rel, text):
 
 
 def test_fix4_5_ordinary_tests_pass_and_existing_code_is_not_counted(tmp_path):
-    plain = ("import pytest\n\n\n@pytest.fixture\ndef n():\n    return 2\n\n\ndef test_a(n, monkeypatch):\n"
-             "    monkeypatch.setattr('os.sep', '/')\n    assert n == 2\n")
+    plain = "\n".join(["import pytest", "", "", "@pytest.fixture", "def n():", "    return 2", "", "",
+                       "def test_a(n, monkeypatch):", "    monkeypatch.setattr('os.sep', '/')", "    assert n == 2", ""])
     assert not [f for f in _core_on(tmp_path / "1", "tests/test_new.py", plain) if f[0] == "check_weakened"]
     old = "import os\n\ndef test_a():\n    os._exit\n"
     assert not [f for f in _core_on(tmp_path / "2", "tests/test_old.py", old + "\ndef test_b():\n    assert 1\n",
