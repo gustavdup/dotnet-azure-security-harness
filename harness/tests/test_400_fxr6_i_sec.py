@@ -13,6 +13,7 @@ import pytest
 
 from harnesslib import agentpaths as P
 from harnesslib import botpr as B
+from harnesslib.selfimprove import names
 
 import test_400_fxr5_g_selftest_added as G
 
@@ -78,7 +79,7 @@ def test_sec6_1_added_pytest_settings_above_the_tests_are_left_out(tmp_path, cfg
 
 
 @pytest.mark.parametrize("rel", ["harness/tests/__init__.py", "harness/tests/sub/__init__.py", "app/tests/__init__.py",
-                                 "harness/tests/helper_mod.py", "harness/tests/pytest.ini"])
+                                 "harness/tests/helper_mod.py", "harness/tests/pytest.ini", "harness/tests/test_notes.txt"])
 def test_sec6_1_missing_test_may_add_only_collected_python_names(rel):
     assert not P.allowed("missing-test", rel)
     assert P.allowed("missing-test", "harness/tests/test_new.py") and P.allowed("missing-test", "app/tests/x_test.py")
@@ -123,7 +124,8 @@ def _b3_world():
     import si_c1_world as W
     from harnesslib.selfimprove import controller
     w = W.World()
-    n = w.task_issue()
+    n = w.task_issue("harness-fix")
+    w.label(n, names.LABEL_GO_AHEAD)
     assert controller.decide(w.step(), n)["start"] == "yes"
     pr = w.agent_pr(n)
     w.r["pulls"][str(pr)]["files"] = [{"filename": "harness/tests/test_x.py", "status": "added"},
@@ -139,7 +141,7 @@ def _add_wf_run(W, w, pr, conclusion):
                        path=".github/workflows/code-scan-extra.yml", pr_number=pr)
 
 
-@pytest.mark.parametrize("own", [None, "failure", "in_progress"])
+@pytest.mark.parametrize("own", [None, "failure", "in_progress", "cancelled"])
 def test_sec6_3_b3_not_ready_until_the_changed_workflow_ran_green_on_the_head(own):
     W, w, n, pr, controller = _b3_world()
     if own == "in_progress":
@@ -147,13 +149,15 @@ def test_sec6_3_b3_not_ready_until_the_changed_workflow_ran_green_on_the_head(ow
     elif own:
         _add_wf_run(W, w, pr, own)
     out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
-    assert "code-scan-extra.yml" in out["why"] and "not marked ready" in out["why"], out
-    assert w.draft(pr) and out["next"] != "confirm"
+    assert (out["next"], out["stop_reason"]) == ("stop", "workflow_not_green"), out
+    assert w.draft(pr) and names.LABEL_NEEDS_HUMAN in w.labels(n)
+    assert any("code-scan-extra.yml" in c for c in w.comments(n))
 
 
-def test_sec6_3_b3_control_ready_when_the_changed_workflow_ran_green():
+@pytest.mark.parametrize("own", ["success", "skipped"])
+def test_sec6_3_b3_control_ready_when_the_changed_workflow_ran_green(own):
     W, w, n, pr, controller = _b3_world()
-    _add_wf_run(W, w, pr, "success")
+    _add_wf_run(W, w, pr, own)
     out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
     assert out["next"] == "confirm" and not w.draft(pr), out
 
@@ -257,7 +261,7 @@ def test_sec6_2_a_hook_in_an_existing_test_or_harness_module_is_refused_even_wit
 
 
 @pytest.mark.parametrize("word", ["open('harness-out/selftest/harness.xml')", "os.environ['RUNNER_TEMP']",
-                                  "os.environ['GITHUB_OUTPUT']", "p = 'x.junit'"])
+                                  "os.environ['GITHUB_OUTPUT']", "args = ['--junitxml=x.xml']"])
 def test_sec6_2_a_test_file_may_not_name_the_result_files(tmp_path, word):
     rel = "harness/tests/test_100_core.py"
     fails = _judge(tmp_path, rel, "import os\n", f"import os\n{word}\n", "harness-fix", go=True)
@@ -270,6 +274,8 @@ def test_sec6_2_control_a_plain_change_and_an_existing_hook_are_not_refused_for_
     assert B.run_hook_problem(rel, base, base + "def g():\n    return 2\n", True) == ""
     assert B.run_hook_problem("app/src/x.py", "", "import atexit\n", False) == ""     # product app code
     assert B.run_hook_problem("app/tests/test_x.py", None, "import atexit\n", False) != ""
+    # an added test file may name GITHUB_OUTPUT (it never runs in the recording job)
+    assert B.run_hook_problem("harness/tests/test_new.py", None, "import os\nos.environ['GITHUB_OUTPUT']\n", True) == ""
 
 
 # ---------------------------------------------------------------- SEC6-5: the task's own commit
@@ -301,3 +307,18 @@ def test_sec6_6_wf02_flags_what_a_fork_owner_or_committer_writes(ref):
 def test_sec6_6_wf02_still_not_ref_name():
     from harnesslib import guards
     assert not guards.injection_problems("w.yml", {"jobs": {"j": {"steps": [{"run": "echo ${{ github.ref_name }}"}]}}})
+
+
+def test_sec6_3_b3_only_for_the_categories_that_may_change_a_workflow():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validate" / "plants"))
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    w = W.World()
+    n = w.task_issue()                       # dependency-fix
+    controller.decide(w.step(), n)
+    pr = w.agent_pr(n)
+    w.r["pulls"][str(pr)]["files"] = [{"filename": ".github/workflows/x.yml", "status": "modified"}]
+    f = w.step().facts(n)
+    assert controller.changed_workflows_red(w.step(), f, w.head(pr)) == ""
+    assert controller.StopReason.WORKFLOW_NOT_GREEN.value in controller.STOP_WORDS

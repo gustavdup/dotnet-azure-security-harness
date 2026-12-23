@@ -339,9 +339,12 @@ by itself once the issue has a plan),
 `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
-missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
+missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
+adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
+SEC6-3). What a person does next: raise a limit with a raise label, give a new
 go-ahead after `provider_error`, `data_not_approved`, `no_change` or `push_blocked` (added after the stop), fix the
-App's permissions and mark the pull request ready by hand after `ready_refused`, take over the draft
+App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
+the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
 
 The per-issue budget holds across calls: each AI call's cap is what is left of the issue's budget
@@ -607,9 +610,9 @@ base commit, so a pull request never brings its own.
   never empty (SEC6-3).
 - **Ready only after its own run (SEC6-3, B3).** A static rule cannot know every form GitHub refuses,
   so the harness marks a pull request that adds or changes a workflow ready only when that workflow
-  has a run of its own on the head commit that ended success. With no finished run yet, or a red one,
-  the pull request stays a draft with the reason in the job's notes; a person re-runs the gate once
-  that run has finished.
+  has a run of its own on the head commit that ended success (or skipped by its own `if:`). With no
+  finished run yet, or a red one, the pull request stays a draft and the task stops for a person
+  (`workflow_not_green`), who re-runs the gate once that run has finished.
 - **No borrowed names.** An added workflow or job never takes a reserved check name ("Final verdict",
   "Branch verdict", "HX-BOTPR") or a name a base workflow or job already uses. Names are compared as
   GitHub renders them: an added job's name holds no expression other than the fixed form

@@ -240,6 +240,8 @@ def is_agent_test_data(path: str) -> bool:
     name = p.rsplit("/", 1)[-1]
     if not name.endswith(AGENT_TEST_DATA_EXT) or _RUNNER_SETTINGS.search(name):
         return False
+    if fnmatch.fnmatchcase(name, "test*.txt"):
+        return False          # SEC6-1: pytest runs test*.txt as a doctest file by default
     stem = name.rsplit(".", 1)[0]
     if not stem or _DATA_SETTINGS.search(stem):
         return False

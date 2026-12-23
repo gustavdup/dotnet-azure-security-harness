@@ -294,6 +294,7 @@ STOP_WORDS = {
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
     StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
+    StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
 }
@@ -1138,17 +1139,25 @@ def changed_workflows_red(step: Step, f: ghfacts.Facts, sha: str) -> str:
     """SEC6-3 (B3): why the pull request is not marked ready yet ('' when it may be). Every workflow file it
     adds or changes must have a run of its own on this commit that ended success: a file GitHub refuses
     never starts, and a static rule cannot know every form GitHub refuses. A run still going, or none,
-    waits (the pull request stays a draft); a person re-runs the gate when that run has finished."""
+    is not enough either: the task stops for a person (workflow_not_green), who re-runs the gate once
+    that run has finished or takes over. Only the categories that may change a workflow (the additive
+    exception: harness-fix, new-gate); a run skipped by its own `if:` counts (GitHub never starts a
+    file it refuses, so a skipped run proves the file was read)."""
     from .. import agentpaths
-    files = [str(x.get("filename", "")) for x in step.reader.paginate(f"/repos/{step.repo}/pulls/{f.pr['number']}/files")
-             if agentpaths.is_workflow(str(x.get("filename", ""))) and x.get("status") != "removed"]
+    if str(f.task.category or "") not in ("harness-fix", "new-gate"):
+        return ""
+    try:
+        files = [str(x.get("filename", "")) for x in step.reader.paginate(f"/repos/{step.repo}/pulls/{f.pr['number']}/files")
+                 if agentpaths.is_workflow(str(x.get("filename", ""))) and x.get("status") != "removed"]
+    except ghmod.GitHubError as exc:
+        return f"the pull request's files could not be read (GitHub {exc.status})"
     for path in sorted(set(files)):
         runs = [r for r in f.runs if str(r.get("path", "")).split("@", 1)[0] == path and r.get("head_sha") == sha
                 and r.get("status") == "completed"]
         runs.sort(key=lambda r: (str(r.get("created_at", "")), int(r.get("run_attempt") or 1)))
         if not runs:
             return f"the changed workflow {path} has no finished run on {sha[:7]}: the pull request is not marked ready"
-        if runs[-1].get("conclusion") != "success":
+        if runs[-1].get("conclusion") not in ("success", "skipped"):
             return (f"the changed workflow {path} ended {runs[-1].get('conclusion')} on {sha[:7]}: the pull request "
                     "is not marked ready")
     return ""
@@ -1157,8 +1166,7 @@ def changed_workflows_red(step: Step, f: ghfacts.Facts, sha: str) -> str:
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
     red = changed_workflows_red(step, f, sha)
     if red:
-        out["why"] = red
-        step.notes.append(red)
+        _stop(step, f, out, StopReason.WORKFLOW_NOT_GREEN.value, sha[:7], [red])
         return
     if not f.pr.get("draft"):
         # someone marked it ready already: back to draft first, so marking it ready fires the final gate run

@@ -365,10 +365,10 @@ _RUN_CONTROL_ALL = (
 _RUN_HOOKS = re.compile(
     r"\batexit\b|\bimport\s+signal\b|\bfrom\s+signal\b|\bsignal\s*\.\s*(?:signal|setitimer|alarm)\b|"
     r"\bos\s*\.\s*(?:_exit|kill|killpg|abort)\b|\bsys\s*\.\s*(?:exitfunc|excepthook|unraisablehook|addaudithook)\b|"
-    r"\bsitecustomize\b|\busercustomize\b|\.pth\b|\bsite\s*\.\s*addsitedir\b|\bweakref\s*\.\s*finalize\b|"
+    r"\bsitecustomize\b|\busercustomize\b|\.pth['\"]|\bsite\s*\.\s*addsitedir\b|\bweakref\s*\.\s*finalize\b|"
     r"_register_atexit|\bdef\s+__del__\b|\bfaulthandler\b")
 # ... and, in a test file only, names of what the record step reads.
-_RUN_HOOKS_TEST = re.compile(r"\bjunit|RUNNER_TEMP|\bGITHUB_[A-Z_]+|harness-out")
+_RUN_HOOKS_TEST = re.compile(r"junitxml|RUNNER_TEMP|\bGITHUB_(?:WORKSPACE|OUTPUT|ENV|PATH|STEP_SUMMARY)\b|harness-out/selftest")
 
 
 def run_hook_problem(rel: str, base_t: str | None, head_t: str | None, harness_repo: bool) -> str:
@@ -381,7 +381,9 @@ def run_hook_problem(rel: str, base_t: str | None, head_t: str | None, harness_r
     test = agentpaths.is_test_path(rel)
     if not (test or harness_repo):
         return ""
-    for pat in (_RUN_HOOKS, _RUN_HOOKS_TEST) if test else (_RUN_HOOKS,):
+    # the result-file names only in a test file that already exists (an added one never runs in the
+    # recording job, and ordinary new tests name GITHUB_OUTPUT)
+    for pat in (_RUN_HOOKS, _RUN_HOOKS_TEST) if test and base_t is not None else (_RUN_HOOKS,):
         if len(pat.findall(head_t)) > len(pat.findall(base_t or "")):
             hit = pat.search(head_t).group(0).strip()[:40]
             return (f"{rel}: code that runs when the test run ends or starts, or that names its result files, is "
