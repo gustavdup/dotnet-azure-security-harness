@@ -10,6 +10,33 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Added
+
+- **HX-SHELLCHECK: ShellCheck on the harness repo's shell scripts** (harness repo only). The selftest
+  job and the Full security scan run ShellCheck from the pinned actionlint image (it ships ShellCheck; no
+  new image) on every file HX-COVERAGE counts as shell, at `--severity=warning`. Rollout mode `block-new`:
+  a finding the pull request adds blocks; findings the base commit already has warn. A
+  `# shellcheck disable=` line the pull request adds counts as a new finding. Local run: TESTING.md,
+  "Shell script scan (local)". `tool-capabilities.yml` knows ShellCheck, so HX-COVERAGE counts it as a
+  code scan that reads shell.
+- **Dependabot covers the harness image**: a `docker-harness` entry for `/harness` in
+  `.github/dependabot.yml` and its job in `harness/config/updates.yml`. `harness/Dockerfile` is
+  `FROM scratch` today, so the job has nothing to update until the image gains a base image.
+
+### Fixed
+
+- **HX-COVERAGE no longer reports the harness repo's templates, fixture app and test fixtures as build
+  or Dependabot gaps**: `harness/config/coverage-exclusions.yml` lists them, each with why,
+  and applies to the build-scope and ecosystem areas in the harness repo only. The file is read from the
+  harness tree and is agent-locked, so a self-improvement task cannot add to it.
+- **A step that runs only in the harness repo is no coverage for a product repo**: HX-COVERAGE skipped
+  no `if:`, so a central-only step in a reusable workflow counted for every repo that called it.
+- **An added Dependabot entry with its job passes the harness's own tests**: `test_updates.py` and
+  `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
+  a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,

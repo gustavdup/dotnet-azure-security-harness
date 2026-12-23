@@ -971,7 +971,7 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
                "last_success": last_ok[:16].replace("T", " "), "open_prs": len(my_prs) if prs is not None else None,
                "oldest_pr_days": max(ages) if ages else None,
                "open_pr_kinds": ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())),
-               "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
+               "auto_merge": "Off: never (docker images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
                {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
                "kind": j.kind, "version_updates": j.version_updates,
                "state": "PASS", "note": ""}

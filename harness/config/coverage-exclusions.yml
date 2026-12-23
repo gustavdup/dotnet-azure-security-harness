@@ -1,0 +1,26 @@
+# HX-COVERAGE: paths of the harness repo that are never a build-scope or an ecosystem gap
+# (harness/docs/SELF-IMPROVEMENT.md, "Coverage drift").
+#
+# Read from the harness tree only (HARNESS_HOME/config), never from a repo's settings folder, and only
+# when the inventoried repo is the harness repo itself (HARNESS_CENTRAL, the self-improvement
+# detector's harness repo flag). A product repo has no entry here: what it leaves out of the
+# inventory is app.yml `coverage.exclude`, a reviewed scan scope change (HX-BOTPR scope_narrowed).
+#
+# Each entry is a path glob (as app.yml coverage.exclude: `**` any depth, `*` one segment) and why it
+# is not a gap. The list applies to two areas only:
+#   build-scope  a project or solution outside the app.yml solution
+#   ecosystem    a manifest folder with no Dependabot entry, and an ecosystem no gate checks
+# Language, infrastructure, pipeline and every other area still see these paths.
+#
+# Agent-locked (harness/lib/harnesslib/agentpaths.py, the agent hooks and CODEOWNERS): a
+# self-improvement task can never add an entry to close its own finding. A person changes it in a
+# reviewed pull request.
+version: 1
+
+harness_repo:
+  - path: "harness/templates/**"
+    why: "What a product repo copies (caller workflows, settings, the startup smoke test project). It builds in the product repo, never in place here."
+  - path: "fixture-app/**"
+    why: "The fixture app the gate runs against. Its pins are what the gate's own tests expect; an update pull request there changes test input, not a dependency."
+  - path: "harness/**/fixtures/**"
+    why: "Test inputs of the harness's own tests and planted scenarios. They are never built, restored or shipped."

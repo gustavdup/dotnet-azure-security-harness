@@ -42,17 +42,21 @@ SEVERITIES = ("critical", "high", "medium", "low")
 AREAS = {
     "Secrets": ("PR-04-KEYS",),
     "Dependencies": ("PR-01", "PR-01-MED"),
-    "Code": ("PR-02-HX", "PR-05", "PR-02", "PR-01-CA"),
+    "Code": ("PR-02-HX", "PR-05", "PR-02", "PR-01-CA", "HX-SHELLCHECK"),
     "Tests": ("PR-06-SEC",),
     "Infrastructure": ("PR-07", "PR-07-BASICAUTH"),
     "Pipeline and exceptions": ("HX-SUPPRESS", "WF-01", "PR-09"),
 }
 EXPECTED = tuple(c for checks in AREAS.values() for c in checks)
+# Recorded in the harness repo only (checks.yml requires: central): a missing result is an error only when
+# the harness step set HARNESS_CENTRAL=1 (from GitHub's own contexts, as the scan jobs use it).
+CENTRAL_ONLY = frozenset({"HX-SHELLCHECK"})
 AREA_OF = {c: a for a, checks in AREAS.items() for c in checks}
 # Severity of a finding when its scanner gives none.
 DEFAULT_SEVERITY = {"PR-04-KEYS": "critical", "PR-02-HX": "high", "PR-05": "high", "PR-06-SEC": "high",
                     "HX-SUPPRESS": "high", "PR-01": "high", "PR-01-MED": "medium", "PR-01-CA": "medium", "PR-02": "medium",
-                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "WF-01": "medium", "PR-09": "low"}
+                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "WF-01": "medium", "PR-09": "low",
+                    "HX-SHELLCHECK": "medium"}
 SEMGREP_SEVERITY = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 ROTATE_NOW = "Rotate now, then remove from code"
 ROTATE_IF_VALID = "Rotate if still valid; history rewrite optional"
@@ -424,6 +428,8 @@ def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints
         statuses["result files"] = {"status": "ERROR", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
     for cid in EXPECTED:
         r = found.get(cid)
+        if r is None and cid in CENTRAL_ONLY and os.environ.get("HARNESS_CENTRAL", "").strip() != "1":
+            continue                    # expected only when the harness step says this is the harness repo
         if r is None:
             statuses[cid] = {"status": "ERROR", "reason": "no_result", "detail": "the scan job did not record this check"}
             continue
@@ -598,6 +604,8 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
     body.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for area, checks in AREAS.items():
         for cid in checks:
+            if cid in CENTRAL_ONLY and cid not in statuses:
+                continue                    # the harness repo's own check: no row in a product repo's report
             rs = [r for r in rows if r["check"] == cid]
             st = statuses.get(cid, {})
             c = Counter(r["severity"] for r in rs)

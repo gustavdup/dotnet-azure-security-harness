@@ -1293,6 +1293,13 @@ jobs:
         with:
           name: selftest-added-junit
           path: ${{ runner.temp }}/added-junit
+      - name: ShellCheck on the shell scripts (HX-SHELLCHECK)
+        # Before the pull request's tests run (nothing they write can reach this step). ShellCheck from the
+        # pinned actionlint image; findings the base commit already has are backlog (block-new, rollout.yml).
+        if: always() && env.HARNESS_CENTRAL == '1'
+        env:
+          HARNESS_BASE_REF: ${{ github.event.pull_request.base.sha || '' }}
+        run: python -m harnesslib shellcheck --image "$ACTIONLINT_IMAGE"
       - name: Harness, advisory watch and repo-baseline tests
         # Only in the harness repo itself (HARNESS_CENTRAL from the harness step, which compares
         # job.workflow_repository with the calling repo; files in the checkout never decide it): a product repo runs a released, already tested harness
@@ -1396,9 +1403,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           overwrite: true
-      - name: Job status (the verdict's rules for HX-SELFTEST, HX-ACTIONLINT)
+      - name: Job status (the verdict's rules for HX-SELFTEST, HX-ACTIONLINT, HX-SHELLCHECK)
         if: always() && env.HARNESS_CENTRAL == '1'
-        run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT" --check HX-SELFTEST --check HX-ACTIONLINT
+        run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT, HX-SHELLCHECK" --check HX-SELFTEST --check HX-ACTIONLINT --check HX-SHELLCHECK
 
   # ------------------------------------------------------------------ PR-01-JS (4.0.0)
   # npm and yarn audit from the lock files only: nothing installed, no install scripts. Yarn settings

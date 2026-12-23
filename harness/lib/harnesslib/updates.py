@@ -473,12 +473,13 @@ def sync_problems(updates_yml: Path, dependabot_yml: Path, source: str | None = 
 # --------------------------------------------------------------------------- manifest coverage
 
 # Files that mean "this directory has dependencies Dependabot should update", per ecosystem.
-# Scanner images are only the harness's own (harness/images); app Dockerfiles are not checked.
+# Docker: only the harness's own images (the scanner pins in harness/images and the harness image);
+# app Dockerfiles are not checked.
 MANIFESTS = {
     "npm": ("package.json", "yarn.lock", "package-lock.json", "pnpm-lock.yaml"),
     "nuget": ("*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "packages.config"),
     "pip": ("requirements*.txt",),
-    "docker": ("harness/images/*/Dockerfile",),
+    "docker": ("harness/images/*/Dockerfile", "harness/Dockerfile"),
 }
 # Never walked: generated, installed or vendored trees, and the harness's own output.
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", "harness-out", "harness-state", ".venv", "venv", "__pycache__",

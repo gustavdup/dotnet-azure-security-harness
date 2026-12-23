@@ -31,6 +31,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
 | Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
 | ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| Shell script problems | Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts | Pull requests (harness repo only) | <sub>ShellCheck, `HX-SHELLCHECK`</sub> |
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
@@ -263,6 +264,17 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** ABP guard rules
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+
+### Shell script problems
+
+<sub>ShellCheck, `HX-SHELLCHECK`, Code</sub>
+
+**Protects against:** Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts.
+
+- **When:** Pull requests (harness repo only)
+- **Detail:** ShellCheck on the harness's own shell scripts (new findings block)
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
+- **Job:** Harness self-test (this repo only)
 
 ### Unit tests
 
