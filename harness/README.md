@@ -228,8 +228,13 @@ decides anything: "Final verdict" does.
   instead. The job does not fail. The same happens when the token cannot write for any reason.
 - The job needs `actions: read` for the job log links (without it the links point to the run)
   and `pull-requests: write` for the comment. It reads no secrets. With a pinned harness image
-  (every product repo) it checks nothing out; in the harness repo it checks out `harness/` only.
-  The token is passed to the one posting step only. A pull request from a branch in this repo is written by someone who can already comment.
+  (every product repo) it checks nothing out. In the harness repo it runs the harness of the pull
+  request's **base commit** (a checkout of `harness/` at the base, never the pull request's tree or
+  the image the gate built from it): since 4.0 a pull request from `harness-si/` is written by an
+  agent, so no code from a pull request runs beside this write token (SEC10-5). The run archive the
+  verdict job wrote is read as data. A pull request that changes the archive format or
+  `bin/archive-digest.sh` can make this display-only job say the verdict did not finish; the
+  verdict itself is not affected. The token is passed to the one posting step only.
 - What each kind of row says:
   - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
     is a direct or a transitive reference. PR-03 names the package, version, advisory and the
@@ -1441,7 +1446,8 @@ or the standard library, in any job. The jobs that run none of the app's code (s
 IaC, policy, the verdict, the comment) take Python and the harness path from `$GITHUB_ENV`, which
 only the harness step writes there; only the build and security test jobs need the fixed paths
 above. The verdict and comment jobs also run their Python steps from `$RUNNER_TEMP`, outside the
-checkout, and the comment job checks nothing out when the harness image is pinned.
+checkout, and the comment job checks nothing out when the harness image is pinned (in the harness
+repo it checks out the base commit's `harness/` only).
 
 | Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
 |---|---|---|
