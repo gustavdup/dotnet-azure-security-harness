@@ -10,12 +10,12 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.4 (unreleased)
+## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
 DECISIONS-4.0 D14), a missed-secret detector that compares GitHub secret scanning with the gate's own
-Gitleaks scan, an **Issues** report on the Harness health dashboard, and self-improvement stop and audit
-fixes. Like the earlier betas, only a product repo with `harness_channel: beta` in `.harness/updates.yml`
+Gitleaks scan, an **Issues** report on the Harness health dashboard, self-improvement stop and audit
+fixes, and review fixes that keep an agent's 56-day warn window to what the agent really adds. Like the earlier betas, only a product repo with `harness_channel: beta` in `.harness/updates.yml`
 takes it. The upgrade needs a person: a new App permission, `agents-md --write` and a dashboard redeploy
 (below).
 
