@@ -1,0 +1,477 @@
+"""4.0.0-beta.5, review 10 group S: no file the gate's content scanners should read is skipped for its
+encoding (FR10-1), and no committed .gitattributes at any depth hides content from them or shrinks
+the coverage inventory (FR10-2, FR10-6).
+
+The reviewer's proofs (rv10 t1/b2.sh, t1/run.sh cases A and B, the Semgrep UTF-16 run) are the
+regression tests here: the Gitleaks ones run the gate's exact steps through the pinned image when
+Docker is there; the Semgrep one is the T2 plant utf16-sqli (validate/plants/gate.py)."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from harnesslib import agentpaths, scanners, scanprep
+from harnesslib import fullscan
+
+ROOT = Path(__file__).resolve().parents[2]
+HARNESS = ROOT / "harness"
+WF = ROOT / ".github" / "workflows"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# A GitHub token shape Gitleaks' rules catch, built at run time (this file holds no secret).
+TOKEN = "ghp_" + "Zq8Lr2Xv9TnB4wKp7YhD3sFj6Gm1Hc5Ae0Uy"
+
+
+def git(repo: Path, *args) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
+
+
+def new_repo(tmp_path: Path, name: str = "r") -> tuple[Path, str]:
+    r = tmp_path / name
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    git(r, "config", "user.email", "t@example.invalid")
+    git(r, "config", "user.name", "t")
+    (r / "README.md").write_text("hi\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "base")
+    base = git(r, "rev-parse", "HEAD").strip()
+    git(r, "checkout", "-q", "-b", "pr")
+    return r, base
+
+
+def commit(r: Path, msg: str = "c") -> str:
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", msg)
+    return git(r, "rev-parse", "HEAD").strip()
+
+
+def secret_cs() -> str:
+    return f'class S {{ const string T = "{TOKEN}"; }}\n'
+
+
+# ---------------------------------------------------------------- FR10-1: which bytes are text
+
+
+@pytest.mark.parametrize("enc,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff"),
+                                     ("utf-32-le", b"\xff\xfe\x00\x00"), ("utf-32-be", b"\x00\x00\xfe\xff")])
+def test_bom_marked_utf16_and_utf32_are_read_as_text_whatever_the_name(enc, bom):
+    data = bom + secret_cs().encode(enc)
+    for name in ("src/S.cs", "data/blob.bin", "noext"):
+        kind, utf8 = scanprep.classify(data, name)
+        assert kind == enc and utf8.decode() == secret_cs(), (name, kind)
+
+
+@pytest.mark.parametrize("enc", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_bom_less_utf16_in_a_source_file_is_read_as_text(enc):
+    # rv10 t1/b2.sh: iconv -t UTF-16LE writes no byte order mark.
+    kind, utf8 = scanprep.classify(secret_cs().encode(enc), "src/S.cs")
+    assert kind == enc and TOKEN in utf8.decode()
+
+
+def test_plain_text_utf8_bom_and_code_pages_are_left_as_they_are():
+    for data in (secret_cs().encode(), b"\xef\xbb\xbf" + secret_cs().encode(), "// caf\xe9\n".encode("cp1252"), b""):
+        assert scanprep.classify(data, "src/S.cs") == ("text", None)
+
+
+def test_utf8_with_nul_bytes_is_scanned_without_them():
+    kind, utf8 = scanprep.classify(secret_cs().encode() + b"\0\n", "src/S.cs")
+    assert kind == "utf-8-nul" and b"\0" not in utf8 and TOKEN.encode() in utf8
+
+
+def test_binary_is_binary_and_undecodable_source_is_unreadable():
+    junk = bytes(range(256)) * 20
+    assert scanprep.classify(junk, "img/logo.png") == ("binary", None)
+    assert scanprep.classify(junk, "lib/Thing.dll") == ("binary", None)
+    assert scanprep.classify(junk, "src/Thing.cs") == ("unreadable", None)
+    assert scanprep.classify(junk, "appsettings.json") == ("unreadable", None)
+
+
+def test_a_binary_with_a_source_name_is_not_read_as_utf16_by_chance():
+    # A key blob is mostly not NUL: never rewritten (PR-04-KEYS reads .snk bytes after scan-prep).
+    blob = bytes([7, 2, 0, 0, 0, 36, 0, 0]) + b"RSA2" + bytes((i * 37) % 251 + 1 for i in range(600))
+    assert scanprep.classify(blob, "keys/app.snk")[0] == "binary"
+
+
+# ---------------------------------------------------------------- FR10-1 / FR10-2: scan-prep on a checkout
+
+
+def test_prepare_neutralises_attributes_rewrites_the_tree_and_copies_range_blobs(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src/app").mkdir(parents=True)
+    # rv10 t1/run.sh case B: a nested attributes file writes a UTF-8 blob as UTF-16 at checkout.
+    (r / "src/app/.gitattributes").write_text("*.cs -diff working-tree-encoding=UTF-16\n")
+    commit(r, "attrs")
+    (r / "src/app/Settings.cs").write_bytes(secret_cs().encode("utf-16"))
+    c_b = commit(r, "wte")
+    (r / "src/app/Settings.cs").unlink()
+    git(r, "checkout", "-q", "--", "src/app/Settings.cs")
+    assert b"\0" in (r / "src/app/Settings.cs").read_bytes()          # as actions/checkout writes it
+    # rv10 t1/b2.sh: a UTF-16 file committed as such (no attributes).
+    (r / "lib").mkdir()
+    (r / "lib/S.cs").write_bytes(secret_cs().encode("utf-16-le"))
+    c_u = commit(r, "utf16")
+    # A UTF-16 blob added and removed in the range: only history holds it.
+    (r / "lib/Gone.cs").write_bytes(b"\xff\xfe" + secret_cs().encode("utf-16-le"))
+    c_g = commit(r, "gone")
+    (r / "lib/Gone.cs").unlink()
+    commit(r, "rm")
+    enc = tmp_path / "encoded"
+    m = scanprep.prepare(r, f"{base}..HEAD", enc)
+    attrs = Path(git(r, "rev-parse", "--absolute-git-dir").strip()) / "info" / "attributes"
+    assert attrs.read_text() == scanprep.NEUTRAL_ATTRIBUTES and "!diff" in attrs.read_text()
+    assert (r / "src/app/Settings.cs").read_text() == secret_cs()       # the blob's own UTF-8
+    assert (r / "lib/S.cs").read_text() == secret_cs()                  # transcoded in place
+    assert {t["path"] for t in m["transcoded"]} == {"lib/S.cs"}
+    copies = {v["path"]: v for v in m["encoded"].values()}
+    assert set(copies) == {"lib/S.cs", "lib/Gone.cs"}
+    assert copies["lib/S.cs"]["commit"] == c_u and copies["lib/Gone.cs"]["commit"] == c_g
+    for rel, v in m["encoded"].items():
+        assert (enc / rel).read_text() == secret_cs() and rel.endswith("/" + v["path"])
+    assert c_b and m["blocking_unreadable"] == []
+
+
+def test_nested_minus_diff_is_unset_for_git_log(tmp_path):
+    # rv10 t1/run.sh case A: git log -p prints no patch for a path a nested .gitattributes marks -diff.
+    r, base = new_repo(tmp_path)
+    (r / "src/app").mkdir(parents=True)
+    (r / "src/app/.gitattributes").write_text("*.cs -diff\n")
+    (r / "src/app/Settings.cs").write_text(secret_cs())
+    commit(r, "add")
+    (r / "src/app/Settings.cs").write_text("class S { }\n")
+    commit(r, "remove")
+    assert TOKEN not in git(r, "log", "-p", f"{base}..HEAD")
+    scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert TOKEN in git(r, "log", "-p", f"{base}..HEAD")
+    # binary (the macro) at any depth too
+    (r / "src/app/.gitattributes").write_text("*.cs binary\n")
+    commit(r, "macro")
+    assert TOKEN in git(r, "log", "-p", f"{base}..HEAD")
+
+
+def test_unreadable_blocks_in_the_range_only_on_a_pull_request_and_everywhere_on_a_full_scan(tmp_path):
+    r, base = new_repo(tmp_path)
+    junk = bytes(range(256)) * 4
+    (r / "Old.cs").write_bytes(junk)
+    git(r, "add", "-A"); git(r, "commit", "-qm", "old on the branch before the range")
+    mid = git(r, "rev-parse", "HEAD").strip()
+    (r / "New.json").write_bytes(junk)
+    commit(r, "new")
+    m = scanprep.prepare(r, f"{mid}..HEAD", tmp_path / "e1")
+    assert m["unreadable"] == ["New.json", "Old.cs"] and m["blocking_unreadable"] == ["New.json"]
+    m = scanprep.prepare(r, "--all", tmp_path / "e2", scope_all=True)
+    assert m["blocking_unreadable"] == ["New.json", "Old.cs"]
+    m = scanprep.prepare(r)                      # no range (the Semgrep job on a push): everywhere
+    assert m["blocking_unreadable"] == ["New.json", "Old.cs"]
+
+
+def test_local_mode_changes_nothing_in_the_repo(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "S.cs").write_bytes(secret_cs().encode("utf-16"))
+    commit(r, "u")
+    before = (r / "S.cs").read_bytes()
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc", copies_out=tmp_path / "copies",
+                         attributes_out=tmp_path / "attrs")
+    assert (r / "S.cs").read_bytes() == before
+    assert not (Path(git(r, "rev-parse", "--absolute-git-dir").strip()) / "info" / "attributes").exists()
+    assert (tmp_path / "copies/S.cs").read_text() == secret_cs() and m["copies"]
+    assert (tmp_path / "attrs").read_text() == scanprep.NEUTRAL_ATTRIBUTES
+
+
+def test_cli_writes_the_manifest(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "S.cs").write_bytes(secret_cs().encode("utf-16"))
+    commit(r, "u")
+    out = tmp_path / "prep.json"
+    p = subprocess.run([sys.executable, "-m", "harnesslib", "scan-prep", "--dir", str(r), "--range", f"{base}..HEAD",
+                        "--encoded-out", str(tmp_path / "enc"), "--manifest", str(out)],
+                       capture_output=True, text=True, env={"PYTHONPATH": str(HARNESS / "lib"), "PATH": "/usr/bin:/bin"})
+    assert p.returncode == 0, p.stderr
+    assert scanprep.load_manifest(out)["transcoded"][0]["path"] == "S.cs" and "scanned as UTF-8" in p.stdout
+
+
+# ---------------------------------------------------------------- FR10-1: the result is never PASS unread
+
+
+def _report(tmp_path: Path, name: str, findings: list) -> Path:
+    p = tmp_path / name
+    p.write_text(json.dumps(findings))
+    return p
+
+
+def _manifest(tmp_path: Path, **kw) -> Path:
+    m = {"version": 1, "attributes_neutralised": True, "transcoded": [], "unreadable": [], "blocking_unreadable": [],
+         "range": None, "encoded": {}, "copies": ""}
+    m.update(kw)
+    p = tmp_path / "prep.json"
+    p.write_text(json.dumps(m))
+    return p
+
+
+def test_parse_gitleaks_without_the_manifest_is_error(tmp_path):
+    reps = {"git": _report(tmp_path, "g.json", []), "dir": _report(tmp_path, "d.json", [])}
+    o = scanners.parse_gitleaks(reps, None, require_prep=True)
+    assert (o.status, o.reason) == ("ERROR", "scan_prep_missing")
+    (tmp_path / "bad.json").write_text('{"version": 1}')
+    assert scanners.parse_gitleaks(reps, tmp_path / "bad.json").reason == "scan_prep_missing"
+    assert scanners.parse_gitleaks(reps, _manifest(tmp_path)).status == "PASS"
+
+
+def test_parse_gitleaks_names_a_file_no_scanner_can_read(tmp_path):
+    reps = {"git": _report(tmp_path, "g.json", []), "dir": _report(tmp_path, "d.json", [])}
+    o = scanners.parse_gitleaks(reps, _manifest(tmp_path, blocking_unreadable=["src/X.cs"]))
+    assert (o.status, o.reason) == ("ERROR", "file_not_scannable") and "src/X.cs" in o.detail
+    assert o.findings[0]["file"] == "src/X.cs"
+
+
+def test_encoded_findings_map_to_the_repo_path_and_commit_and_count_once(tmp_path):
+    enc = {"0123456789abcdef/src/S.cs": {"path": "src/S.cs", "commit": "c" * 40, "encoding": "utf-16-le"}}
+    f = {"RuleID": "github-pat", "Match": "REDACTED", "Secret": "REDACTED", "StartLine": 1}
+    reps = {"git": _report(tmp_path, "g.json", []),
+            "dir": _report(tmp_path, "d.json", [{**f, "File": "/repo/src/S.cs"}]),
+            "encoded": _report(tmp_path, "e.json", [{**f, "File": "/encoded/0123456789abcdef/src/S.cs"}])}
+    o = scanners.parse_gitleaks(reps, _manifest(tmp_path, encoded=enc))
+    assert (o.status, o.reason, o.new_findings) == ("FAIL", "secrets_found", 1)
+    assert o.findings[0]["file"] == "src/S.cs"
+    only_history = {"git": reps["git"], "dir": _report(tmp_path, "d2.json", []), "encoded": reps["encoded"]}
+    o = scanners.parse_gitleaks(only_history, _manifest(tmp_path, encoded=enc))
+    assert o.status == "FAIL" and "commit cccccccccccc" in o.findings[0]["message"]
+
+
+def test_parse_semgrep_without_the_manifest_is_error_for_every_check(tmp_path):
+    rep = tmp_path / "s.json"
+    rep.write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": ["a.cs"]}}))
+    outs = scanners.parse_semgrep(rep, True, set(), set(), prep=None, require_prep=True)
+    assert {c: (o.status, o.reason) for c, o in outs.items()} == {c: ("ERROR", "scan_prep_missing") for c in scanners.SEMGREP_CHECKS}
+    outs = scanners.parse_semgrep(rep, True, set(), set(), prep=_manifest(tmp_path, blocking_unreadable=["x.cs"]))
+    assert {o.reason for o in outs.values()} == {"file_not_scannable"}
+    outs = scanners.parse_semgrep(rep, True, set(), set(), prep=_manifest(tmp_path))
+    assert {o.status for o in outs.values()} == {"PASS"}
+
+
+def test_the_cli_parsers_require_the_manifest(tmp_path, monkeypatch):
+    import harnesslib.__main__ as M
+    res = tmp_path / "res"
+    monkeypatch.setattr(M, "RESULTS", res, raising=False)
+    monkeypatch.setenv("HARNESS_RESULTS_DIR", str(res))
+    g = _report(tmp_path, "g.json", [])
+    p = subprocess.run([sys.executable, "-m", "harnesslib", "parse-gitleaks", "--report", f"git={g}"], capture_output=True,
+                       text=True, env={"PYTHONPATH": str(HARNESS / "lib"), "PATH": "/usr/bin:/bin", "HARNESS_RESULTS_DIR": str(res),
+                                       "HARNESS_HOME": str(HARNESS), "HARNESS_REPO_ROOT": str(tmp_path)})
+    text = (res / "PR-04.result").read_text()
+    assert "STATUS=ERROR" in text and "REASON=scan_prep_missing" in text, p.stdout + p.stderr
+
+
+def test_full_scan_secrets_reads_the_encoded_report_and_needs_the_manifest(tmp_path):
+    r, _ = new_repo(tmp_path)
+    hist = _report(tmp_path, "h.json", [])
+    f = {"RuleID": "github-pat", "Secret": TOKEN, "Match": TOKEN, "StartLine": 1, "Fingerprint": "x",
+         "File": "/encoded/0123456789abcdef/src/S.cs"}
+    encr = _report(tmp_path, "e.json", [f])
+    enc = {"0123456789abcdef/src/S.cs": {"path": "src/S.cs", "commit": "c" * 40, "encoding": "utf-16-le"}}
+    out = tmp_path / "secrets.json"
+
+    def run(*extra):
+        ns = fullscan.argparse.Namespace(history=str(hist), head=None, repo=str(r), baseline=None, out=str(out),
+                                         prep=None, encoded=None)
+        for k, v in extra:
+            setattr(ns, k, v)
+        rc = fullscan.cmd_secrets(ns)
+        return rc, json.loads(out.read_text())
+
+    rc, data = run()
+    assert rc == 3 and "manifest" in data["error"]
+    rc, data = run(("prep", str(_manifest(tmp_path, encoded=enc, blocking_unreadable=["B.cs"]))), ("encoded", str(encr)))
+    assert rc == 0 and data["groups"][0]["file"] == "src/S.cs" and data["not_scannable"] == ["B.cs"]
+    assert "no scanner can read" in fullscan.headline(data, [], [])
+
+
+# ---------------------------------------------------------------- the workflows run it, in the right order
+
+
+def _step(text: str, start: str, end: str) -> str:
+    i = text.index(start)
+    return text[i:text.index(end, i)]
+
+
+def test_pr_gate_secrets_job_prepares_then_strips_then_scans_three_ways():
+    t = (WF / "pr-gate.yml").read_text()
+    s = _step(t, "- name: Gitleaks, new commits (git mode) and the tree (dir mode)", "- name: Key container files")
+    prep, strip = s.index("harnesslib scan-prep"), s.index("find . -name .gitleaksignore")
+    assert prep < strip < s.index("git /repo") < s.index("dir /repo") < s.index("dir /encoded")
+    assert '--range "$LOG_OPTS"' in s and "--encoded-out" in s
+    assert re.search(r"parse-gitleaks --prep \S+ --report \S+git\.json\S* \\\s+--report \S+dir\.json\S* --report \S+encoded\.json", s)
+
+
+def test_pr_gate_semgrep_job_prepares_before_the_ignore_file():
+    t = (WF / "pr-gate.yml").read_text()
+    s = _step(t, "  semgrep:\n", "- name: Results digest")
+    assert s.index("harnesslib scan-prep") < s.index("semgrep-ignorefile") < s.index("semgrep scan")
+    assert 'range=(--range "$PR_BASE..HEAD")' in s and "parse-semgrep --prep" in s
+
+
+def test_full_scan_jobs_prepare_and_read_the_manifest():
+    t = (WF / "full-scan.yml").read_text()
+    s = _step(t, "- name: Gitleaks over every commit", "- name: Delete the unredacted reports")
+    assert s.index("scan-prep") < s.index("find . -name .gitleaksignore") < s.index("git /repo") < s.index("dir /encoded")
+    assert "--all-refs --scope-all" in s and "--prep" in s and '--encoded "$raw/encoded.json"' in s
+    s = _step(t, "  semgrep:\n", "  dotnet:\n")
+    assert s.index("scan-prep") < s.index("semgrep-ignorefile") and "parse-semgrep --prep" in s
+
+
+def test_self_improve_secret_alert_scan_neutralises_attributes_as_the_gate():
+    t = (WF / "self-improve.yml").read_text()
+    s = _step(t, "name: Gitleaks over the alerts' commits", "name: Match the alerts")
+    assert s.index("scan-prep") < s.index("git /repo")
+
+
+def test_run_local_prepares_copies_and_passes_the_manifest():
+    t = (HARNESS / "validate" / "run-local.sh").read_text()
+    assert "scan-prep" in t and "--copies-out" in t and "/.git/info/attributes" in t
+    assert 'parse-gitleaks --prep "$TOOLS/prep.json"' in t and 'parse-semgrep --prep "$TOOLS/prep.json"' in t
+    assert subprocess.run(["bash", "-n", str(HARNESS / "validate" / "run-local.sh")]).returncode == 0
+
+
+def test_readme_no_longer_says_the_dir_scan_covers_the_tree_unqualified():
+    t = (HARNESS / "README.md").read_text()
+    assert "UTF-16" in t and "scan-prep" in t
+
+
+# ---------------------------------------------------------------- FR10-2, FR10-6: nested attributes
+
+
+@pytest.mark.parametrize("path", [".gitattributes", "src/app/.gitattributes", "fixture-app/test/.gitattributes",
+                                  "tests/.gitattributes", ".git/info/attributes", "sub/.git/config"])
+def test_every_gitattributes_and_git_folder_is_agent_locked(path):
+    assert agentpaths.is_locked(path), path
+    for cat in ("new-gate", "missing-test", "harness-fix", "dependency-fix", ""):
+        assert not agentpaths.allowed(cat, path, harness_repo=True, plan_paths=("**",)), (cat, path)
+
+
+def test_the_agent_hook_copy_and_claude_deny_rules_lock_nested_attributes():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hg", HARNESS / "selfimprove/hooks/harness-guard.py")
+    hg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hg)
+    assert hg.locked("src/app/.gitattributes") and hg.locked(".git/info/attributes")
+    deny = json.loads((HARNESS / "selfimprove/hooks/claude-settings.json").read_text())["permissions"]["deny"]
+    assert "Write(**/.gitattributes)" in deny and "Write(**/.git/**)" in deny
+
+
+def test_repo_baseline_probes_a_nested_gitattributes():
+    sys.path.insert(0, str(HARNESS / "github" / "repo-baseline"))
+    from repobaseline import selfimprove as rb
+    assert "src/App/.gitattributes" in rb.AGENT_LOCKED_PROBES
+
+
+def test_fr10_6_a_nested_linguist_marker_does_not_shrink_the_coverage_inventory(tmp_path):
+    import test_400_d1_coverage as D
+    hx = tmp_path / "hx" / "harness"
+    (hx / "config").mkdir(parents=True)
+    shutil.copy(D.CAPS, hx / "config" / D.cov.CAPABILITIES_FILE)
+    D._w(hx, "rules/extra.yml", "rules:\n  - id: r1\n    languages: [csharp]\n    pattern: x\n")
+    D._w(tmp_path / "hx", ".github/workflows/sec-gate.yml", D.GATE_WF)
+    D._w(tmp_path / "hx", ".github/workflows/code-scan.yml", D.SCAN_WF)
+    repo = D.product(tmp_path)
+    D.lang_files(repo, ".rb", 3, folder="tools")
+    want = D.ids(D.gaps(repo, hx))
+    assert want == ["coverage:language:ruby:code-scanning"]
+    D._w(repo, "tools/.gitattributes", "** linguist-generated\n*.rb linguist-vendored\n")
+    D._w(repo, "src/.gitattributes", "/tools/** linguist-generated\n")
+    assert D.ids(D.gaps(repo, hx)) == want
+    # Only the root file (agent-locked, CODEOWNERS-reviewed) is read.
+    D._w(repo, ".gitattributes", "tools/** linguist-generated\n")
+    assert D.gaps(repo, hx).gaps == []
+
+
+# ---------------------------------------------------------------- the reviewer's proofs, with the pinned Gitleaks
+
+
+def _gitleaks_image() -> str:
+    return (HARNESS / "images" / "gitleaks" / "Dockerfile").read_text().split("FROM", 1)[1].split()[0]
+
+
+def _docker_ok() -> bool:
+    return bool(shutil.which("docker")) and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+
+
+def gate_pr04(r: Path, log_opts: str, tmp_path: Path) -> tuple[dict, scanners.Outcome]:
+    """The pr-gate secrets job's steps (scan-prep, strip ignore files, git, dir and encoded scans), then parse."""
+    rt = tmp_path / "rt"
+    gl, no, enc = rt / "gitleaks", rt / "noignore", rt / "encoded"
+    for d in (gl, no):
+        d.mkdir(parents=True, exist_ok=True)
+    m = scanprep.prepare(r, log_opts, enc)
+    (gl / "prep.json").write_text(json.dumps(m))
+    img, cfg = _gitleaks_image(), "/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml"
+    common = ["--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/noignore", "--report-format", "json", "--redact",
+              "--exit-code", "0", "--no-banner"]
+    mounts = ["-v", f"{HARNESS}:/harness:ro", "-v", f"{gl}:/out", "-v", f"{no}:/noignore:ro"]
+    run = lambda *a: subprocess.run(["docker", "run", "--rm", *a], capture_output=True, text=True, timeout=600)
+    run("-v", f"{r}:/repo", *mounts, img, "git", "/repo", "--config", cfg, f"--log-opts={log_opts}", *common,
+        "--report-path", "/out/git.json")
+    run("-v", f"{r}:/repo", *mounts, img, "dir", "/repo", "--config", cfg, *common, "--report-path", "/out/dir.json")
+    run("-v", f"{enc}:/encoded:ro", *mounts, img, "dir", "/encoded", "--config", cfg, *common, "--report-path", "/out/encoded.json")
+    counts = {k: len(json.loads((gl / f"{k}.json").read_text())) for k in ("git", "dir", "encoded")}
+    o = scanners.parse_gitleaks({k: gl / f"{k}.json" for k in ("git", "dir", "encoded")}, gl / "prep.json", require_prep=True)
+    return counts, o
+
+
+docker = pytest.mark.skipif(not _docker_ok(), reason="no Docker (the pinned Gitleaks image)")
+
+
+@docker
+def test_proof_b2_utf16le_secret_at_head_blocks(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_bytes(secret_cs().encode("utf-16-le"))       # no byte order mark
+    commit(r, "add")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert counts["dir"] >= 1 and counts["encoded"] >= 1, counts      # the reviewer saw git=0 dir=0
+    assert (o.status, o.reason) == ("FAIL", "secrets_found") and o.findings[0]["file"] == "src/S.cs"
+
+
+@docker
+def test_proof_run_a_nested_minus_diff_secret_added_then_removed_blocks(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src/app").mkdir(parents=True)
+    (r / "src/app/.gitattributes").write_text("*.cs -diff\n")
+    (r / "src/app/Settings.cs").write_text(secret_cs())
+    commit(r, "add")
+    (r / "src/app/Settings.cs").write_text("class S { }\n")
+    commit(r, "remove")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert counts["git"] == 1, counts                                 # the reviewer saw git=0
+    assert (o.status, o.reason) == ("FAIL", "secrets_found")
+
+
+@docker
+def test_proof_run_b_working_tree_encoding_utf16_secret_blocks(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src/app").mkdir(parents=True)
+    (r / "src/app/.gitattributes").write_text("*.cs -diff working-tree-encoding=UTF-16\n")
+    commit(r, "attrs")
+    (r / "src/app/Settings.cs").write_bytes(secret_cs().encode("utf-16"))
+    commit(r, "add")
+    (r / "src/app/Settings.cs").unlink()
+    git(r, "checkout", "-q", "--", "src/app/Settings.cs")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert counts["git"] == 1 and counts["dir"] == 1, counts          # the reviewer saw git=0 dir=0
+    assert (o.status, o.reason) == ("FAIL", "secrets_found")
+
+
+@docker
+def test_proof_clean_utf16_files_pass(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "db").mkdir()
+    (r / "db/q.sql").write_bytes("SELECT 1;\n".encode("utf-16"))
+    (r / "logo.png").write_bytes(bytes(range(256)) * 8)
+    commit(r, "add")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert o.status == "PASS" and "db/q.sql" in o.detail, (counts, o)

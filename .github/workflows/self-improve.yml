@@ -351,6 +351,9 @@ jobs:
           set -euo pipefail
           commits="$RUNNER_TEMP/secret-gitleaks/commits.txt"
           [ -s "$commits" ] || { echo "no commit to scan"; exit 0; }
+          # As the gate (4.0.0-beta.5 FR10-2): no committed .gitattributes decides what git mode reads.
+          python -m harnesslib scan-prep --dir . --range "--no-walk $(paste -sd' ' "$commits")" \
+            --manifest "$RUNNER_TEMP/secret-gitleaks/prep.json" || exit 3
           find . -name .gitleaksignore -not -path './.git/*' -print -delete
           mkdir -p "$RUNNER_TEMP/gitleaks-noignore"
           noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)

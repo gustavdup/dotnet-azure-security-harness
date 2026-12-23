@@ -352,6 +352,7 @@ def test_hx_selfimprove_carries_the_notes(monkeypatch):
 from test_331_A2_scope import _checkov_report as _a2_checkov_report  # noqa: E402
 from test_331_A2_scope import _result, repo  # noqa: E402,F401 - repo is a fixture
 from harnesslib import __main__ as M  # noqa: E402
+from scanprep_manifest import clean_manifest  # noqa: E402
 
 
 def _window(monkeypatch, **sections):
@@ -381,7 +382,8 @@ def test_cli_parse_checkov_window_on_an_untouched_file(repo, tmp_path, monkeypat
 def test_cli_parse_semgrep_window_on_a_full_scan(repo, tmp_path, monkeypatch):
     import argparse
     _window(monkeypatch, rules=[{"check": "PR-05", "rule": "harness-abp-new", "added": "2026-12-23", "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
-    M.cmd_parse_semgrep(argparse.Namespace(report=str(_semgrep_report(tmp_path)), diff_aware=False, baseline=None))
+    M.cmd_parse_semgrep(argparse.Namespace(report=str(_semgrep_report(tmp_path)), diff_aware=False, baseline=None,
+                                           prep=str(clean_manifest(tmp_path))))
     r = _result(tmp_path, "PR-05")
     assert (r.status, r.reason, r.extra.get("WINDOW_FINDINGS")) == ("FAIL", A_REASON, "1")
     assert _sidecar(tmp_path, "PR-05")[0]["via"] == AA.VIA

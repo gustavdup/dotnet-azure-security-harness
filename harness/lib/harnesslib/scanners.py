@@ -19,6 +19,7 @@ from datetime import date
 
 import yaml
 
+from . import scanprep
 from .policy import PR02_KEY, PolicyError, Suppression, to_date
 from .result import redact
 
@@ -716,10 +717,39 @@ def gitleaks_fingerprints(findings: list[dict]) -> list[str]:
     return out
 
 
-def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
+def scan_prep_problem(prep) -> tuple[Outcome | None, dict]:
+    """(ERROR outcome or None, manifest) for the scan-prep manifest (scanprep.py, 4.0.0-beta.5 FR10-1).
+    No manifest is ERROR: the files were not prepared, so a UTF-16 file or a hidden diff would pass
+    unread. A text or source file no scanner can read (NUL bytes, no text encoding) is ERROR naming it."""
+    try:
+        m = scanprep.load_manifest(prep)
+    except scanprep.ManifestError as exc:
+        return Outcome("ERROR", "scan_prep_missing", detail=str(exc)), {}
+    bad = [str(p) for p in m.get("blocking_unreadable") or []]
+    if bad:
+        msg = "holds NUL bytes and is not UTF-8, UTF-16 or UTF-32 text: no scanner can read it; save it as UTF-8"
+        return Outcome("ERROR", "file_not_scannable", detail="not scannable (save as UTF-8): " + _short(bad),
+                       findings=[{"file": p, "line": None, "rule": "file-not-scannable", "message": msg} for p in bad]), m
+    return None, m
+
+
+def _prep_note(m: dict) -> str:
+    names = [f"{t['path']} ({t['encoding']})" for t in m.get("transcoded") or []]
+    names += [f"{v['path']}@{str(v.get('commit') or '')[:12]} ({v['encoding']})" for v in (m.get("encoded") or {}).values()]
+    return ("; scanned as UTF-8 copies: " + _short(names)) if names else ""
+
+
+def parse_gitleaks(reports: dict[str, Path], prep=None, require_prep: bool = False) -> Outcome:
     """PR-04. reports: mode name -> JSON report path. A missing or unreadable report is ERROR.
     Findings are counted once per gitleaks_fingerprints() identity, never per line; every one blocks
-    (PR-04 is locked and never excepted)."""
+    (PR-04 is locked and never excepted). prep: the scan-prep manifest path (4.0.0-beta.5); the
+    "encoded" report is the dir scan of the UTF-8 copies of the range's UTF-16/32 blobs, mapped back
+    to their paths and commits. require_prep: no manifest is ERROR (the gate always passes one)."""
+    manifest: dict = {}
+    if prep is not None or require_prep:
+        problem, manifest = scan_prep_problem(prep)
+        if problem:
+            return problem
     seen: dict[str, dict] = {}
     clean_modes = 0
     for mode, path in reports.items():
@@ -737,6 +767,8 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
             clean_modes += 1
         if not all(isinstance(f, dict) for f in data):
             return Outcome("ERROR", f"gitleaks_report_format_{mode}")
+        if mode == "encoded":
+            data = scanprep.map_encoded(data, manifest)
         for f, fp in zip(data, gitleaks_fingerprints(data)):
             file = str(f.get("File", "")).removeprefix("/repo/")
             entry = {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],
@@ -754,7 +786,7 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
                  for v in seen.values()]
         return Outcome("FAIL", "secrets_found", clean_modes, len(reports), new_findings=len(seen),
                        detail="treat as leaked and rotate: " + _short(items), findings=found)
-    return Outcome("PASS", "ok", len(reports), len(reports))
+    return Outcome("PASS", "ok", len(reports), len(reports), detail=_prep_note(manifest).removeprefix("; "))
 
 
 # --------------------------------------------------------------------------- key files
@@ -1046,7 +1078,7 @@ def semgrep_not_scanned(data: dict, read_source=None) -> tuple[list[str], list[s
 def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str],
                   locked: LockedRules | None = None, today: date | None = None,
                   suppressed: dict[str, str] | None = None, read_source=None,
-                  windows: dict | None = None) -> dict[str, Outcome]:
+                  windows: dict | None = None, prep=None, require_prep: bool = False) -> dict[str, Outcome]:
     """PR-02 (registry packs and a product's own rules), PR-02-HX (the harness's own SAST rules,
     harness-* other than harness-abp-*, plus the locked community rules from their enforce_from
     date) and PR-05 (harness-abp-* guard rules).
@@ -1065,6 +1097,12 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     """
     today = today or date.today()
     suppressed = suppressed or {}
+    if prep is not None or require_prep:
+        # 4.0.0-beta.5 FR10-1: no scan-prep manifest, or a source file no scanner can read, is ERROR.
+        problem, _ = scan_prep_problem(prep)
+        if problem:
+            return {c: Outcome(problem.status, problem.reason, detail=problem.detail, findings=list(problem.findings))
+                    for c in SEMGREP_CHECKS}
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))
         results = data["results"]

@@ -32,9 +32,11 @@ LOCKED_PATTERNS = (
     "**/agents.md",
     "**/claude.md",
     "**/.claude/**",
-    # how git reads the tree
-    ".gitattributes",
+    # how git reads the tree: a .gitattributes at any depth (-diff, binary, working-tree-encoding hide
+    # content from a scan, linguist-* from the coverage inventory; 4.0.0-beta.5 FR10-2) and git's own folder
+    "**/.gitattributes",
     ".gitmodules",
+    "**/.git/**",
     # the repo's self-improvement settings and dismissals
     "**/self-improve.yml",
     "**/self-improve-ignores.yml",

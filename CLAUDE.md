@@ -210,8 +210,9 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `**/agents.md`
 - `**/claude.md`
 - `**/.claude/**`
-- `.gitattributes`
+- `**/.gitattributes`
 - `.gitmodules`
+- `**/.git/**`
 - `**/self-improve.yml`
 - `**/self-improve-ignores.yml`
 - `**/rollout.yml`

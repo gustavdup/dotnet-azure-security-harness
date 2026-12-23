@@ -10,6 +10,36 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Fixed
+
+- **A file saved as UTF-16 or UTF-32 is scanned** (review 10 FR10-1): Gitleaks (PR-04) and Semgrep
+  (PR-02, PR-02-HX, PR-05) read bytes, so a secret or an injection sink in such a file passed as clean,
+  and git mode read the blob as binary. A new step, `python -m harnesslib scan-prep`, runs first in the
+  gate's secrets and Semgrep jobs, the Full security scan and `validate/run-local.sh`: it rewrites
+  every UTF-16 or UTF-32 file as UTF-8 in the scanner's throwaway checkout, and writes a UTF-8 copy of
+  every such blob the commits in the range add or change, which Gitleaks scans in a third run
+  (`encoded`). PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the
+  file when a text or source file the pull request changes holds NUL bytes and is no text encoding
+  (`file_not_scannable`: save it as UTF-8). The local pre-commit hook also scans staged files git
+  shows as binary, with their NUL bytes removed.
+- **No `.gitattributes` hides content from the scans** (FR10-2): a nested `.gitattributes` with
+  `-diff` or `binary` gave Gitleaks git mode no patch to read, and `working-tree-encoding` made the
+  checkout write a UTF-8 file as UTF-16. scan-prep writes `.git/info/attributes` with every content
+  attribute unset (git reads it before any committed `.gitattributes`) and writes those files again,
+  the way the job already removes `.gitleaksignore`. Files marked `-diff` or `binary` are now read by
+  git mode. The Full security scan now also removes `.gitleaksignore` files before it scans.
+- **Every `.gitattributes`, at any depth, is agent-locked** (FR10-2, FR10-6): `**/.gitattributes`
+  and `**/.git/**` in the agent-locked list, the agent hook and the Claude Code deny rules;
+  `repo-baseline verify` probes a nested one in CODEOWNERS. The coverage inventory reads only the root
+  `.gitattributes` (a nested `linguist-generated` never shrank it; a test now holds that).
+
+### Upgrade
+
+- Run `python -m harnesslib agents-md --write` (with `PYTHONPATH=harness/lib`) in each product repo:
+  the agent instructions block lists `**/.gitattributes` and `**/.git/**` now.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,

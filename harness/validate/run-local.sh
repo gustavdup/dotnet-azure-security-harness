@@ -61,7 +61,9 @@ done
 # The repo is the user's own checkout: whatever this script changes in it (the root .semgrepignore)
 # is put back when the script ends.
 semgrepignore=   # tracked | saved | absent, once this script has written its own
+attrs_made=      # the empty .git/info/attributes Docker makes for a mount point, removed at the end
 cleanup() {
+  if [ -n "$attrs_made" ] && [ ! -s "$attrs_made" ]; then rm -f "$attrs_made"; fi
   case "$semgrepignore" in
     tracked) git -C "$REPO" checkout -q -- .semgrepignore ;;
     saved) cp -p "$TOOLS/semgrepignore.saved" "$REPO/.semgrepignore" ;;
@@ -77,14 +79,33 @@ range=${BASE:+$BASE..HEAD}; range=${range:-HEAD}
 # is read from an empty folder, and every .gitleaksignore in the checkout is hidden by an empty file
 # mounted over it (the gate deletes them from its throwaway checkout; this one is the user's).
 mkdir -p "$TOOLS/gitleaks-noignore"; : > "$TOOLS/gitleaks-empty"
-hide=(); gl_ok=1
+# 4.0.0-beta.5 FR10-1/FR10-2, as the gate's scan-prep but nothing in the repo changes: a neutral
+# attributes file is mounted over .git/info/attributes (no committed .gitattributes decides what git
+# mode reads), the UTF-8 copies of UTF-16/32 files are mounted over them, and the range's UTF-16/32
+# blobs get UTF-8 copies of their own (the encoded scan).
+h scan-prep --dir "$REPO" --range "$range" --encoded-out "$TOOLS/encoded" --copies-out "$TOOLS/copies" \
+  --attributes-out "$TOOLS/neutral-attributes" --manifest "$TOOLS/prep.json" || rm -f "$TOOLS/prep.json"
+mkdir -p "$TOOLS/encoded" "$TOOLS/copies"
+hide=(); over=(); gl_ok=1
+gitdir=$(git -C "$REPO" rev-parse --absolute-git-dir)
+case "$gitdir" in "$REPO"/.git)
+    [ -e "$gitdir/info/attributes" ] || { mkdir -p "$gitdir/info"; : > "$gitdir/info/attributes"; attrs_made="$gitdir/info/attributes"; }
+    over+=(--mount "type=bind,src=$TOOLS/neutral-attributes,dst=/MOUNT/.git/info/attributes,readonly") ;;
+  *) echo "the git folder is not $REPO/.git: committed .gitattributes are not neutralised for git mode" >&2 ;; esac
+while IFS= read -r -d '' f; do
+  f=${f#./}
+  case "$f" in *,*) echo "cannot mount the UTF-8 copy of $f (a comma in the path)" >&2; gl_ok=0 ;; esac
+  over+=(--mount "type=bind,src=$TOOLS/copies/$f,dst=/MOUNT/$f,readonly")
+done < <(cd "$TOOLS/copies" && find . -type f -print0)
 while IFS= read -r -d '' f; do
   case "$f" in *,*) echo "cannot hide $f from gitleaks (a comma in the path)" >&2; gl_ok=0 ;; esac
   hide+=(--mount "type=bind,src=$TOOLS/gitleaks-empty,dst=/repo/${f#"$REPO"/},readonly")
 done < <(find "$REPO" -name .gitleaksignore -not -path "$REPO/.git/*" -print0)
+mounts() { local m; for m in ${over[@]+"${over[@]}"}; do printf '%s\0' "${m//\/MOUNT\//$1/}"; done; }
+gl_over=(); while IFS= read -r -d '' m; do gl_over+=("$m"); done < <(mounts /repo)
 noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
 gl() {
-  docker run --rm -v "$REPO":/repo ${hide[@]+"${hide[@]}"} -v "$HARNESS_HOME":/harness:ro -v "$TOOLS":/out \
+  docker run --rm -v "$REPO":/repo ${hide[@]+"${hide[@]}"} ${gl_over[@]+"${gl_over[@]}"} -v "$TOOLS/encoded":/encoded:ro -v "$HARNESS_HOME":/harness:ro -v "$TOOLS":/out \
     -v "$TOOLS/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" "$@" >> "$TOOLS/gitleaks.log" 2>&1
 }
 if [ "$gl_ok" = 1 ]; then
@@ -94,8 +115,11 @@ if [ "$gl_ok" = 1 ]; then
   gl dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
     --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner \
     || { echo "gitleaks (dir mode) failed: $TOOLS/gitleaks.log" >&2; rm -f "$TOOLS/dir.json"; }
+  gl dir /encoded --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
+    --report-format json --report-path /out/encoded.json --redact --exit-code 0 --no-banner \
+    || { echo "gitleaks (encoded copies) failed: $TOOLS/gitleaks.log" >&2; rm -f "$TOOLS/encoded.json"; }
 fi
-h parse-gitleaks --report "git=$TOOLS/git.json" --report "dir=$TOOLS/dir.json"
+h parse-gitleaks --prep "$TOOLS/prep.json" --report "git=$TOOLS/git.json" --report "dir=$TOOLS/dir.json" --report "encoded=$TOOLS/encoded.json"
 h keyfiles
 
 echo "== PR-02, PR-02-HX, PR-05 semgrep"
@@ -114,12 +138,13 @@ if h semgrep-rules; then
   elif [ -e "$REPO/.semgrepignore" ]; then cp -p "$REPO/.semgrepignore" "$TOOLS/semgrepignore.saved"; semgrepignore=saved
   else semgrepignore=absent; fi
   h semgrep-ignorefile --dir "$REPO" || exit 3
-  docker run --rm -v "$REPO":/src -v "$HARNESS_HOME":/harness:ro -v "$TOOLS":/out -w /src "$SEMGREP_IMAGE" sh -c \
+  sg_over=(); while IFS= read -r -d '' m; do sg_over+=("$m"); done < <(mounts /src)
+  docker run --rm -v "$REPO":/src ${sg_over[@]+"${sg_over[@]}"} -v "$HARNESS_HOME":/harness:ro -v "$TOOLS":/out -w /src "$SEMGREP_IMAGE" sh -c \
     'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
      --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \
     semgrep ${extra[@]+"${extra[@]}"} || { echo "semgrep failed: $TOOLS/semgrep.log" >&2; rm -f "$TOOLS/semgrep.json"; }
 fi
-h parse-semgrep --report "$TOOLS/semgrep.json" ${diff[@]+"${diff[@]}"} --baseline "$(h path baseline:semgrep)"
+h parse-semgrep --prep "$TOOLS/prep.json" --report "$TOOLS/semgrep.json" ${diff[@]+"${diff[@]}"} --baseline "$(h path baseline:semgrep)"
 
 echo "== PR-07 checkov, PR-07-BASICAUTH"
 h start PR-07; h start PR-07-BASICAUTH

@@ -16,6 +16,7 @@ from harnesslib import scanners as S
 from conftest import HARNESS
 from test_aggregate import PR_IDS, _all_pass, _baselines
 from test_fix330_H_analysers import _entry, _repo, _run
+from scanprep_manifest import clean_manifest  # noqa: E402
 
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 15)
@@ -211,10 +212,10 @@ def test_pr02_exception_through_the_command(tmp_path):
     """parse-semgrep (the gate's step) applies an active PR-02 entry from .harness/suppressions.yml."""
     repo = _repo(tmp_path, {"src/A.cs": "class A {\n  Bind(model);\n}\n"})
     rep = _semgrep(tmp_path, [_hit(COMMUNITY, 2)])
-    assert "PR-02: FAIL" in _run(tmp_path, repo, "parse-semgrep", "--report", str(rep), "--diff-aware")
+    assert "PR-02: FAIL" in _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(rep), "--diff-aware")
     fp = S.finding_fingerprint(_hit(COMMUNITY, 2), S.read_repo_file(repo))
     (repo / ".harness" / "suppressions.yml").write_text(yaml.safe_dump({"version": 1, "suppressions": [_entry("PR-02", fp)]}))
-    assert "PR-02: PASS" in _run(tmp_path, repo, "parse-semgrep", "--report", str(rep), "--diff-aware")
+    assert "PR-02: PASS" in _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(rep), "--diff-aware")
 
 
 def test_pr01js_exception_shape(tmp_path):

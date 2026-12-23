@@ -275,8 +275,16 @@ jobs:
         run: |
           # Reports go outside the checkout: dir mode must not scan the git mode report.
           mkdir -p "$RUNNER_TEMP/gitleaks"
-          # Git mode reads the commits in the range. It does not report binary files, so dir mode
-          # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
+          # First (4.0.0-beta.5, FR10-1/FR10-2): no committed .gitattributes decides what git shows
+          # (-diff, binary, working-tree-encoding at any depth: .git/info/attributes unsets them all and
+          # the tree is written again from the index), every UTF-16/32 file is rewritten as UTF-8 for
+          # dir mode, and every UTF-16/32 blob of the range gets a UTF-8 copy in the encoded folder
+          # (git mode reads those blobs as binary). PR-04 is ERROR without the manifest, and on a
+          # changed text file no scanner can read. Before the ignore files go: it writes back every tracked file.
+          python -m harnesslib scan-prep --dir . --range "$LOG_OPTS" --encoded-out "$RUNNER_TEMP/gitleaks-encoded" \
+            --manifest "$RUNNER_TEMP/gitleaks/prep.json" || exit 3
+          # Git mode reads the commits in the range. It does not report binary files, so dir mode,
+          # the encoded copies and the key-file check cover the rest (PROOF-RUN finding 3).
           # Secrets are never excepted: `gitleaks:allow` comments are ignored, and the ignore file is
           # read from an empty folder, never the repo (a .gitleaksignore also fails HX-SUPPRESS).
           # Gitleaks still reads <source>/.gitleaksignore next to --gitleaks-ignore-path (seen with
@@ -291,9 +299,14 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
             dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
             --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner
+          docker run --rm -v "$RUNNER_TEMP/gitleaks-encoded":/encoded:ro -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            dir /encoded --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
+            --report-format json --report-path /out/encoded.json --redact --exit-code 0 --no-banner
       - name: Record PR-04
         if: always()
-        run: python -m harnesslib parse-gitleaks --report "git=$RUNNER_TEMP/gitleaks/git.json" --report "dir=$RUNNER_TEMP/gitleaks/dir.json"
+        run: |
+          python -m harnesslib parse-gitleaks --prep "$RUNNER_TEMP/gitleaks/prep.json" --report "git=$RUNNER_TEMP/gitleaks/git.json" \
+            --report "dir=$RUNNER_TEMP/gitleaks/dir.json" --report "encoded=$RUNNER_TEMP/gitleaks/encoded.json"
       - name: Key container files (PR-04-KEYS)
         if: always()
         run: python -m harnesslib keyfiles
@@ -352,10 +365,16 @@ jobs:
           # The report goes outside the checkout (3.3.0 fix I3): no file of the pull request can stand in for it.
           mkdir -p "$RUNNER_TEMP/semgrep"
           extra=()
+          range=()
           if [ "$EVENT" = "pull_request" ]; then
             extra=(--baseline-commit "$PR_BASE")   # diff-aware: only findings this PR introduces
             echo "DIFF_AWARE=--diff-aware" >> "$GITHUB_ENV"
+            range=(--range "$PR_BASE..HEAD")
           fi
+          # 4.0.0-beta.5 FR10-1: every UTF-16/32 file is rewritten as UTF-8 (Semgrep lists such a file as
+          # scanned and finds nothing in it), and no committed .gitattributes decides what the checkout holds.
+          # Before the root .semgrepignore is written: it writes back every tracked file.
+          python -m harnesslib scan-prep --dir . "${range[@]}" --manifest "$RUNNER_TEMP/semgrep/prep.json" || exit 3
           # Registry packs p/csharp and p/secrets are fetched at run time (updates.yml
           # semgrep_rules: live). "vendored" is not implemented yet and stops here with a
           # configuration error: no report is written, so PR-02, PR-02-HX and PR-05 stay ERROR (never PASS).
@@ -379,7 +398,7 @@ jobs:
             semgrep "${extra[@]}" || { tail -n 40 "$RUNNER_TEMP/semgrep/semgrep.log"; exit 3; }
       - name: Record PR-02, PR-02-HX and PR-05
         if: always()
-        run: python -m harnesslib parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
+        run: python -m harnesslib parse-semgrep --prep "$RUNNER_TEMP/semgrep/prep.json" --report "$RUNNER_TEMP/semgrep/semgrep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()

@@ -328,3 +328,48 @@ def test_targets_leave_other_hook_setups_alone_and_never_break_the_build(tmp_pat
     shutil.rmtree(nogit / ".git")
     b = _build(nogit, env)
     assert b.returncode == 0 and "warning" not in b.stdout.lower(), b.stdout
+
+
+# --------------------------------------------------------------------------- 4.0.0-beta.5 FR10-1/FR10-2
+
+
+def test_stub_staged_binary_looking_file_gets_a_dir_scan_of_a_nul_free_copy(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_bytes("class S { }\n".encode("utf-16"))
+    (r / "README.md").write_text("plain\n")
+    _git(r, "add", "-A", env=env)
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0, p.stderr
+    calls = log.read_text().splitlines()
+    assert any(c.startswith("dir ") and "--exit-code 42" in c for c in calls), calls
+    assert "1 staged file(s) git shows as binary" in p.stderr
+
+
+def test_stub_no_binary_looking_file_no_second_scan(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "README.md").write_text("plain\n")
+    _git(r, "add", "-A", env=env)
+    assert _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log)).returncode == 0
+    assert not any(c.startswith("dir ") for c in log.read_text().splitlines())
+
+
+@pytest.mark.skipif(not (shutil.which("gitleaks") or shutil.which("docker")), reason="neither Gitleaks nor Docker")
+@pytest.mark.parametrize("how", ["utf16", "nested-minus-diff"])
+def test_real_gitleaks_blocks_a_staged_secret_git_shows_as_binary(repo, tmp_path, how):
+    r, env = repo
+    env = {**env, "HARNESS_GITLEAKS": str(_real_gitleaks(tmp_path)), "TMPDIR": str(tmp_path)}
+    value = "ghp_" + "Zq8Lr2Xv9TnB4wKp7YhD3sFj6Gm1Hc5Ae0Uy"   # built at run time
+    text = 'class S { const string T = "' + value + '"; }\n'
+    (r / "src").mkdir()
+    if how == "utf16":
+        (r / "src/S.cs").write_bytes(text.encode("utf-16"))
+    else:
+        (r / "src/.gitattributes").write_text("*.cs -diff\n")
+        (r / "src/S.cs").write_text(text)
+    _git(r, "add", "-A", env=env)
+    p = subprocess.run([SH, ".githooks/pre-commit"], cwd=r, capture_output=True, text=True, env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "github-pat" in p.stdout + p.stderr and value not in p.stdout + p.stderr

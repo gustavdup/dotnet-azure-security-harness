@@ -90,11 +90,36 @@ if [ -e .gitleaksignore ]; then
   say "  does not allow secret exceptions: the pull request gate fails HX-SUPPRESS on that file. Remove it."
 fi
 noignore=$(mktemp -d 2>/dev/null || mktemp -d -t harness-hook)
-trap 'rmdir "$noignore" 2>/dev/null' EXIT INT TERM
+binscan=$(mktemp -d "${TMPDIR:-/tmp}/harness-hook-bin.XXXXXX" 2>/dev/null || mktemp -d -t harness-hook-bin)
+trap 'rmdir "$noignore" 2>/dev/null; rm -rf "$binscan"' EXIT INT TERM
 
 "$gitleaks_bin" git --pre-commit --staged --config "$config" --redact --verbose --no-banner --no-color \
   --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn .
 code=$?
+
+# Staged files git shows as binary (a NUL byte, or a -diff or binary attribute in any .gitattributes)
+# are not read by the scan above. A file saved as UTF-16 or UTF-32 has a NUL next to every letter;
+# the gate scans a UTF-8 copy of it (4.0.0-beta.5). Here each such file is copied with its NUL bytes
+# removed (UTF-16 or UTF-32 letters then read as plain text) and Gitleaks scans the copies.
+if [ "$code" -eq 0 ]; then
+  tab=$(printf '\t')
+  nbin=0
+  mkdir "$binscan/files"
+  git -c core.quotepath=off diff --cached --numstat --no-renames --diff-filter=ACMRT > "$binscan/list" 2>/dev/null
+  while IFS= read -r line; do
+    case "$line" in "-${tab}-${tab}"*) ;; *) continue ;; esac
+    f=${line#"-${tab}-${tab}"}
+    mkdir -p "$binscan/files/$(dirname -- "$f")"
+    git cat-file -p ":$f" 2>/dev/null | LC_ALL=C tr -d '\000' > "$binscan/files/$f"
+    nbin=$((nbin + 1))
+  done < "$binscan/list"
+  if [ "$nbin" -gt 0 ]; then
+    say "also scanning $nbin staged file(s) git shows as binary (UTF-16, UTF-32, NUL bytes or a -diff attribute)"
+    "$gitleaks_bin" dir "$binscan/files" --config "$config" --redact --verbose --no-banner --no-color \
+      --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn
+    code=$?
+  fi
+fi
 
 if [ "$code" -eq 0 ]; then
   exit 0

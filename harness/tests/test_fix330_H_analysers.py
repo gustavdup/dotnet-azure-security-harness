@@ -12,6 +12,7 @@ import yaml
 from harnesslib import analysers as AN
 from harnesslib import policy as P
 from harnesslib import scanners as S
+from scanprep_manifest import clean_manifest  # noqa: E402
 
 HARNESS = Path(__file__).resolve().parent.parent
 GUARD = yaml.safe_load((HARNESS / "config" / "guard.yml").read_text())
@@ -364,11 +365,11 @@ def _semgrep_report(tmp_path):
 
 def test_pr05_allowlist_file_alone_does_not_allow(tmp_path):
     repo = _repo(tmp_path, {"test/Sec/Security/anonymous-allowlist.txt": "App.Svc.Open # public\n"})
-    out = _run(tmp_path, repo, "parse-semgrep", "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
+    out = _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
     assert "PR-05: FAIL" in out
 
 
 def test_pr05_suppression_allows(tmp_path):
     repo = _repo(tmp_path, {"test/Sec/Security/anonymous-allowlist.txt": "App.Svc.Open # public\n"}, [_entry("PR-05", "App.Svc.Open")])
-    out = _run(tmp_path, repo, "parse-semgrep", "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
+    out = _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
     assert "PR-05: PASS" in out

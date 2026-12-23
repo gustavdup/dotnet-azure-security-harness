@@ -234,6 +234,28 @@ def plant_semgrep_control(r):
     (r / "src/Fixture.Web/Repo.cs").write_text(SQLI)
 
 
+# 4.0.0-beta.5 (review 10 FR10-1, FR10-2): no file is skipped for its encoding or its attributes.
+def plant_utf16_secret(bom: bool):
+    def p(r):
+        text = f'namespace Fixture.Web;\npublic static class Token {{ public const string Value = "{FAKE_PAT}";\n}}\n'
+        (r / "src/Fixture.Web/Token.cs").write_bytes((b"\xff\xfe" if bom else b"") + text.encode("utf-16-le"))
+    return p
+
+
+def plant_utf16_sqli(bom: bool):
+    def p(r):
+        (r / "src/Fixture.Web/Repo.cs").write_bytes((b"\xff\xfe" if bom else b"") + SQLI.encode("utf-16-le"))
+    return p
+
+
+def plant_gitattributes_nested_diff(r):
+    # A secret added in one commit of the range and removed in the next, under a nested -diff.
+    (r / "src/Fixture.Web/.gitattributes").write_text("*.cs -diff\n")
+    plant_secret_plain(r)
+    commit(r, "secret")
+    (r / "src/Fixture.Web/Token.cs").unlink()
+
+
 def _weak_tls(r, skip: str = ""):
     """CKV_AZURE_44 (TLS 1.0) on the clean storage account; optionally a checkov:skip comment for it."""
     f = r / "infra/main.bicep"
@@ -1261,6 +1283,11 @@ SCENARIOS = {
     "rollout-pr04-warn-until": (plant_rollout_pr04("warn-until:2099-12-31"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-04"]),
     "rollout-default-warn": (plant_rollout_pr04("default-warn"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:default"]),
     "semgrep-control": (plant_semgrep_control, ["semgrep"], ["CONTROL-FINDS:PR-02-HX:new_findings"]),
+    "utf16-secret": (plant_utf16_secret(False), ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
+    "utf16-secret-bom": (plant_utf16_secret(True), ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
+    "utf16-sqli": (plant_utf16_sqli(False), ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "utf16-sqli-bom": (plant_utf16_sqli(True), ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "gitattributes-nested-diff": (plant_gitattributes_nested_diff, ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
     "nosemgrep": (plant_nosemgrep, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
     "semgrepignore": (plant_semgrepignore, ["semgrep", "policy"], ["BLOCK:PR-02-HX:FAIL:new_findings", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     "semgrepignore-nested": (plant_semgrepignore_nested, ["semgrep", "policy"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
