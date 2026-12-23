@@ -486,7 +486,7 @@ def test_switch_command_and_configuration_errors(tmp_path):
     repo = _repo_with_settings(tmp_path, "enabled: true\n")
     out = tmp_path / "gh_out"
     p = _run(["self-improve", "switch", "--github-output"], {names.VAR_SWITCH: "on", "GITHUB_OUTPUT": str(out)}, cwd=repo)
-    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\n"
+    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\nmissed_secrets=on\n"
     (tmp_path / "b").mkdir()
     bad = _repo_with_settings(tmp_path / "b", "per_issue: {max_attempts: 9}\n")
     p = _run(["self-improve", "decide", "--issue", "1", "--out", "o"], {names.VAR_SWITCH: "on"}, cwd=bad)

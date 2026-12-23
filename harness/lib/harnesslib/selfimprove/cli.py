@@ -209,8 +209,12 @@ def cmd_switch(a) -> int:
     from . import config
     if getattr(a, "live", False):
         return _switch_live(a)
-    s = config.switch_state(os.environ, _settings())
-    lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}"]
+    settings = _settings()
+    s = config.switch_state(os.environ, settings)
+    # The missed-secret detector's own switch (SEC7-6): off skips the si-secret-alerts job, so no App
+    # token is minted and no alert is read for a detector that is off.
+    ms = (getattr(settings, "missed_secrets", None) or {}).get("enabled", True) is not False
+    lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}", f"missed_secrets={'on' if ms else 'off'}"]
     print("\n".join(lines))
     if a.github_output and os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

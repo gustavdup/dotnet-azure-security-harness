@@ -168,13 +168,10 @@ Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the 
     In a public repo the issue and every artifact (`si-secret-alerts`, `si-signals`, `si-tasks`)
     hold only the alert number, its link and the secret type: the link shows the rest to people who
     may see the alert. A path or custom pattern name is shown as code, never as live Markdown.
-  - **Order and cap**: missed secrets take the `issues_per_run` slots first, ahead of agent tasks
-    and other issue-only signals, within their own cap per scan (`missed_secrets.issues_per_scan`,
-    default 5, 1 to 20). The rest are raised on the next scans, with a notice in the run. With the
-    default `issues_per_run` of 3, a backlog of missed secrets takes every new-issue slot of the weekly
-    scan until it is worked through (at most 50 alerts are read per scan): the other detectors' new
-    issues wait meanwhile. To let them through sooner, lower `missed_secrets.issues_per_scan` or raise
-    `limits.issues_per_run` for those weeks.
+  - **Order and cap**: missed secrets are raised first, ahead of agent tasks and other issue-only
+    signals, and count only against their own cap per scan (`missed_secrets.issues_per_scan`, default
+    5, 1 to 20), never against `issues_per_run`: a run of new alerts cannot push the other signals
+    back. The rest are raised on the next scans, with a notice in the run.
   - **Switch**: `missed_secrets.enabled` (default `true`) in `self-improve.yml`, or the master switch.
     Switching off a category (`repo-config`, `harness-fix`) does not silence it: the run shows a
     notice and raises the issue anyway.
@@ -725,6 +722,10 @@ self-improvement task adds enters as **block-new**:
 read from the harness's own config only, never from a product repo's settings folder, so a date is
 the same in every repo. The 56 days count from the day the agent writes the entry (at most a day
 before its pull request is opened); a person may move the date when the pull request merges.
+`added` never changes once the entry is merged, for anyone: the pull request gate compares the
+registry with the base commit's (a changed `added` is a configuration error) and an `added` later than
+tomorrow is refused, so "stretched" always counts from the day the entry was first added. To
+postpone, move `backlog_blocks_from` and name the `owner:`; every nightly lists it.
 
 | Section | Entry | What the date does |
 |---|---|---|
@@ -742,7 +743,18 @@ HX-BOTPR, from the base commit's code, refuse an agent change:
   HX-BOTPR: from the day before the pull request was opened) or another date than added + 56 days
   (`outside_category`);
 - whose new entry names something the change does not add: that would give an existing check a warn
-  window (`check_weakened`, `window_added`);
+  window (`check_weakened`, `window_added`). A rule or check id counts as added only when it is nowhere
+  in the base tree: every Semgrep rule file, every custom check (any depth, ids read from the Python
+  code, never a comment) and every rule in `locked-rules.yml`, compared on the last dotted part
+  Semgrep reports a finding under. A new rule whose id is already there, the same new id in two files,
+  a Semgrep id that is not `harness-<name>` (no dot; so it can never equal a community rule's name), a
+  custom check id that is not `HX_<NAME>` or sits in a subfolder (the canary would not check it), and an
+  entry for a locked rule are refused (`window_added`); a locked rule's finding is never windowed at run
+  time either;
+- that adds a code scanning job (or a language to one) whose alert category could differ from what it
+  analyses: the job must have one init step with `languages: ${{ matrix.language }}`, a matrix with the
+  single key `language` and no `category` input, and may scan only languages no base workflow scans, so
+  no existing scan's alert can fall under the new hold (`window_added`);
 - that changes or removes an existing entry (`check_weakened`, `window_changed`): a later attempt never
   rewrites a window; the task stops for a person;
 - that adds or changes a secret detection (Gitleaks) rule, in any category (the Gitleaks configuration

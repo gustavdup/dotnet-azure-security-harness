@@ -1441,9 +1441,10 @@ until the date), `rules` (`check` and `rule`: a Semgrep rule id or a Checkov `HX
 code a pull request does not change warn until the date, "(new rule, blocks from <date>)") and `scans`
 (`workflow` and `languages`: EST-07 holds the job's open alerts until the date). Each entry: `added`,
 `backlog_blocks_from`, optional `issue`, `owner`, `note`. An agent writes a new entry with exactly added
-+ 56 days and never changes one; a person may set any date by a reviewed pull request, and a date later
-than added + 56 days needs an `owner:` (every nightly lists it in the run summary's Notices list, and the
-weekly backlog report issue too). Read from the
++ 56 days and never changes one; a person may set any `backlog_blocks_from` by a reviewed pull request,
+and a date later than added + 56 days needs an `owner:` (every nightly lists it in the run summary's
+Notices list, and the weekly backlog report issue too). `added` never changes once merged and is never later than tomorrow: the pull request gate
+refuses a changed `added` (a configuration error), so a postponed check is never silent. Read from the
 harness's own config only, never from a repo's settings folder.
 
 #### `fix-hints.yml`
@@ -1756,8 +1757,9 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    template changed (no step `core` redeploy: the new issue rows use columns the results table has).
 5. Nothing to set for the missed-secret detector: `missed_secrets` in `.harness/self-improve.yml` is on
    by default (`enabled: true`, `issues_per_scan: 5`), so issues for a person start with the first
-   weekly scan after step 3. A repo with many test secrets resolves them as used in tests (no longer
-   raised) or lowers `issues_per_scan`: missed secrets take the `issues_per_run` slots first.
+   weekly scan after step 3 (at most `issues_per_scan` a scan, never counted against `issues_per_run`).
+   Alerts already resolved as a false positive, used in tests or won't fix are not raised;
+   `missed_secrets.enabled: false` switches the detector and its `si-secret-alerts` job off.
 6. `HARNESS_SI_WRITER_LOGINS` must hold the App's bot login (`<app-slug>[bot]`), as the gate already
    needs: the nightly status now reads it to count the issues the App opened.
 7. A repo that wants another mode for a check an agent added lists the id in `.harness/rollout.yml`
@@ -2418,7 +2420,8 @@ attempts, never past 6) or `harness-raise:budget` (doubles the budget and the mi
 Overall (`limits`): `auto_starts_per_day` 3, `auto_starts_per_week` 8, `open_agent_prs` 2,
 `spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30.
 Signals an agent task may act on take the `issues_per_run` slots first; issue-only ones (a person
-makes the change, for example a `new-gate` gap found in a product repo) come after them. When
+makes the change, for example a `new-gate` gap found in a product repo) come after them. Missed
+secrets are raised before both and count only against `missed_secrets.issues_per_scan`. When
 one is reached new tasks wait for a person's go-ahead, and the status comment says which limit (for
 example "automatic starts today: 3 of 3"). A day is the UTC calendar day, a week the last 7 days, a
 month the UTC calendar month.

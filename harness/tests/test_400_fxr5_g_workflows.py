@@ -25,7 +25,7 @@ PIN_SOURCE = (
     "name: ci\non:\n  push:\n    branches: [main]\npermissions: {}\njobs:\n  build:\n    runs-on: ubuntu-24.04\n"
     "    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n"
     f"      - uses: actions/checkout@{C} # v9\n        with:\n          persist-credentials: false\n"
-    f"      - uses: github/codeql-action/init@{Q} # v9\n        with:\n          languages: ruby\n"
+    f"      - uses: github/codeql-action/init@{Q} # v9\n        with:\n          languages: csharp\n"
     "      - run: echo build\n")
 
 GOOD = f"""name: Scan more
