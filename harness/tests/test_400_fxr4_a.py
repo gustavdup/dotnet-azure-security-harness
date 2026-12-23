@@ -362,7 +362,7 @@ def test_app_tokens_use_client_id_never_the_deprecated_app_id():
             if str(s.get("uses", "")).startswith("actions/create-github-app-token@"):
                 n += 1
                 assert "app-id" not in s["with"] and s["with"]["client-id"] == "${{ vars.HARNESS_SI_APP_ID }}"
-    assert n == 5
+    assert n == 6     # + si-secret-alerts (group L: Secret scanning alerts read only)
 
 
 # ------------------------------------------------------------------ LIVE4-10: why a manual request was not taken

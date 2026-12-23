@@ -23,6 +23,17 @@ attempt, fix that failure first.
   - a code scanning init step sets `build-mode: none`; the analyze step takes no inputs (no
     `category`);
   - plain YAML: no tabs, anchors or aliases, and quote values such as `on`, `off`, `yes` or `no`.
+- Every check, rule or code scanning job you add starts as block-new: add one new entry for it to
+  harness/config/agent-added.yml with `added: $window_added` and `backlog_blocks_from: $window_date`
+  (exactly these dates), and never change an entry that is there. A new check reports new and backlog
+  counts with `agentadded.split()` (a finding in a file the pull request does not change is backlog),
+  and a test shows such a finding warns before the date. Never add or change a secret detection
+  (Gitleaks) rule or a licence list: a person does that. A fix that makes an existing check stricter
+  gives the new findings a rule id with its own entry. A new rule or check needs an id that is nowhere
+  in the harness yet: a Semgrep rule id is `harness-<name>` (lower case, no dot) and a Checkov custom
+  check id is `HX_<NAME>` in a check class in the custom-checks folder itself. A new code scanning job
+  has one init step whose `languages` is exactly the `matrix.language` expression, a matrix with the
+  single key `language`, and scans only languages no workflow scans yet.
 - New tests and their data go in test folders. Never add a test runner, build or package settings
   file, and never change which tests are collected or how the test run ends: no `pytest_plugins`,
   no `pytest_` hook functions and no plugin registration in a test file, no process exit calls.

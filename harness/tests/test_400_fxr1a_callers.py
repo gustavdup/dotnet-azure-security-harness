@@ -62,7 +62,9 @@ APP_DOCS = {
 }
 # The permission input name of actions/create-github-app-token, as the docs spell it.
 DOC_NAME = {"contents": "Contents", "pull-requests": "Pull requests", "issues": "Issues", "actions": "Actions",
-            "workflows": "Workflows", "metadata": "Metadata"}
+            "workflows": "Workflows", "metadata": "Metadata",
+            # si-secret-alerts (the missed-secret detector, group L)
+            "secret-scanning-alerts": "Secret scanning alerts"}
 
 
 def _minted() -> set:

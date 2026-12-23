@@ -40,8 +40,8 @@ from .. import collect, paths, result
 from ..policy import load_yaml
 from . import config, dedupe, detect, detect_dependabot, flaky, ghfacts, goahead, limits, names
 from . import gh as ghmod
-from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
-                    check_schema)
+from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, SignalKind, Stage, StopReason, TaskState, Usage,
+                    WaitReason, check_schema)
 
 EXIT_OK, EXIT_NO, EXIT_ERROR = 0, 1, 2
 ROWS_ENV = "HARNESS_SI_ROWS"
@@ -77,6 +77,8 @@ class Step:
     rows: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     ready_gh: object = None         # the identity that marks a pull request ready (ready_client), guarded too
+    commit: str = ""                # the commit the rows are about (the pull request head a judge or review
+                                    # step works on), else GITHUB_SHA (SI-12: a workflow_run's is main's)
 
     @classmethod
     def from_env(cls, env: dict | None = None, settings=None, client=None, now: datetime | None = None) -> "Step":
@@ -102,7 +104,7 @@ class Step:
 
     def row(self, stage: str, outcome: str, reason: str = "", task=None, **kw) -> dict:
         values = dict(repo=self.repo, workflow=self.env.get("GITHUB_WORKFLOW", ""), run_id=self.env.get("GITHUB_RUN_ID", ""),
-                      commit=self.env.get("GITHUB_SHA", ""), stage=Stage(stage).value, outcome=outcome, reason=reason,
+                      commit=self.commit or self.env.get("GITHUB_SHA", ""), stage=Stage(stage).value, outcome=outcome, reason=reason,
                       actor=self.env.get("GITHUB_ACTOR", ""))
         if task is not None:
             values.update(issue_number=int(task.issue_number), dedup_key=task.fingerprint, category=task.category,
@@ -386,6 +388,8 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
         ignores = config.load_ignores(paths.settings_dir() / names.IGNORES_FILE, today)
     tasks, skipped = [], []
     opened = updated = 0
+    capped = 0          # new issues that count against issues_per_run (missed secrets take theirs first)
+    secrets_opened = 0  # new missed-secret issues (their own cap: missed_secrets.issues_per_scan)
     stop_reason = ""
     if signals:
         # Every self-improvement label, before any issue: GitHub creates a label the harness adds to an
@@ -412,9 +416,17 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
         return bool(s.issue_only) or (s.target_repo or s.repo) != step.repo or (
             s.category in harness_only and not paths.is_central())
 
-    # Signals an agent task may act on come first: an issue-only one (a person makes the change) never
-    # takes an issues_per_run slot ahead of one the harness can work on (SI-7). The order is otherwise kept.
-    for s in sorted(signals, key=issue_only_here):
+    def security(s) -> bool:
+        # A missed secret (a secret the gate let through) is a security signal: it takes the
+        # issues_per_run slots first, ahead of agent tasks and other issue-only signals, within its own
+        # cap per scan (missed_secrets.issues_per_scan), and a switched-off category does not silence it
+        # (a notice instead). Only missed_secrets.enabled or the master switch turns it off.
+        return s.kind == SignalKind.MISSED_SECRET.value
+
+    # Security signals first; then signals an agent task may act on: an issue-only one (a person makes
+    # the change) never takes an issues_per_run slot ahead of one the harness can work on (SI-7). The
+    # order is otherwise kept.
+    for s in sorted(signals, key=lambda x: (not security(x), issue_only_here(x))):
         try:
             target = s.target_repo or s.repo
             if target != step.repo and s.repo != step.repo:
@@ -429,7 +441,12 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                 # here may make it, so the issue is issue only from the start (a person's state, no plan
                 # placeholder; SI-7), as decide treats it.
                 s = dataclasses.replace(s, issue_only=True)
-            if not step.settings.category_enabled(s.category):
+            if security(s) and not step.settings.category_enabled(s.category):
+                note = (f"category {s.category} is switched off; missed secrets are raised anyway (a security signal: "
+                        "only missed_secrets.enabled or the master switch turns them off)")
+                if note not in step.notes:
+                    step.notes.append(note)
+            if not security(s) and not step.settings.category_enabled(s.category):
                 skip(s, "category_off", "the category is switched off: reported, not acted on")
                 continue
             if dedupe.accepted(step.settings, s, today):
@@ -445,7 +462,15 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                                       int(step.settings.limits["reopen_cooldown_days"]), step.now):
                     skip(s, "cooldown", "closed as not planned within reopen_cooldown_days")
                     continue
-                if opened >= int(step.settings.limits["issues_per_run"]):
+                own_cap = int((getattr(step.settings, "missed_secrets", None) or {}).get("issues_per_scan", 5))
+                if security(s) and secrets_opened >= own_cap:
+                    skip(s, "missed_secret_cap", f"missed_secrets.issues_per_scan ({own_cap}) is reached; next scan")
+                    note = (f"more missed secrets than missed_secrets.issues_per_scan ({own_cap}): the rest are raised "
+                            "on the next scans; GitHub's own alerts list them all now")
+                    if note not in step.notes:
+                        step.notes.append(note)
+                    continue
+                if not security(s) and capped >= int(step.settings.limits["issues_per_run"]):
                     skip(s, "issues_per_run", "the limit of new issues per run is reached; next run")
                     continue
             n = issues.open_or_update(step.gh, step.repo, s, step.settings)
@@ -455,6 +480,12 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
             break
         if existing is None:
             opened += 1
+            # A missed secret counts against its own cap only (missed_secrets.issues_per_scan, SEC7-5): it is
+            # raised first, but never takes an issues_per_run slot from the other signals.
+            if security(s):
+                secrets_opened += 1
+            else:
+                capped += 1
         else:
             updated += 1
         left, retry = _roles_budget(step, int(n), s, existing is None)
@@ -655,10 +686,86 @@ def _decide(step: Step, n: int, out: dict) -> None:
         _maybe_resume(step, f, out)
         return
     if f.started and names.LABEL_WORKING in f.labels:
+        stranded = _stranded(step, f)
+        if stranded:
+            _recover(step, f, out, *stranded)
+            return
         out["why"] = "already started"
         out["started_by"] = task.started_by
         return
     _decide_open(step, f, out)
+
+
+def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
+    """A task labelled working with no run left to carry it on (SI-11): (record, run id, conclusion), else
+    None. The run that last started work on it (its start, resume, attempt or review record) finished,
+    and nothing came after it: no stop, no done, no gate run on the task branch. That is what a run
+    switched off mid-way leaves (its jobs stop before any write, so they cannot record the stop), and
+    also a run cancelled or failed before it wrote anything. Fails closed: anything unknown (no run id,
+    the run not readable, this same run, the cloud-agent engine whose agent works on after its run
+    finished, a pull request already marked ready) means the task is still being worked on."""
+    if f.task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value):
+        return None
+    begin = ghfacts.last(f.records, "start", "resume")
+    if begin is None or "cloud-agent" in (str(begin.fields.get("engine") or ""), step.settings.role("code").engine):
+        return None
+    rec = ghfacts.last(f.records, *ghfacts.WORK_START_KINDS, "stop", "done")
+    if rec is None or rec.kind in ("stop", "done"):
+        return None
+    run_id = str(rec.fields.get("run") or "")
+    if not run_id.isdigit() or run_id == str(ghfacts.run_id(step.env) or ""):
+        return None
+    try:
+        run = step.reader.request("GET", f"/repos/{step.repo}/actions/runs/{run_id}") or {}
+    except ghmod.GitHubError:
+        return None
+    if run.get("status") != "completed":
+        return None
+    for r in f.runs:
+        # Any run on the task branch still queued, waiting or in progress (a person's re-run of the gate
+        # keeps its id and creation time, SEC7-4) means the task is still being carried on.
+        if r.get("status") != "completed":
+            return None
+        if not ghfacts.is_gate_run(r):
+            continue
+        # A gate run that started, was re-run or ended after the record: judged by its latest attempt.
+        created = ghfacts.parse_time(r.get("created_at"))
+        later = [ghfacts.parse_time(r.get(k)) for k in ("run_started_at", "updated_at")]
+        if created is None or created >= rec.at or any(t is not None and t >= rec.at for t in later):
+            return None
+    return rec, run_id, str(run.get("conclusion") or "unknown")
+
+
+def _recover(step: Step, f: ghfacts.Facts, out: dict, rec, run_id: str, conclusion: str) -> None:
+    """Write the stop the stranded run could not (reason switched_off, retried by a go-ahead), so the task
+    no longer holds its working label and its open agent work slot. A valid go-ahead given after that
+    run started work resumes the task at once (one go-ahead, not two); without one a person is told."""
+    from . import issues
+    task, n = f.task, f.task.issue_number
+    reason = StopReason.SWITCHED_OFF.value
+    numbers = (f"run {run_id} ended ({_one_line(conclusion)}) before it pushed, judged or stopped the task: "
+               "self-improvement was switched off during it, or the run was cancelled or failed")
+    ga = None
+    ev = ghfacts.last_labeled(f.events, names.LABEL_GO_AHEAD)
+    at = ghfacts.parse_time((ev or {}).get("created_at"))
+    if at is not None and at > rec.at and issues.has_plan(f.issue.get("body") or ""):
+        ga = goahead.check(step.reader, step.repo, n, step.settings)
+        if not ga.valid:
+            goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, ga)
+            f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+            step.row(Stage.MISUSE.value, "refused", "go_ahead_not_valid", task, actor=ga.by)
+            ga = None
+    if ga is None:
+        handoff(step, f, reason, numbers)
+        out.update(start="no", stop_reason=reason, why=f"{STOP_WORDS[reason]} ({numbers}); a go-ahead given now retries")
+        return
+    # Resumed at once: the stop record and its row say what happened, no hand-over to a person.
+    ghfacts.record(step.gh, step.repo, n, "stop",
+                   f"The harness stopped this task: {STOP_WORDS[reason]} ({numbers}). A go-ahead given since "
+                   "resumes it now.", reason=reason)
+    task.stop_reason = reason
+    step.row(Stage.STOP.value, "stopped", reason, task)
+    _start(step, f, f"retry:{ga.by}", out, kind="resume")
 
 
 def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
@@ -729,7 +836,7 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -897,6 +1004,10 @@ def warned(results: dict, now: datetime | None = None) -> set:
             continue
         gate = rollout.gate(cid)
         try:
+            from ..aggregate import window_count   # D14: only an agent-added rule's window findings: the gate warns
+            if not int(r.new_findings or 0) and not int(r.backlog_findings or 0) and window_count(r) > 0:
+                out.add(cid)
+                continue
             if gate.kind == "off" or gate.decide("FAIL", int(r.new_findings or 0), int(r.backlog_findings or 0), today) != "block":
                 out.add(cid)
         except (ValueError, TypeError):
@@ -1019,6 +1130,7 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if str((f.pr.get("head") or {}).get("sha", "")) != sha:
         out["why"] = "a newer commit is on the pull request; this run is stale"
         return
+    step.commit = sha                       # the rows of this step are about the judged commit (SI-12)
     if _ignored(f):
         out["why"] = "the suggestion is snoozed or dismissed by a person: no more attempts"
         return
@@ -1272,6 +1384,19 @@ def apply_review(step: Step, issue_number: int, raw) -> dict:
     return out
 
 
+def _review_columns(step: Step, raw) -> dict:
+    """The review role's audit facts for its row (SI-12), as the text roles' rows have them: provider, model,
+    effort, effort honoured, the prompt's hash and size, the spend. From the role output file; a bare answer
+    (no file around it) gives the settings' provider, model and effort only."""
+    from . import issues
+    rec = raw if isinstance(raw, dict) and "verdict" not in raw and "_unreadable" not in raw else None
+    try:
+        spec = step.settings.role("review")
+    except (KeyError, ValueError):
+        spec = None
+    return issues.role_columns(rec, spec)
+
+
 def head_green(step: Step, f: ghfacts.Facts) -> bool:
     sha = str((f.pr.get("head") or {}).get("sha", ""))
     runs = [r for r in f.runs if ghfacts.is_gate_run(r) and r.get("head_sha") == sha and r.get("status") == "completed"]
@@ -1291,7 +1416,9 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
         return
     out["pr_number"] = int(f.pr["number"])
     out["attempt"] = task.attempts          # the fix after the review is the next attempt (SI-21)
+    step.commit = str((f.pr.get("head") or {}).get("sha", "")) or step.commit    # the reviewed commit (SI-12)
     review, usage = parse_review(raw)
+    role = _review_columns(step, raw)
     if usage is not None:
         ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
         task.usage = task.usage + usage
@@ -1299,6 +1426,8 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     out.update(category=task.category, budget_left_usd=budget_left(task, lim))
     if review is None:
         reason, numbers = _review_failure(raw)
+        if usage is not None or role.get("prompt_sha256"):
+            step.row(Stage.REVIEW.value, "refused", reason, task, **role)     # an AI call was made (SI-12)
         _stop(step, f, out, reason, numbers)
         return
     sha = str((f.pr.get("head") or {}).get("sha", ""))
@@ -1310,7 +1439,7 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
                    f" ({len(review['findings'])} findings).", round=rnd, verdict=review["verdict"], sha=sha,
                    findings=len(review["findings"]), run=ghfacts.run_id(step.env))
     task.review_rounds = rnd
-    step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task)
+    step.row(Stage.REVIEW.value, "ok" if review["verdict"] == "pass" else "refused", review["verdict"], task, **role)
     if review["verdict"] == "pass":
         if not head_green(step, f):
             out["why"] = "the gate is not green on the head commit: the pull request is not marked ready"

@@ -10,6 +10,174 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.4 (23 Dec 2026)
+
+**The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
+DECISIONS-4.0 D14), a missed-secret detector that compares GitHub secret scanning with the gate's own
+Gitleaks scan, an **Issues** report on the Harness health dashboard, self-improvement stop and audit
+fixes, and review fixes that keep an agent's 56-day warn window to what the agent really adds. Like the earlier betas, only a product repo with `harness_channel: beta` in `.harness/updates.yml`
+takes it. The upgrade needs a person: a new App permission, `agents-md --write` and a dashboard redeploy
+(below).
+
+### Breaking changes
+
+- **What an agent adds starts as block-new** (D14): a check, rule or code scanning job added by a
+  self-improvement task blocks new findings at once; findings in code that was already there warn for 56
+  days, then block like any other check of its kind. The dates are in `harness/config/agent-added.yml`;
+  the push guard and HX-BOTPR refuse an agent change without its own new entry, with another date than
+  added + 56 days, with an entry for something it does not add (`window_added`) or a change to an existing
+  entry (`window_changed`). A person may set any date; a date later than added + 56 days needs an `owner:`.
+- **A check your rollout.yml does not list** is block-new until its date when an agent added it (before:
+  block). List the id in `.harness/rollout.yml` to choose another mode.
+- **Agents may not add or change secret detection rules**: the Gitleaks configuration (`gitleaks.toml`,
+  `.gitleaks.toml`) is agent-locked in every category, and an agent may not add to a licence list.
+  `UNLISTED_4_0` (the modes of unlisted 4.0.0 checks) is part of the lock table: an agent may not change it.
+- **EST-07** holds the open alerts of an agent-added code scanning job until its date.
+  `code-scan-extra.yml` (added 23 Dec 2026): its alerts fail EST-07 from 17 Feb 2027 (before: 23 Jan 2027).
+- **New result key `WINDOW_FINDINGS`** and reason `agent_rule_window`: findings of an agent-added rule in
+  code the pull request does not change, before the rule's date. A FAIL with only these warns, even in a
+  locked check; the report says "(new rule, blocks from <date>)" and "Blocks soon" lists the rule.
+  `parse-checkov` reads the pull request's changed files from its base commit (`--base-ref` or
+  `HARNESS_BASE_REF`) for this.
+- **New result key `NOTICE`** and a **Notices** list in every verdict report: lines a check asks to show on
+  every run, also when it passes. From 14 days before an agent-added check's, rule's or scan's date the
+  nightly's Notices list names it and the date (HX-SELFIMPROVE; EST-07 counts a scan's held alerts in the
+  harness repo; the gate's Blocks soon list counts a check's or rule's findings), and every entry whose
+  date is later than added + 56 days is listed with its date and owner, so a postponed check is never
+  silent. Before, these lines sat in a passing row's detail, which no summary shows. A product repo's
+  nightly names checks and rules only (an agent-added scan is a harness repo workflow).
+- The self-improvement prompts give the agent the two dates (`$window_added`, `$window_date`); the
+  coverage route for a code scanning gap may change `harness/config/agent-added.yml`.
+
+### Upgrading from 4.0.0-beta.3
+
+In this order; the same list, with the reasons, is in USING section 11 ("Upgrading from 4.0.0-beta.3
+to 4.0.0-beta.4").
+
+1. Re-pin the callers: `install-callers --version 4.0.0-beta.4 --apply`. No caller gains a line.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` (the locked path list
+   changed: `agentadded.py` and the Gitleaks configuration) and merge the change by a person's pull
+   request. Without it the nightly HX-SELFIMPROVE fails `agent_instructions_stale` while
+   self-improvement is on.
+3. Give the harness GitHub App the repository permission **"Secret scanning alerts: Read"** and accept
+   the changed permissions on each installation. Without it the weekly scan shows a notice and a red step
+   annotation every week and the missed-secret detector does not run; everything else works.
+4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 7 to 8), from a
+   clone of the release. Without it the Harness health dashboard has no Issues row. No other Azure
+   template changed: the issue rows use columns the results table already has (no step `core`).
+5. The missed-secret detector is on by default (new setting `missed_secrets` in `self-improve.yml`:
+   `enabled: true`, `issues_per_scan: 5`): issues for a person start with the first weekly scan after
+   step 3, nothing to opt in.
+6. `HARNESS_SI_WRITER_LOGINS` must hold the App's bot login (`<app-slug>[bot]`), as the gate already
+   requires: the nightly status step now reads it.
+7. A repo that wants another mode for an agent-added check lists the id in `.harness/rollout.yml`.
+8. For the stop and audit fixes: nothing. A task left `harness-working` by a switch-off in beta.3 is
+   handed over (or resumed by a new go-ahead) at the next decision on its issue.
+
+### Since beta.3
+
+**Added**
+
+- **Missed-secret detector (self-improvement).** The weekly scan compares GitHub secret scanning
+  alerts (open, or resolved as revoked in the last 30 days) with what the gate's own Gitleaks scan
+  reports at the same commit, path and line. An alert Gitleaks does not report becomes an issue for a
+  person (issue only, `harness-needs-human`, locked class `secrets`, no AI role, no agent task; the
+  Security owner assigned; `repo-config` in a product repo, `harness-fix` in the harness repo). One issue
+  per alert at a time: closed as not planned it is not raised again; closed as completed it is raised
+  once more if the alert is still open 30 days later. The issue says to rotate the secret first, then
+  have a person decide whether Gitleaks needs a rule, and never holds the secret or any part of it. In a
+  private or internal repo it names the path, line, commit and whether push protection was bypassed; in
+  a public repo (or when the visibility cannot be read) only the alert number, link and type. Alerts a
+  person resolved as a false positive, used in tests or won't fix are not raised. Missed secrets are
+  raised first and count only against their own cap (new setting `missed_secrets`: `enabled: true`,
+  `issues_per_scan: 5`), never against `issues_per_run`, so a run of new alerts cannot push the other
+  signals back; a switched-off category does not silence them. The alerts are read in the new job
+  `si-secret-alerts` (environment `harness-self-improve`, no AI) with the harness GitHub App's token
+  scoped to Secret scanning alerts: read only; `missed_secrets.enabled: false` skips that job (no App
+  token minted, no alert read; `si-switch` output `missed_secrets`).
+- **An "Issues" report on the Harness health dashboard** (a new row): the harness's own issues as of
+  each repo's nightly listing, by state (new, waiting for go-ahead, working, ready for review, stopped,
+  needs a person) and category; per repo the open count, the oldest and how many need a person; the
+  issues that need a person with the wait or stop reason in plain words; issues opened and closed per
+  week; agent pull request outcomes (merged, rejected with the `si-reject` reason, rolled back); attempts,
+  AI review rounds and spend per task; and issue-only items routed to a person by detector, with a line
+  reserved for missed secrets. Issue and pull request numbers link to GitHub. Redeploy step
+  `github-dashboards` (`setup.sh upgrade` does).
+- **The nightly status sends one `self_improve_issue` row per task issue** (open, or closed in the last
+  8 days) and a marker row per listing, and the audit row of a new issue names its detector (`source`).
+  They use columns the results table already has: no new schema, no step `core` redeploy. The repo
+  nightly's status step now reads `HARNESS_SI_WRITER_LOGINS`, so issues the harness App opened are
+  counted.
+- **The weekly backlog report issue** has a section "Agent-added checks: blocking soon or postponed"
+  (30 days ahead, and every stretched date with its owner).
+- **The planted suites run on every pull request of the harness repo**: every quick T2 suite except
+  `baseline` runs in HX-SELFTEST (in parallel, about 30 seconds), so a stale plant or control fails the
+  pull request that makes it stale.
+
+**Fixed**
+
+- **A task stopped by the live switch-off is no longer stranded.** The next decision on its issue
+  (a go-ahead, or a scan that triages it) sees that the run which last started work on it ended with
+  nothing after it, and writes the stop that run could not write (`switched_off`, with the run's id).
+  This frees the open agent work slot. A go-ahead given since resumes the task at once. Otherwise
+  the task goes to a person, and a go-ahead added after the stop retries it. A run cancelled or
+  failed before it wrote anything is recovered the same way. Runs still in progress, unreadable runs
+  and the cloud-agent engine are left alone.
+- **AI review audit rows** now carry provider, model, effort, effort honoured, prompt hash and size,
+  and spend. The rows of the judge and apply-review steps name the pull request head commit they
+  judged, not the default branch head.
+- **si-code, si-push and si-assign** look up their artifact first. When nothing started for an
+  issue, they do nothing without a red "artifact not found" annotation. A lookup that finds nothing is
+  asked once more after 10 seconds, and a leg that does nothing says so in a notice on the run page.
+- **The AI review no longer asks to move an agent-added entry to today**: the review prompt accepts an
+  `added` date written on an earlier attempt (HX-BOTPR checks the exact range), and the plan prompt no
+  longer bakes in literal dates, which the code step read days later.
+- **Two planted controls were stale** (red on the beta.3 release commit): `botpr-codescan-value-goahead`
+  (no May change line, a language outside the allowlist, a base workflow WF-01 refuses) and
+  `botpr-additive-new-workflow-ok` (a job name the base fixture already used). Both pass again, so the
+  D5 value addition and the D13 new workflow are proven end to end.
+- `test_start_policy_table_for_every_category` no longer depends on the directory pytest starts in.
+- **An agent can no longer give an existing rule or check a warn window** (review round 7, SEC7-1). A
+  rule or check id counts as added only when it is nowhere in the base tree: every Semgrep rule file,
+  every custom Checkov check (ids read from the Python code, never a comment) and every locked rule,
+  compared on the name Semgrep reports. A repeated or colliding id, a Semgrep id that is not
+  `harness-<name>`, a custom check id that is not `HX_<NAME>` or sits in a subfolder, and an entry for a
+  locked rule are refused (`window_added`); a locked rule's finding is never windowed.
+- **An agent-added code scanning job must scan what its alert category says** (SEC7-2): one init step
+  with `languages: ${{ matrix.language }}`, a matrix with the single key `language`, no `category`
+  input, and only languages no base workflow scans. EST-07 can no longer hold an existing scan's alerts.
+- **PR-07 with `infra_dir: .`** compares paths in one form (SEC7-3): a new finding of an agent-added
+  Checkov check in a changed file at the repo root blocks again instead of warning.
+- **Stranded-task recovery** never fires while a run on the task branch is queued or in progress (a
+  person's re-run of the gate keeps its id and creation time), and judges a gate run by its latest
+  attempt (SEC7-4).
+- **An `agent-added.yml` entry's `added` never changes** (FIX7-4): the pull request gate in the harness
+  repo refuses a changed `added` (a configuration error) and an `added` later than tomorrow, so a
+  postponed date is always "stretched" (needs an `owner:`, listed every nightly).
+- **An agent-added code scanning job must name its languages** (review round 8, SEC8-1): an init step
+  with an empty or blank `languages` (CodeQL then detects the languages itself), or none, is refused;
+  every input an added workflow step sets must hold a value, and a `need:` input of
+  `agent-workflow-actions.yml` must be set and not empty. EST-07 holds no agent-added scan's alerts while
+  any workflow has a scan whose languages cannot be read.
+- **CodeQL language aliases count as one language** (SEC8-2): `javascript`, `typescript` and
+  `javascript-typescript` (also `c`/`cpp`/`c-cpp`, `java`/`kotlin`/`java-kotlin`, `csharp`/`c#`) are
+  compared as one when an agent adds a scan and when EST-07 holds alerts, so a second alias never gets a
+  fresh 56-day window.
+- **A list input of a scan step is read as CodeQL reads it** (review round 9, SEC9-1): `languages` and
+  `queries` are split on commas only, so an agent change that writes `security-extended
+  security-and-quality`, one value per line, a leading or trailing comma or a repeated value (which
+  would stop the scan at its init step) is refused, on a new step and on the init step of a scan that
+  exists. An existing step may only gain well-formed values.
+- **Two aliases of one CodeQL extractor added in one change are refused** (SEC9-2), such as a
+  `javascript` and a `typescript` job: the run-time rule would hold neither.
+- **EST-07 says why an agent-added scan's hold does not apply** (SEC9-3): a notice names the cause (a
+  workflow that does not read, a scan whose languages are not named, another workflow scanning the same
+  language), and the nightly and the weekly backlog report list the entry as "hold suspended" instead
+  of a date still ahead.
+- **EST-07 applies the guard's job shape at run time** (SEC9-4): a registered workflow with a code
+  scanning job whose matrix and `languages` differ, or that sets a `category`, holds none of its alerts
+  (a notice says so). A `languages` of only a byte order mark counts as not named.
+
 ## 4.0.0-beta.3 (23 Dec 2026)
 
 **The third beta of 4.0.0**: fixes from the beta.2 release review, a stricter WF-02, and agents that

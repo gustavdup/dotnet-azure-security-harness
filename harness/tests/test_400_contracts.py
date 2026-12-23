@@ -442,7 +442,9 @@ def test_every_signal_kind_has_a_detector_module():
 
 SI_COMMANDS = {"switch", "detect", "triage", "role", "publish", "decide", "code", "push", "assign", "approve-runs", "judge",
                "apply-review", "outcome", "rollback", "lessons", "ignore", "backlog-report", "finding-issues", "status",
-               "doctor", "health"}
+               "doctor", "health",
+               # 4.0.0-beta.4 (group L): the missed-secret detector's input (si-secret-alerts)
+               "secret-alerts", "secret-alerts-match"}
 CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md"}
 
 
@@ -484,7 +486,7 @@ def test_switch_command_and_configuration_errors(tmp_path):
     repo = _repo_with_settings(tmp_path, "enabled: true\n")
     out = tmp_path / "gh_out"
     p = _run(["self-improve", "switch", "--github-output"], {names.VAR_SWITCH: "on", "GITHUB_OUTPUT": str(out)}, cwd=repo)
-    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\n"
+    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\nmissed_secrets=on\n"
     (tmp_path / "b").mkdir()
     bad = _repo_with_settings(tmp_path / "b", "per_issue: {max_attempts: 9}\n")
     p = _run(["self-improve", "decide", "--issue", "1", "--out", "o"], {names.VAR_SWITCH: "on"}, cwd=bad)
@@ -629,8 +631,10 @@ def test_si_rows_are_typed_and_never_collector_rows():
     assert not set(collect.SI_COLUMNS) & set(collect.SEND_COLUMNS) and not set(collect.SI_COLUMNS) & set(collect.COLLECTOR_TYPES)
     for cols in collect.SI_COLUMNS.values():
         assert not {"due", "route", "page", "state", "kev", "RecordType", "TimeGenerated"} & set(cols)
+        # beta.4 (group M): the issue rows and the detector kind use columns the table had before schema 4.
         assert set(cols) - set(collect.SI_NEW_COLUMNS) <= set(collect._COMMON) | {
-            "issue_number", "pr_number", "dedup_key", "attempt", "outcome", "reason", "check_id", "last_run"}
+            "issue_number", "pr_number", "dedup_key", "attempt", "outcome", "reason", "check_id", "last_run",
+            "source", "mode", "title", "opened_at", "age_days", "row_count"}
 
 
 # ---------------------------------------------------------------- plants fragments

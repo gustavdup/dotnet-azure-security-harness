@@ -33,11 +33,32 @@ class Outcome:
     backlog_findings: int = 0
     detail: str = ""
     findings: list[dict] = field(default_factory=list)
+    # D14: findings of a rule a self-improvement task added, in code that was already there, before the
+    # rule's agent-added.yml date. Written as the extra key WINDOW_FINDINGS (only when above 0); a FAIL
+    # with only these warns (aggregate._classify), whatever the check's mode.
+    window_findings: int = 0
+    # FIX7-1: lines shown on every run, also on PASS (result.NOTICE_KEY; the report's Notices list).
+    notice: list[str] = field(default_factory=list)
 
     def finish_kwargs(self) -> dict:
-        return {"status": self.status, "reason": self.reason, "passed": self.passed, "total": self.total,
-                "new_findings": self.new_findings, "backlog_findings": self.backlog_findings,
-                "detail": self.detail[:400]}
+        out = {"status": self.status, "reason": self.reason, "passed": self.passed, "total": self.total,
+               "new_findings": self.new_findings, "backlog_findings": self.backlog_findings,
+               "detail": self.detail[:400]}
+        if self.window_findings > 0:
+            out["window_findings"] = self.window_findings
+        if self.notice:
+            from .result import notice_value
+            out["notice"] = notice_value(self.notice)
+        return out
+
+
+WINDOW_REASON = "agent_rule_window"
+
+
+def window_finding(f: dict, until) -> dict:
+    """Mark a finding as one of an agent-added rule in its window (D14): announced, never blocking yet."""
+    return {**f, "blocks_from": until.isoformat(), "via": "agent-added",
+            "message": f"(new rule, blocks from {until.isoformat()}) " + str(f.get("message") or "")}
 
 
 def _short(items, n=5) -> str:
@@ -1024,7 +1045,8 @@ def semgrep_not_scanned(data: dict, read_source=None) -> tuple[list[str], list[s
 
 def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str],
                   locked: LockedRules | None = None, today: date | None = None,
-                  suppressed: dict[str, str] | None = None, read_source=None) -> dict[str, Outcome]:
+                  suppressed: dict[str, str] | None = None, read_source=None,
+                  windows: dict | None = None) -> dict[str, Outcome]:
     """PR-02 (registry packs and a product's own rules), PR-02-HX (the harness's own SAST rules,
     harness-* other than harness-abp-*, plus the locked community rules from their enforce_from
     date) and PR-05 (harness-abp-* guard rules).
@@ -1033,6 +1055,9 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     Otherwise findings whose fingerprint is in the dated baseline are backlog, except PR-02-HX
     findings (the harness's own rules and a locked community rule once enforced): the baseline
     never covers those (3.3.0; an exception is a PR-02-HX fingerprint suppression only).
+    windows: {(check, rule id): date} of rules a self-improvement task added (agentadded.rule_windows,
+    D14). On a full scan, a finding of such a rule that would be new is a window finding until the date
+    (WINDOW_FINDINGS, warns). On a pull request (diff_aware) every finding is new and blocks.
     suppressed: active fingerprint suppressions (policy.fingerprint_suppressions()): PR-02-HX entries by
     the bare finding_fingerprint apply to PR-02-HX findings and to a locked rule's findings before its
     date (in PR-02); PR-02 entries (key policy.PR02_KEY + fingerprint, 4.0.0, TODO row 59) apply to the
@@ -1062,7 +1087,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         # A full scan that read no file is no pass (an ignore file or exclude took everything out).
         o = Outcome("ERROR", "semgrep_nothing_scanned", detail="Semgrep scanned 0 files")
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
-    buckets = {c: {"new": [], "backlog": []} for c in SEMGREP_CHECKS}
+    buckets = {c: {"new": [], "backlog": [], "window": []} for c in SEMGREP_CHECKS}
     found: dict[str, list[dict]] = {c: [] for c in SEMGREP_CHECKS}
     excepted: dict[str, list[str]] = {c: [] for c in SEMGREP_CHECKS}
     for r in results:
@@ -1097,6 +1122,11 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         # A PR-02-HX finding (a harness-* rule, or a locked rule once enforced) is never backlog: the
         # dated baseline does not cover it (3.3.0). Its only exception is a fingerprint suppression.
         kind = "backlog" if (not diff_aware and fp in baseline and check != "PR-02-HX") else "new"
+        # A locked community rule never gets a window (SEC7-1), whatever the registry says.
+        is_locked = bool(locked) and rule in locked.rules
+        until = (windows or {}).get((check, rule)) if not diff_aware and kind == "new" and not is_locked else None
+        if until:
+            kind = "window"
         buckets[check][kind].append(item)
         # Rule id only, plus the rule message for PR-05 (ABP guard) and PR-02-HX (3.2.0: the PR-02-HX
         # cell showed only the rule id). Never the matched lines.
@@ -1109,14 +1139,18 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
             # Announce (display only): from `when` this finding reports to PR-02-HX and always blocks.
             f["blocks_from"] = when.isoformat()
             f["message"] = f"(blocks as PR-02-HX from {when.isoformat()}) " + f["message"]
+        if until:
+            f = window_finding(f, until)
         found[check].append(f)
     out = {}
     for check, b in buckets.items():
         note = f"; suppressed: {_short(excepted[check])}" if excepted[check] else ""
-        if b["new"] or b["backlog"]:
-            out[check] = Outcome("FAIL", "new_findings" if b["new"] else "backlog_only", 0, 1,
+        if b["new"] or b["backlog"] or b["window"]:
+            out[check] = Outcome("FAIL", "new_findings" if b["new"] else "backlog_only" if b["backlog"] else WINDOW_REASON, 0, 1,
                                  new_findings=len(b["new"]), backlog_findings=len(b["backlog"]),
-                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]) + note, findings=found[check])
+                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]
+                                               + [f"(new rule, warns until its date) {x}" for x in b["window"]]) + note,
+                                 findings=found[check], window_findings=len(b["window"]))
         else:
             pnote = f"; partly parsed (the rest of the file was scanned): {_short(partial)}" if partial else ""
             out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1, detail=(note + pnote).lstrip("; "))
@@ -1146,6 +1180,17 @@ def locked_findings(report: Path, locked: LockedRules, today: date, read_source=
 CHECKOV_CUSTOM_DIR = "harness/github/pr-gate/PR-07-checkov/custom-checks"
 CHECKOV_CUSTOM_DIR_IN_HOME = CHECKOV_CUSTOM_DIR.removeprefix("harness/")  # under HARNESS_HOME; /harness/... in the scanner container
 CHECKOV_CANARY = "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
+
+
+def repo_path(path) -> str:
+    """A repo-relative path in one form (SEC7-3): no leading ./ or /, no ./ or // inside, so a scan of the
+    repo root (app.yml infra_dir: .) gives main.bicep, as git diff does."""
+    import posixpath
+    p = str(path or "").strip().replace("\\", "/")
+    if not p:
+        return ""
+    p = posixpath.normpath(p).lstrip("/")
+    return "" if p == "." else p
 
 
 def custom_check_ids(custom_dir: Path) -> list[str]:
@@ -1186,7 +1231,8 @@ def checkov_suppression_match(active: list[Suppression], check_id: str, resource
 
 
 def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "",
-                  suppressions: list[Suppression] | None = None) -> Outcome:
+                  suppressions: list[Suppression] | None = None, windows: dict | None = None,
+                  changed: set | None = None) -> Outcome:
     """PR-07. The baseline is applied here, not with checkov --baseline: Checkov 3.4.15 writes an
     empty report (no summary) when --baseline is given and nothing fails, which reads as
     "nothing scanned". A failed check whose (file, resource, check_id) is in the dated baseline
@@ -1194,7 +1240,11 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
 
     Suppressions: only suppressions.yml counts. A failed check covered by an active PR-07 entry is
     left out; a check skipped in the code (`checkov:skip`) is a new finding unless an active PR-07
-    entry covers it, so a skip comment alone never passes."""
+    entry covers it, so a skip comment alone never passes.
+
+    windows: {check id: date} of the custom checks a self-improvement task added (D14), still before
+    their date. A failed check of one in a file the pull request does not change (changed: repo-relative
+    paths; None off a pull request: every file) is a window finding (WINDOW_FINDINGS, warns)."""
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -1202,12 +1252,15 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
     active = list(suppressions or [])
     runs = data if isinstance(data, list) else [data]
     failed, passed_n, parse_errors, backlog_hits = [], 0, 0, 0
+    window: list[str] = []
     suppressed: list[str] = []
     found: list[dict] = []
 
     def where(c):
         fpath = c.get("file_path", "").lstrip("/")
-        return f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None
+        return repo_path(f"{scan_dir}/{fpath}" if scan_dir and fpath else fpath) or None
+
+    changed_n = None if changed is None else {repo_path(x) for x in changed}
 
     for run in runs:
         if not isinstance(run, dict):
@@ -1223,6 +1276,14 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
                 continue
             if baseline_keys is not None and (c.get("file_path", "").lstrip("/"), c.get("resource", ""), c.get("check_id")) in baseline_keys:
                 backlog_hits += 1
+                continue
+            until = (windows or {}).get(str(c.get("check_id")))
+            if until and (changed_n is None or where(c) not in changed_n):
+                window.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}")
+                found.append(window_finding({"file": where(c), "line": (c.get("file_line_range") or [None])[0],
+                                             "rule": c.get("check_id"),
+                                             "message": f"{c.get('check_id')}: {c.get('check_name', '')} ({c.get('resource', '')})"},
+                                            until))
                 continue
             failed.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}:{(c.get('file_line_range') or [0])[0]}")
             found.append({"file": where(c), "line": (c.get("file_line_range") or [None])[0],
@@ -1240,14 +1301,19 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
         backlog_count = backlog_hits
     if parse_errors:
         return Outcome("ERROR", "checkov_parsing_errors", detail=f"{parse_errors} files could not be parsed")
-    if not runs or (passed_n == 0 and not failed and not backlog_count and not suppressed):
+    if not runs or (passed_n == 0 and not failed and not backlog_count and not suppressed and not window):
         return Outcome("ERROR", "checkov_nothing_scanned")
     note = f"; suppressed: {_short(suppressed)}" if suppressed else ""
+    if window:
+        note += f"; new rule, warns until its date: {_short(window)}"
     if failed:
         return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count,
-                       detail=_short(failed) + note, findings=found)
+                       detail=_short(failed) + note, findings=found, window_findings=len(window))
     if backlog_count:
-        return Outcome("FAIL", "backlog_only", 0, 1, backlog_findings=backlog_count, detail=f"{backlog_count} baseline findings remain" + note)
+        return Outcome("FAIL", "backlog_only", 0, 1, backlog_findings=backlog_count, detail=f"{backlog_count} baseline findings remain" + note,
+                       findings=found, window_findings=len(window))
+    if window:
+        return Outcome("FAIL", WINDOW_REASON, 0, 1, detail=note.lstrip("; "), findings=found, window_findings=len(window))
     return Outcome("PASS", "ok", 1, 1, detail=note.lstrip("; "))
 
 
@@ -1348,7 +1414,7 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
     and block after it, or at once under `block`. A new finding still blocks; an ERROR stays ERROR."""
     if not items:
         return o
-    if o.status == "FAIL" and not o.new_findings and not o.backlog_findings:
+    if o.status == "FAIL" and not o.new_findings and not o.backlog_findings and not o.window_findings:
         # A FAIL with no counts (a failed restore) blocks under block-new; strays added as backlog
         # must not turn it into a backlog-only warning: it counts as one new finding.
         o = Outcome(o.status, o.reason, o.passed, o.total, 1, 0, o.detail, list(o.findings))
@@ -1358,7 +1424,7 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
         return Outcome("FAIL", reason, 0, 1, backlog_findings=len(items), detail=text + (f"; {o.detail}" if o.detail else ""),
                        findings=found)
     return Outcome(o.status, o.reason, o.passed, o.total, o.new_findings, o.backlog_findings + len(items),
-                   text + (f"; {o.detail}" if o.detail else ""), list(o.findings) + found)
+                   text + (f"; {o.detail}" if o.detail else ""), list(o.findings) + found, window_findings=o.window_findings)
 
 
 # Test methods, read from the source (G6, F-NEW-5): the attribute, then the method's name.

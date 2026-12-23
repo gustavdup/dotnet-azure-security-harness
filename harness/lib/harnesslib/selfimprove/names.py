@@ -149,6 +149,7 @@ def fingerprint_from_body(body: str) -> str | None:
 # ------------------------------------------------------------------ Azure rows (collect.py SI_COLUMNS)
 RECORD_EVENT = "self_improve_event"     # one row per step (plan 4.7)
 RECORD_STATUS = "self_improve_status"   # one nightly row per repo, sent when the switch is off too
+RECORD_ISSUE = "self_improve_issue"     # one nightly row per task issue, plus a marker row per listing (beta.4)
 
 # ------------------------------------------------------------------ files
 SETTINGS_FILE = "self-improve.yml"           # .harness/self-improve.yml (harness/config/ holds the defaults)

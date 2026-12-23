@@ -272,8 +272,11 @@ ACCEPTANCE_BY_CATEGORY = {
     "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
     "missing-test": "Only new test files and test data in test folders; no existing test is changed or skipped; no test runner, build or package settings file.",
     "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
-    "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
-    "harness-fix": "Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED.",
+    "new-gate": ("The new check has unit tests, a plant that is BLOCKED and a passing control, and docs. It starts as "
+                 "block-new: its harness/config/agent-added.yml entry dates its backlog 56 days ahead, it reports new and "
+                 "backlog counts (agentadded.split()), and a test shows an existing finding warns before that date."),
+    "harness-fix": ("Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED. "
+                    "A rule or scan it adds has its own harness/config/agent-added.yml entry (block-new for 56 days)."),
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",
@@ -514,7 +517,13 @@ def _hand_to_person(gh, repo: str, n: int, labels: list) -> None:
 def _route(signal: Signal):
     from . import routing
     try:
-        return routing.route(signal.category, list(signal.affected) + list(signal.allowed_paths), routing.owners_path())
+        r = routing.route(signal.category, list(signal.affected) + list(signal.allowed_paths), routing.owners_path())
+        if signal.kind == "missed-secret":
+            # A secret the gate let through: the Security owner is assigned too, whatever the category.
+            for who in routing.owner_logins(routing.ROLE_SEC, routing.owners_path()):
+                if who not in r.assignees:
+                    r.assignees.append(who)
+        return r
     except Exception:  # noqa: BLE001 - an unreadable owners.yml never stops the issue (HX-POLICY reports it)
         return routing.Route()
 
@@ -686,7 +695,9 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
         line += "; issue only: a person makes this change (no AI role, no go-ahead)"
     set_status(gh, repo, n, None, [line], fields={"State": "needs a person" if signal.issue_only else "new",
                                                   "Fingerprint": fp, ROUTE_FIELD: route_key(signal)})
-    audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
+    # source: the detector (model.SignalKind), for the dashboard's issue-only items by kind (beta.4).
+    audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo,
+          source=signal.kind)
     return n
 
 

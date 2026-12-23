@@ -455,7 +455,13 @@ must never only warn (4.0.0).
 
 **A check a `rollout.yml` does not list yet** (4.0.0) runs as: HX-COVERAGE and HX-FLAKY `warn`,
 PR-01-JS and PR-11 `block-new`, every other check `block` (PR-10 included). Add the new entries from
-`harness/templates/settings/rollout.yml` with their dates.
+`harness/templates/settings/rollout.yml` with their dates. A check a self-improvement task added
+(4.0.0-beta.4, DECISIONS-4.0 D14) runs as `block-new` with the `backlog_blocks_from` date of its entry
+in the harness's `harness/config/agent-added.yml` (added + 56 days): new findings block at once,
+existing ones from that date. List the id in `.harness/rollout.yml` to choose another mode. A rule an
+agent added to an existing check warns on its existing findings until its date even when the check is
+locked (the report says "(new rule, blocks from <date>)"); only the harness's own registry grants that,
+never a repo's settings ([SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md#what-an-agent-adds-starts-as-block-new)).
 
 **Switching a check off** (4.0.0): `gates.<id>.enabled: false` in `rollout.yml`, with `owner` and
 `note`, stops a check that does not fit the repo; it is listed as "not running" on every run. Never
@@ -1347,7 +1353,7 @@ job id `verdict` or the name "Final verdict" (or the old name `verdict`), the ca
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `4.0.0-beta.3 (OWNER/dotnet-azure-security-harness)`; anything else (for
+version and source, for example `4.0.0-beta.4 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1537,20 +1543,20 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.ghc
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v4.0.0-beta.3, the harness at `OWNER/dotnet-azure-security-harness` and the product
+The examples use release v4.0.0-beta.4, the harness at `OWNER/dotnet-azure-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v4.0.0-beta.3 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.3 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.4 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
    remote; `install-callers` in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)
    does it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v4.0.0-beta.3`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v4.0.0-beta.4`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
@@ -1764,7 +1770,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.3 --repo OWNER/dotnet-azure-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.4 --repo OWNER/dotnet-azure-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1783,7 +1789,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.3@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.4@sha256:<digest> \
   --repo OWNER/dotnet-azure-security-harness \
   --signer-workflow OWNER/dotnet-azure-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners

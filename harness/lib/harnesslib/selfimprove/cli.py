@@ -89,6 +89,11 @@ SELF_IMPROVE: dict[str, tuple] = {
                        [_a("--out", default="", help="also write the report here")]),
     "finding-issues": (f"{PKG}.issues", "cmd_finding_issues", "C2", "one issue per nightly finding (row 16)",
                        [_a("--verdict", required=True)]),
+    "secret-alerts": (f"{PKG}.detect_secrets", "cmd_collect", "D2",
+                      "missed-secret input: read the secret scanning alerts (App token), write the facts and the commits to scan",
+                      [OUT]),
+    "secret-alerts-match": (f"{PKG}.detect_secrets", "cmd_match", "D2",
+                            "missed-secret input: mark the alert locations the Gitleaks report covers", []),
     "status": (f"{PKG}.health", "cmd_status", "C1", "switch, provider, roles, credentials (names), open tasks, last run",
                [_a("--json", action="store_true"), _a("--out", default="")]),
     "doctor": (f"{PKG}.health", "cmd_doctor", "C1", "everything status shows, plus what is missing or not honoured",
@@ -204,8 +209,12 @@ def cmd_switch(a) -> int:
     from . import config
     if getattr(a, "live", False):
         return _switch_live(a)
-    s = config.switch_state(os.environ, _settings())
-    lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}"]
+    settings = _settings()
+    s = config.switch_state(os.environ, settings)
+    # The missed-secret detector's own switch (SEC7-6): off skips the si-secret-alerts job, so no App
+    # token is minted and no alert is read for a detector that is off.
+    ms = (getattr(settings, "missed_secrets", None) or {}).get("enabled", True) is not False
+    lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}", f"missed_secrets={'on' if ms else 'off'}"]
     print("\n".join(lines))
     if a.github_output and os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

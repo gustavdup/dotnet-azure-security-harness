@@ -410,6 +410,35 @@ def _scalar_text(v) -> str | None:
     return None
 
 
+# Plain ASCII white space only: the trim of a list value. A value of a list input is an ASCII id, so any
+# other character (Unicode white space, a byte order mark, a control character) is refused rather than
+# trimmed: Python's and JavaScript's ideas of white space differ.
+_JS_TRIM = re.compile(r"^[ \t\r\n]+|[ \t\r\n]+$")
+_NOT_PLAIN = re.compile(r"[^\x20-\x7e\t\r\n]")
+
+
+def list_values(text: str) -> tuple[list, str]:
+    """(values, problem) of a list input, split the way the action splits it (SEC9-1): CodeQL splits
+    `languages` and `queries` on commas only and trims each part. So a value holding white space inside
+    (`a b`, one value per line) is one value CodeQL does not know, and an empty part (`a,`, `,a`, `a,,b`)
+    is an empty value: both stop the scan at its init step. Refused, as is a value given twice."""
+    bad = _NOT_PLAIN.search(str(text))
+    if bad:
+        return [], f"holds the character U+{ord(bad.group()):04X} (a list value is plain ASCII)"
+    parts = [_JS_TRIM.sub("", p) for p in str(text).split(",")]
+    if not any(parts):
+        return [], "is an empty list (set at least one value)"
+    if not all(parts):
+        return [], "has an empty value (a leading, trailing or doubled comma; values are comma separated)"
+    spaced = next((p for p in parts if re.search(r"[ \t\r\n]", p)), None)
+    if spaced is not None:
+        return [], (f"value {spaced[:40]!r} holds white space (the action splits on commas only: "
+                    "separate values with a comma)")
+    if len(set(parts)) != len(parts):
+        return [], "names a value twice"
+    return parts, ""
+
+
 def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, added_matrix: dict | None = None) -> list:
     """One with: value of an added step (or the added part of an existing list input)."""
     rx = next((r for k, r in entry["inputs"].items() if fnmatch.fnmatchcase(key, k)), None)
@@ -418,6 +447,9 @@ def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, adde
     text = _scalar_text(value)
     if text is None:
         return [f"{where}: input {key} is not a plain value"]
+    if not text.strip():
+        # SEC8-1: an action reads an empty input as not set (codeql init then detects the languages itself)
+        return [f"{where}: input {key} is empty (set a value; an empty input means the action decides)"]
     m = _MATRIX_REF.fullmatch(text.strip())
     if m:
         name = m.group(1)
@@ -425,10 +457,14 @@ def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, adde
             return [f"{where}: input {key} names matrix.{name}, which the job does not have"]
         vals = (added_matrix or {}).get(name, matrix[name]) if added_matrix is not None else matrix[name]
         values = [_scalar_text(x) for x in vals]
+        if not values:
+            return [f"{where}: input {key} names matrix.{name}, which has no values"]
     elif "${{" in text:
         return [f"{where}: input {key}: an expression inside a longer value"]
     elif key in entry["list_inputs"]:
-        values = [t for t in re.split(r"[\s,]+", text) if t]
+        values, problem = list_values(text)
+        if problem:
+            return [f"{where}: input {key} {problem}"]
     else:
         values = [text]
     bad = [v for v in values if v is None or not rx.fullmatch(v)]
@@ -468,7 +504,8 @@ def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, m
         if _scalar_text(with_.get(k)) != v:
             out.append(f"{where}: {action} needs with: {k}: {v}")
     for k in entry.get("need") or ():
-        if k not in with_:
+        # SEC8-1: set and not empty (an empty or blank value is the same as not set for the action)
+        if k not in with_ or not (_scalar_text(with_.get(k)) or "").strip():
             out.append(f"{where}: {action} needs with: {k} (set it; nothing is detected for an added step)")
     if "timeout-minutes" in step and not (type(step["timeout-minutes"]) is int and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes must be 1 to {MAX_TIMEOUT}")
@@ -719,12 +756,24 @@ def _existing_step_problems(bs, hs, where: str, cfg: dict, matrix: dict) -> list
             if entry is None or ik not in entry["list_inputs"] or "${{" in str(bv) + str(hv):
                 out.append(f"{where}.with.{ik}: changed (only a list input of an action in {CONFIG_REL} may gain values)")
                 continue
-            bt = [t for t in re.split(r"[\s,]+", str(bv)) if t]
-            ht = [t for t in re.split(r"[\s,]+", str(hv)) if t]
+            if _scalar_text(hv) is None or _scalar_text(bv) is None:
+                out.append(f"{where}.with.{ik}: not a plain value")
+                continue
+            # SEC9-1: the new value is read the way the action reads it, and must be well formed whatever it
+            # gains; the base value is read leniently (a person may have written it another way).
+            ht, problem = list_values(_scalar_text(hv))
+            if problem:
+                out.append(f"{where}.with.{ik}: {problem}")
+                continue
+            bt = [t for t in (_JS_TRIM.sub("", x) for x in _scalar_text(bv).split(",")) if t]
             if any(t not in ht for t in bt):
                 out.append(f"{where}.with.{ik}: a value was removed")
                 continue
-            out += _input_problems(entry, str(ik), ", ".join(t for t in ht if t not in bt), f"{where}.with", matrix)
+            gained = [t for t in ht if t not in bt]
+            if not gained:
+                out.append(f"{where}.with.{ik}: changed but gains no value (an existing step may only gain values)")
+                continue
+            out += _input_problems(entry, str(ik), ", ".join(gained), f"{where}.with", matrix)
     return out
 
 
@@ -982,7 +1031,8 @@ def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=
 def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> list:
     """detect_coverage.AGENT_FIX_ROUTES: a code scanning gap in the harness repo that an action of the
     list can read (the capability table names a tool whose action is listed, and a base workflow pins
-    it) becomes a normal task: May change SCAN_WORKFLOW and the CHANGELOG. [] when it does not apply."""
+    it) becomes a normal task: May change SCAN_WORKFLOW, the agent-added registry (its new entry starts the
+    job's alerts as block-new, D14) and the CHANGELOG. [] when it does not apply."""
     if not is_harness_repo or KIND not in tuple(editable_kinds or ()) or cat not in ("harness-fix", "new-gate") \
             or repo_root is None or gap.needs != "code-scanning" or gap.area not in ("language", "files") or not gap.tools:
         return []
@@ -1017,4 +1067,4 @@ def scan_route(gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=(
         text = p.read_bytes().decode("utf-8", "replace")
         if locked_by_content(text) or problems(text, text, SCAN_WORKFLOW, (SCAN_WORKFLOW,), repo_root):
             return []
-    return [SCAN_WORKFLOW, "harness/CHANGELOG.md"]
+    return [SCAN_WORKFLOW, "harness/config/agent-added.yml", "harness/CHANGELOG.md"]

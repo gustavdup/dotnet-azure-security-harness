@@ -199,6 +199,12 @@ Two rows are the verdict's own, not checks in `checks.yml`:
 
 More in the comment: a pass with warned checks reads "PASSED WITH n WARNINGS" and gets the label
 `harness: warnings`; from 14 days before a gate flips, a "Blocks soon" line names the date and the count.
+The run summary of a verdict (the nightly's too) has a **Notices** list: lines a check asks to show on
+every run, also when it passes (result key `NOTICE`, since 4.0.0-beta.4). Today these are what
+self-improvement added: from 14 days before an agent-added check's, rule's or scan's date HX-SELFIMPROVE
+names it and the date (EST-07 counts a scan's held alerts in the harness repo), and every date a person
+stretched past added + 56 days is listed with its owner, so a postponed check is never silent. The weekly
+backlog report issue has the same lines under "Agent-added checks: blocking soon or postponed".
 Pull requests from forks (and Dependabot pull requests whose token stays read-only) get the report in the
 job summary instead of a comment.
 
@@ -484,10 +490,10 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 
 | Reason | What it means | What a person does |
 | --- | --- | --- |
-| `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code | A person makes that change in their own pull request, or closes the agent's |
-| `outside_category` | A file the task's category does not allow | Close it, or narrow the task |
+| `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code, the Gitleaks configuration (secret detection rules: a person's change only, 4.0.0-beta.4) | A person makes that change in their own pull request, or closes the agent's |
+| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.4) a check, rule or code scanning job added without its own new `harness/config/agent-added.yml` entry, with another date than added + 56 days, or an addition to a licence list | Close it, or narrow the task; a person may add the entry or set another date |
 | `no_go_ahead` | The task needs a person's go-ahead on its issue | Give the go-ahead (below) if the change is wanted |
-| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, ...) | Close it; the agent may not do that |
+| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `window_added`: an `agent-added.yml` entry for something the change does not add, `window_changed`: an existing entry changed or removed, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
 Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
@@ -685,7 +691,9 @@ repo's own files, added by an agent under the additive rule when the coverage ch
 listed scanning action can read. Triggers: `pull_request`, `push` (the default branch) and `schedule`
 (cron `23 5 * * 1`, Mondays 05:23 UTC). Each job reads the code and writes code scanning results only
 (`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
-not to the verdict. A person reviews and merges the pull request that adds or extends it.
+not to the verdict. A person reviews and merges the pull request that adds or extends it. Each job it
+adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
+the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines.
 
 #### `release.yml`
 
@@ -711,7 +719,13 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 (a job-level condition, so the run is skipped otherwise) and `.harness/self-improve.yml` says
 `enabled: true`. Triggers:
 
-- `schedule` (weekly): the scan with every detector, the health check and the status row;
+- `schedule` (weekly): the scan with every detector, the health check and the status row. The scan
+  also runs `si-secret-alerts` (environment `harness-self-improve`, no AI): the harness GitHub App's
+  token, scoped to Secret scanning alerts: read, lists the secret scanning alerts (the secret hidden),
+  and the gate's own Gitleaks command checks the commits they name. An alert Gitleaks does not report
+  becomes an issue for a person (rotate first, then decide on a Gitleaks rule; never the secret in
+  the issue). Without that App permission the job says what to grant and the detector does not run
+  ([SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md#what-finds-the-work-detectors));
 - `workflow_dispatch`, inputs `task` (`scan`, `manual`, `report` for the monthly lessons, `health`),
   and for `manual` either `category` and `text` (a short request) or `issue` (an existing issue
   number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty), and
@@ -983,7 +997,7 @@ what it shows:
 | Dashboard | Resource | What you use it for | Deployed by |
 | --- | --- | --- | --- |
 | **Action needed** | `<DASHBOARD_NAME>-action-needed` | Start here every morning: open findings, overdue items, pages, suppressions expiring, gates about to block | `setup.sh github-dashboards`, redeployed by every upgrade |
-| **Harness health** | `<DASHBOARD_NAME>-health` | Is the harness itself working: missed runs, ERRORs, versions and updates, drifted harness resources; since 4.0.0 a **Self-improvement** row (per repo: on or off, open tasks, stops in 7 days, the last weekly run, spend, limits) | `setup.sh github-dashboards` |
+| **Harness health** | `<DASHBOARD_NAME>-health` | Is the harness itself working: missed runs, ERRORs, versions and updates, drifted harness resources; since 4.0.0 a **Self-improvement** row (per repo: on or off, open tasks, stops in 7 days, the last weekly run, spend, limits) and since 4.0.0-beta.4 an **Issues** row (the harness's own issues by state and category, which need a person and why, age, opened and closed per week, agent pull request outcomes, attempts, review rounds and spend per task) | `setup.sh github-dashboards` |
 | **Pull requests and Actions** | `<DASHBOARD_NAME>-prs-actions` | Gate runs, Dependabot pull requests, Actions usage | `setup.sh github-dashboards` |
 | **Azure and Entra** | `<DASHBOARD_NAME>-azure-entra` | Azure and Entra alerts, the log tables' newest rows, the W-4c watch | `setup.sh estate-dashboard`, then the team's |
 
@@ -1322,7 +1336,9 @@ request; a new route needs a matching Azure rule to page.
 Nightly settings. Keys: `kev` (`max_catalogue_age_days` 14, `min_entries` 1000), `dotnet_currency`
 (`grace_days` 0, `eol_warn_days` 60), `github_alerts` (`deadlines` in days: KEV 2, critical 7, high 30,
 medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `auto`, on with the tier
-variables), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
+variables; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
+held until the date of its `harness/config/agent-added.yml` entry, listed as held, and warned about from
+14 days before: from that date these deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
 `token_warn_days` 14). Change a deadline only with the [Security owner]; the defaults suit most teams. In the harness repo only: `repos` (the product repos), `log_exports`
 (EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG), `hx_release`
@@ -1352,7 +1368,9 @@ Self-improvement settings (4.0.0), read from the default branch only; copy
 key is optional; a key left out takes the harness default (`harness/config/self-improve.yml`). Keys:
 `version`, `enabled` (false), `provider`, `code_engine`, `start`, `roles`, `categories`, `per_issue`,
 `limits`, `go_ahead_by`, `handoff_to`, `data` (`approved_by`, `approved_on`, `never_send` globs of files
-never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead). Harness
+never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead),
+`missed_secrets` (`enabled`, default true, the missed-secret detector's own switch; `issues_per_scan`,
+default 5, 1 to 20, its cap of new issues per scan; a switched-off category does not silence it). Harness
 only: `agent_editable_workflows` (the workflow exceptions for agents in the harness repo, with a
 go-ahead: `code-scanning` and `additive`), never read from a repo's own file. Every key and value:
 [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps). Agent-locked.
@@ -1413,6 +1431,21 @@ Harness only, agent-locked. The actions an agent may add to a workflow in the ha
 rule). Keys: `version`, `actions` (each: `uses`, `inputs` with the pattern each value must match,
 `list_inputs`, `require`, `new_jobs_only`) and `pins` (`action`, `sha`: a commit id allowed besides
 those the base commit's workflows already pin). A person adds an action by a reviewed pull request.
+
+#### `agent-added.yml`
+
+Harness only (4.0.0-beta.4, DECISIONS-4.0 D14). What a self-improvement task added, and when its
+existing findings start to block: new findings block at once, existing ones warn until
+`backlog_blocks_from`. Keys: `version`, `checks` (a new check id: an unlisted one runs as block-new
+until the date), `rules` (`check` and `rule`: a Semgrep rule id or a Checkov `HX_` id; its findings in
+code a pull request does not change warn until the date, "(new rule, blocks from <date>)") and `scans`
+(`workflow` and `languages`: EST-07 holds the job's open alerts until the date). Each entry: `added`,
+`backlog_blocks_from`, optional `issue`, `owner`, `note`. An agent writes a new entry with exactly added
++ 56 days and never changes one; a person may set any `backlog_blocks_from` by a reviewed pull request,
+and a date later than added + 56 days needs an `owner:` (every nightly lists it in the run summary's
+Notices list, and the weekly backlog report issue too). `added` never changes once merged and is never later than tomorrow: the pull request gate
+refuses a changed `added` (a configuration error), so a postponed check is never silent. Read from the
+harness's own config only, never from a repo's settings folder.
 
 #### `fix-hints.yml`
 
@@ -1704,6 +1737,37 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    and loses a go-ahead given for the old scope; an issue-only issue an earlier beta opened moves to
    the person's state (`harness-needs-human`). A task that started keeps its scope. Stopped draft pull
    requests from beta.2 are not migrated: close them, or take them over.
+
+**Upgrading from 4.0.0-beta.3 to 4.0.0-beta.4**, for a product repo on the beta channel, in this order
+(the harness repo and the Azure install first: step 4 is a redeploy):
+
+1. `install-callers --version 4.0.0-beta.4 --apply` (above) re-pins the callers. No caller gains a
+   line this time.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` and merge the change by a
+   person's pull request ([Agent instructions](#agent-instructions-agents-md)): the locked path list
+   changed (`agentadded.py`, the Gitleaks configuration). Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale` while self-improvement is on.
+3. The harness GitHub App needs one more repository permission, **Secret scanning alerts: Read**, for
+   the missed-secret detector. Add it in the App's settings (Permissions and events), then accept the
+   changed permissions on each installation (Settings > GitHub Apps > the App > Configure). Without it
+   the weekly scan shows a notice and a red step annotation every week, and that detector does not
+   run; everything else works.
+4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 8), from a
+   clone of the release. Without it the Harness health dashboard has no **Issues** row. No other Azure
+   template changed (no step `core` redeploy: the new issue rows use columns the results table has).
+5. Nothing to set for the missed-secret detector: `missed_secrets` in `.harness/self-improve.yml` is on
+   by default (`enabled: true`, `issues_per_scan: 5`), so issues for a person start with the first
+   weekly scan after step 3 (at most `issues_per_scan` a scan, never counted against `issues_per_run`).
+   Alerts already resolved as a false positive, used in tests or won't fix are not raised;
+   `missed_secrets.enabled: false` switches the detector and its `si-secret-alerts` job off.
+6. `HARNESS_SI_WRITER_LOGINS` must hold the App's bot login (`<app-slug>[bot]`), as the gate already
+   needs: the nightly status now reads it to count the issues the App opened.
+7. A repo that wants another mode for a check an agent added lists the id in `.harness/rollout.yml`
+   (an unlisted agent-added check is block-new until its date, then counts like any other check).
+8. Read the nightly summary's new **Notices** list ([Reading a verdict and the report](#reading-a-verdict-and-the-report)):
+   from 14 days before an agent-added date, and for every date a person stretched, it names the
+   check and the date. A task left `harness-working` by a switch-off in beta.3 is handed over (or
+   resumed by a new go-ahead) at the next decision on its issue: nothing to do by hand.
 
 ### Beta releases (opt in)
 
@@ -2356,7 +2420,8 @@ attempts, never past 6) or `harness-raise:budget` (doubles the budget and the mi
 Overall (`limits`): `auto_starts_per_day` 3, `auto_starts_per_week` 8, `open_agent_prs` 2,
 `spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30.
 Signals an agent task may act on take the `issues_per_run` slots first; issue-only ones (a person
-makes the change, for example a `new-gate` gap found in a product repo) come after them. When
+makes the change, for example a `new-gate` gap found in a product repo) come after them. Missed
+secrets are raised before both and count only against `missed_secrets.issues_per_scan`. When
 one is reached new tasks wait for a person's go-ahead, and the status comment says which limit (for
 example "automatic starts today: 3 of 3"). A day is the UTC calendar day, a week the last 7 days, a
 month the UTC calendar month.
@@ -2421,4 +2486,8 @@ self-improvement is on.
 - The nightly writes a status row per repo; every step writes an audit row (`self_improve_event`) to
   Azure from the default branch. Rules SI-1 to SI-5 ([Alert routes reference](#alert-routes-reference))
   and the **Self-improvement** row of the Harness health dashboard read them: switch, open tasks, stops
-  in 7 days, last weekly run, spend this month.
+  in 7 days, last weekly run, spend this month. The nightly also writes one `self_improve_issue` row per
+  task issue (open, or closed in the last 8 days) and a marker row per listing; with the audit rows they
+  fill the **Issues** row: open issues by state, which need a person and why (with links), the oldest,
+  opened and closed per week, agent pull request outcomes (merged, rejected with the `si-reject` reason,
+  rolled back), and attempts, review rounds and spend per task.

@@ -36,9 +36,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import harness_version
+from . import agentadded, harness_version
 from . import policy as P
 from .result import BASELINE_ALLOWED, FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import notices as result_notices
 
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
@@ -78,12 +79,14 @@ class Row:
     total: int = 0
     new_findings: int = 0
     backlog_findings: int = 0
+    window_findings: int = 0   # D14: findings of an agent-added rule still in its window (WINDOW_FINDINGS)
     days_left: int | None = None
     page: bool = False
     severity: str = "high"
     detail: str = ""
     turn_on: str = ""  # optional checks: how to switch it on (checks.yml turn_on)
     findings: list = field(default_factory=list)  # display only, from the findings sidecar
+    notice: list = field(default_factory=list)    # result.NOTICE_KEY: shown on every run, also on PASS (FIX7-1)
 
 
 @dataclass
@@ -140,7 +143,19 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
             return ("NOT_CONFIGURED", r.reason) if c.optional else ("BLOCK", "not_configured_on_required_check")
         return "ERROR", r.reason or "not_run"
     # FAIL
+    if r.new_findings == 0 and r.backlog_findings == 0 and window_count(r) > 0:
+        # D14: only findings of an agent-added rule in code that was already there, before the rule's
+        # date: a warning, whatever the check's mode (even a locked one). A FAIL with no counts blocks.
+        return "WARN", r.reason
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
+
+
+def window_count(r: Result | None) -> int:
+    """WINDOW_FINDINGS of a result (0 when absent or not a number)."""
+    try:
+        return max(0, int(str((r.extra if r else {}).get("WINDOW_FINDINGS", "0") or 0)))
+    except ValueError:
+        return 0
 
 
 def _central_for(config_dir: Path) -> Path:
@@ -211,6 +226,7 @@ def aggregate(
     light: bool = False,
     base_switched_off: set[str] | None = None,
     base_rollout: "P.Rollout | None" = None,
+    base_agent_added: str | None = None,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only.
@@ -226,7 +242,15 @@ def aggregate(
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        rollout = P.load_rollout(f("rollout.yml"), now)   # refuses what the lock table does not allow
+        added = agentadded.load_central(central_dir)       # D14: what self-improvement added (harness config only)
+        if base_agent_added is not None:
+            # FIX7-4: an entry's added never moves (the harness repo's pull requests; base_agent_added: the
+            # registry text at the base commit).
+            moved = agentadded.added_moved(base_agent_added, (central_dir / agentadded.FILE_NAME).read_text(encoding="utf-8")
+                                           if (central_dir / agentadded.FILE_NAME).is_file() else None)
+            if moved:
+                raise P.PolicyError("; ".join(moved))
+        rollout = P.load_rollout(f("rollout.yml"), now, agent_added=added)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
         today = rollout.today(now)
         v.today = today.isoformat()
@@ -284,6 +308,7 @@ def aggregate(
         v.run_id, v.commit = any_r.run_id, any_r.commit
 
     pending_locked: list[dict] = []
+    pending_window: list[dict] = []
     switched_off = rollout.switched_off()
     for c in expected:
         r = results.get(c.id)
@@ -315,8 +340,8 @@ def aggregate(
             outcome=outcome, reason=reason, mode=gate.mode_text,
             passed=r.passed if r else 0, total=r.total if r else 0,
             new_findings=r.new_findings if r else 0, backlog_findings=r.backlog_findings if r else 0,
-            days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
-            turn_on=c.turn_on,
+            window_findings=window_count(r), days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
+            turn_on=c.turn_on, notice=result_notices(r),
         )
         if self_off:
             row.detail = f"{self_off}; {row.detail}".rstrip("; ")
@@ -324,8 +349,11 @@ def aggregate(
         if outcome != "PASS" and r is not None:
             all_found = findings_for(c.id)
             row.findings = all_found[:MAX_REPORT_FINDINGS]
-            # PR-02 findings of a locked rule that moves into PR-02-HX on a date (display only).
-            pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from")]
+            # PR-02 findings of a locked rule that moves into PR-02-HX on a date, and findings of an
+            # agent-added rule in its window (via agent-added, D14). Display only.
+            pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from") and x.get("via") != agentadded.VIA]
+            pending_window += [{**x, "check_id": c.id} for x in all_found if isinstance(x, dict) and x.get("blocks_from")
+                               and x.get("via") == agentadded.VIA]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
@@ -343,6 +371,7 @@ def aggregate(
 
     v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
     v.upcoming_blocks += locked_announcements(pending_locked, today)
+    v.upcoming_blocks += window_announcements(pending_window, today)
 
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
@@ -468,6 +497,24 @@ def locked_announcements(pending: list[dict], today: date) -> list[dict]:
             for d, n in sorted(by_date.items())]
 
 
+def window_announcements(pending: list[dict], today: date) -> list[dict]:
+    """"Blocks soon" for agent-added rules (D14): this run's findings of a rule a self-improvement task
+    added, in code that was already there, which warn until the rule's date. Announced on every run, not
+    only in the last 14 days, as for the locked rules."""
+    by: dict[tuple, int] = {}
+    for x in pending:
+        try:
+            d = P.to_date(x.get("blocks_from"), "blocks_from")
+        except P.PolicyError:
+            continue
+        if d > today:
+            k = (d.isoformat(), str(x.get("check_id") or ""), str(x.get("rule") or "?"))
+            by[k] = by.get(k, 0) + 1
+    return [{"kind": "agent-rule", "check_id": cid, "name": f"agent-added rule {rule}", "rule": rule, "date": d,
+             "days_left": (date.fromisoformat(d) - today).days, "findings": n, "what": "existing findings", "owner": "[Dev lead]"}
+            for (d, cid, rule), n in sorted(by.items())]
+
+
 def upcoming_text(u: dict) -> str:
     """One plain line: "In 13 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings"."""
     when = f"In {u['days_left']} day{'s' if u['days_left'] != 1 else ''} ({u['date']})"
@@ -477,6 +524,10 @@ def upcoming_text(u: dict) -> str:
                 f"deserialisation, XXE): {n} finding{'s' if n != 1 else ''} in this run will block then, whatever "
                 f"PR-02's mode or baseline. Fix {'them' if n != 1 else 'it'}, or add a PR-02-HX suppression "
                 f"(python -m harnesslib locked-findings prints the entries)")
+    if u.get("kind") == "agent-rule":
+        n = u.get("findings") or 0
+        return (f"{when} the new rule {u.get('rule')} of {u['check_id']} (added by a self-improvement task) starts to "
+                f"block its {n} existing finding{'s' if n != 1 else ''} in this run (they warn until then)")
     if u["kind"] == "baseline":
         return (f"{when} the {u['name']} expires: HX-POLICY then blocks every pull request until it is renewed "
                 f"or the backlog it covers is fixed")

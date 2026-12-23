@@ -43,6 +43,12 @@ data:                           # AI calls stay off until the team approves send
   approved_on: ""
   never_send: ["**/appsettings.Production.json", "**/*.pfx", "**/*.p12", "**/*.snk", "**/*.key"]
 accepted_gaps: []               # signal, owner, reason, expires (at most 180 days ahead)
+# The missed-secret detector: a GitHub secret scanning alert the gate's Gitleaks scan did not report
+# becomes an issue for a person (never an agent change). A security signal: switching off a category
+# does not silence it, only enabled: false here (or the master switch). At most issues_per_scan new
+# issues per scan (1 to 20); the rest wait for the next scan. They count against this cap only, never
+# against limits.issues_per_run. enabled: false also skips the si-secret-alerts job (no App token).
+missed_secrets: { enabled: true, issues_per_scan: 5 }
 # Harness repo only (never read from a repo's own file): workflows an agent may change, with a
 # person's go-ahead. code-scanning: a code scanning workflow gains values only (plan 4.2, D5), and
 # only when the additive rule below allows the same change (May change line, input allowlist).

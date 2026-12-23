@@ -93,6 +93,8 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `**/guard.yml`
 - `**/locked-rules.yml`
 - `**/.gitleaksignore`
+- `**/gitleaks.toml`
+- `**/.gitleaks.toml`
 - `**/.semgrepignore`
 - `**/.trivyignore`
 - `harness/lib/harnesslib/agentpaths.py`
@@ -100,6 +102,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/agentworkflows.py`
 - `harness/config/agent-workflow-actions.yml`
 - `harness/lib/harnesslib/weaken.py`
+- `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`
 - `harness/lib/harnesslib/selfimprove/**`
 - `harness/lib/harnesslib/aggregate.py`

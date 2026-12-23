@@ -6,9 +6,12 @@
 #   uses:          the action, without the @ pin: owner/repo or owner/repo/path. `*` matches within one part.
 #   inputs:        the `with:` keys an added step may set, each with a regular expression the whole
 #                  value (or each value of a list input) must match. A key not listed is refused.
-#   list_inputs:   inputs that hold a list (comma or space separated): an existing step may only gain values.
+#   list_inputs:   inputs that hold a comma separated list, read as the action reads it: each value is
+#                  trimmed; an empty value, a value holding white space and a repeated value are
+#                  refused. An existing step may only gain values, and its new value must be well formed.
 #   require:       inputs an added step must set to exactly this value.
-#   need:          inputs an added step must set (to a value its pattern allows).
+#   need:          inputs an added step must set to a value that is not empty (and that its pattern allows).
+#                  Every input an added step sets must hold a value: an empty one means the action decides.
 #   new_jobs_only: true when the action may only be added in a job that is new in the same change.
 # An added step's pin must be a full commit id that a workflow of the base commit already uses for the
 # same owner/repo, or one listed under pins: (owner/repo and the 40-character commit id).

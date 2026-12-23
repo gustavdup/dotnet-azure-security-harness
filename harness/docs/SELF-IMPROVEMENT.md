@@ -128,6 +128,7 @@ outcomes and rollback.
 | Deprecations | An action pin archived or two majors behind; runner deprecation notices by fixed pattern; `Deprecation` and `Sunset` API headers; a model id the provider no longer accepts | `harness-fix` |
 | Flaky tests (`HX-FLAKY`) | A test that passed and failed on the same commit, or flips on the default branch with no change | an issue only (a quarantine proposal), never an agent change |
 | Drills | A monthly drill that was not blocked, or blocked for the wrong reason (harness repo only) | `harness-fix` |
+| Missed secret | A GitHub secret scanning alert (open, or resolved in the last 30 days as revoked: a false positive, used in tests, won't fix or a changed custom pattern is a person's decision and is not raised) at a commit location the harness's own Gitleaks scan does not report: the gate let the secret through. Weekly scan only | an issue only for a person, never an agent change (`harness-fix` in the harness repo, assigned to the Security owner; `repo-config` in a product repo, where the secret is rotated: assigned to the Security owner beside the Dev lead) |
 | Manual | A person's request: `workflow_dispatch` with a category and text or an issue number, or the label `harness-improve` from someone in `go_ahead_by` on an issue whose author has write access. For an issue, its title and body become the request, quoted as evidence and capped like the dispatch text; an issue that cannot be read, or has neither, is refused and no task is opened | the chosen category |
 
 The coverage detector knows no specific gap. It builds two inventories and compares them: what
@@ -156,6 +157,40 @@ Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the 
   `harness-go-ahead` added anyway is removed with the reason. Category and fingerprint stay the same,
   so an open issue that has not started is handed over on the next scan (its "Category and risk"
   section is written again and `harness-waiting` comes off).
+- **A missed secret** is always a person's issue (issue only, `harness-needs-human`, State "needs a
+  person", no AI role, no plan, no go-ahead), locked class `secrets` (snooze at most 30 days, never
+  dismissed). The Security owner is assigned, in a product repo beside the Dev lead. The issue says:
+  rotate the secret first, then a person decides whether Gitleaks needs a rule. It never holds the
+  secret or any part of it. Agents never write or change secret-detection rules.
+  - **What it names** depends on the repo's visibility, read from the repo API (unknown counts as
+    public). In a private or internal repo: the alert number and link, the secret type, the file path
+    and line, the commit's short sha and whether push protection was bypassed (yes or no, never who).
+    In a public repo the issue and every artifact (`si-secret-alerts`, `si-signals`, `si-tasks`)
+    hold only the alert number, its link and the secret type: the link shows the rest to people who
+    may see the alert. A path or custom pattern name is shown as code, never as live Markdown.
+  - **Order and cap**: missed secrets are raised first, ahead of agent tasks and other issue-only
+    signals, and count only against their own cap per scan (`missed_secrets.issues_per_scan`, default
+    5, 1 to 20), never against `issues_per_run`: a run of new alerts cannot push the other signals
+    back. The rest are raised on the next scans, with a notice in the run.
+  - **Switch**: `missed_secrets.enabled` (default `true`) in `self-improve.yml`, or the master switch.
+    Switching off a category (`repo-config`, `harness-fix`) does not silence it: the run shows a
+    notice and raises the issue anyway.
+  - **One issue per alert number.** Closed as not planned: not raised again. Closed as completed while
+    the alert stays open: raised once more 30 days after the close, then not again. A snooze brings
+    it back on its date.
+  - **How it reads the alerts**: the job `si-secret-alerts` (weekly scan, environment
+    `harness-self-improve`, no AI) mints the harness GitHub App's token with Secret scanning alerts:
+    read and nothing else (the job token cannot read these alerts), lists the alerts with the secret
+    hidden and keeps only listed fields, then runs the gate's own PR-04 Gitleaks command (git mode,
+    the harness's rules, redacted report kept on the runner) over the commits the alerts name. A
+    location counts as reported when a Gitleaks finding has the same path and commit and overlapping
+    lines; an alert is missed when at least one of its commit locations was scanned and none was
+    reported. Locations in issues, pull requests or wikis, commits the checkout's history (every
+    branch) does not hold, and commits whose own diff adds no line at the location (a merge, a
+    rename: Gitleaks git mode reads only the lines a commit adds) are noted and never counted as
+    missed. The facts the job hands to the detector hold only the missed alerts (kept one day).
+    Without the App, or without its Secret scanning alerts permission, the job stays green, writes a
+    notice naming what to grant, and the detector is listed as not run.
 - With the shipped workflows, no language or file-type code scanning gap is agent-fixable: the
   harness's own scanning workflows are never-editable or carry a `run:` step, and a product repo's
   workflows are always agent-locked. Those gaps are a person's change until an agent route for them
@@ -170,8 +205,8 @@ Risk is fixed in code; settings cannot change it.
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs | existing checks' behaviour, the lock sets |
-| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts | the agent-locked paths |
+| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs; each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
+| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a rule or scan it adds needs its new `agent-added.yml` entry (D14) | the agent-locked paths, an existing `agent-added.yml` entry, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
 the harness creates `harness-si/dep-<n>` at Dependabot's head commit and the agent adds the fix
@@ -282,6 +317,7 @@ stops with the reason.
 | `data` | empty approval; `never_send` key and certificate files and `appsettings.Production.json` | nothing is sent to any provider until `approved_by` and `approved_on` are filled in |
 | `accepted_gaps` | `[]` | `signal`, `owner`, `reason`, `expires` (at most 180 days ahead): a known gap that is not raised |
 | `agent_editable_workflows` | `kind: code-scanning` and `kind: additive` | harness repo only, central file only (section 7); remove a line to turn that exception off |
+| `missed_secrets` | `enabled: true`, `issues_per_scan: 5` | the missed-secret detector's own switch and its cap of new issues per scan (1 to 20); a switched-off category does not silence it |
 
 Ceilings in code, not in the file: at most 6 attempts (raises included) and at most 2 review rounds.
 
@@ -342,7 +378,7 @@ the ready identity, the App's token with Pull requests and Contents write, or th
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
 SEC6-3). What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved`, `no_change` or `push_blocked` (added after the stop), fix the
+go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
@@ -375,7 +411,15 @@ publish, apply-review, judge, approve-runs) also read it now before each write. 
 outside the environment (`si-triage` (opens and updates issues), `si-decide` (the start record and labels), `si-outcome`, `si-rollback`, `si-ignore` and `si-report`) cannot see the token and act on the value the run started with.
 The token expires: once it has expired or lost Variables: read, every job above fails red at its
 switch read until a new one is stored. Off: the job stops there, exit 0, nothing written; a task in progress
-keeps its state (no stop is written while off). Without the reader token, switching off acts from
+keeps its state (no stop is written while off). A task left stranded that way (labelled
+`harness-working`, but the run that last started work on it has ended with no pull request, gate run,
+attempt or stop after it; also a run cancelled or failed before it wrote anything) is noticed by the
+next decision on its issue once the switch is back on (a go-ahead, or a scan that triages it): the
+harness writes the stop it could not write (`switched_off`, with the run's id), which frees its open
+agent work slot. A go-ahead given after that run started resumes the task at once; otherwise the task
+is handed to a person and a new go-ahead retries it. A run still in progress, a run the harness cannot
+read, and the cloud-agent engine (its session works on after its run ends) are never called stranded.
+Without the reader token, switching off acts from
 the next run; each of those jobs prints `gh run cancel <run id>` to stop the run in progress. A
 live read that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
@@ -450,10 +494,11 @@ quarantined test only.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to Pull requests and Contents write, the judge and publish jobs
   that mark a pull request ready or put it back to draft (GitHub refuses both calls without Contents
-  write); all in the environment `harness-self-improve`. The App has Contents, Pull
-  requests and Issues write, Actions and Metadata read (the push and rollback jobs read runs) and,
-  in the harness repo only, Workflows write (its push token always asks for it), down-scoped per
-  job; never Administration.
+  write), and, scoped to Secret scanning alerts read only, the `si-secret-alerts` job of the weekly
+  scan (the missed-secret detector); all in the environment `harness-self-improve`. The App has
+  Contents, Pull requests and Issues write, Actions, Metadata and Secret scanning alerts read (the
+  push and rollback jobs read runs) and, in the harness repo only, Workflows write (its push token
+  always asks for it), down-scoped per job; never Administration.
 - **Every self-improvement secret is an environment secret** in `harness-self-improve`
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
@@ -465,7 +510,8 @@ quarantined test only.
   actions, CODEOWNERS, `.github/hooks`, `.github/agents`, the Copilot and agent instructions
   (`AGENTS.md`, `CLAUDE.md`, `.claude/`), `.gitattributes`, `.gitmodules`, the self-improvement
   settings and ignores, rollout, suppressions, baselines, accepted access, advisory decisions,
-  alert routes, the flaky quarantine, the guard and scanner ignore files, the startup smoke test
+  alert routes, the flaky quarantine, the guard and scanner ignore files, the Gitleaks configuration
+  (secret detection rules are a person's change only, D14), the startup smoke test
   projects and template, the drill table, and in the harness repo the code that judges an agent pull
   request and what products copy and run. No agent pull request and no agent patch may touch them,
   whatever the category. Hooks for Copilot and Claude Code (`harness/selfimprove/hooks/`) refuse
@@ -479,7 +525,11 @@ quarantined test only.
   line added, a plant removed or changed, a test deleted or skipped, `continue-on-error`, a new `if:`
   or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed, a Gitleaks
   or Semgrep allowlist or exclude grown, a `skip_allowlist` entry added, a scanner rule removed, a
-  settings file with a key written twice, a Python function or class defined twice) or `no_task`.
+  settings file with a key written twice, a Python function or class defined twice, an
+  `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
+  entry changed or removed (`window_changed`)) or `no_task`. A check, rule or code scanning job added
+  without its own new `agent-added.yml` entry, or with another date, is `outside_category`
+  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
 - **The workflow exceptions** (harness repo only). Both need a `new-gate` or `harness-fix` task with
@@ -536,7 +586,9 @@ quarantined test only.
   `setup.sh self-improve doctor`, not the nightly. The self-improvement run's own health job
   (`task: health`, and the weekly scan) is a log-only preview without the environment
   `harness-self-improve`: it reports the credentials as not checked in that job
-  (`--no-credentials`), never as missing. Missing self-improvement labels are a note.
+  (`--no-credentials`), never as missing. Missing self-improvement labels are a note. Its detail also
+  lists what self-improvement added and is about to block, and every postponed date
+  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)); never a FAIL.
 
 ### What HX-SELFTEST proves for an agent pull request
 
@@ -567,7 +619,10 @@ names; a runner user can also use `sudo`. The person who reviews the pull reques
 to harness code and tests for anything that touches the test run or its files. Not built: recording
 HX-SELFTEST in a separate job from an artifact, with the floor and the added list computed there
 (that still trusts the JUnit file the pull request's run wrote), and a second run as a user that cannot
-write the runner's temp folder or the Python install.
+write the runner's temp folder or the Python install. The same residual covers a planted suite (SEC8-4):
+the harness self-test runs every `harness/validate/plants/manifest.d/*.yml` fragment in the pull
+request's tree, so a fragment and script a pull request adds run in the job that records HX-SELFTEST;
+the reviewer reads an added fragment and its script like any other change to tests.
 
 ### Workflows an agent may add to
 
@@ -581,7 +636,9 @@ base commit, so a pull request never brings its own.
   central setting `agent_editable_workflows` has `kind: additive`.
 - **What.** Add a workflow file directly in `.github/workflows/` (lower-case name), or extend one that
   is not locked: new jobs, steps at the end of an existing job, new matrix values, new values in a
-  list input (such as code scanning `languages`), new `schedule` entries, a new `push` or
+  list input (such as code scanning `queries`; values separated by commas, as the action splits them:
+  an empty value, a value holding white space or a repeated value is refused, also on a step that
+  exists), new `schedule` entries, a new `push` or
   `pull_request` trigger. Nothing that exists is removed, narrowed or changed; a workflow is never
   deleted or renamed.
 - **Every added step** only `uses:` an action from the list, pinned to a full commit id that a workflow
@@ -590,11 +647,15 @@ base commit, so a pull request never brings its own.
   Docker action. `actions/checkout` always with `persist-credentials: false` and no `ref`,
   `repository`, `path` or `token`. The code scanning `init` and `analyze` actions only in a new job,
   with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts;
-  `init` only with `build-mode: none`, an explicit `languages` input (no autodetect) and interpreted
+  `init` only with `build-mode: none`, an explicit `languages` input (no autodetect: an empty or blank
+  value counts as not set, and every input an added step sets must hold a value) and interpreted
   language ids only: autobuild or a manual build runs the pull request's own build tooling before
   anyone reviews it, and GitHub's reference says the extractors of compiled languages may run build
   logic from the tree even with build mode none (a package restore, Gradle or Maven, build scripts).
   A gap of a compiled language stays a person's change.
+- **Every added code scanning job** (each workflow and language) needs its own new entry in
+  `harness/config/agent-added.yml`: its open alerts are held out of EST-07 until the entry's date
+  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
 - **Pins come from the default branch.** The pins an added step may use are read from the step
   `uses:` values of the workflows of the default branch commit the task started from: never a comment
   or a `run:` script, and on a later attempt never the task branch (the push job reads that commit's
@@ -653,6 +714,87 @@ base commit, so a pull request never brings its own.
 - **Later.** Added `run:` steps (scanners with no action) need a per-run approval by a person before
   they run; not built.
 
+### What an agent adds starts as block-new
+
+Owner decision 23 Dec 2026 (DECISIONS-4.0 D14, 4.0.0-beta.4). Every check, rule or code scanning job a
+self-improvement task adds enters as **block-new**:
+
+- a finding in code the pull request changes (a new finding) blocks at once;
+- a finding in code that was already there (backlog) warns until `backlog_blocks_from`, exactly 56 days
+  after `added`. From that date it counts like any other finding of its kind, with no commit needed:
+  the check becomes a normal check like all the others.
+
+**The registry** is `harness/config/agent-added.yml` (`harnesslib/agentadded.py`, agent-locked). It is
+read from the harness's own config only, never from a product repo's settings folder, so a date is
+the same in every repo. The 56 days count from the day the agent writes the entry (at most a day
+before its pull request is opened); a person may move the date when the pull request merges.
+`added` never changes once the entry is merged, for anyone: the pull request gate compares the
+registry with the base commit's (a changed `added` is a configuration error) and an `added` later than
+tomorrow is refused, so "stretched" always counts from the day the entry was first added. To
+postpone, move `backlog_blocks_from` and name the `owner:`; every nightly lists it.
+
+| Section | Entry | What the date does |
+|---|---|---|
+| `checks` | `check` (a new id in checks.yml) | A repo's `rollout.yml` that does not list the id runs it as `block-new` with this `backlog_blocks_from` (before: `block`). A `rollout.yml` line for the id wins; a locked id never takes a window |
+| `rules` | `check`, `rule` (a Semgrep rule id, a Checkov `HX_` id) | Before the date, a finding of the rule in code the pull request does not change is a window finding (`WINDOW_FINDINGS`, the report says "(new rule, blocks from <date>)"): a FAIL with only these warns, even in a locked check. Semgrep on a pull request (`--baseline-commit`) reports only new findings, which block; on a full scan every finding of the rule is a window finding. Checkov uses the pull request's changed files |
+| `scans` | `workflow`, `languages` | EST-07 holds the open code scanning alerts of that job (matched on the alert's most recent analysis and category) until the date and lists them as held; from the date the normal deadlines apply, as for every other scan. New alerts in code a pull request changes are blocked by GitHub's own code scanning merge protection, as for any CodeQL analysis |
+
+**What the agent must write.** One new entry per thing it adds, with `added:` the day of the change
+and `backlog_blocks_from:` exactly 56 days later (the prompts give both dates). The push guard and
+HX-BOTPR, from the base commit's code, refuse an agent change:
+
+- that adds a check id, a Semgrep rule, a Checkov custom check or a code scanning job (workflow and
+  language) without its own new entry (`outside_category`);
+- whose new entry has `added` outside the day of the change (the guard: yesterday to tomorrow in UTC;
+  HX-BOTPR: from the day before the pull request was opened) or another date than added + 56 days
+  (`outside_category`);
+- whose new entry names something the change does not add: that would give an existing check a warn
+  window (`check_weakened`, `window_added`). A rule or check id counts as added only when it is nowhere
+  in the base tree: every Semgrep rule file, every custom check (any depth, ids read from the Python
+  code, never a comment) and every rule in `locked-rules.yml`, compared on the last dotted part
+  Semgrep reports a finding under. A new rule whose id is already there, the same new id in two files,
+  a Semgrep id that is not `harness-<name>` (no dot; so it can never equal a community rule's name), a
+  custom check id that is not `HX_<NAME>` or sits in a subfolder (the canary would not check it), and an
+  entry for a locked rule are refused (`window_added`); a locked rule's finding is never windowed at run
+  time either;
+- that adds a code scanning job (or a language to one) whose alert category could differ from what it
+  analyses: the job must have one init step with `languages: ${{ matrix.language }}`, a matrix with the
+  single key `language` and no `category` input, and may scan only languages no base workflow scans
+  (aliases of one CodeQL extractor, such as `javascript`, `typescript` and `javascript-typescript`,
+  count as one language), so no existing scan's alert can fall under the new hold (`window_added`). A
+  missing, empty or blank `languages` (CodeQL then detects the languages itself) is a scan of a
+  language nobody can name: refused, and while any workflow of the checkout has such a scan EST-07
+  holds no agent-added scan's alerts at all. Two ids of one extractor added in one change are refused
+  too. At run time EST-07 also holds nothing for a registered workflow that has a code scanning job of
+  another shape (a person's change). A hold that does not apply is never silent: EST-07 names the cause
+  in a notice, and the nightly and the backlog report list the entry as "hold suspended" with it;
+- that changes or removes an existing entry (`check_weakened`, `window_changed`): a later attempt never
+  rewrites a window; the task stops for a person;
+- that adds or changes a secret detection (Gitleaks) rule, in any category (the Gitleaks configuration
+  is agent-locked: `protected_path`), or adds to a licence list (`outside_category`): a person's change.
+
+A new check reports new and backlog counts with `agentadded.split()` (a finding in a file the pull
+request does not change is backlog), or block-new means nothing: a FAIL with no counts blocks. A
+`harness-fix` that makes an existing check stricter gives the new findings a rule id with its own entry;
+a rule written as Python inside an existing check has no boundary a diff can prove, so the prompts and
+the person's review are the control there. Residual (SEC8-3, the same limit): a change to an
+existing rule's patterns is not seen as a change to that rule, so a `harness-fix` that moves patterns
+out of an existing rule into a new `harness-` rule with its own entry gives those findings a warn
+window; the person who reviews the pull request checks that a new rule's patterns are not taken from an
+existing one.
+
+**A person** may set any date with a reviewed change. An entry whose date is later than added + 56 days
+(stretched) needs an `owner:` (the gate refuses the file otherwise), and **every nightly lists it**
+(the run summary's **Notices** list, from HX-SELFIMPROVE: the check, its date, the date an agent would
+have written and the owner; shown also when the check passes), so a postponed check is never silent.
+**From 14 days before a date** the nightly warns in the same list: HX-SELFIMPROVE names the check, rule
+or scan and the date, and EST-07 says how many held alerts of a scan then start to count (a scan is a
+harness repo workflow, so a product repo's nightly names only checks and rules). The weekly backlog
+report issue lists the same lines, 30 days ahead;
+the pull request gate's "Blocks soon" list counts a check's or rule's existing findings on every run
+(rules on every run, checks from 14 days before). A file that cannot be read is a configuration error
+(the verdict blocks), like a bad `rollout.yml`.
+
 ## 8. Azure rows and alerts
 
 Every step writes one `self_improve_event` row: stage (`detect`, `issue`, `issue-review`, `plan`,
@@ -661,11 +803,19 @@ Every step writes one `self_improve_event` row: stage (`detect`, `issue`, `issue
 fingerprint as `dedup_key`, with `category` and `attempt` where the step has a task. The AI steps
 add `provider`, `model`, `effort`, `effort_honoured` (when the provider says), the prompt's
 `prompt_sha256` and `prompt_bytes` (never its text) and the spend (`spend_usd`, `spend_estimated`,
-`minutes`): the text roles on their `issue`, `issue-review` and `plan` rows, the code role on the
+`minutes`): the text roles on their `issue`, `issue-review` and `plan` rows, the review role on its `review`
+row, the code role on the
 push job's `attempt` row, which also carries the `commit` (the pushed one, else the one the AI
-started from). Triage writes a `detect` row for each signal it takes or skips (the skip reason as
+started from). The rows of the judge and apply-review steps (`attempt`, `review`, `ready`, `stop`,
+`handoff`) carry the pull request's head commit they judged as `commit`, not the default branch head
+of the `workflow_run` event. Triage writes a `detect` row for each signal it takes or skips (the skip reason as
 `reason`); every stop, a refused patch included, writes a `stop` and a `handoff` row. The nightly
-sends one `self_improve_status` row per repo, also while switched off.
+sends one `self_improve_status` row per repo, also while switched off, and one `self_improve_issue` row per
+task issue (open, or closed in the last 8 days): the issue's state in `stage` (`new`, `waiting`, `working`,
+`stopped`, `needs-person`, `closed`, `snoozed`, `dismissed`), `category`, `mode` (`issue-only` or `agent`),
+the title, `opened_at` and `age_days`, plus one marker row (`stage` `snapshot`, `row_count` the open issues)
+per listing, so a repo with no issue open shows none. The audit row of a new issue carries its detector as
+`source` (`coverage`, `dependabot`, `flaky`, ...). These use columns the table already has: schema 4 stays.
 `python -m harnesslib.collect si-send --rows FILE_OR_DIR` sends them to `HarnessResults_CL`; it needs results table schema 4 (redeploy
 step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 
@@ -680,7 +830,14 @@ step `core`) and never sends from a `pull_request` or `pull_request_target` run.
 The "Harness health" dashboard has a "Self-improvement" row: on or off per repo with the reason,
 tasks open, waiting, working and needing a person, snoozed and dismissed suggestions, the limits'
 counters and spend, tasks per category with accepted and rejected and the acceptance rate, attempts
-per task, hours to green and to merge, stops and waits by reason, and the scheduled drills.
+per task, hours to green and to merge, stops and waits by reason, and the scheduled drills. Its **Issues**
+row (4.0.0-beta.4) is the team's report on these issues: open issues by state and category, per repo the
+open count, the oldest and how many need a person, the issues that need a person with the wait or stop
+reason in plain words, issues opened and closed per week, agent pull request outcomes per week and per pull
+request (merged, rejected with the `si-reject` reason, rolled back), attempts, AI review rounds and spend per
+task, and issue-only items routed to a person by detector (missed secrets have a reserved line). Every
+issue and pull request number links to GitHub. "Now" is as of the newest nightly listing; a close is
+counted the first night the listing shows it.
 
 ## 9. Still open
 

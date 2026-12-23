@@ -723,7 +723,8 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
 
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed,
                   gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None,
-                  kev_min_entries: int = 1000, repo_root: Path | None = None) -> Outcome:
+                  kev_min_entries: int = 1000, repo_root: Path | None = None, scan_windows=None,
+                  today=None) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on.
 
@@ -747,8 +748,15 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     suppressed: the active suppressions' findings, or suppression_claims() (finding -> severity, id):
     then an entry whose severity is lower than the alert's own (a KEV alert counts as critical) is
     not applied and the detail names it (3.3.1, F-NEW-4).
-    report: filled with the per-alert rows and the summary (the JSON findings file)."""
+    report: filled with the per-alert rows and the summary (the JSON findings file).
+    scan_windows (4.0.0 beta.4, D14): the agentadded.AgentAdded registry. An open code scanning alert of a
+    job a self-improvement task added (matched on its most recent instance) that would be overdue is held
+    until the registry's date and listed in the notes; from that date the normal deadlines apply, as for
+    every other scan. From 14 days before the date the notes warn how many held alerts will then fail.
+    today: the run's local date (default: now's UTC date)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
+    today = today or now.date()
+    held: dict = {}
     try:
         days, cfg_notes = deadlines(cfg)
         lookback = _lookback(cfg)
@@ -828,6 +836,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                                "auto-dismissed" if auto else _enum(a.get("dismissed_reason")))
     if tiers.get("code_security"):
         checked += 1
+        for e, reason in getattr(scan_windows, "suspended", None) or []:
+            # SEC9-3: a registered hold that does not apply says why (a NOTICE on every run, like the hold).
+            notes.append(f"agent-added code scanning job: {e.workflow} ({', '.join(e.languages)}) not held: {reason}; "
+                         f"its open alerts count like any scan's (registry date {e.backlog_blocks_from})")
         # Every page, oldest first (3.3.1, R2-331-3): an overdue alert is never on an unread page.
         code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=open&sort=created"
                                                              "&direction=asc&per_page=100")
@@ -842,8 +854,23 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                 notes.append(f"truncated: only the oldest {MAX_ALERTS} open code scanning alerts were read")
             for a in body:
                 sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
-                if sev in ("high", "critical") and (now - _parse_ts(a["created_at"])).days > days[sev]:
+                if sev not in ("high", "critical"):
+                    continue
+                inst = a.get("most_recent_instance") or {}
+                until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
+                if until:
+                    held.setdefault(until, []).append(f"#{a.get('number')}"
+                                                      + (" overdue" if (now - _parse_ts(a["created_at"])).days > days[sev] else ""))
+                    continue
+                if (now - _parse_ts(a["created_at"])).days > days[sev]:
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
+            for until, nums in sorted(held.items()):
+                left, n = (until - today).days, len(nums)
+                if left <= 14:
+                    notes.insert(0, f"agent-added code scanning job: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
+                                    f"high or critical alert{'s' if n != 1 else ''} start to count for EST-07 (deadlines as for any scan)")
+                notes.append(f"held until {until} (agent-added code scanning job, D14): {n} alert{'s' if n != 1 else ''} "
+                             f"({', '.join(nums[:10])}{' and more' if n > 10 else ''})")
             code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=dismissed&sort=updated"
                                        "&direction=desc&per_page=100", ("dismissed",), ("dismissed_at",), cutoff)
             if gone is None:
@@ -894,6 +921,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             # The fix a person makes first: the parent that holds most alerts back (3.3.1 item 20).
             head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
+    # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
+    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "held until "))]
     if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):
@@ -908,7 +937,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         detail = (f"{head}. " if head else "") + "; ".join(everything[:8]) + (f". {tail}" if tail else "") \
             + (f" (also ERROR: {'; '.join(infra)})" if infra else "")
         return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(everything), detail=detail,
-                       findings=[{"file": None, "line": None, "message": p} for p in closed]
+                       notice=held_notice, findings=[{"file": None, "line": None, "message": p} for p in closed]
                        + [{"file": None, "line": None, "message": p} for p in problems
                           if not p.startswith("Dependabot could not fix")]
                        + [{"file": r["manifest"] or None, "line": None, "package": r["package"], "advisory": r["ghsa"],
@@ -922,7 +951,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         return Outcome("ERROR", "kev_join_unavailable",
                        detail=f"the CISA KEV catalogue could not be read (or was too small), so open alerts could not be "
                               f"checked against KEV (2-day deadline). {head}".strip())
-    return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
+    return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x), notice=held_notice)
 
 
 NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default branch yet (HTTP 404). It clears by "

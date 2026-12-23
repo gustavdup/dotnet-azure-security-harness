@@ -76,6 +76,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
                   f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]
         lines += [f"- {_cell(upcoming_text(u))}" for u in v.upcoming_blocks] + [""]
+    lines += notices_md(v.rows)
     if v.errors:
         lines += ["**Configuration or result-file errors:**", ""] + [f"- {_cell(e)}" for e in v.errors] + [""]
     if v.rows:
@@ -105,6 +106,15 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     if dashboard_note:
         lines += ["", dashboard_note]
     return "\n".join(lines) + "\n"
+
+
+def notices_md(rows: list[Row]) -> list[str]:
+    """The "Notices" list: each row's NOTICE lines (result.NOTICE_KEY), whatever its outcome, so a
+    passing check can still warn (FIX7-1: an agent-added check about to block, a postponed date)."""
+    items = [f"- {_cell(r.check_id)}: {_cell(n)}" for r in rows for n in (getattr(r, "notice", None) or [])]
+    if not items:
+        return []
+    return ["**Notices** (shown on every run, also when the check passes):", ""] + items + [""]
 
 
 def _finding_text(f: dict) -> str:

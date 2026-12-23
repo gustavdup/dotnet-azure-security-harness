@@ -58,6 +58,9 @@ OWNER_TYPE_ENV = "HARNESS_REPO_OWNER_TYPE"      # Organization or User, when the
 SI_WORKFLOW_FILES = ("self-improve.yml",)
 SI_PR_WORKFLOW = "self-improve-pr.yml"        # the pull_request_target routes, apart (GitHub may block them)
 STOPS_WINDOW_DAYS = 7
+# The "Issues" row of Harness health (beta.4): a closed task issue keeps one row a night for this many
+# days, so the dashboard sees when it closed (the first night it shows closed) even after a missed night.
+ISSUE_CLOSED_DAYS = 8
 
 
 def owner_type(env: dict, client=None, repo: str = "") -> str:
@@ -169,10 +172,14 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
         writers = ghfacts.writer_logins(env)
         counts = {"waiting": 0, "working": 0, "needs_human": 0, "open": 0}
         week = now - timedelta(days=STOPS_WINDOW_DAYS)
+        rows = []
         for issue in client.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK}):
             if not ghfacts.is_task_issue(issue, writers):
                 continue
             labels = ghfacts.labels_of(issue)
+            r = issue_row(repo, issue, labels, now, env)
+            if r is not None:
+                rows.append(r)
             updated = ghfacts.parse_time(issue.get("updated_at"))
             if updated is None or updated >= week:
                 out["stops_7d"] += sum(1 for r in ghfacts.records(client, repo, int(issue["number"]), writers)
@@ -188,6 +195,10 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
                 counts["working"] += 1
             else:
                 counts["waiting"] += 1
+        # The listing was read in full: the marker row says so, also with no issue open (a repo whose last
+        # issue closed then shows none, never its old rows).
+        out["issue_rows"] = rows + [collect.si_row(names.RECORD_ISSUE, **_row_base(repo, env), stage="snapshot",
+                                                   row_count=counts["open"])]
         out["tasks"], out["last_run"] = counts, last_run(client, repo)
         out["pr_trigger_blocked"] = pr_trigger_blocked(client, repo)
         out["pr_workflow_missing"] = pr_workflow_missing(client, repo)
@@ -288,6 +299,46 @@ def last_run(client, repo: str) -> str:
     return str(v.get("updated_at") or v.get("created_at") or "")
 
 
+def _row_base(repo: str, env: dict) -> dict:
+    return {"repo": repo, "workflow": env.get("GITHUB_WORKFLOW", ""), "run_id": env.get("GITHUB_RUN_ID", "")}
+
+
+def issue_state(issue: dict, labels: list) -> str:
+    """The state of a task issue from its labels and GitHub state (collect.SI_ISSUE_STATES). Open: stopped
+    (handed to a person with a stop reason) and needs-person (issue only: a person makes the change by
+    design) both carry harness-needs-human; new has no state label yet."""
+    if issue.get("state") != "open":
+        if names.LABEL_SNOOZE in labels:
+            return "snoozed"
+        return "dismissed" if names.LABEL_WONTFIX in labels else "closed"
+    if names.LABEL_NEEDS_HUMAN in labels:
+        from .issues import is_issue_only
+        return "needs-person" if is_issue_only(issue.get("body") or "") else "stopped"
+    if names.LABEL_WORKING in labels:
+        return "working"
+    return "waiting" if names.LABEL_WAITING in labels else "new"
+
+
+def issue_row(repo: str, issue: dict, labels: list, now, env: dict) -> dict | None:
+    """One self_improve_issue row for an open task issue, or one closed in the last ISSUE_CLOSED_DAYS; None
+    for an older closed one. From the issue listing only (no call per issue)."""
+    from .issues import is_issue_only
+    state = issue_state(issue, labels)
+    if state in ("closed", "snoozed", "dismissed"):
+        closed = ghfacts.parse_time(issue.get("closed_at"))
+        if closed is None or closed < now - timedelta(days=ISSUE_CLOSED_DAYS):
+            return None
+    opened = ghfacts.parse_time(issue.get("created_at"))
+    cats = [x[len(names.CATEGORY_LABEL_PREFIX):] for x in labels if x.startswith(names.CATEGORY_LABEL_PREFIX)
+            and x[len(names.CATEGORY_LABEL_PREFIX):] in names.CATEGORIES]
+    return collect.si_row(
+        names.RECORD_ISSUE, **_row_base(repo, env), issue_number=int(issue["number"]),
+        dedup_key=names.fingerprint_from_body(issue.get("body") or ""), category=cats[0] if cats else None,
+        stage=state, reason=str(issue.get("state_reason") or "") if issue.get("state") != "open" else "",
+        mode="issue-only" if is_issue_only(issue.get("body") or "") else "agent", title=str(issue.get("title") or ""),
+        opened_at=ghfacts.iso(opened) if opened else None, age_days=max(0, (now - opened).days) if opened else None)
+
+
 def status_row(s: dict, env: dict | None = None) -> dict:
     env = os.environ if env is None else env
     c, t = s.get("counters") or {}, s.get("tasks") or {}
@@ -356,6 +407,8 @@ def cmd_status(a) -> int:
     if getattr(a, "no_credentials", False):
         s = unchecked(s)
     s["row"] = status_row(s)
+    # collect si-send reads "row" and "rows": the per-issue rows go with the status row (beta.4).
+    s["rows"] = s.pop("issue_rows", [])
     _emit(a, s)
     print(json.dumps(s, indent=1, sort_keys=True, default=str) if getattr(a, "json", False) else text(s))
     return 0
@@ -587,6 +640,31 @@ def stale_instructions(home: Path, root: Path) -> str | None:
         "the agent instructions block in AGENTS.md is stale: run `python -m harnesslib agents-md --write` and merge the change")
 
 
+def agent_added_for_this_repo(aa):
+    """The registry as it concerns this repo: a code scanning job an agent added (`scans`) is a workflow of
+    the harness repo itself (D13), held only by the harness repo's EST-07; a product repo sees the checks
+    and rules only (FIX7-1: no notice there about a scan it does not run)."""
+    from .. import agentadded
+    if paths.is_central():
+        # SEC9-3: as EST-07 holds it (agentadded.unshared_scans): a hold that does not apply is listed as
+        # suspended, with the reason, not as a date still ahead.
+        return agentadded.unshared_scans(aa, paths.repo())
+    return agentadded.AgentAdded(entries=[e for e in aa.entries if e.kind != "scans"])
+
+
+def agent_added_notes(today=None) -> list:
+    """D14 (owner additions e and f): what self-improvement added and is about to block (from 14 days
+    before its date), and every date a person stretched past added + 56 days, with its owner. Shown on
+    every nightly, switched on or off, so a postponed check is never silent. Never a FAIL."""
+    from .. import agentadded
+    from .. import policy as P
+    try:
+        today = today or P.today_local(P.load_rollout(paths.setting("rollout.yml")).offset_hours)
+        return agentadded.nightly_notes(agent_added_for_this_repo(agentadded.load_central()), today)
+    except Exception as exc:  # noqa: BLE001 - shown, never a crash of the health check
+        return [f"agent-added.yml could not be read: {str(exc)[:200]}"]
+
+
 OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
 
 
@@ -668,20 +746,25 @@ def cmd_health(a) -> int:
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):
         notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
+    # FIX7-1: also the result's NOTICE, which the report shows on every run, also on PASS (a PASS row's
+    # detail is shown nowhere): the 14-day warning and every stretched date reach a person.
+    aa = agent_added_notes()
+    notes += aa
+    notice = {"notice": result.notice_value(aa)} if aa else {}
     result.write_findings(findings_dir, CHECK_ID, [
         {"file": None, "line": None, "rule": f"{CHECK_ID}:{r}", "message": d} for r, d in fails])
     detail = "; ".join([d for _r, d in fails] + notes)[:900]
     if fails:
         result.finish(results_dir, CHECK_ID, "FAIL", fails[0][0], passed=max(0, total - len(fails)), total=total,
-                      new_findings=len(fails), detail=detail)
+                      new_findings=len(fails), detail=detail, **notice)
         print(f"{CHECK_ID}: FAIL {fails[0][0]}: {detail}")
         return 1
     if not on:
         off = (f"self-improvement is off ({s['switch_reason']}); watched for harness activity while off and "
                f"for merges by a harness identity: none found")
-        result.finish(results_dir, CHECK_ID, "NOT_RUN", OFF_REASON, detail="; ".join([off] + notes)[:900])
+        result.finish(results_dir, CHECK_ID, "NOT_RUN", OFF_REASON, detail="; ".join([off] + notes)[:900], **notice)
         print(f"{CHECK_ID}: off: {off}")
         return 0
-    result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen")
+    result.finish(results_dir, CHECK_ID, "PASS", "ok", passed=total, total=total, detail=detail or "no misuse seen", **notice)
     print(f"{CHECK_ID}: PASS")
     return 0

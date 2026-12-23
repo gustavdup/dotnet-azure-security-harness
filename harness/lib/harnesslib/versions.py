@@ -107,6 +107,8 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "si-switch": (), "si-detect": (), "si-triage": (), "si-roles": (), "si-publish": (), "si-decide": (),
     "si-code": (), "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (), "si-review": (),
     "si-outcome": (), "si-rollback": (), "si-ignore": (), "si-report": (), "si-health": (), "si-send": (),
+    # 4.0.0-beta.4: the missed-secret detector's input runs the gate's Gitleaks command over the alerts' commits.
+    "si-secret-alerts": ("gitleaks",),
 }
 
 

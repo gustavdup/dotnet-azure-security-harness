@@ -39,7 +39,9 @@ AI_JOBS = ("si-roles", "si-code", "si-review")
 WRITE_SECRET_JOBS = {"si-push": "HARNESS_SI_APP_PRIVATE_KEY", "si-assign": "HARNESS_SI_AGENT_TOKEN",
                      "si-approve-runs": "HARNESS_SI_AGENT_TOKEN", "si-rollback": "HARNESS_SI_APP_PRIVATE_KEY",
                      # the ready identity (controller.ready_client): the App, scoped to pull requests, or the agent token
-                     "si-judge": "HARNESS_SI_APP_PRIVATE_KEY", "si-publish": "HARNESS_SI_APP_PRIVATE_KEY"}
+                     "si-judge": "HARNESS_SI_APP_PRIVATE_KEY", "si-publish": "HARNESS_SI_APP_PRIVATE_KEY",
+                     # the missed-secret detector's input: the App, scoped to Secret scanning alerts: read (group L)
+                     "si-secret-alerts": "HARNESS_SI_APP_PRIVATE_KEY"}
 READY_JOBS = ("si-judge", "si-publish")
 
 

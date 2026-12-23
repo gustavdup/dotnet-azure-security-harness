@@ -40,7 +40,7 @@ LOCKED_SNOOZE_MAX_DAYS = 30
 DISMISS_REVIEW_DAYS = 365
 
 TOP_KEYS = ("version", "enabled", "provider", "code_engine", "start", "roles", "categories", "per_issue", "limits",
-            "go_ahead_by", "handoff_to", "data", "accepted_gaps", "agent_editable_workflows")
+            "go_ahead_by", "handoff_to", "data", "accepted_gaps", "agent_editable_workflows", "missed_secrets")
 CENTRAL_ONLY_KEYS = ("agent_editable_workflows",)
 ROLE_KEYS = ("model", "effort", "provider", "engine", "copilot_code_review")
 PER_ISSUE_KEYS = ("max_attempts", "budget_usd", "actions_minutes", "wall_hours", "review_rounds")
@@ -56,6 +56,8 @@ SECRET_FILES = ("**/.env", "**/.env.*", "**/*.pfx", "**/*.p12", "**/*.key", "**/
 LIMIT_KEYS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day",
               "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days")
 EDITABLE_WORKFLOW_KINDS = ("code-scanning", "additive")
+MISSED_SECRETS_DEFAULT = {"enabled": True, "issues_per_scan": 5}
+MISSED_SECRETS_MAX_PER_SCAN = 20
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$")
 _FP = re.compile(r"^[0-9a-f]{24}$")
@@ -92,6 +94,9 @@ class Settings:
     accepted_gaps: tuple
     agent_editable_workflows: tuple
     source: str = ""            # which files were read, for messages
+    # The missed-secret detector (a security signal, not a work category): its own switch and its own cap
+    # of new issues per scan. A category switched off never silences it; only this or the master switch.
+    missed_secrets: dict = field(default_factory=lambda: dict(MISSED_SECRETS_DEFAULT))
 
     # -- roles
     def role(self, role: str) -> RoleSpec:
@@ -275,6 +280,14 @@ def validate(raw: dict, where: str, central: bool, today: date | None = None, al
         exp = to_date(g["expires"], w + ".expires")
         if exp > today + timedelta(days=ACCEPTED_GAP_MAX_DAYS):
             raise _err(w, f"expires at most {ACCEPTED_GAP_MAX_DAYS} days ahead")
+    if "missed_secrets" in raw:
+        ms = raw["missed_secrets"]
+        if not isinstance(ms, dict) or set(ms) - set(MISSED_SECRETS_DEFAULT):
+            raise _err(where, "missed_secrets: a mapping of enabled and issues_per_scan")
+        if "enabled" in ms and not isinstance(ms["enabled"], bool):
+            raise _err(where, "missed_secrets.enabled must be true or false")
+        if "issues_per_scan" in ms:
+            _num(f"{where} missed_secrets.issues_per_scan", ms["issues_per_scan"], 1, MISSED_SECRETS_MAX_PER_SCAN)
     for i, w in enumerate(raw.get("agent_editable_workflows") or []):
         if not isinstance(w, dict) or set(w) != {"kind"} or w["kind"] not in EDITABLE_WORKFLOW_KINDS:
             raise _err(where, f"agent_editable_workflows[{i}]: {{kind: {' | '.join(EDITABLE_WORKFLOW_KINDS)}}} only")
@@ -312,7 +325,7 @@ def load(repo_file: Path | None = None, central_file: Path | None = None, today:
         handoff_to=tuple(m.get("handoff_to") or ()), data=m.get("data") or {},
         accepted_gaps=tuple(m.get("accepted_gaps") or ()),
         agent_editable_workflows=tuple(w["kind"] for w in base.get("agent_editable_workflows") or ()),
-        source=" + ".join(sources))
+        source=" + ".join(sources), missed_secrets={**MISSED_SECRETS_DEFAULT, **(m.get("missed_secrets") or {})})
 
 
 def repo_settings_file(settings_dir: Path | None = None) -> Path:
