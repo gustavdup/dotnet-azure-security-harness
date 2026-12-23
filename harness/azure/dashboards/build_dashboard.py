@@ -1838,7 +1838,7 @@ let nowIssues = snap
 | join kind=inner (newest | project repo, run_id) on repo, run_id
 | summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number
 | where stage !in ("closed", "snoozed", "dismissed")
-| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at
+| project repo, issue_number, category, issue_state = stage, mode, issue_title = alert_title, opened_at
 | join kind=leftouter why on repo, issue_number
 | join kind=leftouter kinds on repo, issue_number
 | lookup kind=leftouter ReasonWords on code
@@ -1900,7 +1900,7 @@ newest
     table("Issues that need a person, and why", f"""{ISSUE_LETS}
 nowIssues
 | where State in {_NEED}
-| project Repository = repo, Issue = issue_number, Title = title, State, Why, Category = category, Kind, ["Age (days)"] = Age,
+| project Repository = repo, Issue = issue_number, Title = issue_title, State, Why, Category = category, Kind, ["Age (days)"] = Age,
     Since, link_issue = {ISSUE_URL}
 | order by ["Age (days)"] desc""", pos(0, 10, 24, 10),
           "Open issues a person acts on, oldest first. Why: the wait or stop reason of the newest step (the code in "
@@ -1971,7 +1971,7 @@ KindWords
           "opens one). Click Oldest issue for it.", dashboard_time=False, links={"Oldest issue": ISSUE_LINK}),
     table("Open harness issues (oldest first)", f"""{ISSUE_LETS}
 nowIssues
-| project Repository = repo, Issue = issue_number, Title = title, State, Category = category, Kind,
+| project Repository = repo, Issue = issue_number, Title = issue_title, State, Category = category, Kind,
     Mode = iff(mode == "issue-only", "issue only", "agent task"), Opened = todatetime(opened_at), ["Age (days)"] = Age,
     link_issue = {ISSUE_URL}
 | order by ["Age (days)"] desc""", pos(10, 46, 14, 10),
@@ -2274,9 +2274,34 @@ OPERATORS = frozenset("""where summarize extend project project-away project-ren
 union distinct count mv-expand parse serialize make-series sample getschema as invoke render""".split())
 
 
+# Kusto reserved words a column could be named after (render properties, join parameters). Used bare
+# as a column the query does not parse (beta.4 live: `Title = title` failed); quote it ['title'] or
+# name the column otherwise. `kind` is fine as the parameter of join, lookup and union (kind=inner).
+RESERVED_WORDS = frozenset("""title xtitle ytitle xcolumn ycolumns ysplit xaxis yaxis xmin xmax ymin ymax legend
+series accumulate anomalycolumns panels kind""".split())
+_KIND_PARAM = re.compile(r"\b(join|lookup|union)\s+kind\s*=")
+
+
+def reserved_refs(q: str) -> list[str]:
+    """Reserved words used bare as an identifier (outside strings and ['quoted'] names, not a
+    function call, not a property after a dot), e.g. `project Title = title`."""
+    s = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)
+    s = re.sub(r"@?'(?:[^'\\]|\\.)*'", "''", s)
+    out = []
+    for m in re.finditer(r"(?<![\w.$])([A-Za-z_]\w*)\b(?!\s*\()", s):
+        w = m.group(1)
+        if w not in RESERVED_WORDS:
+            continue
+        if w == "kind" and any(k.end() > m.start() > k.start() for k in _KIND_PARAM.finditer(s)):
+            continue
+        out.append(w)
+    return out
+
+
 def lint(q: str) -> list[str]:
     """Offline KQL syntax check (no Kusto parser here): strings closed, brackets balanced, a known
-    operator after every pipe, every let ends with ;, no Grafana macro or variable left."""
+    operator after every pipe, every let ends with ;, no Grafana macro or variable left, no reserved
+    word used bare as a column (RESERVED_WORDS)."""
     errs, stack, i, n = [], [], 0, len(q)
     pairs = {")": "(", "]": "[", "}": "{"}
     while i < n:
@@ -2308,6 +2333,8 @@ def lint(q: str) -> list[str]:
             errs.append(f"let {m.group(2)} has no ;")
     if re.search(r"\$[A-Za-z_]", q):
         errs.append("a Grafana macro or variable is left")
+    for w in sorted(set(reserved_refs(q))):
+        errs.append(f"reserved word {w!r} used bare as a column: quote it ['{w}'] or rename the column")
     return errs
 
 

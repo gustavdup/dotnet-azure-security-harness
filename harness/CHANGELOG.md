@@ -10,6 +10,40 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Breaking changes
+
+None from the dashboard fixes below.
+
+### Upgrading from 4.0.0-beta.4
+
+1. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards` alone, the narrow
+   path), from a clone of the release. Without it the two Issues tables that list titles keep failing.
+   An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or
+   `setup.sh upgrade`, which redeploys core because its revision rose (W-4 pages the on-call owner once).
+
+### Fixed
+
+- **Two Issues panels failed to parse** on the Harness health dashboard: "Issues that need a person, and
+  why" and "Open harness issues (oldest first)" read the column `title`, a Kusto reserved word. The
+  column is now `issue_title`, and the offline dashboard check (`build_dashboard.lint`, run on every panel
+  query by the tests) refuses a reserved word used bare as a column (`RESERVED_WORDS`: `title`, `kind`
+  outside `join kind=`, the render properties).
+- **`panel_queries.py --si-plants`** compared the text `"50"` that `az` returns with the number 50 in
+  "Tasks per category", so that panel was reported WRONG; every check now compares as `az` returns
+  cells. The planted checks now cover all nine Issues panels: "Issues opened and closed per week",
+  "Agent pull request outcomes per week" and "Open harness issues (oldest first)" were not checked, and
+  the two title panels check the title.
+- **`setup.sh status`** shows each step's deployed revision beside this release's (core and notify record
+  it; the GitHub part is redeployed by every upgrade), and names `setup.sh upgrade` when core or notify
+  is behind.
+- **USING section 11, beta.3 to beta.4 step 4** said no core redeploy is needed; that holds only for an
+  estate already at schema 4. It now says an estate on the 3.x core runs `setup.sh core` first (or the
+  Issues and Self-improvement panels error), that `setup.sh upgrade` also redeploys `github-alerts`, and
+  `core` or `notify` when their revision rose, and that `setup.sh github-dashboards` alone is the narrow
+  path.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
