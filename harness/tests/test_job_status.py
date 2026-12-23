@@ -14,8 +14,8 @@ from harnesslib import scanners as S
 
 from test_aggregate import PR_IDS, _all_pass, _baselines
 
-NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)   # PR-01-CA is warn-until 2027-01-11
-LATER = datetime(2027, 1, 12, 10, 0, tzinfo=timezone.utc)   # ... and blocks from then on
+NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)   # PR-01-CA is warn-until 2027-02-22
+LATER = datetime(2027, 2, 23, 10, 0, tzinfo=timezone.utc)   # ... and blocks from then on
 
 
 def js(tmp_path, config_dir, checks, now=NOW, event="pull_request", tiers=None):

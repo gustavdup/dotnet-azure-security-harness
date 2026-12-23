@@ -561,7 +561,10 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
      `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline
      (`harness/README.md#sizing-the-backlog`).
    Then open the pull request (1.9) and check that its counts match.
-2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
+2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog. Set the two
+   `baselines:` entries' `expires` too (Checkov and Semgrep, at the end of the file), at most 90 days
+   ahead: every date in the template is an example from the harness's own install, and a baseline
+   whose `expires` has passed is a configuration error that blocks every pull request (HX-POLICY).
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
 4. Dated baselines (Checkov, WF-02): on a pull request they are read from the base commit, so the
@@ -1646,7 +1649,7 @@ that is turned off pages through teams-run-failed (its `RunsFailed` metric alert
 3. Deploy through the pipeline.
 
 Why: a deploy with a publish profile may not show who did it in the Activity Log (VERIFY), so
-rule W-3 could not tell it from a pipeline deploy. PR-07-BASICAUTH warns until 28 Dec 2026, then
+rule W-3 could not tell it from a pipeline deploy. PR-07-BASICAUTH warns until 8 Feb 2027 in the template, then
 blocks.
 
 **Check:** portal > the app > Configuration > General settings: "SCM Basic Auth Publishing

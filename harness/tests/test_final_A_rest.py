@@ -13,10 +13,11 @@ A-11 (P4-E2): both suppressions headers name every check policy.APPLIED takes.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -37,14 +38,20 @@ TEMPLATES = HARNESS / "templates" / "settings"
 
 # ---------------------------------------------------------------- A-05: HX-POLICY reads every settings file
 
-def _product_settings(tmp_path: Path) -> Path:
-    """A product settings folder copied from the templates (as SETUP-GUIDE installs it)."""
+def _product_settings(tmp_path: Path, today: date | None = None) -> Path:
+    """A product settings folder copied from the templates (as SETUP-GUIDE installs it). As SETUP-GUIDE
+    1.6 says, the team sets the baselines' expires: here 30 days after `today` (default NOW, the day the
+    tests judge by; the real date for a test whose verdict reads the real clock), never the template's own
+    example date (FIX10-1)."""
     root = tmp_path / "repo"
     d = root / ".harness"
     shutil.copytree(TEMPLATES, d)
     for b in ((yaml.safe_load((d / "rollout.yml").read_text()) or {}).get("baselines") or {}).values():
         (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
         (root / b["file"]).write_text("{}")
+    expires = ((today or NOW.date()) + timedelta(days=30)).isoformat()
+    f = d / "rollout.yml"
+    f.write_text(re.sub(r"(?m)^(\s+expires:\s*)\d{4}-\d{2}-\d{2}", lambda m: m.group(1) + expires, f.read_text()))
     return d
 
 
@@ -318,7 +325,7 @@ def test_the_verdict_step_reads_the_product_manifest_with_a_relative_settings_di
     """As the product verdict job runs Aggregate: cwd outside the checkout (runner.temp),
     settings-dir `.harness` (relative), HARNESS_CENTRAL=0. A product with its manifest passes HX-POLICY."""
     import json
-    d = _product_settings(tmp_path)
+    d = _product_settings(tmp_path, date.today())   # the subprocess judges with the real clock
     repo = d.parent
     work = tmp_path / "runner-temp"
     work.mkdir()

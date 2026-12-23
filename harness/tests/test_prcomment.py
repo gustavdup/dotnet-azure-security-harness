@@ -65,6 +65,9 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     sec = [{"file": "src/HarnessSample.Web.Host/Startup/Startup.cs", "line": 105, "test": f"ProductionExposureTests.{n}",
             "message": f"test failed: ProductionExposureTests.{n}"} for n in
            ("production_host_is_up", 'swagger_is_not_mapped_in_production(path: "/swagger")')]
+    # The gate date this test reads (14 days after NOW), not the shipped one, which moves.
+    roll = config_dir / "rollout.yml"
+    roll.write_text(re.sub(r'(PR-07-BASICAUTH: \{ mode: "warn-until:)[0-9-]+', r"\g<1>2026-12-28", roll.read_text()))
     v = _verdict(tmp_path, config_dir, {
         "PR-01": (pr01.status, pr01.reason, 0, 1, 1), "PR-03": ("FAIL", "dependency_review_failed", 0, 1, 1),
         "PR-06": ("ERROR", "no_trx_files", 0, 0, 0), "PR-06-SEC": ("FAIL", "tests_failed", 2, 13, 11),

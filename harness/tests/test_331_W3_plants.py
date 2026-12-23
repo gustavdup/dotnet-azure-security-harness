@@ -59,7 +59,7 @@ def test_base_and_pull_request_dates_move_alike(sim, tmp_path):
                                check=True).stdout
     tmpl = (ROOT / "harness/templates/settings/rollout.yml").read_text()
     assert base_roll != tmpl and base_roll == (repo / ".harness/rollout.yml").read_text()
-    assert "2027-01-17" in base_roll and "backlog_blocks_from: 2027-01-16" not in base_roll
+    assert "2027-03-09" in base_roll and "backlog_blocks_from: 2027-03-08" not in base_roll
 
 
 def test_the_plant_edits_dates_as_written(sim, tmp_path):

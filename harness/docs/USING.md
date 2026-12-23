@@ -313,7 +313,7 @@ What you can do:
    --merge`, [README, sizing the backlog](../README.md#sizing-the-backlog)). The gate reads the baseline
    from the pull request's own tree, so the same pull request can carry it; the code owners of the
    settings folder review it. The finding then warns as backlog instead of blocking. This only delays:
-   on `backlog_blocks_from` (2027-01-11 in the shipped `rollout.yml`) the baseline's findings block
+   on `backlog_blocks_from` (2027-02-22 in the template `rollout.yml`, an example to set) the baseline's findings block
    too, and the baseline expires at most 90 days ahead.
 4. **Ask the harness owner** to change or drop the rule in the harness (a harness release). A product
    repo cannot switch off one community rule; its own rules in `.harness/semgrep-rules/` only add.

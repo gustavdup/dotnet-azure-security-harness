@@ -508,15 +508,15 @@ read each warn gate's count in the run summary. Then, per gate:
 To move a date, open a pull request that changes `rollout.yml`. CODEOWNERS asks the dev lead and
 the security owner. Allow one extension per gate.
 
-Current dates (set 14 Dec 2026, moved on 17 Dec 2026; suggestions until the backlog is sized on the real repo):
+Current dates (set 14 Dec 2026, moved on 17 Dec 2026 and in 4.0.0-beta.5; suggestions until the backlog is sized on the real repo):
 
 | Gate | Mode | Blocks from |
 | --- | --- | --- |
-| PR-07-BASICAUTH | warn | 28 Dec 2026 |
-| PR-05 backlog | block-new | 28 Dec 2026 |
-| PR-01-CA, PR-01-MED | warn | 11 Jan 2027 |
-| PR-02 backlog | block-new | 11 Jan 2027 |
-| PR-01 (projects outside the solution), PR-07 backlog (Bicep outside `infra_dir`; Checkov's baseline expires the same day) | block-new | 16 Jan 2027 |
+| PR-07-BASICAUTH | warn | 8 Feb 2027 |
+| PR-05 backlog | block-new | 8 Feb 2027 |
+| PR-01-CA, PR-01-MED | warn | 22 Feb 2027 |
+| PR-02 backlog (Semgrep's baseline expires the same day) | block-new | 22 Feb 2027 |
+| PR-01 (projects outside the solution), PR-07 backlog (Bicep outside `infra_dir`; Checkov's baseline expires the same day) | block-new | 8 Mar 2027 |
 | PR-01-JS, PR-11 (4.0.0; **change each to `block-new` before the date**: left on `warn-until`, from the date they block on everything, build-only packages and unknown licences included) | warn | 21 Jan 2027 |
 | PR-10 (4.0.0, the app starts) | warn | 21 Jan 2027 |
 | HX-COVERAGE, HX-FLAKY (4.0.0) | warn | never (reports for people) |
@@ -616,7 +616,7 @@ this:
   test is a removal.
 
 PR-01 is `block-new` with a backlog date in the shipped templates (a stray project warns until
-16 Jan 2027; a vulnerable package or a failed restore blocks at once). A NuGet.Config whose audit
+8 Mar 2027; a vulnerable package or a failed restore blocks at once). A NuGet.Config whose audit
 sources leave out nuget.org, or whose package sources are cleared to feeds without it, fails
 HX-SUPPRESS and makes PR-01 ERROR `nuget_audit_no_vulnerability_source`, never a pass. NuGet's
 behaviour with a local-folder-only source is checked statically; a live check is still owed.
