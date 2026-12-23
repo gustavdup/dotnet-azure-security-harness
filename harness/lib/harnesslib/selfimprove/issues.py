@@ -531,6 +531,117 @@ def create_issue(gh, repo: str, payload: dict) -> dict:
         return gh.request("POST", f"/repos/{repo}/issues", {k: v for k, v in payload.items() if k != "assignees"})
 
 
+_ROUTE_PREFIXES = ("- May change:", "- A person changes:")
+
+
+def route_lines(body: str) -> tuple:
+    """The lines of the "Category and risk" section that say who may change what: the `May change:` or
+    `A person changes:` line and the issue-only line. Two bodies with other lines here route the work
+    differently (an agent task with other paths, or a person instead of an agent)."""
+    _h, secs, _t = split_sections(body or "")
+    text = secs.get(SECTIONS[5]) or ""
+    return tuple(ln.strip() for ln in text.splitlines()
+                 if ln.strip().startswith(_ROUTE_PREFIXES) or ln.strip() == ISSUE_ONLY_LINE)
+
+
+ROUTE_FIELD = "Route"
+
+
+def route_key(signal) -> str:
+    """What the detector says about who may change what, as a short key kept in the status comment: the
+    sorted paths and issue only. A scan rewrites an issue's scope only when this changes, so a person's
+    own edit of the `May change:` line is never undone by the next scan with the same signal (FIX5-1)."""
+    raw = json.dumps([sorted(str(p) for p in signal.allowed_paths), bool(signal.issue_only)], separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def _plan_placeholder(body: str) -> bool:
+    _h, secs, _t = split_sections(body or "")
+    return (secs.get(PLAN_SECTION) or "").strip().startswith(PLAN_MISSING)
+
+
+def _started(gh, repo: str, n: int, labels: list) -> bool:
+    """Work began on the task: it is working, or the harness wrote a start, resume, attempt or review
+    record. A started task's scope is never rewritten by a scan (FIX5-1)."""
+    if names.LABEL_WORKING in labels:
+        return True
+    from . import ghfacts
+    return any(r.kind in ghfacts.WORK_START_KINDS for r in ghfacts.records(gh, repo, n))
+
+
+def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> int:
+    """The open issue with the signal's fingerprint, seen again. The evidence and the affected list are
+    always written again. When the task has not started and the detector now routes the work another way
+    (FIX5-1; SI-7 for the issues an earlier release opened):
+    - issue only now: the scope, the acceptance criteria and a plan placeholder are written again, and the
+      issue is handed to a person (harness-needs-human; harness-waiting and an unused go-ahead off);
+    - an agent task with other paths (or no longer issue only): the summary, the scope, the acceptance
+      criteria and the title are written again from the signal, the plan goes back to "Not written yet"
+      (the scan asks the text roles again), and a go-ahead given for the old scope is removed.
+    A detector that names no paths leaves a person's own `May change:` line alone. A started task keeps
+    its body: its pull request works to the scope it started with."""
+    n = found["number"]
+    labels = _labels(found)
+    old = found.get("body") or ""
+    if not splits(old):
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
+                                       "because the issue no longer has the harness's section headings"])
+        return n
+    key = route_key(signal)
+    stored = str(status_fields(gh, repo, n).get(ROUTE_FIELD) or "").strip()
+    # The detector's route changed since the harness last wrote this issue. An issue from before the key
+    # was kept has none: its body is compared once, then the key is stored.
+    moved = stored != key if stored else route_lines(old) != route_lines(body)
+    keep = {ROUTE_FIELD: key}
+    owned = bool(signal.allowed_paths) or bool(signal.issue_only) or is_issue_only(old)
+    if signal.issue_only:
+        wanted = (not is_issue_only(old) or moved or names.LABEL_NEEDS_HUMAN not in labels
+                  or _plan_placeholder(old))
+    else:
+        wanted = moved and owned
+    if wanted and not _started(gh, repo, n, labels):
+        if signal.issue_only:
+            which = (SECTIONS[1], SECTIONS[2], SECTIONS[4], SECTIONS[5]) + (
+                (PLAN_SECTION,) if _plan_placeholder(old) else ())
+        else:
+            which = SECTIONS[:6]
+        new_body = replace_sections(old, body, which)
+        patch = {"body": new_body}
+        if title and title != found.get("title"):
+            patch["title"] = title
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", patch)
+        if signal.issue_only:
+            _hand_to_person(gh, repo, n, labels)
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector: no agent task may make this "
+                                           "change, so a person makes it; no go-ahead is asked for or used"],
+                       fields={"State": "needs a person", **keep})
+            return n
+        dropped = []
+        for lab in (names.LABEL_GO_AHEAD,) + ((names.LABEL_NEEDS_HUMAN,) if is_issue_only(old) else ()):
+            if lab in labels:
+                try:
+                    gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{lab}")
+                    dropped.append(lab)
+                except Exception as exc:  # noqa: BLE001 - already gone (404): fine
+                    if getattr(exc, "status", 0) != 404:
+                        raise
+        line = (f"seen again by the {signal.kind} detector with another scope: the scope, summary, acceptance "
+                "criteria and title were written again and the plan was reset (the text roles are asked again)")
+        if names.LABEL_GO_AHEAD in dropped:
+            line += f"; the `{names.LABEL_GO_AHEAD}` for the old scope was removed: give it again for the new one"
+        set_status(gh, repo, n, None, [line], fields={"State": "new", **keep})
+        return n
+    if wanted:
+        keep = {}          # started: the key stays as it was, so the change is still seen if work stops
+    new_body = replace_sections(old, body, (SECTIONS[1], SECTIONS[2]))
+    if new_body != old:
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"], fields=keep)
+    else:
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector"], fields=keep)
+    return n
+
+
 def open_or_update(gh, repo: str, signal, settings) -> int:
     """The issue number: a new issue, or the open one with the same fingerprint updated (one line added).
     A closed one is reopened when its snooze or pending dismissal ended or it was closed as not
@@ -541,30 +652,7 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     found = find_by_fingerprint(gh, repo, fp)
     today = _now_text(gh)[:10]
     if found and found.get("state") == "open":
-        n = found["number"]
-        labels = _labels(found)
-        # An open task that has not started and that no agent may now fix (issue only): its scope says
-        # so and it is handed to a person, so a go-ahead can no longer start a paid run that cannot pass.
-        handover = bool(signal.issue_only) and names.LABEL_WORKING not in labels and \
-            not is_issue_only(found.get("body") or "")
-        new_body = replace_sections(found.get("body") or "", body,
-                                    (SECTIONS[1], SECTIONS[2]) + ((SECTIONS[5],) if handover else ()))
-        if handover and splits(found.get("body") or ""):
-            gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
-            _hand_to_person(gh, repo, n, labels)
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector: no agent task may make this "
-                                           "change, so a person makes it; no go-ahead is asked for or used"],
-                       fields={"State": "needs a person"})
-            return n
-        if not splits(found.get("body") or ""):
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
-                                           "because the issue no longer has the harness's section headings"])
-        elif new_body != (found.get("body") or ""):
-            gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"])
-        else:
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector"])
-        return n
+        return _update_open(gh, repo, found, signal, title, body)
     if found and found.get("state_reason") != "completed":
         n = found["number"]
         labels = _labels(found)
@@ -597,7 +685,7 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     if signal.issue_only:
         line += "; issue only: a person makes this change (no AI role, no go-ahead)"
     set_status(gh, repo, n, None, [line], fields={"State": "needs a person" if signal.issue_only else "new",
-                                                  "Fingerprint": fp})
+                                                  "Fingerprint": fp, ROUTE_FIELD: route_key(signal)})
     audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
     return n
 

@@ -1676,6 +1676,35 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
 `advisory-watch` to `repo-watch` in `alert-routes.yml`. The new checks start in warn mode until 2027-01-21
 ([Gate modes](#gate-modes)).
 
+**Upgrading from 4.0.0-beta.2 to 4.0.0-beta.3**, for a product repo on the beta channel, in this order:
+
+1. Before the upgrade, search your own workflows (not the harness callers) for `${{ github.event...`
+   or `${{ github.head_ref }}` inside a `run:` script. WF-02 now reports that as expression injection
+   (`wf-expression-injection`) and a new WF-02 finding blocks, the upgrade pull request first. Move
+   each value to the step's `env:` and use the variable in the script, or record the existing ones with
+   `harnesslib wf-baseline`.
+2. `install-callers --version 4.0.0-beta.3 --apply` (above) re-pins the callers. In both
+   self-improvement callers (`self-improve.yml`, `self-improve-pr.yml`) it also adds the line
+   `HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}` under `secrets:` (`secret` in its
+   output): an environment secret reaches a harness job only when the caller passes it by name. A
+   caller kept by hand needs that line added the same way; `self-improve doctor` names a caller that
+   lacks it.
+3. Optional: the owner makes a fine-grained token with Variables: read on this repo, nothing else,
+   and stores it as the secret `HARNESS_SI_VARS_TOKEN` of the environment `harness-self-improve`, never
+   at repo level ([Two switches](#two-switches-both-off-by-default)). Without it nothing breaks:
+   switching off acts from the next run.
+4. No App permission changes; the other callers need no change by hand.
+5. With self-improvement in use, run `python -m harnesslib agents-md --write` and merge the change
+   ([Agent instructions](#agent-instructions-agents-md)): without the block in `AGENTS.md` the
+   nightly HX-SELFIMPROVE fails.
+6. The first gate run after the upgrade is the first run of the new yarn audit path for a repo with
+   `yarn.lock`: expect the same findings as before. An ERROR there means the audit could not run.
+7. Open self-improvement issues follow the detector on the next scan while no work has started on
+   them: an issue whose scope changed gets the new scope, a reset plan (the plan role is asked again)
+   and loses a go-ahead given for the old scope; an issue-only issue an earlier beta opened moves to
+   the person's state (`harness-needs-human`). A task that started keeps its scope. Stopped draft pull
+   requests from beta.2 are not migrated: close them, or take them over.
+
 ### Beta releases (opt in)
 
 A harness beta is a pre-release `vX.Y.Z-beta.N`. Betas never reach a repo on the stable channel
@@ -2265,9 +2294,14 @@ switched are listed at the end (exit 1). It takes effect at the next run. GitHub
 run starts (seen live: a job that started after the switch went off still read `on`), and a job
 token cannot read the variables API, so a run in progress stops only with the optional reader token
 `HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the repo, in the environment
-`harness-self-improve`): then every job that calls the AI or writes reads the switch now, first
-thing and again before each write, and stops there when it is off. Without it, cancel the run in
-progress: `gh run cancel <run id>` (each such job prints the command). A Copilot cloud agent session already running is not stopped by
+`harness-self-improve`, and passed by name by both self-improvement callers): then the jobs that call
+the AI or push (`si-roles`, `si-publish`, `si-code`, `si-push`, `si-assign`, `si-approve-runs`, `si-judge` and `si-review`) read the switch now, first thing and again before each write, and stop there
+when it is off. The other writing jobs (`si-triage` (opens and updates issues), `si-decide` (the start record and labels), `si-outcome`, `si-rollback`, `si-ignore` and `si-report`) are not in that environment and still act on the
+value the run started with: a scan in the same minute can still open its issues, and a go-ahead run
+can still write its start record. Without the token, cancel the run in progress: `gh run cancel <run
+id>` (each such job prints the command). The token is a fine-grained token that expires: when it
+has expired or lost Variables: read, every job above fails red at its switch read; make a new one
+and store it in the environment. A Copilot cloud agent session already running is not stopped by
 the variable: stop it in the repo's Agents tab; the harness ignores what it pushes from then on.
 Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 

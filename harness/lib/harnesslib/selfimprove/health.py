@@ -161,7 +161,8 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
            "categories": {c: settings.category_enabled(c) for c in names.CATEGORIES},
            "dismissed": len(ignores.active), "dismissals_due": len(ignores.expired), "github": client is not None,
            "tasks": {}, "counters": {}, "snoozed": 0, "stops_7d": 0, "last_run": "", "settings_source": settings.source,
-           "claude_token": claude_token(settings, env, client, repo, now.date())}
+           "claude_token": claude_token(settings, env, client, repo, now.date()),
+           "callers_missing_secrets": callers_missing_secrets(paths.home(), paths.repo())}
     if client is None or not repo:
         return out
     try:
@@ -196,6 +197,33 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
     except ghmod.GitHubError as exc:
         out["github_error"] = str(exc)[:200]
     return out
+
+
+def callers_missing_secrets(home: Path, root: Path) -> dict:
+    """{caller file: [secret names]} for the self-improvement callers in this checkout that do not pass a
+    secret their template passes by name (FIX5-4). GitHub gives a called job in an environment that
+    environment's secret only when the caller names it too; a name not passed is an empty string, with
+    no error, so a reader token stored in the environment would never reach the jobs. {} when the
+    callers or the templates are not there."""
+    from .. import install
+    out = {}
+    for name in install.OPTIONAL:
+        caller, tpl = Path(root) / ".github" / "workflows" / name, Path(home) / "templates" / "caller" / name
+        try:
+            text, want = caller.read_text(encoding="utf-8"), tpl.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        missing = install.add_secrets(text, want)[1]
+        if missing:
+            out[f".github/workflows/{name}"] = missing
+    return out
+
+
+def callers_text(missing: dict) -> str:
+    parts = [f"{f} does not pass {', '.join(n)}" for f, n in sorted(missing.items())]
+    return ("; ".join(parts) + ": a secret of the environment " + names.ENVIRONMENT + " that the caller does not "
+            "name never reaches the harness jobs (for the reader token: switching off acts only from the next run). "
+            "Add the lines under secrets: as the caller template does (install-callers adds them)")
 
 
 def labels_missing(client, repo: str) -> list:
@@ -386,6 +414,8 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
                    "by this check: ignore this line then")
     if s.get("labels_missing") and (on or s["enabled"]):
         out.append(labels_text(s["labels_missing"]) + " (warning, it still works)")
+    if s.get("callers_missing_secrets") and (on or s["enabled"]):
+        out.append(callers_text(s["callers_missing_secrets"]) + " (warning, it still works)")
     if not settings.go_ahead_by:
         out.append("go_ahead_by is empty: only repo admins can give a go-ahead (information)")
     return list(dict.fromkeys(out))
@@ -632,6 +662,8 @@ def cmd_health(a) -> int:
         notes.append(tok["message"])
     if on and s.get("labels_missing"):
         notes.append(labels_text(s["labels_missing"]))
+    if on and s.get("callers_missing_secrets"):
+        notes.append(callers_text(s["callers_missing_secrets"]))
     if s.get("waits_now"):
         notes.append(f"a global cap is reached: {s['waits_now']} (new issues wait for a person's go-ahead)")
     if s.get("tasks", {}).get("needs_human"):

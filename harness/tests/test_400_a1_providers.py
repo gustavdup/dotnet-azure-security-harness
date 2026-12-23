@@ -87,7 +87,7 @@ def test_claude_auto_model_no_tools_and_schema(tmp_path):
     p = providers.get("claude", runner=r, which=which, env={})
     out = p.run(RoleSpec("review", "claude", effort="max"), _call("review"))
     assert "--model" not in out.argv and out.argv[out.argv.index("--effort") + 1] == "max"
-    assert out.argv[out.argv.index("--max-turns") + 1] == "4"
+    assert out.argv[out.argv.index("--max-turns") + 1] == "6"     # a schema role (FIX5-10)
     schema = json.loads(out.argv[out.argv.index("--json-schema") + 1])
     assert schema == model.REVIEW_SCHEMA
     assert "--allowedTools" not in out.argv

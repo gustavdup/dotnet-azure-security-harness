@@ -34,6 +34,18 @@ BASE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "RUNNER_TEMP", "SSL_CERT
 
 # Default caps on agent turns per tools setting (a call's own max_turns wins).
 DEFAULT_TURNS = {"none": 4, "read": 40, "code": 120}
+# A role with an output schema (review_issue, review) may need another turn or two to give its structured
+# answer in the form the schema asks (LIVE4-7, FIX5-10): at least this many turns.
+SCHEMA_TURNS = 6
+
+
+def turns(call) -> int:
+    """The turn cap of a call: its own max_turns, else the default of its tools setting (at least
+    SCHEMA_TURNS for a call with an output schema)."""
+    if call.max_turns:
+        return int(call.max_turns)
+    n = DEFAULT_TURNS[call.tools]
+    return max(n, SCHEMA_TURNS) if call.output_schema is not None else n
 
 # Estimated list price per million tokens (input, output) when a provider reports no cost. Deliberately
 # not low: an estimate that is too low lets a budget overrun.
@@ -98,7 +110,7 @@ class Cli:
             p = self.runner([self.resolve(), *argv[1:]], input=prompt, env=env, cwd=cwd or None,
                             capture_output=True, text=True, timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            raise ProviderError(f"{self.binary}: no answer within {timeout_s} seconds") from None
+            raise ProviderError(f"{self.binary}: no answer within {timeout_s} seconds", limit="time") from None
         except OSError as exc:
             raise ProviderError(f"{self.binary}: could not start ({exc.__class__.__name__})") from None
         if p.returncode != 0:

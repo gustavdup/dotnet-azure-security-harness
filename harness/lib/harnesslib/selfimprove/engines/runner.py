@@ -385,6 +385,12 @@ class TaskNotWorking(EngineError):
     """The task is not being worked on (stopped, done or never started): nothing is pushed or written."""
 
 
+class PushBlocked(EngineError):
+    """The push could not go ahead because a branch or the checkout is not where the attempt started (the
+    default branch, a Dependabot pull request or the task branch moved; a head that cannot be read). Not a
+    guard refusal: the task stops as push_blocked, no SI-1 alert, and a go-ahead retries (FIX5-7)."""
+
+
 class BranchMoved(EngineError):
     """The task branch is no longer at the commit this attempt started from (a newer attempt, a re-run of
     an old run, or a person's commit): nothing is pushed and the task keeps its state (SI3-3)."""
@@ -522,6 +528,11 @@ def _instructions(task: dict) -> str:
 ANSWER_CHARS = 300
 
 
+def one_line_reason(exc) -> str:
+    from .. import sanitize
+    return sanitize.text(str(exc), 160)
+
+
 def answer_line(text) -> str:
     """The AI's final answer as one safe line for a stop record: no mention, tag or markup (sanitize.text),
     at most ANSWER_CHARS characters, and nothing when it holds anything like a secret."""
@@ -581,7 +592,23 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     try:
         out = provider.run(spec, call)
     except ProviderError as exc:
-        raise EngineError(f"provider {spec.provider}: {str(exc)[:200]}") from None
+        limit = getattr(exc, "limit", "")
+        if not limit:
+            raise EngineError(f"provider {spec.provider}: {str(exc)[:200]}") from None
+        # The call reached its turn or time limit (FIX5-10): the edits it made are in the working tree.
+        # With a change, it is pushed as this attempt and the gate judges it (a red gate asks for a fix
+        # as usual); with none, the task stops as before. The spend is not reported: it is estimated at
+        # the call's whole cap where the provider counts USD, never as nothing.
+        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+        if not meta.get("files"):
+            raise EngineError(f"provider {spec.provider}: {str(exc)[:200]} (no file changed)") from None
+        from ..providers.base import RoleOutput
+        counts = bool(getattr(provider, "counts_usd", True))
+        out = RoleOutput(text="", usage=Usage(usd=float(call.max_budget_usd) if counts else 0.0, estimated=True),
+                         honoured=dict(provider.honours(spec)) if hasattr(provider, "honours") else {},
+                         notes=[f"the code call reached its {limit} limit ({one_line_reason(exc)}): the edits made up "
+                                "to then are pushed as this attempt and the full gate judges them"])
+        print(f"code: {out.notes[0]}", file=sys.stderr)
     meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
     if not meta.get("files"):
@@ -625,12 +652,12 @@ def resolve_parent(gh, repo: str, branch: str, issue_number: int, base_sha: str 
             raise EngineError(f"#{dependabot_pr} is not an open Dependabot pull request")
         sha = str((dep.get("head") or {}).get("sha") or "")
         if base_sha and base_sha != sha:
-            raise EngineError(f"#{dependabot_pr} moved: its head is not {base_sha[:12]}")
+            raise PushBlocked(f"#{dependabot_pr} moved: its head is not {base_sha[:12]}")
         return sha, True, None
     default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
     sha = branch_head(gh, repo, default) if default else None
     if not sha:
-        raise EngineError("the default branch's head could not be read")
+        raise PushBlocked("the default branch's head could not be read")
     return sha, True, None
 
 
@@ -648,7 +675,7 @@ def _moved(gh, repo: str, branch_head: str, what: str, issue_number: int | None 
     ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
     if ours and (issue_number is None or int(ours.group(1)) == int(issue_number)):
         return BranchMoved(f"{what}: a newer harness attempt for this task is on the branch")
-    return EngineError(f"{what}: the branch moved and its head is not this task's harness commit")
+    return PushBlocked(f"{what}: the branch moved and its head is not this task's harness commit")
 
 
 # GitHub's compare answer lists at most this many files; a longer list cannot prove the patch's files untouched.
@@ -712,27 +739,28 @@ def catch_up(gh, repo: str, start: str, head: str, paths: list) -> None:
     """A first attempt was made on start; the default branch is now at head. The patch goes onto head
     when head is a later commit of start and no file changed between them is a file the patch changes
     (then the patch's files are the same at both commits, so the result is the same change, rebased).
-    Otherwise a Refusal with the reason: the task stops and a person looks (LIVE4-3, FIX4-4)."""
+    Otherwise a Refusal (push_blocked, not a guard reason: no SI-1 alert) with the reason: the task stops and a
+    person looks; a go-ahead retries on the new head (LIVE4-3, FIX4-4, FIX5-7)."""
     from ..gh import GitHubError
     moved = f"the default branch moved from {start[:12]} to {head[:12]} while the AI worked"
     try:
         cmp = gh.request("GET", f"/repos/{repo}/compare/{start}...{head}") or {}
     except GitHubError as exc:
-        raise Refusal(StopReason.PATCH_REFUSED.value,
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
                       [f"{moved}, and the change between them could not be read ({exc.status})"]) from None
     status = str(cmp.get("status") or "")
     if status != "ahead":
-        raise Refusal(StopReason.PATCH_REFUSED.value,
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
                       [f"{moved}, and the new head is not a later commit of the old one ({status or 'unknown'}): "
                        "nothing was pushed"])
     changed = cmp.get("files")
     if not isinstance(changed, list) or len(changed) >= COMPARE_FILES_CAP:
-        raise Refusal(StopReason.PATCH_REFUSED.value,
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
                       [f"{moved}, with too many changed files to prove the patch's files untouched: nothing was pushed"])
     touched = {str(f.get(k) or "") for f in changed if isinstance(f, dict) for k in ("filename", "previous_filename")}
     both = sorted(set(paths) & (touched - {""}))
     if both:
-        raise Refusal(StopReason.PATCH_REFUSED.value,
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
                       [f"{moved} and changed {', '.join(both[:5])}{' and more' if len(both) > 5 else ''}, which the "
                        "patch also changes: the patch is not applied over that change; nothing was pushed"])
 
@@ -766,12 +794,12 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     catching_up = bool(create and not dependabot_pr and base and head == base and parent != head)
     if head != parent and not catching_up:
         if create:
-            raise EngineError(f"the checkout is at {head[:12]}, the patch was made on {base[:12] or 'an unknown commit'} "
+            raise PushBlocked(f"the checkout is at {head[:12]}, the patch was made on {base[:12] or 'an unknown commit'} "
                               f"and the default branch is at {parent[:12]}")
         raise _moved(gh, repo, parent, f"the checkout is at {head[:12]}, the branch at {parent[:12]}", issue_number)
     if base and base != head:
         if create:
-            raise EngineError(f"the patch was made on {base[:12]}, the checkout is at {head[:12]}")
+            raise PushBlocked(f"the patch was made on {base[:12]}, the checkout is at {head[:12]}")
         raise _moved(gh, repo, parent, f"the patch was made on {base[:12]}, the branch is at {parent[:12]}", issue_number)
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the push job's checkout is not clean")
@@ -1052,7 +1080,8 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     reason = str(meta.get("refused") or meta.get("failed") or "")
     if reason not in {r.value for r in StopReason}:
         reason = StopReason.PROVIDER_ERROR.value
-    what = "the AI call failed" if meta.get("failed") else "the call was refused"
+    what = ("the AI call failed" if meta.get("failed") else "the push could not go ahead"
+            if reason == StopReason.PUSH_BLOCKED.value else "the call was refused")
     usage = meta.get("usage") or {}
     if usage:
         try:
@@ -1202,7 +1231,9 @@ def cmd_push(a) -> int:
         return EXIT_NO
     except EngineError as exc:
         # The push could not go ahead (the branch moved, a checkout mismatch, an unusable patch): the
-        # task stops with the reason instead of staying "working" with nobody told (SI-16).
+        # task stops with the reason instead of staying "working" with nobody told (SI-16). A moved branch
+        # or checkout is push_blocked (no SI-1 alert, a go-ahead retries); anything else, a patch that
+        # does not match its facts file included, stays patch_refused (FIX5-7).
         print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
         if client is None:
             return EXIT_ERROR
@@ -1210,7 +1241,8 @@ def cmd_push(a) -> int:
             return _handover(client, settings, repo, int(a.issue),
                              {**{k: meta.get(k) for k in ("provider", "model", "effort", "honoured", "base_sha",
                                                           "prompt_sha256", "prompt_bytes")},
-                              "refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                              "refused": (StopReason.PUSH_BLOCKED.value if isinstance(exc, PushBlocked)
+                                          else StopReason.PATCH_REFUSED.value), "error": str(exc)[:300],
                               "attempt": meta.get("attempt"),
                               "usage": None if meta.get("usage_recorded") else meta.get("usage"),
                               "_task": meta.get("_task")}, rows)
