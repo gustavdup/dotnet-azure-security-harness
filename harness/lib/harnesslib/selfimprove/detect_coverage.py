@@ -124,7 +124,10 @@ def agent_blocked(path: str, cat: str, repo_root, is_harness_repo: bool, editabl
             text = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return "the workflow cannot be read"
-        why = botpr.workflow_edit_problems(text, text, rel, True, is_harness_repo, tuple(editable_kinds or ()), cat)
+        # As if the detector named it on the May change line (it does, for harness-fix): the rules then
+        # judge the file by what it holds.
+        why = botpr.workflow_edit_problems(text, text, rel, True, is_harness_repo, tuple(editable_kinds or ()), cat,
+                                           plan_paths=(rel,), ref_root=repo_root)
         return "; ".join(why[:2])
     lock = agentpaths.locked_by(rel)
     if lock:
@@ -135,15 +138,22 @@ def agent_blocked(path: str, cat: str, repo_root, is_harness_repo: bool, editabl
 
 
 # Other ways an agent can close a gap without touching the places in gap.where (the hook point for a
-# generated workflow or a rule folder). Each is fn(gap, cat, repo_root, is_harness_repo) -> the paths
-# the task may change, or [] when it does not apply. The first that answers wins: the signal is then a
-# normal task (May change: those paths) and is never marked as a person's.
-AGENT_FIX_ROUTES: list = []
+# new workflow or a rule folder). Each is fn(gap, cat, repo_root, is_harness_repo, editable_kinds) -> the
+# paths the task may change, or [] when it does not apply. The first that answers wins: the signal is then
+# a normal task (May change: those paths) and is never marked as a person's.
+def _scan_workflow_route(gap, cat, repo_root, is_harness_repo, editable_kinds=()):
+    """A code scanning gap in the harness repo that a listed, pinned action can read: the agent adds or
+    extends agentworkflows.SCAN_WORKFLOW under the additive rule (kind additive, D13)."""
+    from .. import agentworkflows
+    return agentworkflows.scan_route(gap, cat, repo_root, is_harness_repo, editable_kinds)
 
 
-def agent_fix_paths(gap: coverage.Gap, cat: str, repo_root, is_harness_repo: bool) -> list[str]:
+AGENT_FIX_ROUTES: list = [_scan_workflow_route]
+
+
+def agent_fix_paths(gap: coverage.Gap, cat: str, repo_root, is_harness_repo: bool, editable_kinds=()) -> list[str]:
     for route in AGENT_FIX_ROUTES:
-        paths = list(route(gap, cat, repo_root, is_harness_repo) or [])
+        paths = list(route(gap, cat, repo_root, is_harness_repo, tuple(editable_kinds or ())) or [])
         if paths:
             return paths
     return []
@@ -175,7 +185,7 @@ def to_signal(gap: coverage.Gap, repo: str, is_harness_repo: bool, harness_repo:
     if gap.needs == "dependabot" and not updates:
         updates = updates_file(repo_root, is_harness_repo)
     allowed = _allowed_paths(gap, cat, updates)
-    routed = agent_fix_paths(gap, cat, repo_root, is_harness_repo)
+    routed = agent_fix_paths(gap, cat, repo_root, is_harness_repo, editable_kinds)
     if routed:
         allowed = routed
     person = [] if routed else person_only(gap, cat, repo_root, is_harness_repo, editable_kinds)
@@ -184,6 +194,12 @@ def to_signal(gap: coverage.Gap, repo: str, is_harness_repo: bool, harness_repo:
         summary += (f" The gate compares {allowed[0]} with {allowed[-1]} (WF-02, HX-VERSIONS): add a new entry to "
                     f"the first and a new job with the same ecosystem and folders to the second; existing entries "
                     f"and jobs stay as they are.")
+    if routed and any(p.startswith(".github/workflows/") for p in routed):
+        from .. import agentworkflows
+        summary += (f" An agent task may close it by adding a workflow, or adding to it, at {routed[0]}: additions only, "
+                    f"each added step uses a pinned action the harness lists, no run: step, no secrets "
+                    f"(SELF-IMPROVEMENT.md, \"Workflows an agent may add to\"). The guide lists its triggers as "
+                    f"pull_request, push and schedule with cron `{agentworkflows.SCAN_CRON}`; keep to those.")
     if person:
         allowed = sorted(gap.where)
         summary += (" No agent task may make this change, so a person makes it (no AI plan, no go-ahead): "

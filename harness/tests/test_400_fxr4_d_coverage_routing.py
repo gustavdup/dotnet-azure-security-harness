@@ -322,7 +322,7 @@ def test_a_working_task_is_not_handed_over(tmp_path, hx):
 def test_an_agent_fix_route_overrides_the_person_route(tmp_path, hx, monkeypatch):
     seen = []
 
-    def route(gap, cat, repo_root, is_harness_repo):
+    def route(gap, cat, repo_root, is_harness_repo, editable_kinds=()):
         seen.append((gap.identity, cat, is_harness_repo))
         return ["generated/scan.yml"] if gap.area == "language" else []
     monkeypatch.setattr(detect_coverage, "AGENT_FIX_ROUTES", [lambda *a: [], route])

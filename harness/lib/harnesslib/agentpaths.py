@@ -56,6 +56,8 @@ LOCKED_PATTERNS = (
     # the harness repo: the code that judges an agent pull request, and what products copy and run
     "harness/lib/harnesslib/agentpaths.py",
     "harness/lib/harnesslib/botpr.py",
+    "harness/lib/harnesslib/agentworkflows.py",
+    "harness/config/agent-workflow-actions.yml",
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/guards.py",
     "harness/lib/harnesslib/selfimprove/**",
