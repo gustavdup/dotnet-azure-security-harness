@@ -97,9 +97,11 @@ _TOOL = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "secrets": ("gitleaks",), "history": ("gitleaks",), "semgrep": ("semgrep",), "iac": ("checkov",),
     "selftest": ("actionlint",),
+    # full-scan repo: HX-SHELLCHECK (harness repo only) takes ShellCheck from the actionlint image.
+    "repo": ("actionlint",),
     # Jobs that run setup-job.sh and no scanner image.
     "build-test": (), "security-tests": (), "selftest-added": (), "policy": (), "dependency-review": (), "verdict": (),
-    "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
+    "comment": (), "notify": (), "dotnet": (), "report": (), "watch": (), "config": (),
     "merge": (), "estate": (), "rescan": (), "finding-issues": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
     # 4.0.0 (F0): pr-gate js-audit (PR-01-JS) and startup-smoke (PR-10; repo-nightly EST-10 too), and the
     # jobs of self-improve.yml (naming-400 section 2). None runs a scanner image.

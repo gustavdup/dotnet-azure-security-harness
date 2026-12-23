@@ -37,6 +37,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
   a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
 
+### Breaking changes
+
+- None from this change set.
+
+### Upgrading from 4.0.0-beta.4
+
+- Run `python -m harnesslib agents-md --write` (with `PYTHONPATH=harness/lib`) in each repo with the
+  agent instructions block: the agent-locked list now names `harness/config/coverage-exclusions.yml`.
+- Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose revisions
+  are raised): the check names table lists HX-SHELLCHECK.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
