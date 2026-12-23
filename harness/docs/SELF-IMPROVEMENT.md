@@ -341,11 +341,18 @@ as open agent work from its start, before its pull request exists.
 | Dashboard | "Harness health", row "Self-improvement" | on or off per repo with the reason, tasks open, waiting, working, needing a person, limits used, stops by reason |
 
 The variable is checked at the start of every run and again before each AI call and each write.
-A job reads it from the `vars` context as the job starts (GitHub answers 403 to a job token on the
-variables API, and an App token cannot ask for Variables), so switching off stops the next run, and
-a run in progress at the first job that starts with the new value (TO-TEST row 62). A live read
-happens only through a reader token with Variables: read (`HARNESS_SI_VARS_TOKEN`, not wired in
-4.0.0); one that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
+GitHub fixes the `vars` context when a run starts (seen live: a push job that started 41 seconds
+after the switch went off still read `on`), GitHub answers 403 to a job token on the variables API,
+and an App token cannot ask for Variables. So a run in progress is stopped only through the
+optional reader token `HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the
+repo, nothing else; an environment secret of `harness-self-improve`, passed by name by the caller):
+every job that calls the AI or writes (`si-roles`, `si-code`, `si-review`, `si-push`, `si-assign`)
+first runs `self-improve switch --live`, which reads the variable now, and its AI call and writes run
+only when that says on; the writer steps (push, publish, apply-review, judge, approve-runs) also read
+it now before each write. Off: the job stops there, exit 0, nothing written; a task in progress
+keeps its state (no stop is written while off). Without the reader token, switching off acts from
+the next run; each of those jobs prints `gh run cancel <run id>` to stop the run in progress. A
+live read that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
 Draft pull requests stay as they are for a person to close.
 
@@ -424,7 +431,7 @@ quarantined test only.
   (deployment branch: the default branch only), never a repo or organisation secret (repo-baseline
   verify `secrets.self_improve` fails otherwise). A workflow on a pull request branch cannot read it.
   A product repo's caller (`harness/templates/caller/self-improve.yml`) passes each secret by name
-  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other four):
+  (`HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}` and the other five):
   GitHub gives a called job its environment's secret only when the caller passes the name, and a
   name not passed is an empty string with no error. Never `secrets: inherit`.
 - **Agent-locked paths** (`harnesslib/agentpaths.py`, `LOCKED_PATTERNS`): workflows and local

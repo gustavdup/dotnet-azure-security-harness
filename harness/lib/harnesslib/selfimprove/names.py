@@ -91,8 +91,11 @@ SECRET_ANTHROPIC_API_KEY = "HARNESS_SI_ANTHROPIC_API_KEY"   # provider claude wi
 SECRET_APP_PRIVATE_KEY = "HARNESS_SI_APP_PRIVATE_KEY"    # engine runner: the harness GitHub App's key
 # provider claude-subscription: a Claude subscription token from `claude setup-token` (one person's plan)
 SECRET_CLAUDE_OAUTH_TOKEN = "HARNESS_SI_CLAUDE_OAUTH_TOKEN"
+# Optional reader token (SI-5): a fine-grained token with Variables: read only, so the jobs read the
+# switch now rather than as the run started (gh.VARS_TOKEN_ENV).
+SECRET_VARS_TOKEN = "HARNESS_SI_VARS_TOKEN"
 SECRETS = (SECRET_COPILOT_TOKEN, SECRET_AGENT_TOKEN, SECRET_ANTHROPIC_API_KEY, SECRET_APP_PRIVATE_KEY,
-           SECRET_CLAUDE_OAUTH_TOKEN)
+           SECRET_CLAUDE_OAUTH_TOKEN, SECRET_VARS_TOKEN)
 
 # Every self-improvement secret lives here (deployment branch: the default branch only), never at repo level.
 ENVIRONMENT = "harness-self-improve"

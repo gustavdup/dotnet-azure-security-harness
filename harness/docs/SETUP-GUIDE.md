@@ -2410,6 +2410,7 @@ Part 5, Fire drill
 | `HARNESS_SI_COPILOT_TOKEN` | Secret | Environment `harness-self-improve` only | Provider `copilot` outside an organisation | self-improve AI jobs | Fine-grained token with Copilot Requests |
 | `HARNESS_SI_ANTHROPIC_API_KEY` | Secret | Environment `harness-self-improve` only | Provider `claude` with a key | self-improve AI jobs | An Anthropic API key from a workspace with a spend limit |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` | Secret | Environment `harness-self-improve` only | Provider `claude-subscription` | self-improve AI jobs | A token from `claude setup-token`: one person's Claude plan, one year |
+| `HARNESS_SI_VARS_TOKEN` | Secret | Environment `harness-self-improve` only | Optional | self-improve switch step and writer steps | Fine-grained, the repo only: Variables Read. The jobs read the switch now, so switching off stops a run in progress |
 | `HARNESS_DRILL_REPOS` | Variable | Harness repo | For the scheduled drills | drills | Disposable test repos, space separated (5.9) |
 | `HARNESS_DRILL_TOKEN` | Secret | Environment `harness-drills`, harness repo | For the scheduled drills | drills | Fine-grained, test repos only: Contents, Pull requests, Workflows Read and write; Actions, Metadata Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
