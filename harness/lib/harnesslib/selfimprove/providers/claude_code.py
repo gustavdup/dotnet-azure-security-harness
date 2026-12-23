@@ -40,6 +40,12 @@ CODE_DENIED = ("Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "
 PASS_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 QUIET_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
              "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+# The code role's build and test commands run code from the checkout: Claude Code strips its own
+# credential (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, cloud keys) from every child it starts when
+# this is set. It is on by default only when GITHUB_ACTIONS is true, which the allowlisted child
+# environment does not carry. It also forces permission mode default: Edit, Write and the build
+# commands are allowed by name (--allowedTools), so the code role keeps working.
+SCRUB_ENV = {"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
 
 
 class ClaudeCode(Provider):
@@ -109,8 +115,11 @@ class ClaudeCode(Provider):
         prompt = _cli.render(call, mark)
         argv = self.argv(spec, call)
         cwd = call.workdir if call.tools != "none" and call.workdir else str(_cli.scratch_dir("si-role-"))
+        env = self.child_env()
+        if call.tools == "code":
+            env.update(SCRUB_ENV)
         try:
-            raw = self.cli.run(argv, prompt, self.child_env(), cwd, call.timeout_s)
+            raw = self.cli.run(argv, prompt, env, cwd, call.timeout_s)
         except _cli.ExitError as exc:
             # Claude Code exits 1 when the result is an error and says why in the JSON result on stdout,
             # with nothing on stderr (LIVE4-4): that reason is the error, not the tail of the JSON.

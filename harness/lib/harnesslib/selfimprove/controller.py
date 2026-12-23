@@ -224,7 +224,13 @@ def mark_ready(step: Step, number: int) -> None:
 
 
 def to_draft(step: Step, number: int) -> None:
-    step.gh.graphql(_DRAFT, {"id": _pr_node(step, number)})
+    """Put the pull request back to draft. GitHub refuses convertPullRequestToDraft (like
+    markPullRequestReadyForReview) for an installation token without Contents: write, and the job
+    token may never hold that in self-improve.yml (WF-01 wf-si-write-scope): so the ready identity
+    (the App's token with Contents and Pull requests write, or the agent token) when the job has it,
+    else the job's client (the push and rollback jobs: the App's token already)."""
+    client = step.ready_gh if step.ready_gh is not None else step.gh
+    client.graphql(_DRAFT, {"id": _pr_node(step, number)})
 
 
 def _route(step: Step, task, pr: dict | None):
@@ -302,7 +308,13 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason)
     if f.pr and f.pr.get("state") == "open":
         if not f.pr.get("draft"):
-            to_draft(step, int(f.pr["number"]))
+            try:
+                to_draft(step, int(f.pr["number"]))
+            except ghmod.GitHubError as exc:
+                # The stop is written in full either way (labels, record, comment, assignment, status):
+                # a refused draft call is said in the comment, never a half-written stop.
+                text += (f" GitHub refused to put the pull request back to draft ({str(exc)[:160]}): "
+                         "a person converts it to draft or closes it.")
         step.gh.request("POST", f"/repos/{step.repo}/issues/{f.pr['number']}/comments", {"body": text})
     r = _route(step, task, f.pr)
     who = _people(list(step.settings.handoff_to) or list(getattr(r, "assignees", []) or []))
@@ -365,6 +377,19 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
     tasks, skipped = [], []
     opened = updated = 0
     stop_reason = ""
+    if signals:
+        # Every self-improvement label, before any issue: GitHub creates a label the harness adds to an
+        # issue, but not one a person picks in the label menu (harness-go-ahead, the raise labels,
+        # harness-improve, si:snooze, si:wontfix, si-rollback, si-reject:*). Missing ones only.
+        try:
+            issues._ensure_labels(step.gh, step.repo, list(names.LABELS))
+        except config.SwitchedOff:
+            return {"version": 1, "repo": step.repo, "tasks": [], "skipped": [], "opened": 0, "updated": 0,
+                    "skipped_count": 0, "stop_reason": StopReason.SWITCHED_OFF.value, "rows": step.rows,
+                    "notes": step.notes}
+        except ghmod.GitHubError as exc:
+            step.notes.append(f"the self-improvement labels could not be created (GitHub {exc.status}): "
+                              f"`repo-baseline plan --apply` creates them")
 
     def skip(s, why, detail=""):
         skipped.append({"fingerprint": s.fingerprint, "identity": s.identity, "category": s.category, "why": why,

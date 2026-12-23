@@ -501,7 +501,7 @@ jobs:
     needs: [si-switch, si-triage]
     if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-triage.outputs.issues != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100   # three role calls of up to 30 minutes each (providers.base.RoleCall.timeout_s), plus setup
     environment: harness-self-improve
     strategy:
       fail-fast: false
@@ -743,14 +743,17 @@ jobs:
           name: si-review-out
           path: ${{ runner.temp }}/review
       - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
-        # event the workflow token raises, so the App (engine runner) marks it, scoped to that alone.
-        name: Ready identity (the App, pull requests only)
+        # event the workflow token raises, so the App (engine runner) marks it, and puts it back to
+        # draft. GitHub refuses both GraphQL calls (ready, draft) without Contents: write, which the
+        # job token may never hold here (WF-01): the App's token gets it, for these two calls only.
+        name: Ready identity (the App, pull requests and contents)
         id: ready-app
         if: needs.si-judge.outputs.review_issues != '' && needs.si-switch.outputs.code_engine == 'runner'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Apply the review (one more attempt, or mark ready)
         id: review
@@ -896,6 +899,8 @@ jobs:
       contents: read
       packages: read         # pull the harness image when its package is private
       issues: read
+      pull-requests: read    # the task facts (the task pull request) and the parent commit (si-parent.sh)
+      actions: read          # the task facts: the gate runs of the task pull request
       copilot-requests: write
       id-token: write
     env:
@@ -992,6 +997,27 @@ jobs:
           ref: ${{ steps.parent.outputs.sha }}
           path: si-work
           persist-credentials: false
+      - # A .NET repo (app.yml names a solution): the SDK its global.json pins, so the AI's own build
+        # and test commands run as the gate's do. Read from the settings only (app-env), never run.
+        name: The app's .NET SDK (a .NET repo only)
+        id: sdk
+        if: steps.parent.outputs.sha != ''
+        run: |
+          app=$(python -P -m harnesslib app-env 2>/dev/null) || { echo "no .NET app in .harness/app.yml: no SDK set up"; exit 0; }
+          echo "dotnet=true" >> "$GITHUB_OUTPUT"
+          g=$(sed -n 's/^APP_GLOBAL_JSON=//p' <<< "$app")
+          if [ -n "$g" ] && [ -f "si-work/$g" ]; then echo "file=si-work/$g" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.sdk.outputs.dotnet == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - # The SDK global.json pins; an out-of-date pin is PR-09's finding, so this step may fail and
+        # the 10.0.x SDK above is the fallback.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
       - name: Code (AI; the only output is a patch file)
         id: code
         if: steps.parent.outputs.sha != ''
@@ -1001,6 +1027,9 @@ jobs:
         run: |
           set +e
           mv "$GITHUB_WORKSPACE/si-work" "$RUNNER_TEMP/work"
+          # Build and test by-products the repo's .gitignore may lack never become part of the patch
+          # (the patch is every change in the work tree, untracked files included).
+          bash "$HARNESS_HOME/bin/si-exclude.sh" "$RUNNER_TEMP/work"
           mkdir -p "$RUNNER_TEMP/patch"
           s="$RUNNER_TEMP/start"
           args=(--issue "$N" --workdir "$RUNNER_TEMP/work" --out-patch "$RUNNER_TEMP/patch/change.patch")
@@ -1146,7 +1175,7 @@ jobs:
         if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL != '1'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1157,7 +1186,7 @@ jobs:
         if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL == '1'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1438,15 +1467,19 @@ jobs:
           path: ${{ runner.temp }}/findings
           merge-multiple: true
       - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
-        # event the workflow token raises. Engine runner: the App, scoped to pull requests only;
-        # engine cloud-agent: the agent token. Everything else the judge writes uses the workflow token.
-        name: Ready identity (the App, pull requests only)
+        # event the workflow token raises. Engine runner: the App; engine cloud-agent: the agent token.
+        # The same identity puts a pull request back to draft. GitHub refuses both GraphQL calls
+        # (ready, draft) without Contents: write, which the job token may never hold here (WF-01), so
+        # the App's token gets it, used for these two calls only. Everything else the judge writes
+        # uses the workflow token.
+        name: Ready identity (the App, pull requests and contents)
         id: ready-app
         if: needs.si-switch.outputs.code_engine == 'runner'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Judge (next=fix|review|rerun|confirm|done|stop|none)
         id: judge
@@ -1745,7 +1778,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1973,16 +2006,18 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - # Log only (4.0.0-beta.1): this job has no credentials and no nightly aggregation, so its
         # health result is a preview, never a verdict. HX-SELFIMPROVE is judged by the repo nightly
-        # (`self-improve health --nightly`); a red step here would be a false alarm.
+        # (`self-improve health --nightly`); a red step here would be a false alarm. The credentials
+        # are secrets of the environment harness-self-improve, which this job does not use: reported
+        # as not checked here (--no-credentials), never as missing.
         name: HX-SELFIMPROVE preview (log only) and the status
         env:
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: |
           set +e
-          python -m harnesslib self-improve health
+          python -m harnesslib self-improve health --no-credentials
           rc=$?
-          python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json >/dev/null
+          python -m harnesslib self-improve status --no-credentials --json --out harness-out/archive/self-improve-status.json >/dev/null
           echo "::notice title=HX-SELFIMPROVE preview::self-improve health exit $rc (log only; the repo nightly judges HX-SELFIMPROVE)"
           exit 0
       - name: Results
