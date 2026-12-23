@@ -16,23 +16,32 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 - **HX-SHELLCHECK: ShellCheck on the harness repo's shell scripts** (harness repo only). The selftest
   job and the Full security scan run ShellCheck from the pinned actionlint image (it ships ShellCheck; no
-  new image) on every file HX-COVERAGE counts as shell, at `--severity=warning`. Rollout mode `block-new`:
-  a finding the pull request adds blocks; findings the base commit already has warn. A
-  `# shellcheck disable=` line the pull request adds counts as a new finding. Local run: TESTING.md,
+  new image) on every file HX-COVERAGE counts as shell, at `--severity=info` (unquoted variables, SC2086, included). Rollout mode `block-new`:
+  a finding the pull request adds blocks; findings the base commit already has warn. A ShellCheck
+  directive with a `disable=` key (in any position, such as `# shellcheck shell=bash disable=SC2046`)
+  that the pull request adds, changes or moves above other code counts as a new finding. HX-SHELLCHECK's
+  own code (`shellscan.py`) is agent-locked. Local run: TESTING.md,
   "Shell script scan (local)". `tool-capabilities.yml` knows ShellCheck, so HX-COVERAGE counts it as a
   code scan that reads shell.
 - **Dependabot covers the harness image**: a `docker-harness` entry for `/harness` in
   `.github/dependabot.yml` and its job in `harness/config/updates.yml`. `harness/Dockerfile` is
-  `FROM scratch` today, so the job has nothing to update until the image gains a base image.
+  `FROM scratch` today, so the job has nothing to update until the image gains a base image. HX-VERSIONS
+  shows a docker job whose Dockerfiles are all `FROM scratch` as "nothing to update" (not tracked)
+  instead of failing it for having no run; a run that exists and failed still fails.
 
 ### Fixed
 
 - **HX-COVERAGE no longer reports the harness repo's templates, fixture app and test fixtures as build
   or Dependabot gaps**: `harness/config/coverage-exclusions.yml` lists them, each with why,
   and applies to the build-scope and ecosystem areas in the harness repo only. The file is read from the
-  harness tree and is agent-locked, so a self-improvement task cannot add to it.
+  harness tree and is agent-locked, so a self-improvement task cannot add to it. The fixture entries name
+  the test input folders that exist (no `harness/**/fixtures/**` wildcard), and HX-BOTPR refuses an agent
+  change that adds a project, solution or package manifest under any listed path.
 - **A step that runs only in the harness repo is no coverage for a product repo**: HX-COVERAGE skipped
   no `if:`, so a central-only step in a reusable workflow counted for every repo that called it.
+- **The full scan pulls the actionlint image for HX-SHELLCHECK in the harness repo only**:
+  `versions.CENTRAL_JOB_IMAGES` holds images a job pulls only there; product repos pull none for the
+  `repo` job.
 - **An added Dependabot entry with its job passes the harness's own tests**: `test_updates.py` and
   `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
   a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
@@ -44,7 +53,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 ### Upgrading from 4.0.0-beta.4
 
 - Run `python -m harnesslib agents-md --write` (with `PYTHONPATH=harness/lib`) in each repo with the
-  agent instructions block: the agent-locked list now names `harness/config/coverage-exclusions.yml`.
+  agent instructions block: the agent-locked list now names `harness/config/coverage-exclusions.yml`
+  and `harness/lib/harnesslib/shellscan.py`.
 - Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose revisions
   are raised): the check names table lists HX-SHELLCHECK.
 

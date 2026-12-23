@@ -627,6 +627,7 @@ _INLINE = (
     re.compile(r"gitleaks:allow", re.I),
     re.compile(r"#\s*nosec\b|//\s*#nosec\b|\bNOSONAR\b", re.I),
     re.compile(r"eslint-disable"),
+    re.compile(r"#\s*shellcheck\b[^\n]*\bdisable\s*=", re.I),     # HX-SHELLCHECK: any key order
     re.compile(r"^\s*dotnet_diagnostic\.[^=]+=\s*(?:none|silent|suggestion)\s*$", re.I | re.M),
 )
 

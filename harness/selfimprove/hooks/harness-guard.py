@@ -61,6 +61,7 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/agentworkflows.py",
     "harness/config/agent-workflow-actions.yml",
     "harness/config/coverage-exclusions.yml",
+    "harness/lib/harnesslib/shellscan.py",
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",

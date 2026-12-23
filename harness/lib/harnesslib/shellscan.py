@@ -1,7 +1,7 @@
 """HX-SHELLCHECK: ShellCheck on the harness repo's own shell scripts (harness repo only).
 
-The files are the ones HX-COVERAGE counts as shell (coverage.holdings: `.sh` and `.bash` files and
-scripts whose `#!` line names a shell), so the scan and the coverage report agree on what shell is.
+The files are the ones HX-COVERAGE counts as shell (coverage.holdings: the shell extensions and
+scripts whose `#!` line names a shell, as tool-capabilities.yml lists them), so the scan and the coverage report agree on what shell is.
 ShellCheck comes from the pinned actionlint image (harness/images/actionlint), which ships it; no new
 image and no download.
 
@@ -11,9 +11,10 @@ New findings and backlog (rollout mode block-new):
   (stripped) than the base has; a line that only moves is not new. A file the base does not have is
   all new.
 - Without a base commit (a push, the full scan) every finding is backlog: new = 0.
-Severity: `--severity=warning` (errors and warnings; info and style notes are not reported).
-A `# shellcheck disable=` directive is a finding of its own (rule SC-disable), new when the pull request
-adds it: an exception written in the code is no exception, as `nosemgrep` is none for Semgrep
+Severity: `--severity=info` (errors, warnings and info, which holds SC2086 unquoted variables; style
+notes are not reported).
+A ShellCheck directive with a `disable=` key (in any position) is a finding of its own (rule
+SC-disable), new when the pull request adds or changes it, or puts it above other code: an exception written in the code is no exception, as `nosemgrep` is none for Semgrep
 (--disable-nosem). `--norc` keeps a .shellcheckrc in the checkout from changing what is checked.
 """
 from __future__ import annotations
@@ -31,10 +32,12 @@ from . import coverage
 from .scanners import Outcome
 
 CHECK_ID = "HX-SHELLCHECK"
-SEVERITY = "warning"
+SEVERITY = "info"
 CHUNK = 200                      # files per ShellCheck run (argument length)
 DISABLE_CODE = -1                # the code of a disable directive finding (rule SC-disable)
-_DISABLE = re.compile(r"#\s*shellcheck\s+disable\s*=", re.I)
+# Any ShellCheck directive line with a disable key, whatever keys come before it
+# (`# shellcheck shell=bash disable=SC2046` is honoured by ShellCheck as much as `disable=` alone).
+_DISABLE = re.compile(r"#\s*shellcheck\b[^\n]*\bdisable\s*=", re.I)
 
 
 def shell_files(repo_root: Path, harness_home: Path) -> list[str]:
@@ -73,9 +76,14 @@ def directives(root: Path, files: list[str]) -> list[dict]:
             text = (root / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for n, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        for n, line in enumerate(lines, 1):
             if _DISABLE.search(line):
+                # The same finding only with the same directive above the same code: a directive moved
+                # (or re-added) above another line is new, and so is a changed directive line.
+                nxt = next((x.strip() for x in lines[n:] if x.strip() and not x.strip().startswith("#")), "")
                 out.append({"file": rel, "line": n, "code": DISABLE_CODE, "level": "warning",
+                            "fp_text": f"{line.strip()}\n{nxt}",
                             "message": "a shellcheck disable directive hides findings; fix the code instead"})
     return out
 
@@ -90,7 +98,8 @@ def _line_text(root: Path, rel: str, line) -> str:
 
 def fingerprints(root: Path, comments: list[dict]) -> list[tuple[str, int, str]]:
     """(file, code, stripped line text) per finding: what makes a finding the same one when lines move."""
-    return [(str(c.get("file") or ""), int(c.get("code") or 0), _line_text(root, str(c.get("file") or ""), c.get("line")))
+    return [(str(c.get("file") or ""), int(c.get("code") or 0),
+             c["fp_text"] if "fp_text" in c else _line_text(root, str(c.get("file") or ""), c.get("line")))
             for c in comments]
 
 
@@ -157,7 +166,7 @@ def scan(repo: Path, harness_home: Path, image: str, base: str = "", run=subproc
         return Outcome("ERROR", "shellcheck_did_not_run", total=len(files), detail=str(exc)[:300])
     if not head:
         return Outcome("PASS", "ok", passed=len(files), total=len(files),
-                       detail=f"{len(files)} shell files, no ShellCheck {SEVERITY} or error")
+                       detail=f"{len(files)} shell files, no ShellCheck finding at {SEVERITY} or above")
     n_new = sum(new)
     def rule(c):
         return "SC-disable" if c.get("code") == DISABLE_CODE else f"SC{c.get('code')}"

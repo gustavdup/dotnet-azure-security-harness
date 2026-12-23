@@ -10,11 +10,14 @@
 # is not a gap. The list applies to two areas only:
 #   build-scope  a project or solution outside the app.yml solution
 #   ecosystem    a manifest folder with no Dependabot entry, and an ecosystem no gate checks
-# Language, infrastructure, pipeline and every other area still see these paths.
+# Language, infrastructure, pipeline and every other area still see these paths. When every manifest
+# of an ecosystem is under these paths, the ecosystem leaves the report altogether (also "no gate checks
+# it"): that is intended for the fixture app.
 #
 # Agent-locked (harness/lib/harnesslib/agentpaths.py, the agent hooks and CODEOWNERS): a
-# self-improvement task can never add an entry to close its own finding. A person changes it in a
-# reviewed pull request.
+# self-improvement task can never add an entry to close its own finding. HX-BOTPR and the push guard
+# also refuse an agent change that adds a project, solution or package manifest under one of these
+# paths (moving a gap here would hide it). A person changes the list in a reviewed pull request.
 version: 1
 
 harness_repo:
@@ -22,5 +25,11 @@ harness_repo:
     why: "What a product repo copies (caller workflows, settings, the startup smoke test project). It builds in the product repo, never in place here."
   - path: "fixture-app/**"
     why: "The fixture app the gate runs against. Its pins are what the gate's own tests expect; an update pull request there changes test input, not a dependency."
-  - path: "harness/**/fixtures/**"
-    why: "Test inputs of the harness's own tests and planted scenarios. They are never built, restored or shipped."
+  - path: "harness/tests/fixtures/**"
+    why: "Test inputs of the harness's own tests. They are never built, restored or shipped."
+  - path: "harness/validate/plants/fixtures/**"
+    why: "Inputs of the planted scenarios. They are never built, restored or shipped."
+  - path: "harness/github/pr-gate/*/fixtures/**"
+    why: "Test inputs of one pr-gate check's own tests. They are never built, restored or shipped."
+  - path: "harness/github/advisory-watch/tests/fixtures/**"
+    why: "Test inputs of the advisory watch's tests. They are never built, restored or shipped."

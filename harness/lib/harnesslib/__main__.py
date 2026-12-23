@@ -1532,7 +1532,7 @@ def cmd_image_sources(a):
     if not base:
         print("::warning title=harness::the harness repo is not known (no SOURCE): scanner images come from Docker Hub", file=sys.stderr)
         return 0
-    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job):
+    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job, central=paths.is_central()):
         print(f"{var} {hub} {mirror}")
     return 0
 

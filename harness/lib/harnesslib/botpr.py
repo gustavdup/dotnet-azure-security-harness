@@ -437,6 +437,29 @@ def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) ->
     return ""
 
 
+def excluded_manifest_problem(rel: str, base_t, head_t, harness_repo: bool, home=None) -> str:
+    """Why an agent may not add this file ('' when it may): in the harness repo, a project, solution or
+    package manifest added under a coverage-exclusions.yml path. HX-COVERAGE leaves those paths out of
+    its build-scope and ecosystem areas, so moving a project or manifest there would hide its gap."""
+    if not harness_repo or base_t is not None or head_t is None:
+        return ""
+    from . import coverage, paths
+    home = Path(home) if home else paths.home()
+    p = agentpaths.norm(rel) or ""
+    excluded = coverage.load_exclusions(home)
+    if not any(coverage.glob_match(p, x) for x in excluded):
+        return ""
+    name = p.rsplit("/", 1)[-1].lower()
+    caps = coverage.load_capabilities(home)
+    manifest = name.endswith(coverage._PROJECT_EXT + coverage._SOLUTION_EXT) or any(  # noqa: SLF001 - same package
+        coverage._name_match(name, e["manifests"]) or any(coverage.glob_match(p, g) for g in e["paths"] or [])  # noqa: SLF001
+        for e in caps.ecosystems.values())
+    if not manifest:
+        return ""
+    return (f"{rel}: a project or package manifest added under a coverage-exclusions.yml path, where HX-COVERAGE "
+            "does not look (a person adds it)")
+
+
 def _pytest_block(text: str) -> str:
     """The pytest sections of a settings file, for comparing base and head."""
     out, keep = [], False
@@ -483,6 +506,10 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
                 fails.append(("protected_path", f"{rel}: agent-locked ({lock})"))
             continue
         why = pytest_implicit_problem(rel, base_t, head_t)
+        if why:
+            fails.append(("protected_path", why))
+            continue
+        why = excluded_manifest_problem(rel, base_t, head_t, harness_repo)
         if why:
             fails.append(("protected_path", why))
             continue

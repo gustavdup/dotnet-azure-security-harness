@@ -282,7 +282,7 @@ def test_without_a_base_every_finding_is_backlog(shrepo):
     assert (o.status, o.new_findings, o.backlog_findings) == ("FAIL", 0, 1)
     assert o.findings[0]["message"].startswith("(backlog) SC2086") and o.findings[0]["rule"] == "SC2086"
     cmd = fake.calls[0]
-    assert cmd[:3] == ["docker", "run", "--rm"] and "--severity=warning" in cmd and "--norc" in cmd
+    assert cmd[:3] == ["docker", "run", "--rm"] and "--severity=info" in cmd and "--norc" in cmd
     assert cmd[cmd.index("--entrypoint") + 1] == "shellcheck" and "img@sha256:x" in cmd
 
 
@@ -387,3 +387,129 @@ def test_the_harness_image_is_a_manifest_the_drift_check_knows(tmp_path):
     _w(tmp_path, "harness/Dockerfile", "FROM scratch\n")
     dp = _w(tmp_path, ".github/dependabot.yml", "version: 2\nupdates: []\n")
     assert [p for p in U.manifest_coverage(tmp_path, dp) if p.startswith("harness/Dockerfile (docker)")]
+
+
+# ------------------------------------------------------------------- review fixes (FXR10 U, round 2)
+
+
+@pytest.mark.parametrize("directive", ["# shellcheck disable=SC2046",
+                                       "# shellcheck shell=bash disable=SC2046,SC2068",
+                                       "# shellcheck source=/dev/null disable=SC2046",
+                                       "# shellcheck enable=all disable=SC2046",
+                                       "#shellcheck   disable = SC2046"])
+def test_every_form_of_a_disable_directive_is_seen(directive):
+    assert shellscan._DISABLE.search(directive)
+
+
+@pytest.mark.parametrize("line", ["# shellcheck shell=bash", "# shellcheck source=lib.sh", "# shellcheck enable=all",
+                                  "echo disable=1"])
+def test_directives_without_disable_are_not_findings(line):
+    assert not shellscan._DISABLE.search(line)
+
+
+def test_a_changed_directive_line_is_new(shrepo):
+    _w(shrepo, "b.sh", "#!/bin/bash\n# shellcheck shell=bash\necho ok\n")
+    base = _commit(shrepo, "base")
+    _w(shrepo, "b.sh", "#!/bin/bash\n# shellcheck shell=bash disable=SC2046,SC2068\necho ok\n")
+    _commit(shrepo, "head")
+    o = shellscan.scan(shrepo, HARNESS, "img", base, run=FakeShellcheck())
+    assert o.new_findings == 1 and [f["rule"] for f in o.findings if not f["message"].startswith("(backlog)")] == ["SC-disable"]
+
+
+def test_an_existing_directive_moved_above_other_code_is_new(shrepo):
+    _w(shrepo, "b.sh", "#!/bin/bash\n# shellcheck disable=SC2046\necho old\necho ok\n")
+    base = _commit(shrepo, "base")
+    _w(shrepo, "b.sh", "#!/bin/bash\necho old\n# shellcheck disable=SC2046\necho new\n")
+    _commit(shrepo, "head")
+    assert shellscan.scan(shrepo, HARNESS, "img", base, run=FakeShellcheck()).new_findings == 1
+
+
+def test_an_unchanged_directive_stays_backlog(shrepo):
+    _w(shrepo, "b.sh", "#!/bin/bash\n# shellcheck disable=SC2046\necho old\n")
+    base = _commit(shrepo, "base")
+    _w(shrepo, "c.sh", "#!/bin/bash\necho fine\n")
+    _commit(shrepo, "head")
+    o = shellscan.scan(shrepo, HARNESS, "img", base, run=FakeShellcheck())
+    assert o.new_findings == 0 and o.backlog_findings == 2
+
+
+def test_info_level_is_scanned_so_unquoted_variables_count():
+    assert shellscan.SEVERITY == "info"
+
+
+def test_shellscan_is_agent_locked_everywhere():
+    rel = "harness/lib/harnesslib/shellscan.py"
+    assert agentpaths.is_locked(rel)
+    assert f'"{rel}"' in (HARNESS / "selfimprove" / "hooks" / "harness-guard.py").read_text()
+    deny = json.loads((HARNESS / "selfimprove" / "hooks" / "claude-settings.json").read_text())
+    assert f"Edit(./{rel})" in json.dumps(deny)
+
+
+def test_an_added_disable_directive_is_an_inline_suppression_for_hx_botpr():
+    from harnesslib import weaken
+    out = []
+    weaken._rule_inline("x.sh", "echo a\n", "# shellcheck shell=bash disable=SC2046\necho a\n", out)
+    assert [w.rule for w in out] == ["inline_suppression_added"]
+
+
+def test_the_fixture_globs_name_only_test_input_folders():
+    pats = cov.load_exclusions(HARNESS)
+    assert "harness/**/fixtures/**" not in pats
+    assert not any(cov.glob_match("harness/lib/harnesslib/fixtures/x.csproj", p) for p in pats)
+    assert any(cov.glob_match("harness/tests/fixtures/a/App.csproj", p) for p in pats)
+
+
+def test_an_agent_cannot_add_a_manifest_under_an_excluded_path(tmp_path):
+    from harnesslib import botpr
+    home = _home(tmp_path, EXCL)
+    f = botpr.excluded_manifest_problem
+    assert f("kit/templates/New/New.csproj", None, "<Project />", True, home)
+    assert f("tests/samples/x/package.json", None, "{}", True, home)
+    assert f("kit/templates/Other.sln", None, "x", True, home)
+    # Not a manifest, an edit of an existing file, outside the paths, or a product repo: allowed here.
+    assert not f("kit/templates/readme.txt", None, "x", True, home)
+    assert not f("kit/templates/Smoke/Smoke.csproj", "<Project />", "<Project a='1' />", True, home)
+    assert not f("src/New/New.csproj", None, "<Project />", True, home)
+    assert not f("kit/templates/New/New.csproj", None, "<Project />", False, home)
+
+
+def test_the_guard_runs_in_the_core_path_rules():
+    src = (HARNESS / "lib" / "harnesslib" / "botpr.py").read_text()
+    core = src[src.index("def _core("):]
+    assert "excluded_manifest_problem(rel, base_t, head_t, harness_repo)" in core[:core.index("for rel, base_t, head_t in in_category")]
+
+
+def test_the_full_scan_repo_job_pulls_actionlint_in_the_harness_repo_only():
+    from harnesslib import versions as V
+    images = HARNESS / "images"
+    base = "ghcr.io/o/h/scanners"
+    assert V.image_sources(images, base, "repo") == []
+    assert [r[0] for r in V.image_sources(images, base, "repo", central=True)] == ["ACTIONLINT_IMAGE"]
+
+
+def test_a_docker_job_with_only_from_scratch_has_nothing_to_update(tmp_path):
+    jobs = U.load_updates(UPDATES).jobs
+    dh = next(j for j in jobs if j.id == "docker-harness")
+    assert U.nothing_to_update(ROOT, dh)
+    assert not U.nothing_to_update(ROOT, next(j for j in jobs if j.id == "docker-scanners"))
+    assert not U.nothing_to_update(ROOT, next(j for j in jobs if j.id == "pip-harness"))
+    # A base image added later: there is something to update, so a run is expected again.
+    _w(tmp_path, "harness/Dockerfile", "FROM alpine:3.20@sha256:" + "a" * 64 + " AS b\nFROM scratch\n")
+    assert not U.nothing_to_update(tmp_path, dh)
+    _w(tmp_path, "harness/Dockerfile", "FROM --platform=linux/amd64 scratch\n")
+    assert U.nothing_to_update(tmp_path, dh)
+
+
+def test_hx_versions_does_not_fail_a_job_with_nothing_to_update():
+    from harnesslib import versions as V
+    from datetime import datetime, timezone
+    upd = U.load_updates(UPDATES)
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    idle = {"docker-harness"}
+    rows = {r["id"]: r for r in V._job_rows(upd, [], "", [], "", now, {}, {}, None, idle)}
+    assert rows["docker-harness"]["state"] == "NOT_TRACKED" and "nothing to update" in rows["docker-harness"]["note"]
+    assert rows["docker-scanners"]["state"] == "FAIL"          # no run for a job with something to update still fails
+    failed = [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "failure", "created_at": "2026-12-23T06:00:00Z",
+               "display_title": "docker in /harness - Update #9"}]
+    rows = {r["id"]: r for r in V._job_rows(upd, failed, "", [], "", now, {}, {}, None, idle)}
+    assert rows["docker-harness"]["state"] == "FAIL"           # a run that exists and failed is not hidden

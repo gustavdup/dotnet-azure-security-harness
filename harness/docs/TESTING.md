@@ -244,9 +244,9 @@ properties, but actionlint does not know them yet.
 ## Shell script scan (local)
 
 CI (HX-SHELLCHECK, harness repo only) runs ShellCheck from the same pinned actionlint image on every shell
-script HX-COVERAGE counts as shell, at `--severity=warning`. Findings the pull request's base commit
-already has are backlog and warn; new ones block (rollout.yml `block-new`). A `# shellcheck disable=`
-line the pull request adds counts as a new finding. The same run locally, from the repo root:
+script HX-COVERAGE counts as shell, at `--severity=info` (unquoted variables, SC2086, included). Findings the pull request's base commit
+already has are backlog and warn; new ones block (rollout.yml `block-new`). A ShellCheck directive line with a `disable=`
+key (in any position) that the pull request adds or changes counts as a new finding. The same run locally, from the repo root:
 
 ```bash
 ACTIONLINT_IMAGE="$(grep -m1 '^FROM' harness/images/actionlint/Dockerfile | cut -d' ' -f2)" HARNESS_CENTRAL=1 \
