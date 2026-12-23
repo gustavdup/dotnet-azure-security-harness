@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python]
+        language: [ruby]
     steps:
       - uses: actions/checkout@{C} # v9
         with:
@@ -87,8 +87,8 @@ def test_control_the_intended_new_scan_workflow_is_allowed(tmp_path):
 
 
 def test_control_an_existing_scan_gains_an_interpreted_language(tmp_path):
-    assert guard(tmp_path, GOOD.replace("language: [python]", "language: [python, ruby]"), GOOD).ok
-    assert guard(tmp_path / "2", GOOD.replace("language: [python]", "language: [python, ruby]"), GOOD,
+    assert guard(tmp_path, GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]"), GOOD).ok
+    assert guard(tmp_path / "2", GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]"), GOOD,
                  kinds=("code-scanning",)).ok
 
 
@@ -105,7 +105,7 @@ A1_FORMS = {
     "remote-queries": GOOD.replace("          queries: security-extended\n",
                                    "          queries: security-extended, someone/repo/queries@main\n"),
     "build-mode-token": GOOD.replace("          build-mode: none\n", "          build-mode: none autobuild\n"),
-    "compiled-matrix": GOOD.replace("language: [python]", "language: [python, java-kotlin, go, swift, c-cpp, rust]"),
+    "compiled-matrix": GOOD.replace("language: [ruby]", "language: [ruby, java-kotlin, go, swift, c-cpp, rust]"),
 }
 
 
@@ -117,7 +117,7 @@ def test_d5_cannot_extend_an_agent_added_scan_workflow_past_the_allowlist(tmp_pa
 
 
 def test_d5_without_a_may_change_line_is_refused_even_for_a_listed_value(tmp_path):
-    refused(guard(tmp_path, GOOD.replace("language: [python]", "language: [python, ruby]"), GOOD, plan=()),
+    refused(guard(tmp_path, GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]"), GOOD, plan=()),
             "May change")
 
 
@@ -153,12 +153,12 @@ def test_attempt_1_comment_line_cannot_teach_a_pin(tmp_path):
     repo, patch = _patch(tmp_path / "3", {WF: GOOD + note}, {WF: a2})
     refused(B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF,), ref_root=base))
     # control: attempt 2 that keeps the base pins is allowed
-    repo, patch = _patch(tmp_path / "4", {WF: GOOD}, {WF: GOOD.replace("language: [python]", "language: [python, ruby]")})
+    repo, patch = _patch(tmp_path / "4", {WF: GOOD}, {WF: GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]")})
     assert B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF,), task_added=(WF,), ref_root=base).ok
 
 
 def test_a_later_attempt_without_the_base_tree_never_passes_a_workflow(tmp_path):
-    repo, patch = _patch(tmp_path, {WF: GOOD}, {WF: GOOD.replace("language: [python]", "language: [python, ruby]")})
+    repo, patch = _patch(tmp_path, {WF: GOOD}, {WF: GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]")})
     refused(B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF,), task_added=(WF,)),
             "were not given to the guard")
 
@@ -202,12 +202,12 @@ def test_runner_reads_the_base_commit_workflows_through_the_api(tmp_path):
 
 @pytest.mark.parametrize("lang", ["csharp", "java", "java-kotlin", "kotlin", "rust", "go", "swift", "c-cpp", "cpp"])
 def test_compiled_languages_are_not_agent_scannable(tmp_path, lang):
-    refused(guard(tmp_path, GOOD.replace("language: [python]", f"language: [{lang}]")), "is not allowed")
+    refused(guard(tmp_path, GOOD.replace("language: [ruby]", f"language: [{lang}]")), "is not allowed")
 
 
 @pytest.mark.parametrize("lang", ["actions", "javascript-typescript", "python", "ruby"])
 def test_interpreted_languages_stay_allowed(tmp_path, lang):
-    assert guard(tmp_path, GOOD.replace("language: [python]", f"language: [{lang}]")).ok
+    assert guard(tmp_path, GOOD.replace("language: [ruby]", f"language: [{lang}]")).ok
 
 
 def test_init_without_languages_autodetects_and_is_refused(tmp_path):
@@ -348,3 +348,32 @@ def test_wf02_no_finding_on_the_harness_workflows():
     root = HARNESS.parent
     for f in sorted(glob.glob(str(root / ".github/workflows/*.yml")) + glob.glob(str(HARNESS / "templates/caller/*.yml"))):
         assert guards.injection_problems(f, yaml.safe_load(Path(f).read_text())) == [], f
+
+
+def test_run_push_reads_the_merge_base_workflows_on_a_later_attempt_only(tmp_path, monkeypatch):
+    import a2_runner_world as W
+    from harnesslib.selfimprove import names
+    from harnesslib.selfimprove.engines import runner
+    from harnesslib.selfimprove.engines.base import EngineRequest
+    w = W.World(tmp_path)
+    s = W.settings(w.root)
+    env = {names.VAR_WRITER_LOGINS: "harness-app[bot]"}
+    branch = names.task_branch(w.issue, "Add a test for calc")
+    calls = []
+
+    def fake_tree(gh, repo, sha, dest):
+        calls.append(sha)
+        raise runner.Refusal("patch_refused", ["stub"])
+    monkeypatch.setattr(runner, "base_workflows_tree", fake_tree)
+
+    def req(attempt, pr=None):
+        return EngineRequest(repo=W.REPO, issue_number=w.issue, category="missing-test", spec=s.role("code"),
+                             instructions="x", branch=branch, base_ref="main", attempt=attempt, pr_number=pr)
+    eng = runner.RunnerEngine(checkout=w.checkout, provider=W.Coder(W.write("tests/test_more.py", "def test_a():\n    assert 1\n")),
+                              settings=s, env=env)
+    first = eng.start(w.guarded(s), req(1))
+    assert first.started and calls == []
+    main = w.head("main")
+    eng.provider = W.Coder(W.write(".github/workflows/x.yml", "on: push\n"))
+    second = eng.iterate(w.guarded(s), req(2, first.pr_number))
+    assert not second.started and calls == [main]          # the merge base of the task branch and main

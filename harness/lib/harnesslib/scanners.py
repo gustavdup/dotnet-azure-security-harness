@@ -540,7 +540,17 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None,
         except (ET.ParseError, OSError) as exc:
             return Outcome("ERROR", "junit_unreadable", detail=f"added {p.name}: {exc}")
         files = added_files.get(p.stem, set())
-        for tc in root.iter("testcase"):
+        cases = list(root.iter("testcase"))
+        seen_files = {_added_file_of(tc.get("classname", ""), files) for tc in cases}
+        if "" in seen_files:
+            cls = next(tc.get("classname", "") for tc in cases if not _added_file_of(tc.get("classname", ""), files))
+            return Outcome("ERROR", "added_results_mismatch",
+                           detail=f"the added test files' results name {cls[:80]!r}, which is not an added test file")
+        silent = sorted(f for f in files if _TEST_FILE.search(f) and f not in seen_files)
+        if silent:
+            return Outcome("ERROR", "added_tests_missing",
+                           detail=f"no result for the added test file(s) {', '.join(silent[:5])} in suite {p.stem}")
+        for tc in cases:
             cls = tc.get("classname", "")
             if not _added_file_of(cls, files):
                 return Outcome("ERROR", "added_results_mismatch",

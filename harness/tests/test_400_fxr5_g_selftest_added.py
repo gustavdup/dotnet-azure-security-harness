@@ -204,7 +204,7 @@ def test_still_defined_is_read_from_the_commit_not_the_work_tree(tmp_path):
 def test_the_workflow_wiring():
     wf, steps = _steps()
     job = wf["jobs"]["selftest"]
-    assert "selftest-added" in job["needs"] and "!cancelled()" in job["if"]
+    assert job["needs"] == ["mode", "selftest-added"] and job["if"] == wf["jobs"]["selftest-added"]["if"]
     names = list(steps)
     i = names.index
     leave = "Leave out the test files this pull request adds (they run in selftest-added)"
@@ -226,3 +226,15 @@ def test_run_control_second_line_for_every_category():
             assert B.run_control_problem("harness/tests/test_000_x.py", None, src, all_categories=cat_all)
     assert not B.run_control_problem("harness/tests/test_000_x.py", None, "def test_a(tmp_path):\n    assert 1\n",
                                      all_categories=True)
+
+
+def test_an_added_test_file_with_no_result_is_error(tmp_path):
+    x = tmp_path / "harness.xml"
+    x.write_text('<testsuites><testsuite><testcase classname="tests.t" name="t"/></testsuite></testsuites>')
+    added = tmp_path / "added" / "harness.xml"
+    added.parent.mkdir()
+    added.write_text('<testsuites><testsuite><testcase classname="tests.test_a" name="test_x"/></testsuite></testsuites>')
+    files = {"harness": {"tests/test_a.py", "tests/test_b.py"}}
+    o = S.parse_junit([x], ["harness"], None, None, [added], files)
+    assert (o.status, o.reason) == ("ERROR", "added_tests_missing") and "tests/test_b.py" in o.detail
+    assert S.parse_junit([x], ["harness"], None, None, [added], {"harness": {"tests/test_a.py"}}).status == "PASS"
