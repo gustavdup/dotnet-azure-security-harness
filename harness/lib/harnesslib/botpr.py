@@ -375,6 +375,44 @@ def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_ca
     return ""
 
 
+# SEC6-1: what pytest reads or imports without a test naming it. A test file an agent adds never runs in
+# the job that records HX-SELFTEST (pr-gate selftest-added), but an __init__.py beside it, a pytest
+# settings file or a pytest section in a shared settings file would: no agent task adds or changes them.
+_PYTEST_SECTION = re.compile(r"^\s*\[\s*(tool\s*[.:]\s*pytest|pytest)\b", re.IGNORECASE | re.MULTILINE)
+
+
+def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+    """Why an agent may not make this change ('' when it may): an __init__.py in a test folder, a pytest
+    settings file (pytest.ini, tox.ini, ...), or a pyproject.toml or setup.cfg that gains a pytest section.
+    Every category, with or without a go-ahead: a person makes that change."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return ""
+    name = p.rsplit("/", 1)[-1]
+    if base_t == head_t:
+        return ""
+    if name == "__init__.py" and agentpaths.in_test_folder(rel):
+        return f"{rel}: an __init__.py in a test folder, which pytest imports by itself (a person changes it)"
+    if name in agentpaths.PYTEST_SETTINGS_NAMES:
+        return f"{rel}: a pytest settings file (a person changes it)"
+    if name in agentpaths.PYTEST_SHARED_SETTINGS and head_t is not None:
+        if len(_PYTEST_SECTION.findall(head_t)) > len(_PYTEST_SECTION.findall(base_t or "")) or (
+                base_t is not None and _pytest_block(base_t) != _pytest_block(head_t)):
+            return f"{rel}: a pytest section in a shared settings file (a person changes it)"
+    return ""
+
+
+def _pytest_block(text: str) -> str:
+    """The pytest sections of a settings file, for comparing base and head."""
+    out, keep = [], False
+    for line in (text or "").splitlines():
+        if re.match(r"^\s*\[", line):
+            keep = bool(_PYTEST_SECTION.match(line))
+        if keep:
+            out.append(line.strip())
+    return "\n".join(out)
+
+
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
           editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
@@ -408,6 +446,10 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
                 fails.append(("protected_path", f"{rel}: {'; '.join(why[:3])}"))
             else:
                 fails.append(("protected_path", f"{rel}: agent-locked ({lock})"))
+            continue
+        why = pytest_implicit_problem(rel, base_t, head_t)
+        if why:
+            fails.append(("protected_path", why))
             continue
         if (agentpaths.norm(rel) or "") == agentpaths.POLICY_FILE:
             try:
