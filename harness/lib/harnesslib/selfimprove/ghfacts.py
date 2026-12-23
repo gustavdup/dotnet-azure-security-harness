@@ -126,6 +126,24 @@ def record(gh, repo: str, issue_number: int, kind: str, text: str = "", **fields
     gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": body})
 
 
+# Records that start work on a task in a workflow run (the code and push jobs of the same run follow).
+WORK_START_KINDS = ("start", "resume", "attempt", "review")
+
+
+def run_id(env: dict | None = None) -> str | None:
+    """This workflow run's id (GITHUB_RUN_ID) for the run= field of a work-start record, or None outside
+    Actions. Run ids only grow, so a push job can tell that a newer run took the task over (FIX4-6)."""
+    env = os.environ if env is None else env
+    v = str(env.get("GITHUB_RUN_ID", "") or "").strip()
+    return v if v.isdigit() else None
+
+
+def newest_run(recs: list[Record]) -> int:
+    """The highest run= of the work-start records (0: none carries one)."""
+    runs = [int(r.fields["run"]) for r in recs if r.kind in WORK_START_KINDS and str(r.fields.get("run", "")).isdigit()]
+    return max(runs, default=0)
+
+
 def record_usage(gh, repo: str, issue_number: int, usage: Usage, role: str, attempt: int = 0) -> None:
     """What one AI call or coder run used, for the per-issue budget and the global spend limits.
     Other groups call this after a role or an engine run (A1 roles, A2 runner, A3 cloud agent)."""

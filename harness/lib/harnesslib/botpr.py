@@ -303,6 +303,40 @@ def test_project_problem(rel: str, roots) -> str:
     return ""
 
 
+# What a test file of an agent may never add (FIX4-5): code that changes which tests are collected or
+# how the test run ends. A test module that names itself in pytest_plugins (or defines a pytest_ hook
+# some other way) becomes a plugin that can drop every other test; an exit call ends the run early.
+# Deliberately strict: a false hit stops the task for a person, a miss lets the tests run nothing.
+_RUN_CONTROL = (
+    ("python", (".py",), re.compile(
+        r"pytest_plugins|\bdef\s+pytest_\w+|pluginmanager|sys\s*\.\s*modules|\bos\s*\.\s*_exit|\bsys\s*\.\s*exit\s*\(|"
+        r"(?<![\w.])setattr\s*\(|\bglobals\s*\(|(?<![\w.])vars\s*\(|__dict__|__builtins__|(?<![\w.])exec\s*\(|"
+        r"(?<![\w.])eval\s*\(|__import__")),
+    ("javascript", (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"), re.compile(
+        r"\bprocess\s*\.\s*(?:exit\s*\(|exitCode\b|reallyExit\b|kill\s*\()")),
+    (".NET", (".cs", ".fs", ".vb"), re.compile(
+        r"\bEnvironment\s*\.\s*(?:Exit|FailFast)\s*\(|\bModuleInitializer\b")),
+    ("go", (".go",), re.compile(r"\bfunc\s+TestMain\s*\(|\bos\s*\.\s*Exit\s*\(")),
+)
+
+
+def run_control_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+    """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
+    files only; conftest.py is a runner settings name there and never allowed). Other categories, whose
+    paths a plan or the harness repo decides, are not checked here."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    if head_t is None or name == "conftest.py" or not agentpaths.is_test_path(rel):
+        return ""
+    for lang, exts, pat in _RUN_CONTROL:
+        if name.endswith(exts):
+            new = len(pat.findall(head_t)) - len(pat.findall(base_t or ""))
+            if new > 0:
+                hit = pat.search(head_t).group(0).strip()[:40]
+                return (f"{rel}: a test file may not change which tests are collected or how the test run ends "
+                        f"({lang}: {hit})")
+    return ""
+
+
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
           editable_workflow_kinds: tuple, plan_paths, tree_root=None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
@@ -357,6 +391,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
+        why = run_control_problem(rel, base_t, head_t) if cat in new_files_only else ""
+        if why:
+            fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     return fails
