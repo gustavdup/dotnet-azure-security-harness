@@ -12,6 +12,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ## 4.0.0-beta.5 (unreleased)
 
+### Breaking changes
+
+- **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
+  refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
+  the file reports ERROR until the repeated key is removed.
+
+### Upgrading from 4.0.0-beta.4
+
+- Nothing to do unless a settings file in your settings folder writes a key twice: remove the
+  repeated key. No setting, secret or repo setting changes.
+
 ### Fixed
 
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
@@ -36,8 +47,6 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **A key written twice** (SEC10-4): refused in any YAML file an agent changes (outside test folders),
   by the settings loader and by the release config; add-only changes (`new-gate`, `repo-config`) are
   judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
-  A settings file in your settings folder with a key written twice now fails to load (the check
-  reports ERROR): remove the repeated key.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 
