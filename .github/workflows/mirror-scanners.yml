@@ -54,5 +54,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/mvenv"
+          bash harness/bin/req-check.sh harness/requirements.txt
           "$RUNNER_TEMP/mvenv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r harness/requirements.txt
           HARNESS_PY="$RUNNER_TEMP/mvenv/bin/python" bash harness/bin/mirror-images.sh copy | tee -a "$GITHUB_STEP_SUMMARY"

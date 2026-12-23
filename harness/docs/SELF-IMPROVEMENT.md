@@ -216,8 +216,8 @@ Risk is fixed in code; settings cannot change it.
 |---|---|---|---|---|
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
-| `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs; each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
+| `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only, judged on the parsed YAML; a scope key the base leaves at its default is compared with that default); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
+| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs (an existing YAML file keeps every key, value and list item, judged on the parsed data); each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a rule or scan it adds needs its new `agent-added.yml` entry (D14) | the agent-locked paths, an existing `agent-added.yml` entry, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
@@ -503,6 +503,31 @@ quarantined test only.
   test by-products (`bin/`, `obj/`, `TestResults/`, `*.trx`, `*.binlog`, `.vs/`) never become part of
   the patch, even when the repo's `.gitignore` lacks them. The code call may take up to 70 minutes
   (the job 90); the text roles up to 30 minutes each (their job 100).
+- **No pull request code runs beside a write token in the harness repo's gate.** The gate of a
+  harness repo pull request otherwise runs that pull request's own harness (the image built from it),
+  which is how the harness tests itself; a pull request from `harness-si/` is written by an agent.
+  So the comment job (`pull-requests: write`) runs the base commit's harness (and posts nothing for
+  a pull request into a branch other than the default branch), the image build job
+  (`packages: write`) runs only the locked Dockerfile's `COPY` and the locked image check, and the
+  jobs that do run the pull request's harness hold read-only tokens and no secrets. A pip
+  requirements file an agent changes may hold only `name==version` and `--hash=sha256:` lines: no
+  index, link, trusted host, include, editable, URL or path line, the same version keeps its hashes,
+  and only a task with a person's go-ahead (`new-gate`, `harness-fix`) may add a package (SEC10-6).
+  The file must be plain ASCII with no coding comment, since pip re-reads a file in the encoding a
+  coding comment names. The locked `harness/bin/req-check.sh` applies the same rules before every
+  `pip install -r` in the harness workflows and in `setup-job.sh`.
+- **What ships in the harness image** is decided by the locked Dockerfile and ignore files
+  (`.dockerignore`, `*.dockerignore`, every Dockerfile in the harness repo are agent-locked), and the
+  release (and the gate's image build) compares the built image with the source tree: exactly the
+  tracked `harness/` files with the same bytes as the checked-out commit's blobs, `SOURCE` and the
+  workflows, and every rule folder
+  with as many rule files as the source (`harness/bin/image-tree-check.sh`). An emptied rule folder
+  fails the build instead of switching the harness's own Semgrep rules off (SEC10-2).
+- **Cloud agent run approval judges the approved commit** (SEC10-1): the files come from the compare
+  of the pull request's base with the event's commit, never the pull request's live file list; a
+  pull request into another branch than the default is never approved; the head is read again after
+  the guard and nothing is approved when it moved; only the held runs GitHub lists for that pull
+  request are approved.
 - **The harness GitHub App token exists only in jobs with no AI**: the push job (after the guard)
   and the rollback job, and, scoped to Pull requests and Contents write, the judge and publish jobs
   that mark a pull request ready or put it back to draft (GitHub refuses both calls without Contents
@@ -523,7 +548,9 @@ quarantined test only.
   (`AGENTS.md`, `CLAUDE.md`, `.claude/`), `.gitattributes`, `.gitmodules`, the self-improvement
   settings and ignores, rollout, suppressions, baselines, accepted access, advisory decisions,
   alert routes, the flaky quarantine, the guard and scanner ignore files, the Gitleaks configuration
-  (secret detection rules are a person's change only, D14), the startup smoke test
+  (secret detection rules are a person's change only, D14), the image build files (`.dockerignore`,
+  `*.dockerignore`, the harness's Dockerfiles; in the harness repo every Dockerfile), the release
+  settings (`harness/config/release.yml`) and every `estate.yml`, the startup smoke test
   projects and template, the drill table, and in the harness repo the code that judges an agent pull
   request and what products copy and run. No agent pull request and no agent patch may touch them,
   whatever the category. Hooks for Copilot and Claude Code (`harness/selfimprove/hooks/`) refuse
@@ -537,7 +564,8 @@ quarantined test only.
   line added, a plant removed or changed, a test deleted or skipped, `continue-on-error`, a new `if:`
   or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed, a Gitleaks
   or Semgrep allowlist or exclude grown, a `skip_allowlist` entry added, a scanner rule removed, a
-  settings file with a key written twice, a Python function or class defined twice, an
+  settings file with a key written twice (any YAML file an agent changes, outside test folders;
+  the settings loader and the release config refuse it too), a Python function or class defined twice, an
   `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
   entry changed or removed (`window_changed`)) or `no_task`. A check, rule or code scanning job added
   without its own new `agent-added.yml` entry, or with another date, is `outside_category`
