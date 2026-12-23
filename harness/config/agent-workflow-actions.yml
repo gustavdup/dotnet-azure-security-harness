@@ -1,0 +1,37 @@
+# Actions an agent may add to a workflow in the harness repo (4.0.0, DECISIONS-4.0 D13). Read by
+# harness/lib/harnesslib/agentworkflows.py from the harness's own tree, never from a repo's settings.
+# Agent-locked (agentpaths.py): no agent task may change this file; a person adds an action here.
+#
+# Each entry:
+#   uses:          the action, without the @ pin: owner/repo or owner/repo/path. `*` matches within one part.
+#   inputs:        the `with:` keys an added step may set, each with a regular expression the whole
+#                  value (or each value of a list input) must match. A key not listed is refused.
+#   list_inputs:   inputs that hold a list (comma or space separated): an existing step may only gain values.
+#   require:       inputs an added step must set to exactly this value.
+#   new_jobs_only: true when the action may only be added in a job that is new in the same change.
+# An added step's pin must be a full commit id that a workflow of the base commit already uses for the
+# same owner/repo, or one listed under pins: (owner/repo and the 40-character commit id).
+version: 1
+actions:
+  - uses: actions/checkout
+    inputs:
+      persist-credentials: '^false$'
+      fetch-depth: '^[0-9]{1,6}$'
+    require:
+      persist-credentials: 'false'
+  - uses: actions/setup-*
+    inputs:
+      '*-version': '^[0-9A-Za-z.x*^~<>=| -]{1,40}$'
+      distribution: '^[a-z0-9-]{1,30}$'
+      architecture: '^[a-z0-9]{1,10}$'
+  - uses: github/codeql-action/init
+    inputs:
+      languages: '^[a-z][a-z0-9-]{0,30}$'
+      build-mode: '^(none|autobuild)$'
+      queries: '^(security-extended|security-and-quality)$'
+    list_inputs: [languages, queries]
+    new_jobs_only: true
+  - uses: github/codeql-action/analyze
+    inputs: {}
+    new_jobs_only: true
+pins: []

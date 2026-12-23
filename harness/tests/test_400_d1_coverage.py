@@ -590,7 +590,7 @@ def test_detect_in_the_harness_repo_uses_harness_categories(tmp_path, hx):
         _w(repo, f"zz/f{i}.zig")
     sigs = {s.identity: s for s in detect_coverage.detect(_ctx(repo, hx, central=True))}
     go = sigs["coverage:language:go:code-scanning"]
-    assert go.category == Category.HARNESS_FIX.value and go.target_repo == "" and go.allowed_paths == [".github/workflows/codeql.yml"]
+    assert go.category == Category.HARNESS_FIX.value and go.target_repo == "" and go.allowed_paths == [".github/workflows/code-scan-extra.yml", "harness/CHANGELOG.md"]
     # No known tool reads it: a new gate.
     assert sigs["coverage:language:zig:code-scanning"].category == Category.NEW_GATE.value
 
