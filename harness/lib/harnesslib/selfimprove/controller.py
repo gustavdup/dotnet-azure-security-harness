@@ -674,8 +674,19 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     if not issues.has_plan(f.issue.get("body") or ""):
         # The plan role failed or never ran: no code is written without a plan (whatever the go-ahead).
         # The reason says what is missing, not who failed: the provider may never have run (the role job
-        # failed before it, SI-8). This stop clears by itself once the issue has a plan (_retry).
-        _stop(step, f, out, StopReason.NO_PLAN.value, "",
+        # failed before it, SI-8). While the issue has AI budget left the next scan asks the text roles
+        # again (_roles_budget), so nobody is called for that: no label, no assignment, a status line.
+        # With the budget used up nothing retries: then it stops for a person, and the stop clears by
+        # itself once the issue has a plan (_retry).
+        left = float(step.settings.issue_limits(task.category).budget_usd) - ghfacts.usage_of(f.records).usd
+        if left > 0 and ghfacts.last(f.records, "start") is None:
+            out.update(start="no", why="no plan yet: the next scan asks the plan role again (no work starts without one)")
+            _status(step, task, ["No plan yet, so no work started: the plan role gave no answer or its job did not run "
+                                 "(see above). The next scan asks it again while the issue's AI budget lasts; a person "
+                                 "may also write the plan in the section \"Suspected cause and proposed approach\"."])
+            step.row(Stage.PLAN.value, "waiting", StopReason.NO_PLAN.value, task)
+            return
+        _stop(step, f, out, StopReason.NO_PLAN.value, "the issue's AI budget for the text roles is used up",
               ["The next scan asks the plan role again while the issue's AI budget lasts, and this stop clears by "
                "itself once the issue has a plan; a person may also write the plan in the section "
                "\"Suspected cause and proposed approach\"."])

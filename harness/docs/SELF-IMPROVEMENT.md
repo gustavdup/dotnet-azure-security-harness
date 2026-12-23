@@ -77,9 +77,10 @@ detect (code only) -> one open issue per root cause (fingerprint)
   job, which holds the App's token and no AI, stops the task with the reason; a missing or
   unreadable review answer stops it the same way (`provider_error`), never as a pass. A failed
   `create_issue` or `review_issue` is said in the status comment. **No plan, no start**: an issue
-  with no plan stops with `no_plan` before any code is written, and the stop names no provider: the
-  `plan` role may have failed, or its job failed before any AI call (the status comment and the audit
-  row say which). A role job that cannot build its task file (it reads the issue twice) is red, with
+  with no plan never starts, and nothing names a provider: the `plan` role may have failed, or its job
+  failed before any AI call (the status comment and the audit row say which). While the issue has AI
+  budget left nobody is called: the status comment says the next scan asks again (audit row `plan`,
+  `waiting`, `no_plan`). With the budget used up it stops with `no_plan` and `harness-needs-human`. A role job that cannot build its task file (it reads the issue twice) is red, with
   an error annotation, and its three roles are recorded as `task_file_unreadable`. The next scan asks
   the text roles again (while the issue's budget lasts), and a person may also write the plan in the
   section "Suspected cause and proposed approach". Once the issue has a plan the stop clears by
@@ -330,7 +331,8 @@ Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_pe
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
 Dependabot pull request turned green), `provider_error` (an AI call failed or gave no usable answer),
-`no_plan` (before the start: the issue has no plan; it clears by itself once the issue has one),
+`no_plan` (before the start: the issue has no plan and no AI budget left for the text roles; it clears
+by itself once the issue has a plan),
 `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is

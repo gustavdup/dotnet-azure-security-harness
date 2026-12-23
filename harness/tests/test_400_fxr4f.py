@@ -306,16 +306,30 @@ def test_si7_an_old_new_state_issue_is_handed_to_a_person_on_the_next_scan(tmp_p
 
 # ---------------------------------------------------------------- SI-8: a role job that fails before any AI call
 
-def test_si8_no_plan_is_its_own_reason_and_never_blames_the_provider(tmp_path):
+def test_si8_no_plan_with_budget_left_calls_nobody_and_blames_no_provider(tmp_path):
     w = F.Flow(tmp_path / "w")
     w.set_script({"plan": {"error": "outage"}})
     n = w.triage(F.missing_test())["tasks"][0]["issue_number"]
     w.roles(n)
     w.publish(n)
     rc, d = w.decide(n)
-    assert d["stop_reason"] == "no_plan" and rc == 1
+    assert rc == 1 and d["start"] == "no" and not d.get("stop_reason") and "no plan yet" in d["why"]
+    assert names.LABEL_NEEDS_HUMAN not in w.labels(n) and not w.issue(n).get("assignees")
+    assert not [c for c in w.comments(n) if "stopped this task" in c or "the AI provider failed" in c]
+    assert ("plan", "waiting", "no_plan") in {(r["stage"], r.get("outcome"), r.get("reason")) for r in _rows(w)}
+
+
+def test_si8_no_plan_with_the_budget_used_up_stops_for_a_person_without_blaming_the_provider(tmp_path):
+    w = F.Flow(tmp_path / "w", settings=F.SETTINGS + "per_issue: {budget_usd: 1}\n")
+    w.set_script({"create_issue": {"text": "x", "usd": 1.0}, "plan": {"error": "outage"}})     # the budget is used up
+    n = w.triage(F.missing_test())["tasks"][0]["issue_number"]
+    w.roles(n)
+    w.publish(n)
+    rc, d = w.decide(n)
+    assert d["stop_reason"] == "no_plan" and rc == 1, d
     stop = [c for c in w.comments(n) if "has not started this task" in c]
-    assert stop and "provider" not in stop[0].split("\n")[0] and "A person takes over" not in stop[0]
+    assert stop and "provider failed" not in stop[0] and "A person takes over" not in stop[0]
+    assert names.LABEL_NEEDS_HUMAN in w.labels(n)
     assert "no_plan" in controller.RETRY_BY_GO_AHEAD
 
 
@@ -374,7 +388,7 @@ def test_si8_publish_rows_give_the_records_reason(tmp_path):
     assert len(errs) == 3 and {r["reason"] for r in errs} == {"task_file_unreadable"}
     assert any("task_file_unreadable" in c for c in w.comments(n))
     rc, d = w.decide(n)
-    assert d["stop_reason"] == "no_plan"
+    assert d["start"] == "no" and not d.get("stop_reason")
 
 
 # ---------------------------------------------------------------- SI-9: task=report outside days 1-7
