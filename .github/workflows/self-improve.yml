@@ -368,9 +368,10 @@ jobs:
           overwrite: true
 
   si-detect:
-    # always(): si-secret-alerts runs on the weekly scan only; on other routes it is skipped.
+    # !cancelled(): si-secret-alerts runs on the weekly scan only (skipped on other routes, or failed),
+    # and detect still runs; a cancelled run stops here, so nothing is triaged after a cancel.
     needs: [si-switch, si-secret-alerts]
-    if: always() && needs.si-switch.outputs.enabled == 'on' && contains(fromJSON('["scan","manual","dependabot","check-error"]'), needs.si-switch.outputs.route)
+    if: ${{ !cancelled() && needs.si-switch.outputs.enabled == 'on' && contains(fromJSON('["scan","manual","dependabot","check-error"]'), needs.si-switch.outputs.route) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -517,7 +517,13 @@ def _hand_to_person(gh, repo: str, n: int, labels: list) -> None:
 def _route(signal: Signal):
     from . import routing
     try:
-        return routing.route(signal.category, list(signal.affected) + list(signal.allowed_paths), routing.owners_path())
+        r = routing.route(signal.category, list(signal.affected) + list(signal.allowed_paths), routing.owners_path())
+        if signal.kind == "missed-secret":
+            # A secret the gate let through: the Security owner is assigned too, whatever the category.
+            for who in routing.owner_logins(routing.ROLE_SEC, routing.owners_path()):
+                if who not in r.assignees:
+                    r.assignees.append(who)
+        return r
     except Exception:  # noqa: BLE001 - an unreadable owners.yml never stops the issue (HX-POLICY reports it)
         return routing.Route()
 

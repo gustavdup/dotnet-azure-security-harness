@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,9 +59,10 @@ def commit_loc(path="src/Settings.cs", line=12, sha=C1):
 class StubGH:
     """paginate/request over a dict of path -> list (or an exception)."""
 
-    def __init__(self, routes):
+    def __init__(self, routes, visibility="private"):
         self.routes = routes
         self.calls = []
+        self.visibility = visibility
 
     def paginate(self, path, params=None, key=None, max_pages=10):
         self.calls.append((path, dict(params or {})))
@@ -70,17 +72,20 @@ class StubGH:
         yield from val
 
     def request(self, method, path, body=None, params=None, headers=None):
-        raise AssertionError("no single requests expected")
+        assert method == "GET" and path == "/repos/acme/app", path
+        if isinstance(self.visibility, Exception):
+            raise self.visibility
+        return {"full_name": "acme/app", "visibility": self.visibility}
 
 
 BASE = "/repos/acme/app/secret-scanning/alerts"
 
 
-def gh_with(open_=(), resolved=(), locations=None):
+def gh_with(open_=(), resolved=(), locations=None, visibility="private"):
     routes = {(BASE, "open"): list(open_), (BASE, "resolved"): list(resolved)}
     for n, locs in (locations or {}).items():
         routes[f"{BASE}/{n}/locations"] = locs
-    return StubGH(routes)
+    return StubGH(routes, visibility)
 
 
 # ---------------------------------------------------------------- collecting the alerts
@@ -157,8 +162,13 @@ def test_a_location_whose_commit_adds_no_line_is_never_missed():
     assert [a["number"] for a in facts["alerts"] if S.missed(a)] == [2]
     assert S.added_ranges("@@ -0,0 +3,2 @@\n+x\n+y\n@@ -9 +11 @@\n+z\n@@ -4,1 +4,0 @@\n") == [(3, 4), (11, 11)]
     assert S.added_ranges("@@@ -1,2 -1,2 +1,3 @@@\n") == []
-    two = "+++ b/a.cs\n@@ -0,0 +1,2 @@\n+x\n+y\n+++ b/b.cs\n@@ -0,0 +7 @@\n+z\n+++ /dev/null\n@@ -1 +0,0 @@\n"
+    two = ("diff --git a/a.cs b/a.cs\n--- /dev/null\n+++ b/a.cs\n@@ -0,0 +1,2 @@\n+x\n++ b/b.cs\n"
+           "diff --git a/b.cs b/b.cs\n--- a/b.cs\n+++ b/b.cs\n@@ -0,0 +7 @@\n+z\n"
+           "diff --git a/my file.cs b/my file.cs\n--- /dev/null\n+++ b/my file.cs\t\n@@ -0,0 +3 @@\n+k\n"
+           "diff --git a/n\u00e4me.cs b/n\u00e4me.cs\n--- /dev/null\n+++ b/n\u00e4me.cs\n@@ -0,0 +4 @@\n+k\n")
     assert S.added_ranges(two, "b.cs") == [(7, 7)] and S.added_ranges(two, "a.cs") == [(1, 2)]
+    # a name with a space (git adds a tab) or a non-ASCII character still compares
+    assert S.added_ranges(two, "my file.cs") == [(3, 3)] and S.added_ranges(two, "n\u00e4me.cs") == [(4, 4)]
 
 
 def test_adds_line_reads_the_commit_diff(tmp_path, monkeypatch):
@@ -176,6 +186,11 @@ def test_adds_line_reads_the_commit_diff(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert S._adds_line(first, "a.txt", 3) and not S._adds_line(first, "a.txt", 4)
     assert not S._adds_line(moved, "b.txt", 3)           # a pure rename adds no line
+    (tmp_path / "my file.txt").write_text("a\nb\n")
+    (tmp_path / "n\u00e4me.txt").write_text("a\n")
+    g("add", "."), g("commit", "-qm", "3")
+    odd = g("rev-parse", "HEAD")
+    assert S._adds_line(odd, "my file.txt", 2) and S._adds_line(odd, "n\u00e4me.txt", 1)
     assert S._has_commit(first) and not S._has_commit("e" * 40)
 
 
@@ -195,8 +210,9 @@ def finding(file="src/Settings.cs", commit=C1, line=12, **kw):
     return f
 
 
-def facts_with(*alerts_):
-    return {"version": 1, "status": "ok", "alerts": [dict(a) for a in alerts_], "gitleaks": "not run"}
+def facts_with(*alerts_, visibility="private"):
+    return {"version": 1, "status": "ok", "alerts": [dict(a) for a in alerts_], "gitleaks": "not run",
+            "visibility": visibility}
 
 
 def fa(n, *locs, **kw):
@@ -232,6 +248,17 @@ def test_an_unreadable_report_compares_nothing(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("{")
     assert S.read_report(bad) is None
+
+
+def test_without_a_readable_report_the_facts_file_keeps_no_alert(tmp_path):
+    f = tmp_path / "facts.json"
+    f.write_text(json.dumps(facts_with(fa(1, loc()))))
+    c = tmp_path / "commits.txt"
+    c.write_text(C1 + "\n")
+    a = type("A", (), {"facts": str(f), "commits": str(c), "report": str(tmp_path / "missing.json")})
+    S.cmd_match(a)
+    facts = json.loads(f.read_text())
+    assert facts["alerts"] == [] and facts["gitleaks"].startswith("not run") and "src/Settings.cs" not in f.read_text()
 
 
 def test_read_report_never_keeps_match_or_secret(tmp_path):
@@ -323,6 +350,26 @@ def test_one_issue_per_alert_ever_but_a_snooze_brings_it_back(tmp_path, monkeypa
     assert len(detect.run(ctx(tmp_path, gh=w.fake), [SignalKind.MISSED_SECRET.value]).signals) == 1
 
 
+def _closed(reason, days_ago):
+    from datetime import timedelta
+    return {"number": 7, "state": "closed", "state_reason": reason, "labels": [],
+            "closed_at": (NOW - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+@pytest.mark.parametrize("closed,alert_open,raised", [
+    ([("completed", 5)], True, False),                       # closed a few days ago: not yet
+    ([("completed", 31)], True, True),                       # still open 30 days after "completed": once more
+    ([("completed", 31)], False, False),                     # the alert is resolved: done
+    ([("completed", 31), ("completed", 40)], True, False),   # raised once more already: not again
+    ([("not_planned", 400)], True, False),                   # closed as not planned: respected
+])
+def test_closing_the_issue_does_not_silence_an_open_alert_forever(monkeypatch, closed, alert_open, raised):
+    monkeypatch.setattr("harnesslib.selfimprove.dedupe._task_issues",
+                        lambda gh, repo, fp, state: [_closed(r, d) for r, d in closed])
+    got = S.raised_before(object(), "acme/app", "0" * 24, alert_open=alert_open, now=NOW)
+    assert (got is None) is raised
+
+
 # ---------------------------------------------------------------- the secret never leaks
 
 
@@ -332,10 +379,10 @@ def _windows(value: str, n: int = 6):
 
 def test_the_secret_and_the_bypasser_never_reach_facts_signal_or_issue(tmp_path, monkeypatch):
     gh = gh_with([alert(9, bypassed=True, secret_type_display_name="GitHub Personal Access Token")],
-                 locations={9: [commit_loc(path="config/appsettings.json", line=4)]})
+                 locations={9: [commit_loc(path="config/appsettings.json", line=4)]}, visibility="private")
     facts = S.collect(gh, "acme/app", NOW)
     rep = S.read_report(report_file(tmp_path, [finding(file="elsewhere.txt", Match=SECRET, Secret=SECRET)]))
-    facts = S.match(facts, [C1], rep)
+    facts = S.keep_missed(S.match(facts, [C1], rep))
     p = write_facts(tmp_path, monkeypatch, facts)
     s = detect.run(ctx(tmp_path), [SignalKind.MISSED_SECRET.value]).signals[0]
     title, body = issues.render(s, dataclasses.replace(config.load(), enabled=True))
@@ -344,11 +391,53 @@ def test_the_secret_and_the_bypasser_never_reach_facts_signal_or_issue(tmp_path,
         assert BYPASSER not in text
     # what the issue does hold
     for want in ("#9", "https://github.com/acme/app/security/secret-scanning/9", "GitHub Personal Access Token",
-                 "config/appsettings.json:4", "commit aaaaaaa", "push protection bypassed: yes", "Rotate the secret first",
+                 "`config/appsettings.json` line 4", "commit aaaaaaa", "push protection bypassed: yes", "Rotate the secret first",
                  "a person decides whether Gitleaks needs a rule", "never writes or changes a secret-detection rule"):
         assert want in title + body, want
     assert issues.PLAN_MISSING not in body and issues.PERSON_PLAN in body
     assert names.LABEL_NEEDS_HUMAN in body and "May change:" not in body
+
+
+@pytest.mark.parametrize("visibility", ["public", "unknown", "forbidden"])
+def test_a_public_repo_gets_number_link_and_type_only(tmp_path, monkeypatch, visibility):
+    vis = GitHubError(403, "x", "/repos/acme/app") if visibility == "forbidden" else visibility
+    gh = gh_with([alert(9, bypassed=True)], locations={9: [commit_loc(path="config/appsettings.json", line=4)]},
+                 visibility=vis)
+    facts = S.collect(gh, "acme/app", NOW)
+    assert facts["visibility"] == ("unknown" if visibility == "forbidden" else visibility)
+    facts = S.keep_missed(S.match(facts, [C1], []))
+    p = write_facts(tmp_path, monkeypatch, facts)
+    assert set(facts["alerts"][0]) == set(S.DETAIL_KEYS) | {"missed"}
+    s = detect.run(ctx(tmp_path), [SignalKind.MISSED_SECRET.value]).signals[0]
+    title, body = issues.render(s, dataclasses.replace(config.load(), enabled=True))
+    for text in (p.read_text(), json.dumps(s.to_dict()), title + body):
+        for word in ("appsettings", C1[:7], "bypassed: yes", BYPASSER):
+            assert word not in text, word
+    assert "https://github.com/acme/app/security/secret-scanning/9" in body and "GitHub Personal Access Token" in title
+    assert "names no file, line or commit" in body and s.evidence == [] and s.affected == []
+
+
+def test_private_facts_but_a_public_read_in_detect_gives_no_detail(tmp_path, monkeypatch):
+    # the detector reads the visibility again with its own token: either read saying public wins
+    write_facts(tmp_path, monkeypatch, {**facts_with(fa(3, loc(checked=True))), "gitleaks": "ok: 1"})
+    pub = StubGH({}, visibility="public")
+    s = detect.run(ctx(tmp_path, gh=type("G", (), {"request": pub.request, "paginate": lambda *a, **k: iter(())})()),
+                   [SignalKind.MISSED_SECRET.value]).signals[0]
+    assert s.evidence == [] and "push_protection_bypassed" not in s.data
+
+
+def test_path_and_custom_pattern_name_cannot_inject_markdown(tmp_path):
+    bad_path = "src/@acme/team [Rotate here](https://evil.example) ![x](https://evil.example/i.png) <!-- h -->.cs"
+    a = fa(3, loc(path=bad_path, checked=True), kind_name="@acme/security <b>[click](https://evil.example)</b>`x`")
+    s = S.to_signal(a, "acme/app", False, private=True)
+    assert "@" not in s.title and "<" not in s.title and "[" not in s.title and "`" not in s.title
+    title, body = issues.render(s, dataclasses.replace(config.load(), enabled=True))
+    what = body[body.index("## What"):body.index("##", body.index("## What") + 3)]
+    # each untrusted value sits inside a code span: no live link, image, mention or HTML comment
+    for span in re.findall(r"`+[^`]*`+", what):
+        what = what.replace(span, "")
+    for live in ("](https://evil.example", "<!--", "@acme", "<b>"):
+        assert live not in what, live
 
 
 def test_the_product_issue_says_the_work_is_here_not_in_the_harness_repo(tmp_path, monkeypatch):
@@ -411,7 +500,9 @@ def test_the_alerts_job_reads_with_the_app_scoped_to_secret_scanning_read_only()
 
 def test_si_detect_runs_when_the_alerts_job_is_skipped_and_reads_its_facts():
     j = _jobs()["si-detect"]
-    assert "si-secret-alerts" in j["needs"] and j["if"].startswith("always() && needs.si-switch.outputs.enabled == 'on'")
+    # !cancelled(), not always(): a cancel during si-secret-alerts stops the run before triage
+    assert "si-secret-alerts" in j["needs"] and j["if"].startswith("${{ !cancelled() && needs.si-switch.outputs.enabled == 'on'")
+    assert "always()" not in j["if"]
     dl = next(s for s in j["steps"] if s.get("with", {}).get("name") == "si-secret-alerts")
     assert dl["continue-on-error"] is True
     det = next(s for s in j["steps"] if s.get("id") == "detect")
@@ -426,3 +517,124 @@ def test_wf01_accepts_the_file():
 def test_the_commands_are_registered():
     assert {"secret-alerts", "secret-alerts-match"} <= set(cli.SELF_IMPROVE)
     assert detect.DETECTORS[SignalKind.MISSED_SECRET.value] == "detect_secrets"
+
+
+# ---------------------------------------------------------------- a security signal never waits and is never switched off
+
+
+def _agent_signal(i):
+    from harnesslib.selfimprove.model import Signal
+    return Signal(kind="coverage", category=Category.MISSING_TEST.value, repo="acme/app", identity=f"coverage:test:{i}",
+                  title=f"Planted agent task {i}", summary="planted")
+
+
+def _settings(**kw):
+    import si_c1_world as W
+    s = W.settings()
+    if "limits" in kw:
+        s = dataclasses.replace(s, limits={**s.limits, **kw.pop("limits")})
+    return dataclasses.replace(s, **kw)
+
+
+def _secrets(tmp_path, monkeypatch, numbers):
+    write_facts(tmp_path, monkeypatch, {**facts_with(*[fa(n, loc(checked=True)) for n in numbers]), "gitleaks": "ok: 1"})
+    return detect.run(ctx(tmp_path), [SignalKind.MISSED_SECRET.value]).signals
+
+
+def _flaky(i):
+    from harnesslib.selfimprove.model import Signal
+    return Signal(kind="flaky", category=Category.REPO_CONFIG.value, repo="acme/app", identity=f"flaky:t:{i}",
+                  title=f"Planted flaky test {i}", summary="planted", issue_only=True)
+
+
+def test_missed_secrets_take_the_issues_per_run_slots_first(tmp_path, monkeypatch):
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    secrets = _secrets(tmp_path, monkeypatch, [3, 4])
+    s = _settings(limits={"issues_per_run": 3})
+    # listed last, behind agent tasks and another issue-only signal: still first, and they use slots
+    out = controller.triage(W.World().step(s), [_agent_signal(1), _agent_signal(2), _flaky(1)] + secrets)
+    assert [t["signal"]["kind"] for t in out["tasks"]] == ["missed-secret", "missed-secret", "coverage"]
+    assert sorted(x["why"] for x in out["skipped"]) == ["issues_per_run", "issues_per_run"]
+
+
+def test_missed_secrets_have_their_own_cap_per_scan(tmp_path, monkeypatch):
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    secrets = _secrets(tmp_path, monkeypatch, list(range(1, 51)))      # 50 planted alerts
+    assert len(secrets) == 50
+    s = _settings(limits={"issues_per_run": 3})
+    w = W.World()
+    step = w.step(s)
+    out = controller.triage(step, secrets + [_agent_signal(1)])
+    assert out["opened"] == 5 and all(t["signal"]["kind"] == "missed-secret" for t in out["tasks"])
+    assert [x["why"] for x in out["skipped"]].count("missed_secret_cap") == 45
+    assert any("missed_secrets.issues_per_scan (5)" in n for n in out["notes"])
+    # the cap is a setting (1 to 20)
+    out = controller.triage(W.World().step(dataclasses.replace(s, missed_secrets={"enabled": True, "issues_per_scan": 2})),
+                            secrets[:4])
+    assert out["opened"] == 2
+
+
+def test_the_missed_secrets_setting(tmp_path, monkeypatch):
+    from harnesslib.policy import PolicyError
+    assert config.load().missed_secrets == {"enabled": True, "issues_per_scan": 5}
+    for bad in ({"enabled": "no"}, {"issues_per_scan": 0}, {"issues_per_scan": 21}, {"other": 1}):
+        with pytest.raises(PolicyError, match="missed_secrets"):
+            config.validate({"missed_secrets": bad}, "x", central=False)
+    f = tmp_path / "self-improve.yml"
+    f.write_text("missed_secrets: { enabled: false }\n")
+    off = config.load(f)
+    assert off.missed_secrets == {"enabled": False, "issues_per_scan": 5}
+    write_facts(tmp_path, monkeypatch, {**facts_with(fa(3, loc(checked=True))), "gitleaks": "ok: 1"})
+    c = ctx(tmp_path)
+    c.settings = off
+    run = detect.run(c, [SignalKind.MISSED_SECRET.value])
+    assert run.signals == [] and "missed_secrets.enabled: false" in run.no_input[0]
+
+
+@pytest.mark.parametrize("harness_repo", [False, True])
+def test_a_switched_off_category_does_not_silence_a_missed_secret(tmp_path, monkeypatch, harness_repo):
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    monkeypatch.setenv("HARNESS_CENTRAL", "1" if harness_repo else "0")
+    write_facts(tmp_path, monkeypatch, {**facts_with(fa(3, loc(checked=True))), "gitleaks": "ok: 1"})
+    sig = detect.run(ctx(tmp_path, harness=harness_repo), [SignalKind.MISSED_SECRET.value]).signals[0]
+    base = _settings()
+    off = dataclasses.replace(base, categories={**base.categories, sig.category: {**base.categories.get(sig.category, {}),
+                                                                                    "enabled": False}})
+    assert not off.category_enabled(sig.category)
+    w = W.World()
+    out = controller.triage(w.step(off), [sig])
+    assert [t["signal"]["kind"] for t in out["tasks"]] == ["missed-secret"] and out["skipped"] == []
+    assert any(f"category {sig.category} is switched off" in n for n in out["notes"])     # a notice, not silence
+    c = ctx(tmp_path, harness=harness_repo)
+    c.settings = off
+    assert detect.run(c, [SignalKind.MISSED_SECRET.value]).signals
+    # the other signal of a switched-off category is still reported, not acted on
+    other = dataclasses.replace(_agent_signal(9), category=sig.category, identity="coverage:x:9")
+    out = controller.triage(W.World().step(off), [other])
+    assert [x["why"] for x in out["skipped"]] == ["category_off"]
+
+
+def test_the_master_switch_still_turns_it_off(tmp_path, monkeypatch):
+    import si_c1_world as W
+    from harnesslib.selfimprove import controller
+    write_facts(tmp_path, monkeypatch, {**facts_with(fa(3, loc(checked=True))), "gitleaks": "ok: 1"})
+    sig = detect.run(ctx(tmp_path), [SignalKind.MISSED_SECRET.value]).signals[0]
+    w = W.World()
+    w.switch("off")
+    out = controller.triage(w.step(), [sig])
+    assert out["opened"] == 0 and out["stop_reason"] == "switched_off"
+
+
+def test_the_security_owner_is_assigned_in_a_product_repo_too(tmp_path, monkeypatch):
+    from harnesslib.selfimprove import routing
+    owners = tmp_path / "owners.yml"
+    owners.write_text('owners:\n  "[Dev lead]": "@dev-lead"\n  "[Security owner]": "@sec-owner"\n')
+    monkeypatch.setattr(routing, "owners_path", lambda: owners)
+    s = S.to_signal(fa(3, loc(checked=True)), "acme/app", False, private=True)
+    assert s.category == Category.REPO_CONFIG.value
+    assert issues._route(s).assignees == ["dev-lead", "sec-owner"]
+    other = dataclasses.replace(_agent_signal(1), category=Category.REPO_CONFIG.value)
+    assert issues._route(other).assignees == ["dev-lead"]

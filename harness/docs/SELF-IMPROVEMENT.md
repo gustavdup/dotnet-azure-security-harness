@@ -159,24 +159,37 @@ Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the 
   section is written again and `harness-waiting` comes off).
 - **A missed secret** is always a person's issue (issue only, `harness-needs-human`, State "needs a
   person", no AI role, no plan, no go-ahead), locked class `secrets` (snooze at most 30 days, never
-  dismissed). It holds only the alert number and link, the secret type, the file path and line, the
-  commit's short sha and whether push protection was bypassed (yes or no, never who), and the advice:
+  dismissed). The Security owner is assigned, in a product repo beside the Dev lead. The issue says:
   rotate the secret first, then a person decides whether Gitleaks needs a rule. It never holds the
-  secret or any part of it. Agents never write or change secret-detection rules. One issue per alert
-  number: an alert whose issue was closed is not raised again, except after a snooze ends.
-  How it reads the alerts: the job `si-secret-alerts` (weekly scan, environment
-  `harness-self-improve`, no AI) mints the harness GitHub App's token with Secret scanning alerts:
-  read and nothing else (the job token cannot read these alerts), lists the alerts with the secret
-  hidden and keeps only the fields above, then runs the gate's own PR-04 Gitleaks command (git mode,
-  the harness's rules, redacted report kept on the runner) over the commits the alerts name. A
-  location counts as reported when a Gitleaks finding has the same path and commit and overlapping
-  lines; an alert is missed when at least one of its commit locations was scanned and none was
-  reported. Locations in issues, pull requests or wikis, commits the default branch's history does
-  not hold, and commits whose own diff adds no line at the location (a merge, a rename: Gitleaks git
-  mode reads only the lines a commit adds) are noted and never counted as missed. The facts the job
-  hands to the detector hold only the missed alerts (a workflow artifact, kept one day). Without the
-  App, or without its Secret scanning alerts permission, the job stays green, writes a notice naming
-  what to grant, and the detector is listed as not run.
+  secret or any part of it. Agents never write or change secret-detection rules.
+  - **What it names** depends on the repo's visibility, read from the repo API (unknown counts as
+    public). In a private or internal repo: the alert number and link, the secret type, the file path
+    and line, the commit's short sha and whether push protection was bypassed (yes or no, never who).
+    In a public repo the issue and every artifact (`si-secret-alerts`, `si-signals`, `si-tasks`)
+    hold only the alert number, its link and the secret type: the link shows the rest to people who
+    may see the alert. A path or custom pattern name is shown as code, never as live Markdown.
+  - **Order and cap**: missed secrets take the `issues_per_run` slots first, ahead of agent tasks
+    and other issue-only signals, within their own cap per scan (`missed_secrets.issues_per_scan`,
+    default 5, 1 to 20). The rest are raised on the next scans, with a notice in the run.
+  - **Switch**: `missed_secrets.enabled` (default `true`) in `self-improve.yml`, or the master switch.
+    Switching off a category (`repo-config`, `harness-fix`) does not silence it: the run shows a
+    notice and raises the issue anyway.
+  - **One issue per alert number.** Closed as not planned: not raised again. Closed as completed while
+    the alert stays open: raised once more 30 days after the close, then not again. A snooze brings
+    it back on its date.
+  - **How it reads the alerts**: the job `si-secret-alerts` (weekly scan, environment
+    `harness-self-improve`, no AI) mints the harness GitHub App's token with Secret scanning alerts:
+    read and nothing else (the job token cannot read these alerts), lists the alerts with the secret
+    hidden and keeps only listed fields, then runs the gate's own PR-04 Gitleaks command (git mode,
+    the harness's rules, redacted report kept on the runner) over the commits the alerts name. A
+    location counts as reported when a Gitleaks finding has the same path and commit and overlapping
+    lines; an alert is missed when at least one of its commit locations was scanned and none was
+    reported. Locations in issues, pull requests or wikis, commits the checkout's history (every
+    branch) does not hold, and commits whose own diff adds no line at the location (a merge, a
+    rename: Gitleaks git mode reads only the lines a commit adds) are noted and never counted as
+    missed. The facts the job hands to the detector hold only the missed alerts (kept one day).
+    Without the App, or without its Secret scanning alerts permission, the job stays green, writes a
+    notice naming what to grant, and the detector is listed as not run.
 - With the shipped workflows, no language or file-type code scanning gap is agent-fixable: the
   harness's own scanning workflows are never-editable or carry a `run:` step, and a product repo's
   workflows are always agent-locked. Those gaps are a person's change until an agent route for them
@@ -303,6 +316,7 @@ stops with the reason.
 | `data` | empty approval; `never_send` key and certificate files and `appsettings.Production.json` | nothing is sent to any provider until `approved_by` and `approved_on` are filled in |
 | `accepted_gaps` | `[]` | `signal`, `owner`, `reason`, `expires` (at most 180 days ahead): a known gap that is not raised |
 | `agent_editable_workflows` | `kind: code-scanning` and `kind: additive` | harness repo only, central file only (section 7); remove a line to turn that exception off |
+| `missed_secrets` | `enabled: true`, `issues_per_scan: 5` | the missed-secret detector's own switch and its cap of new issues per scan (1 to 20); a switched-off category does not silence it |
 
 Ceilings in code, not in the file: at most 6 attempts (raises included) and at most 2 review rounds.
 

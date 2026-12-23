@@ -40,8 +40,8 @@ from .. import collect, paths, result
 from ..policy import load_yaml
 from . import config, dedupe, detect, detect_dependabot, flaky, ghfacts, goahead, limits, names
 from . import gh as ghmod
-from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, Stage, StopReason, TaskState, Usage, WaitReason,
-                    check_schema)
+from .model import (HARNESS_REPO_ONLY, REVIEW_SCHEMA, ModelError, SignalKind, Stage, StopReason, TaskState, Usage,
+                    WaitReason, check_schema)
 
 EXIT_OK, EXIT_NO, EXIT_ERROR = 0, 1, 2
 ROWS_ENV = "HARNESS_SI_ROWS"
@@ -388,6 +388,8 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
         ignores = config.load_ignores(paths.settings_dir() / names.IGNORES_FILE, today)
     tasks, skipped = [], []
     opened = updated = 0
+    capped = 0          # new issues that count against issues_per_run (missed secrets take theirs first)
+    secrets_opened = 0  # new missed-secret issues (their own cap: missed_secrets.issues_per_scan)
     stop_reason = ""
     if signals:
         # Every self-improvement label, before any issue: GitHub creates a label the harness adds to an
@@ -414,9 +416,17 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
         return bool(s.issue_only) or (s.target_repo or s.repo) != step.repo or (
             s.category in harness_only and not paths.is_central())
 
-    # Signals an agent task may act on come first: an issue-only one (a person makes the change) never
-    # takes an issues_per_run slot ahead of one the harness can work on (SI-7). The order is otherwise kept.
-    for s in sorted(signals, key=issue_only_here):
+    def security(s) -> bool:
+        # A missed secret (a secret the gate let through) is a security signal: it takes the
+        # issues_per_run slots first, ahead of agent tasks and other issue-only signals, within its own
+        # cap per scan (missed_secrets.issues_per_scan), and a switched-off category does not silence it
+        # (a notice instead). Only missed_secrets.enabled or the master switch turns it off.
+        return s.kind == SignalKind.MISSED_SECRET.value
+
+    # Security signals first; then signals an agent task may act on: an issue-only one (a person makes
+    # the change) never takes an issues_per_run slot ahead of one the harness can work on (SI-7). The
+    # order is otherwise kept.
+    for s in sorted(signals, key=lambda x: (not security(x), issue_only_here(x))):
         try:
             target = s.target_repo or s.repo
             if target != step.repo and s.repo != step.repo:
@@ -431,7 +441,12 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                 # here may make it, so the issue is issue only from the start (a person's state, no plan
                 # placeholder; SI-7), as decide treats it.
                 s = dataclasses.replace(s, issue_only=True)
-            if not step.settings.category_enabled(s.category):
+            if security(s) and not step.settings.category_enabled(s.category):
+                note = (f"category {s.category} is switched off; missed secrets are raised anyway (a security signal: "
+                        "only missed_secrets.enabled or the master switch turns them off)")
+                if note not in step.notes:
+                    step.notes.append(note)
+            if not security(s) and not step.settings.category_enabled(s.category):
                 skip(s, "category_off", "the category is switched off: reported, not acted on")
                 continue
             if dedupe.accepted(step.settings, s, today):
@@ -447,7 +462,15 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                                       int(step.settings.limits["reopen_cooldown_days"]), step.now):
                     skip(s, "cooldown", "closed as not planned within reopen_cooldown_days")
                     continue
-                if opened >= int(step.settings.limits["issues_per_run"]):
+                own_cap = int((getattr(step.settings, "missed_secrets", None) or {}).get("issues_per_scan", 5))
+                if security(s) and secrets_opened >= own_cap:
+                    skip(s, "missed_secret_cap", f"missed_secrets.issues_per_scan ({own_cap}) is reached; next scan")
+                    note = (f"more missed secrets than missed_secrets.issues_per_scan ({own_cap}): the rest are raised "
+                            "on the next scans; GitHub's own alerts list them all now")
+                    if note not in step.notes:
+                        step.notes.append(note)
+                    continue
+                if not security(s) and capped >= int(step.settings.limits["issues_per_run"]):
                     skip(s, "issues_per_run", "the limit of new issues per run is reached; next run")
                     continue
             n = issues.open_or_update(step.gh, step.repo, s, step.settings)
@@ -457,6 +480,8 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
             break
         if existing is None:
             opened += 1
+            capped += 1               # a missed secret takes a slot too, first
+            secrets_opened += 1 if security(s) else 0
         else:
             updated += 1
         left, retry = _roles_budget(step, int(n), s, existing is None)
