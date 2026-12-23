@@ -288,6 +288,11 @@ def _bash(run, tmp_path, env):
             "SHIM_LOG": str(tmp_path / "log"), "SHIM_NOTES": str(tmp_path / "notes.md"),
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"), **env}
     (tmp_path / "rt").mkdir(exist_ok=True)
+    # The image tree check (SEC10-2) as a shim: the step runs it from the checkout's harness/bin.
+    chk = tmp_path / "harness" / "bin" / "image-tree-check.sh"
+    chk.parent.mkdir(parents=True, exist_ok=True)
+    chk.write_text('echo "image-tree-check $*" >> "$SHIM_LOG"\n')
+    (chk.parent / "req-check.sh").write_text('echo "req-check $*" >> "$SHIM_LOG"\n')
     r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], capture_output=True,
                        text=True, env=full, cwd=tmp_path)
     log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""

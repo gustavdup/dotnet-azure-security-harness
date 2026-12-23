@@ -165,8 +165,19 @@ def create_commit(f, p, body, q):
 def compare(f, p, body, q):
     """GET compare/{base}...{head}: status (identical, ahead, behind, diverged) and the files the head
     changed since the merge base, as GitHub answers them (filename, status, previous_filename)."""
-    d, _ = _dir(f, p)
+    d, r = _dir(f, p)
     base, sep, head = p["basehead"].partition("...")
+    if not d and sep and r is not None:
+        # A repo with no git store (the API-only plants): the files recorded for that head commit in
+        # "commit_files", else those of the open pull request whose head it is (what GitHub's compare of
+        # the pull request's base with its head lists). Each file keeps its blob sha.
+        files = (r.get("commit_files") or {}).get(head)
+        if files is None:
+            files = next((list(pr.get("files") or []) for pr in (r.get("pulls") or {}).values()
+                          if (pr.get("head") or {}).get("sha") == head), None)
+        if files is None:
+            return 404, {"message": "Not Found"}
+        return 200, {"status": "ahead", "files": [dict(x) for x in files], "ahead_by": 1, "behind_by": 0}
     if not d or not sep:
         return 404, {"message": "Not Found"}
     for c in (base, head):
@@ -188,6 +199,10 @@ def compare(f, p, body, q):
         for line in out.splitlines():
             parts = line.split("\t")
             e = {"filename": parts[-1], "status": kinds.get(parts[0][:1], "modified")}
+            if not parts[0].startswith("D"):
+                blob = _git(d, "rev-parse", f"{head}:{parts[-1]}").stdout.decode().strip()
+                if blob:
+                    e["sha"] = blob
             if parts[0].startswith(("R", "C")):
                 e["previous_filename"] = parts[1]
             files.append(e)
