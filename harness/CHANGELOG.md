@@ -10,6 +10,32 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.4 (unreleased)
+
+### Breaking changes
+
+- None from the self-improvement stop and audit fixes below.
+
+### Upgrading from 4.0.0-beta.3
+
+- Nothing to do for these fixes beyond re-pinning the callers. A task left `harness-working` by a
+  switch-off in beta.3 is handed over (or resumed by a new go-ahead) at the next decision on its issue.
+
+**Fixed**
+
+- **A task stopped by the live switch-off is no longer stranded.** The next decision on its issue
+  (a go-ahead, or a scan that triages it) sees that the run which last started work on it ended with
+  nothing after it, and writes the stop that run could not write (`switched_off`, with the run's id).
+  This frees the open agent work slot. A go-ahead given since resumes the task at once. Otherwise
+  the task goes to a person, and a go-ahead added after the stop retries it. A run cancelled or
+  failed before it wrote anything is recovered the same way. Runs still in progress, unreadable runs
+  and the cloud-agent engine are left alone.
+- **AI review audit rows** now carry provider, model, effort, effort honoured, prompt hash and size,
+  and spend. The rows of the judge and apply-review steps name the pull request head commit they
+  judged, not the default branch head.
+- **si-code, si-push and si-assign** look up their artifact first. When nothing started for an
+  issue, they do nothing without a red "artifact not found" annotation.
+
 ## 4.0.0-beta.3 (23 Dec 2026)
 
 **The third beta of 4.0.0**: fixes from the beta.2 release review, a stricter WF-02, and agents that

@@ -959,8 +959,26 @@ jobs:
       # GitHub credential in this job (the App key, the agent token, GH_TOKEN).
       GITHUB_TOKEN: ${{ needs.si-switch.outputs.code_provider == 'copilot' && github.token || '' }}
     steps:
+      - # SI-4: a leg for an issue where nothing started in this run (decide said start=no) does
+        # nothing, quietly: the si-start artifact is looked up first, never downloaded when missing.
+        name: Anything to do for this issue
+        id: todo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: si-start-${{ matrix.issue }}
+        run: |
+          set -uo pipefail
+          # Unreadable: try the download as before (a failed lookup never hides work).
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          if [ "$n" -gt 0 ]; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing started for this issue in this run: this leg does nothing."
+          fi
       - name: Start record (from decide, judge or the review)
         id: record
+        if: steps.todo.outputs.found == 'yes'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1158,8 +1176,26 @@ jobs:
       packages: read         # pull the harness image when its package is private
       actions: read
     steps:
+      - # SI-4: a leg for an issue where nothing started in this run (decide said start=no) does
+        # nothing, quietly: the si-patch artifact is looked up first, never downloaded when missing.
+        name: Anything to do for this issue
+        id: todo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: si-patch-${{ matrix.issue }}
+        run: |
+          set -uo pipefail
+          # Unreadable: try the download as before (a failed lookup never hides work).
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          if [ "$n" -gt 0 ]; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing started for this issue in this run: this leg does nothing."
+          fi
       - name: Patch from the AI job
         id: patch
+        if: steps.todo.outputs.found == 'yes'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1334,8 +1370,26 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      - # SI-4: a leg for an issue where nothing started in this run (decide said start=no) does
+        # nothing, quietly: the si-start artifact is looked up first, never downloaded when missing.
+        name: Anything to do for this issue
+        id: todo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: si-start-${{ matrix.issue }}
+        run: |
+          set -uo pipefail
+          # Unreadable: try the download as before (a failed lookup never hides work).
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count' 2>/dev/null) || n=1
+          case "$n" in ''|*[!0-9]*) n=1 ;; esac
+          if [ "$n" -gt 0 ]; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing started for this issue in this run: this leg does nothing."
+          fi
       - name: Start record (from decide, judge or the review)
         id: record
+        if: steps.todo.outputs.found == 'yes'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
