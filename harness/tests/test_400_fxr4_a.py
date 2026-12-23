@@ -413,6 +413,7 @@ def test_the_reason_reaches_the_signals_file_the_log_and_the_run_summary(monkeyp
     for k, v in {"HARNESS_SI_FAKEGH": str(w.fake.path), "GITHUB_REPOSITORY": W.REPO, names.VAR_SWITCH: "on",
                  "GITHUB_STEP_SUMMARY": str(summary)}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)     # the fake GitHub is refused inside Actions
     out = tmp_path / "signals.json"
     rc = cli.cmd_detect(SimpleNamespace(event=str(ev), results="", only="manual", out=str(out)))
     assert rc == 0
