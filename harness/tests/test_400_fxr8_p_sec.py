@@ -17,6 +17,7 @@ import pytest
 
 from harnesslib import agentadded as AA
 from harnesslib import agentworkflows as AW
+from harnesslib import paths
 
 from test_400_fxr7_n_sec import (  # noqa: E402 - helpers only, no test functions
     BASE_REG, D56, OTHER, REG, SCAN_BASE, TODAY, WF, job, problems, refused, scan_entry, wf, write)
@@ -153,7 +154,8 @@ def test_hostile_anchor_and_alias(tmp_path):
     assert any("job more: init languages must be exactly" in d for _r, d in fails), fails
     head = NEW.replace("languages: ${{ matrix.language }}", "languages: &e ''") \
               .replace("queries: security-extended", "queries: *e")
-    assert _aw(tmp_path / "aw", head)
+    out = " ".join(_aw(tmp_path / "aw", head))
+    assert "an anchor, alias or tag" in out, out    # the allowlist reads no anchor at all
 
 
 def test_hostile_flow_mapping(tmp_path):
@@ -179,7 +181,8 @@ def test_hostile_reusable_workflow_input(tmp_path):
     called = ".github/workflows/scan-called.yml"
     # the caller passes '' through a reusable workflow's input: a job may not call a workflow, and the
     # called workflow's init reads an expression other than ${{ matrix.language }}
-    assert AW.problems(SCAN_BASE[WF], REUSE_CALLER, WF, (WF,), None)
+    out = " ".join(AW.problems(SCAN_BASE[WF], REUSE_CALLER, WF, (WF,), None))
+    assert "job more calls a reusable workflow" in out, out
     assert AA.scans_of(REUSE_CALLED, called) == {(called, AA.UNRESOLVED)}
     fails = problems(tmp_path, {called: REUSE_CALLED}, base=SCAN_BASE)
     assert any("init languages must be exactly" in d for _r, d in fails), fails
@@ -246,3 +249,12 @@ def test_est07_cuts_an_alias_another_job_scans(tmp_path):
     write(tmp_path, {OTHER: wf(job("own", "lang-p", HONEST)),                # the same workflow, another alias
                      WF: wf(job("ts", "typescript", HONEST), job("js", "javascript-typescript", HONEST))})
     assert AA.unshared_scans(aa, tmp_path).of("scans") == []
+
+
+def test_the_real_tree_still_holds_the_shipped_scan():
+    """The run-time fail-safe (hold nothing) does not fire on the harness's own workflows."""
+    from test_400_fxr7_n_sec import ROOT
+    assert not AA._unreadable_workflows(ROOT / ".github" / "workflows")   # noqa: SLF001
+    assert not any(x == AA.UNRESOLVED for _w, x in AA.base_scans([ROOT]))
+    shipped = AA.load_central(paths.central_config()).of("scans")
+    assert shipped and AA.unshared_scans(AA.load_central(paths.central_config()), ROOT).of("scans") == shipped
