@@ -331,8 +331,8 @@ def test_wf02_a_literal_with_braces_does_not_end_the_expression():
     assert _wf02("echo ${{ format('}}{0}', github.event.issue.title) }}")
 
 
-def test_wf02_label_release_and_ref_name():
-    for ref in ("github.event.label.name", "github.event.release.body", "github.event.milestone.title", "github.ref_name"):
+def test_wf02_label_release_and_milestone_text():
+    for ref in ("github.event.label.name", "github.event.release.body", "github.event.milestone.title"):
         assert _wf02("echo ${{ " + ref + " }}"), ref
 
 

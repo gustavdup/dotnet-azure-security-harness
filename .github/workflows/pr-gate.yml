@@ -1230,6 +1230,10 @@ jobs:
           done
           echo "Left out (run in selftest-added):"; cat "$list"
           echo "list=$list" >> "$GITHUB_OUTPUT"
+      - name: Test dependencies (hash-pinned)
+        # Before the base commit's collection, which needs pytest; installs no pull request test code.
+        if: env.HARNESS_CENTRAL == '1'
+        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: The base commit's tests (the floor of HX-SELFTEST)
         # FIX4-5: a test file can make itself a pytest plugin and drop the other tests from the run.
         # The tests that must run are collected from the base commit's own code (a worktree), never
@@ -1262,9 +1266,6 @@ jobs:
         with:
           name: selftest-added-junit
           path: ${{ runner.temp }}/added-junit
-      - name: Test dependencies (hash-pinned)
-        if: env.HARNESS_CENTRAL == '1'
-        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: Harness, advisory watch and repo-baseline tests
         # Only in the harness repo itself (HARNESS_CENTRAL from the harness step, which compares
         # job.workflow_repository with the calling repo; files in the checkout never decide it): a product repo runs a released, already tested harness

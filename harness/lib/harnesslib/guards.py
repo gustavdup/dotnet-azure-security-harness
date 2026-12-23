@@ -662,11 +662,12 @@ UNTRUSTED_CONTEXT = tuple(p.split(".") for p in (
     "github.event.workflow_run.head_commit.author.email", "github.event.workflow_run.pull_requests.*.head.ref",
     "github.event.check_suite.head_branch", "github.event.check_run.check_suite.head_branch",
     "github.event.merge_group.head_commit.message",
-    # SEC5-9: label, milestone and release text, and the branch or tag name of the run.
+    # SEC5-9: label, milestone and release text. Not github.ref_name: on a pull request it is
+    # "<n>/merge", and only people with push access name the branch of a push (github.head_ref covers
+    # a pull request's branch).
     "github.event.label.name", "github.event.label.description",
     "github.event.milestone.title", "github.event.milestone.description",
     "github.event.release.name", "github.event.release.body", "github.event.release.tag_name",
-    "github.ref_name",
 ))
 # Not followed (documented limit, CHECKS.md WF-02): `inputs.*` of a workflow_call or workflow_dispatch
 # (the caller or the person who starts it chose them) and step or job outputs.

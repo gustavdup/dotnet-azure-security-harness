@@ -208,7 +208,8 @@ def test_the_workflow_wiring():
     names = list(steps)
     i = names.index
     leave = "Leave out the test files this pull request adds (they run in selftest-added)"
-    assert i(leave) < i("The base commit's tests (the floor of HX-SELFTEST)") < i("Test dependencies (hash-pinned)") \
+    # pytest is installed before the base commit's collection needs it (and no test code runs then)
+    assert i(leave) < i("Test dependencies (hash-pinned)") < i("The base commit's tests (the floor of HX-SELFTEST)") \
         < i("Harness, advisory watch and repo-baseline tests") < i("Record HX-SELFTEST")
     rec = steps["Record HX-SELFTEST"]
     assert rec["env"]["HEAD_SHA"] == "${{ steps.added.outputs.head || '' }}"
