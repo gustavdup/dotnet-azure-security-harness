@@ -412,6 +412,8 @@ jobs:
           # From vars: the job token cannot read the variables API (GitHub answers 403).
           HARNESS_SELF_IMPROVE: ${{ vars.HARNESS_SELF_IMPROVE }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          # The harness App's bot login: issues it opened count as task issues (the per-issue rows, beta.4).
+          HARNESS_SI_WRITER_LOGINS: ${{ vars.HARNESS_SI_WRITER_LOGINS }}
           HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json
       # HX-SELFIMPROVE (FX1): every night, switched on or off. Off: any self-improvement activity since
@@ -441,7 +443,7 @@ jobs:
           t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
           echo "::add-mask::$t"
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
-      - name: Send the self-improvement status row (Azure, schema 4; also when self-improvement is off)
+      - name: Send the self-improvement status and issue rows (Azure, schema 4; also when self-improvement is off)
         if: always() && env.MONITOR_ON == 'true' && hashFiles('harness-out/archive/self-improve-status.json') != ''
         continue-on-error: true          # information for the Harness health dashboard, never a check result
         env:

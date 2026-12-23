@@ -286,11 +286,11 @@ def test_rules_kql_substitutes_the_si_rules_and_plants_use_real_columns():
 HEALTH = json.loads((AZURE / "dashboards" / "health.json").read_text())
 
 
-def _si_panels():
+def _si_panels(row_title: str = "Self-improvement"):
     rows = [p for p in HEALTH["panels"] if p["type"] == "row"]
     titles = [r["title"] for r in rows]
-    assert "Self-improvement" in titles
-    i = HEALTH["panels"].index(next(r for r in rows if r["title"] == "Self-improvement"))
+    assert row_title in titles
+    i = HEALTH["panels"].index(next(r for r in rows if r["title"] == row_title))
     out = []
     for p in HEALTH["panels"][i + 1:]:
         if p["type"] == "row":
@@ -302,7 +302,7 @@ def _si_panels():
 def test_harness_health_has_the_self_improvement_row():
     panels = _si_panels()
     titles = {p["title"] for p in panels}
-    assert set(PQ.SI_CHECKS) <= titles
+    assert set(PQ.SI_CHECKS) <= titles | {p["title"] for p in _si_panels("Issues")}     # beta.4: the Issues row too
     queries = " ".join(t["azureLogAnalytics"]["query"] for p in panels for t in p.get("targets", []))
     for want in ("switch_state", "snoozed", "dismissed", "spend_month_usd", "attempt", '"merged"', '"rejected"',
                  'source == "drill"', 'stage in ("snooze", "dismiss")', "open_agent_prs", "auto_starts_today"):

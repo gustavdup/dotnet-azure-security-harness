@@ -18,7 +18,10 @@ from harness/azure/setup-questions.json "dashboards" (3.4.0, decision D1). It wr
   health.json         "Harness health" (<DASHBOARD_NAME>-health): heartbeat per workflow and repo,
                       collectors, checks in ERROR, delivery failures, harness version per repo,
                       settings drift, tokens, gates in warn mode, the harness's own alerts; rows
-                      Versions and updates, and Self-improvement (4.0.0: on or off per repo, tasks,
+                      Versions and updates, Issues (beta.4: the harness's own issues by state and
+                      category, which need a person and why, age, opened and closed per week, agent
+                      pull request outcomes, attempts, review rounds and spend per task, issue-only
+                      items by kind), and Self-improvement (4.0.0: on or off per repo, tasks,
                       accepted and rejected, attempts, cost, limits hit, snoozed and dismissed, drills,
                       the audit steps)
   prs-actions.json    "Pull requests and Actions" (<DASHBOARD_NAME>-prs-actions): gate outcomes per
@@ -44,7 +47,8 @@ hand import falls back to the first subscription and workspace in the lists.
 Sources, all in the same Log Analytics workspace unless noted:
   - HarnessResults_CL: rows from GitHub Actions (the notify step's azure_monitor sink, and the
     nightly collectors in harnesslib/collect.py: security_pr, workflow_run, pr_run, pr_check,
-    inbox_snapshot). Column names: alert_title (the payload's title) and latest_version, because
+    inbox_snapshot; collect si-send: self_improve_event, self_improve_status and, from beta.4,
+    self_improve_issue). Column names: alert_title (the payload's title) and latest_version, because
     Azure custom tables reserve 'title' and 'latest';
   - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/estate/;
   - SigninLogs, or the FortiGate Syslog/CommonSecurityLog rows, through the workspace function
@@ -197,12 +201,23 @@ STATUS_COLOURS = {
     # 3.3.0 (review A1): a first-run record, quiet; never green, never a pass
     "BASELINE": "blue",
 }
+# The Issues row (beta.4): the state of an open harness issue and the outcome of an agent pull request.
+# Mapped on that row's tables only (ISSUE_MAPPINGS), so the other dashboards stay as they were.
+ISSUE_COLOURS = {
+    "new": "text", "waiting for go-ahead": "yellow", "working": "blue", "ready for review": "purple", "stopped": "red",
+    "needs a person": "orange", "merged": "green", "rejected": "red", "rolled back": "dark-red", "changes requested": "orange",
+    "open": "text",
+}
 # Every stored word is shown as it is (3.3.0: ERROR is stored and shown). BASELINE alone has a
 # text: "baseline recorded" (a first run recorded what exists; not a pass).
 BASELINE_SHOWN = "baseline recorded"
 STATUS_MAPPINGS = [{"type": "value", "options": {
     k: {"color": c, "index": i, **({"text": BASELINE_SHOWN} if k == "BASELINE" else {})}
     for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
+ISSUE_MAPPINGS = [{"type": "value", "options": {
+    **STATUS_MAPPINGS[0]["options"],
+    **{k: {"color": c, "index": len(STATUS_COLOURS) + i} for i, (k, c) in enumerate(ISSUE_COLOURS.items())}}}]
+STATUS_COLOURS = {**STATUS_COLOURS, **ISSUE_COLOURS}     # every word a status column shows, for the tests
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
 LONG_TEXT = "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
 ID_COLUMNS = "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"   # ids and names are never cut
@@ -1736,6 +1751,241 @@ SELF_IMPROVE = [
           "task, When for the run.", links={"Issue": ("link_issue", "Task issue"), "When": RUN_LINK}),
 ]
 
+# 4.0.0-beta.4 (group M): the "Issues" row of Harness health, the team's report on the harness's own
+# issues. Open issues now come from the nightly self_improve_issue rows (selfimprove/health.py issue_rows:
+# one per task issue, open or closed in the last 8 days, and one marker row "snapshot" per listing);
+# reasons, detector kinds, agent pull request outcomes, attempts, AI review rounds and spend from the
+# self_improve_event audit rows. Only the newest listing of each repo counts as "now", so a repo whose
+# last issue closed shows none.
+SI_OPEN_ISSUES_URL = f'{GH}, "/issues?q=is%3Aissue+is%3Aopen+label%3A{SI_LABEL}")'
+# Each wait and stop reason (selfimprove/model.py WaitReason and StopReason; a test keeps them complete)
+# in plain words, shown with the code.
+REASON_WORDS = {
+    # waiting for a person's go-ahead
+    "start_policy_never": "the settings say a person starts every task",
+    "high_risk": "a high-risk category: a person starts it",
+    "harness_pins": "it touches the harness's own pins: a person starts it",
+    "auto_starts_per_day": "the automatic starts for today are used up",
+    "auto_starts_per_week": "the automatic starts for this week are used up",
+    "open_agent_prs": "too many agent pull requests are open",
+    "spend_usd_per_day": "today's spend limit is reached",
+    "spend_usd_per_month": "this month's spend limit is reached",
+    "data_not_approved": "the team has not approved sending this repo's code to the AI provider",
+    # stopped and handed to a person
+    "switched_off": "self-improvement was switched off",
+    "protected_path": "the change touched a protected path",
+    "outside_category": "the change went outside the task's category",
+    "check_weakened": "the change weakened a check",
+    "no_go_ahead": "no valid go-ahead",
+    "patch_refused": "the guard refused the patch",
+    "push_blocked": "the push could not go ahead",
+    "infrastructure": "the gate run failed for infrastructure reasons twice",
+    "same_failure": "the same failure as the attempt before",
+    "limit_attempts": "the attempts limit is reached",
+    "limit_budget": "the issue's budget is used up",
+    "limit_minutes": "the Actions minutes limit is reached",
+    "limit_wall_time": "the time limit is reached",
+    "limit_review_rounds": "the AI review rounds limit is reached",
+    "spend_day": "today's spend limit is reached",
+    "spend_month": "this month's spend limit is reached",
+    "review_not_passing": "the AI review does not pass",
+    "confirmation_red": "the final gate run on the ready pull request was red twice",
+    "signal_gone": "the problem is gone",
+    "provider_error": "the AI provider gave an error",
+    "no_change": "the AI changed no file",
+    "ready_refused": "GitHub refused to mark the pull request ready",
+    "workflow_not_green": "a changed workflow has no green run of its own",
+    "no_plan": "the issue has no plan yet",
+}
+# Each detector (selfimprove/model.py SignalKind; a test keeps them complete) in plain words. missed-secret
+# is reserved for the missed-secret detector (a secret scanning alert the gate's secret scan did not
+# see): shown with 0 until it opens an issue.
+KIND_WORDS = {
+    "coverage": "coverage gap", "dependabot": "Dependabot update", "check-error": "check in ERROR",
+    "deprecation": "deprecation", "flaky": "flaky test", "drill": "drill not blocked", "manual": "a person's request",
+    "missed-secret": "missed secret",
+}
+NEED_A_PERSON = ("waiting for go-ahead", "stopped", "needs a person", "ready for review")
+_NEED = "(" + ", ".join(f'"{s}"' for s in NEED_A_PERSON) + ")"
+_REASON_ROWS = ",\n    ".join(f"{_kql_str(k)}, {_kql_str(v)}" for k, v in REASON_WORDS.items())
+_KIND_ROWS = ",\n    ".join(f"{_kql_str(k)}, {_kql_str(v)}" for k, v in KIND_WORDS.items())
+ISSUE_LETS = f"""let ReasonWords = datatable(code: string, words: string) [
+    {_REASON_ROWS}];
+let KindWords = datatable(source: string, kind_words: string) [
+    {_KIND_ROWS}];
+let snap = {T}
+{STATE_TIME}
+| where RecordType == "self_improve_issue"
+{F_REPO};
+let newest = snap
+| where stage == "snapshot"
+| summarize arg_max(TimeGenerated, run_id) by repo;
+let why = {T}
+{STATE_TIME}
+| where RecordType == "self_improve_event" and isnotnull(issue_number) and stage in ("go-ahead", "plan", "start", "attempt", "review", "stop", "handoff", "ready")
+{F_REPO}
+| summarize arg_max(TimeGenerated, stage, reason) by repo, issue_number
+| project repo, issue_number, Since = TimeGenerated, ready_step = stage == "ready" or (stage == "handoff" and reason == "ready_for_review"),
+    code = reason;
+let kinds = {T}
+| where TimeGenerated > ago(365d)
+| where RecordType == "self_improve_event" and stage == "issue" and isnotempty(source)
+{F_REPO}
+| summarize arg_max(TimeGenerated, source) by repo, issue_number
+| project repo, issue_number, source;
+let nowIssues = snap
+| where stage !in ("snapshot", "closed", "snoozed", "dismissed")
+| join kind=inner (newest | project repo, run_id) on repo, run_id
+| summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number
+| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at
+| join kind=leftouter why on repo, issue_number
+| join kind=leftouter kinds on repo, issue_number
+| lookup kind=leftouter ReasonWords on code
+| lookup kind=leftouter KindWords on source
+| extend State = case(issue_state == "working" and ready_step == true, "ready for review", issue_state == "waiting", "waiting for go-ahead",
+    issue_state == "needs-person", "needs a person", issue_state),
+    Kind = case(isnotempty(kind_words), kind_words, isnotempty(source), source, "(not recorded)"),
+    Age = toint((now() - todatetime(opened_at)) / 1d)
+| extend Why = case(State == "needs a person", "issue only: a person makes this change (no AI, no go-ahead)",
+    State == "ready for review", "the agent pull request is ready: a person reviews and merges it",
+    State in ("waiting for go-ahead", "stopped") and isnotempty(code), iff(isnotempty(words), strcat(words, " (", code, ")"), code),
+    State == "new", "opened: the next self-improvement run decides", "");"""
+# One row per agent pull request with an outcome in the time range: rolled back wins over merged (a
+# rolled-back pull request was merged first), a si-reject reason or a close without merging is rejected.
+PR_OUTCOMES = f"""let prs = {T}
+{F_TIME}
+| where RecordType == "self_improve_event" and stage == "outcome" and isnotnull(pr_number)
+{F_REPO}
+| summarize Merged = countif(outcome == "merged"), Closed = countif(outcome == "rejected" and reason !in ("changes_requested", "rollback")),
+    RolledBack = countif(outcome == "rejected" and reason == "rollback"), Changes = countif(reason == "changes_requested"),
+    RejectReason = take_anyif(substring(reason, 7), reason startswith "reject:"),
+    arg_max(TimeGenerated, issue_number, category) by repo, pr_number
+| extend Outcome = case(RolledBack > 0, "rolled back", Merged > 0, "merged", Closed > 0 or isnotempty(RejectReason), "rejected",
+    Changes > 0, "changes requested", "open");"""
+OUTCOME_COLOURS = [("merged", "green"), ("rejected", "red"), ("rolled back", "dark-red"), ("changes requested", "orange"),
+                   ("open", "text")]
+ISSUE_LINK = ("link_issue", "GitHub issue")
+
+ISSUES = [
+    text("About harness issues", "The harness's own issues (label `harness-si`): suggestions the detectors opened, "
+         "what each waits for, and what became of the agent pull requests. Open issues come from the nightly listing "
+         "of each repo (repo nightly), so \"now\" is as of last night; the reasons, pull request outcomes, attempts and "
+         "spend from the self-improvement audit rows. Click an issue or pull request number to open it on GitHub.",
+         pos(0, 0, 24, 2)),
+    table("Open harness issues by state and category", f"""{ISSUE_LETS}
+nowIssues
+| summarize New = countif(State == "new"), ["Waiting for go-ahead"] = countif(State == "waiting for go-ahead"),
+    Working = countif(State == "working"), ["Ready for review"] = countif(State == "ready for review"),
+    Stopped = countif(State == "stopped"), ["Needs a person"] = countif(State == "needs a person"), ["Open issues"] = count()
+    by Category = iff(isempty(category), "(no category label)", category)
+| order by ["Open issues"] desc""", pos(0, 2, 14, 8),
+          "Open issues as of each repo's newest nightly listing (90 days), per category. New: opened, nothing decided "
+          "yet. Waiting for go-ahead: a person adds harness-go-ahead to start it. Ready for review: the agent pull "
+          "request is ready for a person. Stopped: the harness stopped and handed it to a person. Needs a person: "
+          "issue only, a person makes the change.", dashboard_time=False),
+    table("Per repo: open, oldest, need a person", f"""{ISSUE_LETS}
+newest
+| project repo, Reported = TimeGenerated
+| join kind=leftouter (nowIssues
+    | summarize Open = count(), NeedPerson = countif(State in {_NEED}), Oldest = max(Age), arg_min(opened_at, issue_number) by repo) on repo
+| project Repository = repo, ["Open issues"] = coalesce(Open, 0), ["Need a person"] = coalesce(NeedPerson, 0), ["Oldest (days)"] = Oldest,
+    ["Oldest issue"] = issue_number, Reported, link_issues = {SI_OPEN_ISSUES_URL}, link_issue = {ISSUE_URL}
+| order by ["Open issues"] desc""", pos(14, 2, 10, 8),
+          "Every repo with a nightly listing in 90 days, also with no issue open. Need a person: waiting for go-ahead, "
+          "ready for review, stopped or issue only. Oldest: days since the oldest open issue was opened. Click "
+          "Repository or Open issues for the open issues on GitHub, Oldest issue for that issue.", dashboard_time=False,
+          links={"Repository": ("link_issues", "Open harness issues"), "Open issues": ("link_issues", "Open harness issues"),
+                 "Oldest issue": ISSUE_LINK}),
+    table("Issues that need a person, and why", f"""{ISSUE_LETS}
+nowIssues
+| where State in {_NEED}
+| project Repository = repo, Issue = issue_number, Title = title, State, Why, Category = category, Kind, ["Age (days)"] = Age,
+    Since, link_issue = {ISSUE_URL}
+| order by ["Age (days)"] desc""", pos(0, 10, 24, 10),
+          "Open issues a person acts on, oldest first. Why: the wait or stop reason of the newest step (the code in "
+          "brackets), or issue only. Since: when that step happened. Kind: the detector that opened it ((not "
+          "recorded) for issues opened before 4.0.0-beta.4). Click Issue for it on GitHub.", dashboard_time=False,
+          links={"Issue": ISSUE_LINK, "Title": ISSUE_LINK}, no_value="No issue needs a person"),
+    bars("Issues opened and closed per week", f"""let opened = {T}
+{F_TIME}
+| where RecordType == "self_improve_event" and stage == "issue" and reason == "opened" and isnotnull(issue_number)
+{F_REPO}
+| summarize At = min(TimeGenerated) by repo, issue_number;
+let closed = {T}
+{F_TIME}
+| where RecordType == "self_improve_issue" and stage in ("closed", "snoozed", "dismissed")
+{F_REPO}
+| summarize At = min(TimeGenerated) by repo, issue_number;
+union (opened | summarize Issues = count() by TimeGenerated = startofweek(At), Event = "opened"),
+    (closed | summarize Issues = count() by TimeGenerated = startofweek(At), Event = "closed")
+| order by TimeGenerated asc""", pos(0, 20, 12, 8),
+         "Issues the harness opened, and issues that closed (merged, closed by a person, snoozed or dismissed), per "
+         "week. A close is counted the first night the listing shows it closed (one night late at most).",
+         stacked=False, series="Event", colours=[("opened", "blue"), ("closed", "green")]),
+    bars("Agent pull request outcomes per week", f"""{PR_OUTCOMES}
+prs
+| summarize PRs = count() by TimeGenerated = startofweek(TimeGenerated), Outcome
+| order by TimeGenerated asc""", pos(12, 20, 12, 8),
+         "Agent pull requests by their outcome, per week of the newest outcome step. Rolled back: merged, then "
+         "reverted with si-rollback. Rejected: closed without merging, or given a si-reject reason.",
+         series="Outcome", colours=OUTCOME_COLOURS),
+    table("Agent pull requests: merged, rejected, rolled back", f"""{PR_OUTCOMES}
+prs
+| project When = TimeGenerated, Repository = repo, PR = pr_number, Issue = issue_number, Category = category, Outcome,
+    ["Reject reason (si-reject)"] = RejectReason, ["Changes requested"] = Changes, link_pr = {PR_URL}, link_issue = {ISSUE_URL}
+| order by When desc""", pos(0, 28, 24, 8),
+          "Each agent pull request with an outcome in the time range. Reject reason: the si-reject label a person "
+          "gave (wrong-fix, not-needed, too-big, unsafe, style, other). Changes requested: reviews by a person that "
+          "asked for changes. Click PR for the pull request, Issue for its task issue.",
+          links={"PR": ("link_pr", "Pull request"), "Issue": ISSUE_LINK}),
+    table("Attempts, AI review rounds and spend per task", f"""{T}
+{F_TIME}
+| where RecordType == "self_improve_event" and isnotnull(issue_number) and stage !in ("detect", "snooze", "dismiss", "misuse")
+{F_REPO}
+| summarize Attempts = max(attempt), Rounds = countif(stage == "review"), Spend = sum(spend_usd), Estimated = countif(spend_estimated == true),
+    Minutes = sum(minutes), Started = minif(TimeGenerated, stage == "start"), pr_number = max(pr_number),
+    arg_max(TimeGenerated, stage, outcome, reason, category) by repo, issue_number
+| where Spend > 0 or isnotnull(Started)
+| project Last = TimeGenerated, Repository = repo, Issue = issue_number, Category = category, Started, Attempts,
+    ["AI review rounds"] = Rounds, ["Spend (USD)"] = round(Spend, 2), Estimate = iff(Estimated > 0, "partly estimated", ""),
+    ["Actions minutes"] = Minutes, ["Last step"] = strcat(stage, ": ", outcome, iff(isempty(reason), "", strcat(" (", reason, ")"))),
+    PR = pr_number, link_issue = {ISSUE_URL}, link_pr = {PR_URL}
+| order by Last desc""", pos(0, 36, 24, 10),
+          "Each task with a start or spend in the time range, newest step first. Attempts: the highest attempt. AI "
+          "review rounds: review steps. Spend: what the provider reported (partly estimated when it gave no figure), "
+          "with the text roles' spend on the issue. Click Issue for the task, PR for its pull request.",
+          links={"Issue": ISSUE_LINK, "PR": ("link_pr", "Pull request")}),
+    table("Issue-only items routed to a person, by kind", f"""{ISSUE_LETS}
+KindWords
+| project Kind = kind_words
+| union (print Kind = "(not recorded)")
+| join kind=leftouter (nowIssues
+    | where mode == "issue-only"
+    | summarize Open = count(), Oldest = max(Age), arg_min(opened_at, repo, issue_number) by Kind) on Kind
+| project Kind, ["Open issues"] = coalesce(Open, 0), ["Oldest (days)"] = Oldest, ["Oldest issue"] = issue_number,
+    Repository = repo, link_issue = {ISSUE_URL}
+| order by ["Open issues"] desc, Kind asc""", pos(0, 46, 10, 10),
+          "Open issues no AI works on (a person makes the change), per detector: coverage gaps routed to a person, "
+          "flaky tests, security updates and the rest. Missed secret is the missed-secret detector's (0 until it "
+          "opens one). Click Oldest issue for it.", dashboard_time=False, links={"Oldest issue": ISSUE_LINK}),
+    table("Open harness issues (oldest first)", f"""{ISSUE_LETS}
+nowIssues
+| project Repository = repo, Issue = issue_number, Title = title, State, Category = category, Kind,
+    Mode = iff(mode == "issue-only", "issue only", "agent task"), Opened = todatetime(opened_at), ["Age (days)"] = Age,
+    link_issue = {ISSUE_URL}
+| order by ["Age (days)"] desc""", pos(10, 46, 14, 10),
+          "Every open issue as of the newest nightly listing. Mode: agent task (the harness may work on it after a "
+          "go-ahead) or issue only. Click Issue or Title for it on GitHub.", dashboard_time=False,
+          links={"Issue": ISSUE_LINK, "Title": ISSUE_LINK}, no_value="No open harness issue"),
+]
+# The Issues row's tables: their colours, and the reason and last step columns wrap like long text.
+for _p in ISSUES:
+    if _p["type"] == "table":
+        _p["fieldConfig"]["defaults"]["mappings"] = ISSUE_MAPPINGS
+        _p["fieldConfig"]["overrides"].insert(3, {"matcher": {"id": "byRegexp", "options": "/^(Why|Last step)$/"},
+                                                  "properties": [{"id": "custom.cellOptions", "value": {"type": "auto", "wrapText": True}},
+                                                                 {"id": "custom.minWidth", "value": 220}]})
+
 GLOSSARY = """\
 | Word | Means |
 | --- | --- |
@@ -1820,7 +2070,7 @@ LAYOUT = "rows"
 # Each dashboard: tiles, top panels, then one open row per section, then the folded glossary row last.
 SPECS = {
     "action-needed": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Azure and Entra", AZURE_IN_ACTION)]),
-    "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS), ("Self-improvement", SELF_IMPROVE)]),
+    "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS), ("Issues", ISSUES), ("Self-improvement", SELF_IMPROVE)]),
     "prs-actions": (ACTIVITY_TILES, ACTIVITY, []),
     "azure-entra": (AZURE_ENTRA_TILES, AZURE_ENTRA, [("Azure alerts", AZURE_ALERTS), ("Entra and control plane", ENTRA_CONTROL),
                                                     ("Log exports", LOG_EXPORTS), ("VPN sign-ins", VPN)]),
@@ -1844,6 +2094,8 @@ HEIGHTS = {
     "Harness version and update health": 6, "Update jobs (Dependabot must run every week)": 9,
     "Pinned components (everything the harness runs, from harness/versions.yml)": 14,
     "Run durations and estimated minutes per workflow": 12, "Recent pull request gate runs": 12,
+    "Issues that need a person, and why": 10, "Attempts, AI review rounds and spend per task": 12,
+    "Issue-only items routed to a person, by kind": 10, "Open harness issues (oldest first)": 10,
 }
 
 

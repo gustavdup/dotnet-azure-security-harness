@@ -21,6 +21,22 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - Nothing to do for these fixes beyond re-pinning the callers. A task left `harness-working` by a
   switch-off in beta.3 is handed over (or resumed by a new go-ahead) at the next decision on its issue.
 
+**Added**
+
+- **An "Issues" report on the Harness health dashboard** (a new row): the harness's own issues as of
+  each repo's nightly listing, by state (new, waiting for go-ahead, working, ready for review, stopped,
+  needs a person) and category; per repo the open count, the oldest and how many need a person; the
+  issues that need a person with the wait or stop reason in plain words; issues opened and closed per
+  week; agent pull request outcomes (merged, rejected with the `si-reject` reason, rolled back); attempts,
+  AI review rounds and spend per task; and issue-only items routed to a person by detector, with a line
+  reserved for missed secrets. Issue and pull request numbers link to GitHub. Redeploy step
+  `github-dashboards` (`setup.sh upgrade` does).
+- **The nightly status sends one `self_improve_issue` row per task issue** (open, or closed in the last
+  8 days) and a marker row per listing, and the audit row of a new issue names its detector (`source`).
+  They use columns the results table already has: no new schema, no step `core` redeploy. The repo
+  nightly's status step now reads `HARNESS_SI_WRITER_LOGINS`, so issues the harness App opened are
+  counted.
+
 **Fixed**
 
 - **A task stopped by the live switch-off is no longer stranded.** The next decision on its issue

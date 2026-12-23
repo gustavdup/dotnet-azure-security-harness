@@ -69,7 +69,11 @@ HarnessResults_CL PrimaryResult CheckNames check_title check_internal
 
 
 def column_refs(kql: str) -> set[str]:
-    q = re.sub(r"let CheckNames = datatable\(.*?\];", "", kql, flags=re.S)  # the check-name table
+    # Word tables (CheckNames, ReasonWords, KindWords): their names and columns are the query's own, not the table's.
+    own = set(re.findall(r"let (\w+) = datatable\(", kql))
+    for decl in re.findall(r"let \w+ = datatable\(([^)]*)\)", kql):
+        own |= set(re.findall(r"(\w+)\s*:\s*\w+", decl))
+    q = re.sub(r"let \w+ = datatable\(.*?\];", "", kql, flags=re.S)
     q = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)          # string literals
     q = re.sub(r"'(?:[^'\\]|\\.)*'", "''", q)
     q = re.sub(r'\[""\]', "", q)                           # ["Display name"] (now empty)
@@ -78,7 +82,7 @@ def column_refs(kql: str) -> set[str]:
     refs = set()
     for m in re.finditer(r"(?<![\w.])([A-Za-z_]\w*)\b(?!\s*\()", q):
         w = m.group(1)
-        if w in KQL_WORDS or w in aliases:
+        if w in KQL_WORDS or w in aliases or w in own:
             continue
         refs.add(w)
     return refs
@@ -344,8 +348,8 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         assert len(stats) == (4 if key == "azure-entra" else 6) and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
         "Advisories", "Azure and Entra", "What the words mean"]
-    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "Self-improvement",
-                                                                         "What the words mean"]
+    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "Issues",
+                                                                         "Self-improvement", "What the words mean"]
     assert [p["title"] for p in ACTIVITY["panels"] if p["type"] == "row"] == ["What the words mean"]
     assert [p["title"] for p in AZ_ENTRA["panels"] if p["type"] == "row"] == [
         "Azure alerts", "Entra and control plane", "Log exports", "VPN sign-ins", "What the words mean"]
