@@ -688,6 +688,9 @@ COMPARE_FILES_CAP = 300
 TASK_COMMITS_CAP = 50
 
 
+WEB_FLOW_EMAIL = "noreply" + "@" + "github.com"     # the committer of the commits GitHub makes and signs
+
+
 def _own_commit(commit: dict, issue_number: int, writers) -> bool:
     """A commit the harness made for this task: the push job's message for this issue, by the App. The
     message and the author name are free text (SEC5-7), so the commit must also be one GitHub signed
@@ -698,8 +701,13 @@ def _own_commit(commit: dict, issue_number: int, writers) -> bool:
     author = commit.get("author") or {}
     who = str(author.get("name") or "")
     ver = commit.get("verification") or {}
+    committer = commit.get("committer") or {}
+    # SEC6-5: the committer name is free text; the address is not, for a verified commit: GitHub reports a
+    # signature valid only for a key of the committer address's owner, and only GitHub signs for its own
+    # web-flow address. A person who signs with their own key has their own address there. One live check
+    # is still owed: read a commit the push job made and confirm this committer address.
     signed = ver.get("verified") is True and str(ver.get("reason") or "") == "valid" \
-        and str((commit.get("committer") or {}).get("name") or "") == "GitHub"
+        and str(committer.get("name") or "") == "GitHub" and str(committer.get("email") or "").lower() == WEB_FLOW_EMAIL
     email = re.fullmatch(r"\d+\+(.+)@users\.noreply\.github\.com", str(author.get("email") or ""))
     return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers and signed \
         and bool(email) and email.group(1) == who

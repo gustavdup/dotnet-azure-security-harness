@@ -357,6 +357,40 @@ _RUN_CONTROL_ALL = (
 )
 
 
+# SEC6-2: code that runs when the test process ends or is signalled, or at interpreter start, can rewrite
+# the result files after the tests ran (HX-SELFTEST records in the job that ran them). Refused in a test
+# file for every category and in any Python file of the harness repo (the tests import harness modules).
+# This list cannot be complete: for a change to harness code or existing tests HX-SELFTEST is not proof
+# (SELF-IMPROVEMENT.md, "What HX-SELFTEST proves").
+_RUN_HOOKS = re.compile(
+    r"\batexit\b|\bimport\s+signal\b|\bfrom\s+signal\b|\bsignal\s*\.\s*(?:signal|setitimer|alarm)\b|"
+    r"\bos\s*\.\s*(?:_exit|kill|killpg|abort)\b|\bsys\s*\.\s*(?:exitfunc|excepthook|unraisablehook|addaudithook)\b|"
+    r"\bsitecustomize\b|\busercustomize\b|\.pth['\"]|\bsite\s*\.\s*addsitedir\b|\bweakref\s*\.\s*finalize\b|"
+    r"_register_atexit|\bdef\s+__del__\b|\bfaulthandler\b")
+# ... and, in a test file only, names of what the record step reads.
+_RUN_HOOKS_TEST = re.compile(r"junitxml|RUNNER_TEMP|\bGITHUB_(?:WORKSPACE|OUTPUT|ENV|PATH|STEP_SUMMARY)\b|harness-out/selftest")
+
+
+def run_hook_problem(rel: str, base_t: str | None, head_t: str | None, harness_repo: bool) -> str:
+    """A Python test file (any repo) or Python file of the harness repo that gains an exit, signal or
+    start-up hook, or (a test file) a name of the result files ('' when none). Counted against the base,
+    so code that already has such a word keeps it."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    if head_t is None or not name.endswith(".py"):
+        return ""
+    test = agentpaths.is_test_path(rel)
+    if not (test or harness_repo):
+        return ""
+    # the result-file names only in a test file that already exists (an added one never runs in the
+    # recording job, and ordinary new tests name GITHUB_OUTPUT)
+    for pat in (_RUN_HOOKS, _RUN_HOOKS_TEST) if test and base_t is not None else (_RUN_HOOKS,):
+        if len(pat.findall(head_t)) > len(pat.findall(base_t or "")):
+            hit = pat.search(head_t).group(0).strip()[:40]
+            return (f"{rel}: code that runs when the test run ends or starts, or that names its result files, is "
+                    f"not allowed in an agent change ({hit}); a person reviews such a change")
+    return ""
+
+
 def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_categories: bool = False) -> str:
     """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
     files only; conftest.py is a runner settings name there and never allowed). all_categories: only the
@@ -373,6 +407,44 @@ def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_ca
                 return (f"{rel}: a test file may not change which tests are collected or how the test run ends "
                         f"({lang}: {hit})")
     return ""
+
+
+# SEC6-1: what pytest reads or imports without a test naming it. A test file an agent adds never runs in
+# the job that records HX-SELFTEST (pr-gate selftest-added), but an __init__.py beside it, a pytest
+# settings file or a pytest section in a shared settings file would: no agent task adds or changes them.
+_PYTEST_SECTION = re.compile(r"^\s*\[\s*(tool\s*[.:]\s*pytest|pytest)\b", re.IGNORECASE | re.MULTILINE)
+
+
+def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+    """Why an agent may not make this change ('' when it may): an __init__.py in a test folder, a pytest
+    settings file (pytest.ini, tox.ini, ...), or a pyproject.toml or setup.cfg that gains a pytest section.
+    Every category, with or without a go-ahead: a person makes that change."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return ""
+    name = p.rsplit("/", 1)[-1]
+    if base_t == head_t:
+        return ""
+    if name == "__init__.py" and agentpaths.in_test_folder(rel):
+        return f"{rel}: an __init__.py in a test folder, which pytest imports by itself (a person changes it)"
+    if name in agentpaths.PYTEST_SETTINGS_NAMES:
+        return f"{rel}: a pytest settings file (a person changes it)"
+    if name in agentpaths.PYTEST_SHARED_SETTINGS and head_t is not None:
+        if len(_PYTEST_SECTION.findall(head_t)) > len(_PYTEST_SECTION.findall(base_t or "")) or (
+                base_t is not None and _pytest_block(base_t) != _pytest_block(head_t)):
+            return f"{rel}: a pytest section in a shared settings file (a person changes it)"
+    return ""
+
+
+def _pytest_block(text: str) -> str:
+    """The pytest sections of a settings file, for comparing base and head."""
+    out, keep = [], False
+    for line in (text or "").splitlines():
+        if re.match(r"^\s*\[", line):
+            keep = bool(_PYTEST_SECTION.match(line))
+        if keep:
+            out.append(line.strip())
+    return "\n".join(out)
 
 
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
@@ -409,6 +481,10 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             else:
                 fails.append(("protected_path", f"{rel}: agent-locked ({lock})"))
             continue
+        why = pytest_implicit_problem(rel, base_t, head_t)
+        if why:
+            fails.append(("protected_path", why))
+            continue
         if (agentpaths.norm(rel) or "") == agentpaths.POLICY_FILE:
             try:
                 if weaken.policy_constants(base_t) != weaken.policy_constants(head_t):
@@ -434,6 +510,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
+        if why:
+            fails.append(("check_weakened", why))
+        why = run_hook_problem(rel, base_t, head_t, harness_repo)
         if why:
             fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
