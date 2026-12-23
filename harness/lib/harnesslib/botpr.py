@@ -437,6 +437,163 @@ def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) ->
     return ""
 
 
+# SEC10-6: a pip requirements file says where code comes from, not only which version. What an agent may
+# write in one: comment lines, `name==version` (with extras and a plain environment marker) and
+# `--hash=sha256:<64 hex>` items. Never an option line (-i, --index-url, --extra-index-url, -f,
+# --find-links, --trusted-host, -r, -c, -e, ...), a URL, VCS or path requirement: a hash proves
+# nothing when the same change writes it. A .in file may also hold the usual version ranges.
+_REQ_FILE = re.compile(r"(^|/)((requirements|constraints)[\w.-]*\.(txt|in)|requirements/[^/]+\.(txt|in))$")
+_REQ_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,\s-]+\])?"
+_REQ_PIN = re.compile(rf"^({_REQ_NAME})==([A-Za-z0-9._+!-]+)$")
+_REQ_RANGE = re.compile(rf"^({_REQ_NAME})\s*((?:(?:==|>=|<=|~=|!=|<|>)\s*[A-Za-z0-9._*+!-]+\s*,?\s*)*)$")
+_REQ_HASH = re.compile(r"^--hash=sha256:[0-9a-f]{64}$")
+_REQ_MARKER = re.compile(r"""^[A-Za-z0-9_.\s'"<>=!~(),-]*$""")
+# Categories that start with a person's go-ahead, whose pull request a person merges: they may add a package.
+_REQ_NEW_PACKAGE_OK = ("new-gate", "harness-fix")
+
+
+def is_requirements_file(rel: str) -> bool:
+    p = agentpaths.norm(rel)
+    return p is not None and bool(_REQ_FILE.search(p))
+
+
+def _req_key(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.split("[", 1)[0]).lower()
+
+
+def parse_requirements(text: str | None, rel: str = "") -> tuple:
+    """({package: (version or range, frozenset(hashes))}, [option lines], [problems]) of a pip
+    requirements file, read as pip reads it (a trailing backslash joins lines; ' #' starts a comment)."""
+    pkgs: dict = {}
+    options: list = []
+    problems: list = []
+    pinned_file = rel.lower().endswith(".txt")
+    logical, buf = [], ""
+    for raw in (text or "").splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).rstrip()
+        if line.endswith("\\"):
+            buf += line[:-1] + " "
+            continue
+        logical.append((buf + line).strip())
+        buf = ""
+    if buf.strip():
+        logical.append(buf.strip())
+    for line in logical:
+        if not line:
+            continue
+        if line.startswith("-"):
+            options.append(" ".join(line.split()))
+            continue
+        spec, _, marker = line.partition(";")
+        tokens = spec.split()
+        extra = [x for x in tokens[1:] if not x.startswith("--")]
+        req = tokens[0] if tokens else ""
+        if extra and not marker and pinned_file is False:
+            req, extra = " ".join([req] + extra), []
+        hashes = [x for x in tokens[1:] if x.startswith("--")]
+        bad = [x for x in hashes if not _REQ_HASH.match(x)]
+        if marker:
+            # The hashes come after the marker in pip-compile's output: `x==1 ; python_version < "3.13" --hash=...`.
+            mt = marker.split()
+            hashes += [x for x in mt if x.startswith("--")]
+            bad += [x for x in mt if x.startswith("--") and not _REQ_HASH.match(x)]
+            if not _REQ_MARKER.match(" ".join(x for x in mt if not x.startswith("--"))):
+                problems.append(f"{line[:80]!r}: not a plain environment marker")
+                continue
+        if bad or extra:
+            problems.append(f"{line[:80]!r}: only --hash=sha256:<64 hex> may follow a requirement")
+            continue
+        m = _REQ_PIN.match(req) or (None if pinned_file else _REQ_RANGE.match(req))
+        if not m or "://" in line or "@" in req:
+            problems.append(f"{line[:80]!r}: not a name==version requirement (a URL, path or VCS requirement is a person's change)")
+            continue
+        key = _req_key(m.group(1))
+        if key in pkgs:
+            problems.append(f"{line[:80]!r}: {key} is listed twice")
+            continue
+        pkgs[key] = ((m.group(2) or "").replace(" ", ""), frozenset(h.split(":", 1)[1] for h in hashes))
+    return pkgs, options, problems
+
+
+def requirements_problem(rel: str, base_t: str | None, head_t: str | None, category: str) -> list:
+    """Why an agent may not make this change to a pip requirements file (SEC10-6), [] when it may.
+    Every category and repo: no option, URL, VCS or path line it did not inherit unchanged; the same
+    version keeps exactly its hashes; a pinned file (base with hashes) keeps a hash on every line.
+    A package the base does not list: only new-gate and harness-fix (a person's go-ahead)."""
+    if head_t is None or base_t == head_t or not is_requirements_file(rel):
+        return []
+    out = []
+    bp, bopts, _ = parse_requirements(base_t, rel)
+    hp, hopts, problems = parse_requirements(head_t, rel)
+    out += [f"{rel}: {x}" for x in problems]
+    new_opts = sorted(set(hopts) - set(bopts))
+    out += [f"{rel}: the option line {o[:80]!r} (an index, a link, an include or an editable install is a person's change)"
+            for o in new_opts]
+    hashed = any(h for _v, h in bp.values())
+    for key, (ver, hashes) in sorted(hp.items()):
+        if key not in bp:
+            if str(category or "") not in _REQ_NEW_PACKAGE_OK:
+                out.append(f"{rel}: adds the package {key} ({category or 'this task'} may only change the version "
+                           "of a package the file already lists)")
+            if hashed and not hashes:
+                out.append(f"{rel}: {key} has no --hash (the file is hash-pinned)")
+            continue
+        bver, bhashes = bp[key]
+        if hashed and not hashes:
+            out.append(f"{rel}: {key} lost its --hash lines (the file is hash-pinned)")
+        elif ver == bver and hashes != bhashes:
+            out.append(f"{rel}: {key}=={ver}: the hashes of an unchanged version changed")
+    return out
+
+
+# SEC10-4: PyYAML keeps the last copy of a key written twice, so one added line can replace a value the
+# lines above set. Every YAML file an agent changes (not a test file) is read with the reader that
+# refuses a repeated key; an add-only change (new-gate, repo-config) must also keep every key, value and
+# list item of the base, judged on the parsed data, not on lines.
+def _kept(b, h) -> bool:
+    if b is None:
+        return True                       # an empty value may be filled in (an empty section gains its first entry)
+    if isinstance(b, dict):
+        return isinstance(h, dict) and all(k in h and _kept(v, h[k]) for k, v in b.items())
+    if isinstance(b, list):
+        if not isinstance(h, list):
+            return False
+        free = list(h)
+        for x in b:
+            hit = next((i for i, y in enumerate(free) if _kept(x, y)), None)
+            if hit is None:
+                return False
+            free.pop(hit)
+        return True
+    return type(b) is type(h) and b == h
+
+
+def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: bool) -> list:
+    """[(reason, detail)] for a YAML file an agent changes: a key written twice (any category), and for an
+    add-only change a base value that is changed or removed. [] for a test file or an unchanged file."""
+    if head_t is None or base_t == head_t or not rel.lower().endswith((".yml", ".yaml")) or agentpaths.is_test_path(rel):
+        return []
+    try:
+        head = list(yaml.load_all(head_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001 - a SafeLoader subclass
+    except yaml.constructor.ConstructorError as exc:
+        if "written twice" in str(exc.problem or ""):
+            return [("check_weakened", f"{rel}: {exc.problem} (the loader keeps the last copy, so the added "
+                                       "line replaces the value above it)")]
+        return []
+    except yaml.YAMLError:
+        return []                         # unreadable: the weakening rules and the gate report it
+    if not add_only or base_t is None:
+        return []
+    try:
+        base = list(yaml.load_all(base_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001
+    except yaml.YAMLError:
+        return []
+    if len(head) < len(base) or not all(_kept(b, h) for b, h in zip(base, head)):
+        return [("outside_category", f"{rel}: an add-only change keeps every key, value and list item of the "
+                                     "file; a value the base sets is changed or removed (read as YAML, not as lines)")]
+    return []
+
+
 def _pytest_block(text: str) -> str:
     """The pytest sections of a settings file, for comparing base and head."""
     out, keep = [], False
@@ -470,7 +627,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("protected_path", f"{rel}: a symlink, submodule or folder"))
             continue
         base_t, head_t = _read(base_root, rel), _read(head_root, rel)
-        lock = agentpaths.locked_by(rel)
+        lock = agentpaths.locked_by(rel, harness_repo=bool(harness_repo))
         if lock:
             if agentpaths.is_workflow(rel):
                 why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat,
@@ -516,6 +673,10 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         why = run_hook_problem(rel, base_t, head_t, harness_repo)
         if why:
             fails.append(("check_weakened", why))
+        for why in requirements_problem(rel, base_t, head_t, cat):
+            fails.append(("outside_category", why))
+        fails += yaml_problem(rel, base_t, head_t, add_only=(
+            not added and not deleted and not _doc_or_test(rel) and cat in ("new-gate", "repo-config")))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     if harness_repo:

@@ -193,7 +193,7 @@ jobs:
           sbom-path: ${{ runner.temp }}/release/sbom.cdx.json
           push-to-registry: false
           create-storage-record: false
-      - name: Check the pushed image (pull by digest, extract, run harnesslib, verify the attestations)
+      - name: Check the pushed image (pull by digest, extract, compare with the source tree, run harnesslib, verify the attestations)
         env:
           STAGING: ${{ steps.push.outputs.staging }}
           REF: ${{ steps.push.outputs.ref }}
@@ -212,6 +212,9 @@ jobs:
           docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
           docker rm "$cid" >/dev/null
           test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
+          # SEC10-2: exactly the tracked harness tree (same bytes), SOURCE and the workflows, and every
+          # rule folder with as many rule files as the source tree: an ignore file cannot leave anything out.
+          bash harness/bin/image-tree-check.sh "$RUNNER_TEMP/harness" "$GITHUB_WORKSPACE"
           for f in .github/workflows/*.yml; do [ -e "$f" ] || continue; cmp -s "$f" "$RUNNER_TEMP/harness/workflows/${f##*/}" || { echo "::error::the image's workflows/ differs from .github/workflows (${f##*/})"; exit 1; }; done
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r "$RUNNER_TEMP/harness/requirements.txt"

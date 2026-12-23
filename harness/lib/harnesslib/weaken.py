@@ -822,11 +822,18 @@ def _rule_app(rel, base, head, out):
     h = (_yaml(head) or {}) if head is not None else {}
     if not isinstance(b, dict) or not isinstance(h, dict):
         raise _Unreadable("app.yml is not a mapping")
+    # SEC10-3: every scope key has a default, so a key the base leaves out is compared with its default:
+    # adding `infra_dir: docs` where the base relies on `infra` narrows the scan as much as changing it.
+    from .app import DEFAULTS as _APP_DEFAULTS
+
+    def eff(d, k):
+        v = d.get(k) if k in d else _APP_DEFAULTS.get(k)
+        return _APP_DEFAULTS.get(k) if v is None else v
     for k in ("root", "solution", "infra_dir"):
-        if k in b and b.get(k) != h.get(k):
-            out.append(Weakening("scope_narrowed", rel, f"{k}: {b.get(k)!r} -> {h.get(k)!r}"))
+        if eff(b, k) != eff(h, k):
+            out.append(Weakening("scope_narrowed", rel, f"{k}: {eff(b, k)!r} -> {eff(h, k)!r}"))
     for k in ("test_globs", "security_test_projects", "critical_paths"):
-        gone = [x for x in _items(b.get(k)) if x not in _items(h.get(k))]
+        gone = [x for x in _items(eff(b, k)) if x not in _items(eff(h, k))]
         if gone:
             out.append(Weakening("scope_narrowed", rel, f"{k}: {len(gone)} removed"))
     if b.get("require_unit_tests") and not h.get("require_unit_tests"):

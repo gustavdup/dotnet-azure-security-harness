@@ -102,7 +102,9 @@ def test_verdict_and_comment_jobs_run_python_outside_the_checkout():
                 # Paths into harness-out are absolute there (the working folder is not the workspace).
                 assert not re.search(r"(?<![/\w])harness-out/", str(step["run"])), f"{jname}: {step.get('name')} uses a relative harness-out path"
     checkout = next(s for s in wf["jobs"]["comment"]["steps"] if "actions/checkout" in str(s.get("uses", "")))
-    assert checkout.get("if") == "env.HARNESS_IMAGE == ''", "comment: no pull request checkout with a pinned image"
+    # SEC10-5: only the harness repo checks out, and only the base commit's harness/ (never the pull request).
+    assert checkout.get("if") == "job.workflow_repository == github.repository", "comment: no checkout in a product repo"
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
 
 
 # ---- behaviour: the workflows' own command lines, with a planted harnesslib/, json.py, pip/ in cwd

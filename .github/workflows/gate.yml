@@ -56,10 +56,16 @@ jobs:
           cp .github/workflows/*.yml "$ctx/workflows/"
           # A throwaway Docker config, removed when the step ends (3.3.0 fix M4).
           DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG; trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             -t "$image:ci-$SHA" "$ctx"
           rm -rf "$ctx"
+          # SEC10-2: the image holds exactly the tracked harness tree, SOURCE and the workflows; an
+          # ignore file that leaves anything out (an emptied rule folder) fails here, before the push and
+          # before the login. The check is agent-locked and runs no harness code; no token in its env.
+          chk=$(mktemp -d); cid=$(docker create "$image:ci-$SHA"); docker cp "$cid:/harness" "$chk/harness" >/dev/null; docker rm "$cid" >/dev/null
+          env -u GH_TOKEN bash harness/bin/image-tree-check.sh "$chk/harness" "$GITHUB_WORKSPACE"
+          rm -rf "$chk"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           # ghcr.io sometimes answers a push with "unknown blob": try 3 times (10 s, then 30 s apart). Only
           # the ci-<commit> tag is pushed here.
           for wait in 10 30 0; do
