@@ -40,6 +40,8 @@ BAD_FORMS = {
     "newline separated": "queries: \"security-extended\\nsecurity-and-quality\"",
     "doubled comma": "queries: 'security-extended,,security-and-quality'",
     "repeated": "queries: security-extended,security-extended",
+    "next line char": "queries: \"security-extended\\N\"",
+    "file separator char": "queries: \"security-extended\\x1c\"",
 }
 GOOD = "queries: security-extended, security-and-quality"
 
@@ -48,14 +50,16 @@ GOOD = "queries: security-extended, security-and-quality"
 
 
 @pytest.mark.parametrize("text,values", [("a", ["a"]), ("a,b", ["a", "b"]), (" a , b ", ["a", "b"]),
-                                         ("a,\nb\n", ["a", "b"]), ("\ufeffa", ["a"])])
+                                         ("a,\nb\n", ["a", "b"])])
 def test_list_values_reads_as_the_action_does(text, values):
     assert AW.list_values(text) == (values, "")
 
 
 @pytest.mark.parametrize("text,why", [("a b", "white space"), ("a\nb", "white space"), ("a,", "empty value"),
                                       (",a", "empty value"), (" ,a", "empty value"), ("a,,b", "empty value"),
-                                      ("a,a", "twice"), (" , ", "empty list"), ("", "empty list")])
+                                      ("a,a", "twice"), (" , ", "empty list"), ("", "empty list"),
+                                      ("\ufeffa", "U+FEFF"), ("a\x85", "U+0085"), ("a\x1c", "U+001C"),
+                                      ("a\u00a0", "U+00A0")])
 def test_list_values_refuses_what_the_action_would_misread(text, why):
     values, problem = AW.list_values(text)
     assert values == [] and why in problem, problem
@@ -87,7 +91,8 @@ def test_a_change_that_gains_nothing_is_refused_without_calling_it_empty(tmp_pat
     assert any("gains no value" in p for p in out) and not any("empty" in p for p in out), out
 
 
-@pytest.mark.parametrize("name", ["space", "trailing comma", "blank then comma", "newline separated"])
+@pytest.mark.parametrize("name", ["space", "trailing comma", "blank then comma", "newline separated",
+                                  "next line char"])
 @pytest.mark.parametrize("category", ["harness-fix", "new-gate"])
 def test_the_full_judge_refuses_a_malformed_list_on_the_shipped_step(tmp_path, name, category):
     v = judge(tmp_path, NEW.replace(SHIPPED, BAD_FORMS[name]), before=NEW, category=category)
@@ -210,15 +215,15 @@ def test_a_cut_language_is_suspended_and_the_rest_still_held(tmp_path):
 
 
 def test_est07_says_why_a_registered_hold_does_not_apply(tmp_path):
-    reg_ = reg(scans=[{"workflow": ".github/workflows/code-scan-extra.yml", "languages": ["python"],
-                       "added": "2026-12-23", "backlog_blocks_from": "2027-02-17"}])
-    write(tmp_path, {".github/workflows/code-scan-extra.yml": "jobs: [\n"})
+    reg_ = reg(scans=[{"workflow": WF, "languages": ["lang-n"], "added": "2026-12-23", "backlog_blocks_from": "2027-02-17"}])
+    write(tmp_path, {WF: "jobs: [\n"})
     held = AA.unshared_scans(reg_, tmp_path)
-    o = _est07([_alert(1)], datetime(2027, 2, 10, tzinfo=timezone.utc), held)
+    o = _est07([_alert(1, key=f"{WF}:scan", cat=f"{WF}:scan/language:lang-n")],
+               datetime(2027, 2, 10, tzinfo=timezone.utc), held)
     # not held: alert 1 counts with the normal deadline (past), and the NOTICE names the cause
     assert o.status == "FAIL" and "code scanning #1" in o.detail, o
     assert not any(n.startswith("held until") for n in o.notice), o.notice
-    assert any("not held: .github/workflows/code-scan-extra.yml does not read" in n for n in o.notice), o.notice
+    assert any(f"not held: {WF} does not read" in n for n in o.notice), o.notice
 
 
 def test_nightly_and_backlog_report_list_a_suspended_hold(tmp_path, monkeypatch):

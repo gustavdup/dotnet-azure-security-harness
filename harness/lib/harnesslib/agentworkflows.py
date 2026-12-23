@@ -410,9 +410,11 @@ def _scalar_text(v) -> str | None:
     return None
 
 
-# Whitespace as JavaScript's String.prototype.trim sees it (the actions are JavaScript): Unicode white
-# space, line ends and the byte order mark.
-_JS_TRIM = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+# Plain ASCII white space only: the trim of a list value. A value of a list input is an ASCII id, so any
+# other character (Unicode white space, a byte order mark, a control character) is refused rather than
+# trimmed: Python's and JavaScript's ideas of white space differ.
+_JS_TRIM = re.compile(r"^[ \t\r\n]+|[ \t\r\n]+$")
+_NOT_PLAIN = re.compile(r"[^\x20-\x7e\t\r\n]")
 
 
 def list_values(text: str) -> tuple[list, str]:
@@ -420,12 +422,15 @@ def list_values(text: str) -> tuple[list, str]:
     `languages` and `queries` on commas only and trims each part. So a value holding white space inside
     (`a b`, one value per line) is one value CodeQL does not know, and an empty part (`a,`, `,a`, `a,,b`)
     is an empty value: both stop the scan at its init step. Refused, as is a value given twice."""
+    bad = _NOT_PLAIN.search(str(text))
+    if bad:
+        return [], f"holds the character U+{ord(bad.group()):04X} (a list value is plain ASCII)"
     parts = [_JS_TRIM.sub("", p) for p in str(text).split(",")]
     if not any(parts):
         return [], "is an empty list (set at least one value)"
     if not all(parts):
         return [], "has an empty value (a leading, trailing or doubled comma; values are comma separated)"
-    spaced = next((p for p in parts if re.search(r"[\s\ufeff]", p)), None)
+    spaced = next((p for p in parts if re.search(r"[ \t\r\n]", p)), None)
     if spaced is not None:
         return [], (f"value {spaced[:40]!r} holds white space (the action splits on commas only: "
                     "separate values with a comma)")
