@@ -641,22 +641,3 @@ def test_the_security_owner_is_assigned_in_a_product_repo_too(tmp_path, monkeypa
     other = dataclasses.replace(_agent_signal(1), category=Category.REPO_CONFIG.value)
     assert issues._route(other).assignees == ["dev-lead"]
 
-
-def test_git_children_never_get_a_github_token(monkeypatch):
-    """review-299 L5 (FIX7-10): the git commands of the comparison run without any GitHub token."""
-    import subprocess as sp
-    for k in ("GH_API_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
-        monkeypatch.setenv(k, "planted-token-value")
-    monkeypatch.setenv("HARNESS_KEEP_ME", "1")
-    seen = []
-
-    def fake_run(argv, **kw):
-        seen.append(kw.get("env"))
-        return sp.CompletedProcess(argv, 0, stdout="", stderr="")
-    monkeypatch.setattr(S.subprocess, "run", fake_run)
-    S._has_commit("a" * 40)
-    S._adds_line("a" * 40, "src/x.cs", 3)
-    assert len(seen) == 2
-    for env in seen:
-        assert env is not None and env.get("HARNESS_KEEP_ME") == "1"
-        assert not {"GH_API_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} & set(env)

@@ -109,8 +109,8 @@ to 4.0.0-beta.4").
 - **The weekly backlog report issue** has a section "Agent-added checks: blocking soon or postponed"
   (30 days ahead, and every stretched date with its owner).
 - **The planted suites run on every pull request of the harness repo**: every quick T2 suite except
-  `baseline` runs in HX-SELFTEST (in parallel; the job's timeout is now 40 minutes), so a stale plant or
-  control fails the pull request that makes it stale.
+  `baseline` runs in HX-SELFTEST (in parallel, about 30 seconds), so a stale plant or control fails the
+  pull request that makes it stale.
 
 **Fixed**
 
