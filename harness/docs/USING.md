@@ -313,7 +313,7 @@ What you can do:
    --merge`, [README, sizing the backlog](../README.md#sizing-the-backlog)). The gate reads the baseline
    from the pull request's own tree, so the same pull request can carry it; the code owners of the
    settings folder review it. The finding then warns as backlog instead of blocking. This only delays:
-   on `backlog_blocks_from` (2027-02-22 in the template `rollout.yml`, an example to set) the baseline's findings block
+   on `backlog_blocks_from` (2027-01-11 in the shipped `rollout.yml`) the baseline's findings block
    too, and the baseline expires at most 90 days ahead.
 4. **Ask the harness owner** to change or drop the rule in the harness (a harness release). A product
    repo cannot switch off one community rule; its own rules in `.harness/semgrep-rules/` only add.
@@ -1335,8 +1335,8 @@ request; a new route needs a matching Azure rule to page.
 
 Nightly settings. Keys: `kev` (`max_catalogue_age_days` 14, `min_entries` 1000), `dotnet_currency`
 (`grace_days` 0, `eol_warn_days` 60), `github_alerts` (`deadlines` in days: KEV 2, critical 7, high 30,
-medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `auto`, on with the tier
-variables; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
+medium 90; `closed_lookback_days` 30; nothing else: code and secret scanning alerts are read when the tier
+variables are true, and any other key is a configuration error; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
 held until the date of its `harness/config/agent-added.yml` entry, listed as held, and warned about from
 14 days before: from that date these deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
@@ -1774,6 +1774,14 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    from 14 days before an agent-added date, and for every date a person stretched, it names the
    check and the date. A task left `harness-working` by a switch-off in beta.3 is handed over (or
    resumed by a new go-ahead) at the next decision on its issue: nothing to do by hand.
+
+**Upgrading from 4.0.0-beta.4 to 4.0.0-beta.5**, for a product repo on the beta channel:
+
+1. Before or with the re-pin, delete `code_scanning: auto` and `secret_scanning: auto` under
+   `github_alerts` in `.harness/estate.yml` (beta.4 never read them, so deleting them first changes
+   nothing). From beta.5 they are refused: the nightly EST-07 is ERROR `configuration_error` until they
+   are gone. No pull request check reads them.
+2. `install-callers --version 4.0.0-beta.5 --apply` (above) re-pins the callers.
 
 ### Beta releases (opt in)
 

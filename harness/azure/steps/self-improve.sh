@@ -58,20 +58,23 @@ si_python_version() {  # the version of the python3 on PATH (the one every self-
 
 si_lib_ok() {  # status 0 when python3 can load the harness library; otherwise SI_LIB_WHY says what to do (FIX10-3)
   local py ver
-  SI_LIB_WHY=""
+  SI_LIB_WHY="" SI_LIB_SHORT=""
   py="$(command -v python3 2>/dev/null)" || { SI_LIB_WHY="python3 is not installed (harness/docs/SETUP-GUIDE.md 0.4)"; return 1; }
   ver="$(si_python_version)"
   case "$ver" in
     3.1[1-9]*|3.[2-9][0-9]*|[4-9].*) ;;
     *) SI_LIB_WHY="python3 is ${ver:-of an unknown version} ($py); this command needs Python 3.11 or later: activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4 (or put a python3 of 3.11 or later first on PATH), then run this again"
+       SI_LIB_SHORT="too old for self-improve, install-callers and repo-baseline (they need 3.11 or later: SETUP-GUIDE 0.4)"
        return 1 ;;
   esac
   if ! python3 -P -c 'import yaml' >/dev/null 2>&1; then
     SI_LIB_WHY="python3 $ver ($py) has no PyYAML: install it into that Python with python3 -m pip install -r harness/requirements.txt, or activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4, then run this again"
+    SI_LIB_SHORT="no PyYAML: python3 -m pip install -r harness/requirements.txt with this Python, or the virtual environment of SETUP-GUIDE 0.4"
     return 1
   fi
   if ! PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import harnesslib.selfimprove.config' >/dev/null 2>&1; then
     SI_LIB_WHY="python3 $ver ($py) cannot load the harness library from $ROOT/harness/lib (run this from a full harness checkout)"
+    SI_LIB_SHORT="cannot load the harness library from $ROOT/harness/lib"
     return 1
   fi
 }

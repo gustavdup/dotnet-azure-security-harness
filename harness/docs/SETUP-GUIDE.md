@@ -1652,7 +1652,7 @@ that is turned off pages through teams-run-failed (its `RunsFailed` metric alert
 3. Deploy through the pipeline.
 
 Why: a deploy with a publish profile may not show who did it in the Activity Log (VERIFY), so
-rule W-3 could not tell it from a pipeline deploy. PR-07-BASICAUTH warns until 8 Feb 2027 in the template, then
+rule W-3 could not tell it from a pipeline deploy. PR-07-BASICAUTH warns until 28 Dec 2026, then
 blocks.
 
 **Check:** portal > the app > Configuration > General settings: "SCM Basic Auth Publishing

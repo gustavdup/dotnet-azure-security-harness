@@ -23,23 +23,20 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 ### Upgrading from 4.0.0-beta.4
 
 1. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in `.harness/estate.yml`.
-2. Nothing else: the new dates in the template are examples, your own `.harness/rollout.yml` keeps its dates.
+2. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Step 1 can come first: beta.4 never read the two keys.
 
 ### Since beta.4
 
 - **No test of the harness depends on the day it runs** (FIX10-1). HX-SELFTEST would have gone red in the
   harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
   that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set
-  the baselines' `expires` from the day they judge by, and a new test runs the date-sensitive suites and
-  the `pipeline` planted suite with the clock 60 and 400 days ahead (`DATE_SUITES` and `DATE_PLANTS` in
-  `tests/test_400_fxr10_clock.py`), so a new fixed date in those suites fails on the pull request that adds
-  it. A date-sensitive suite added elsewhere must be added to those lists.
-- **Shipped backlog dates moved** (both `harness/config/rollout.yml` and the settings template):
-  PR-05 backlog and PR-07-BASICAUTH from 28 Dec 2026 to **8 Feb 2027**; PR-01-CA, PR-01-MED, the PR-02
-  backlog and the Semgrep baseline from 11 Jan to **22 Feb 2027**; the PR-01 and PR-07 backlog and the
-  Checkov baseline from 16 Jan to **8 Mar 2027**. PR-01-JS, PR-10 and PR-11 stay on 21 Jan 2027 (DECISIONS-4.0
-  B6). In a product repo they are examples: SETUP-GUIDE 1.6 step 2 now names the baselines' `expires`
-  too, since an expired baseline blocks every pull request (FIX10-2).
+  the baselines' `expires` from the day they judge by (the shipped dates are unchanged), and a new test
+  (`tests/test_400_fxr10_clock.py`) runs, with the clock 60 and 400 days ahead, every test file and quick
+  planted suite whose code reads the clock (found by searching for `date.today()`, `datetime.now(`,
+  `utcnow(` and `time.time()`) plus the listed ones whose clock is read inside harnesslib, so a new fixed
+  date fails on the pull request that adds it.
+- **SETUP-GUIDE 1.6 step 2 names the baselines' `expires`** (FIX10-2): every date in the template is an
+  example to set, and an expired baseline is a configuration error that blocks every pull request.
 - **`setup.sh self-improve` names the real python problem** (FIX10-3): a `python3` older than 3.11 (a
   stock macOS has 3.9) is named with its version and path and the virtual environment of SETUP-GUIDE 0.4,
   instead of "pip install pyyaml", which could never help; a `python3` without PyYAML is told to install

@@ -41,10 +41,10 @@ gates:
   # PR-01 and PR-07 (3.4.0): a project outside the app.yml solution (project_outside_solution) and a
   # .bicep file outside infra_dir (bicep_outside_infra_dir) are backlog: they warn until
   # backlog_blocks_from, then block. Advisories, a failed restore and every new finding block at once.
-  PR-01:     { mode: block-new, backlog_blocks_from: 2027-03-08, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
-  PR-01-CA:  { mode: "warn-until:2027-02-22", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
-  PR-01-MED: { mode: "warn-until:2027-02-22", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
-  PR-02:     { mode: block-new, backlog_blocks_from: 2027-02-22, owner: "[Security owner]", note: "Semgrep CE" }
+  PR-01:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
+  PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
+  PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
+  PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
   # Injection flaws: the harness's own Semgrep rules (harness-*, not ABP) and, from the dates in
   # harness/config/locked-rules.yml, the community injection rules (SQL, deserialisation, XXE).
   # Always blocks; an exception is a PR-02-HX suppression for one finding (harness/README.md#rollout-dates).
@@ -52,11 +52,11 @@ gates:
   PR-03:     { mode: block, owner: "[Dev lead]", note: "Dependency review (Tier 1)" }
   PR-04:     { mode: block, owner: "[Security owner]", note: "Gitleaks; secrets are never excepted" }
   PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key files (guard.yml key_file_extensions; .pem and .snk with a private key)" }
-  PR-05:     { mode: block-new, backlog_blocks_from: 2027-02-08, owner: "[Security owner]", note: "ABP guard rules (Semgrep custom)" }
+  PR-05:     { mode: block-new, backlog_blocks_from: 2026-12-28, owner: "[Security owner]", note: "ABP guard rules (Semgrep custom)" }
   PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit unit tests (every test project that is not a security test project)" }
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests, the examples and yours (app.yml security_test_projects)" }
-  PR-07:     { mode: block-new, backlog_blocks_from: 2027-03-08, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
-  PR-07-BASICAUTH: { mode: "warn-until:2027-02-08", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
+  PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
+  PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow gate integrity; always blocks" }
   # Workflow hygiene: new findings block; existing ones can go in a dated baseline (baselines.workflows below,
@@ -111,9 +111,9 @@ gates:
 baselines:
   checkov:
     file: harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
-    expires: 2027-03-08
+    expires: 2027-01-16
     owner: "[Dev lead]"
   semgrep:
     file: harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
-    expires: 2027-02-22
+    expires: 2027-01-11
     owner: "[Security owner]"

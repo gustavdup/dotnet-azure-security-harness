@@ -62,7 +62,8 @@ def test_doctor_reports_the_python_it_actually_uses(tmp_path):
     box = _box(tmp_path, OLD_PY)
     p = box.run(["doctor"], env={"STUB_AZ_SIGNED_IN": "0"})
     line = next((x for x in p.stdout.splitlines() if x.strip().startswith("python3")), "")
-    assert "3.9.6" in line and str(box.bin / "python3") in line and "needs Python 3.11 or later" in line, p.stdout
+    assert "3.9.6" in line and str(box.bin / "python3") in line and "too old for self-improve" in line, p.stdout
+    assert line.count("3.9.6") == 1, line
     assert "python3  ok" not in p.stdout
     # A good python: ok, with its version and path.
     box2 = Z.Box(tmp_path / "good", {}, {Z.REPO: Z.GOOD})

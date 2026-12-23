@@ -345,7 +345,7 @@ def test_rollout_strays_warn_until_30_days_after_the_release(f):
     r = P.load_rollout(HARNESS / f, NOW)
     for cid in ("PR-01", "PR-07"):
         g = r.gate(cid)
-        assert g.kind == "block-new" and g.backlog_blocks_from == date(2027, 3, 8), cid
+        assert g.kind == "block-new" and g.backlog_blocks_from == date(2027, 1, 16), cid
     text = (HARNESS / f).read_text()
     head = text.split("version: 1")[0]
     for cid in ("EST-06", "EST-07", "GH-GATEPROOF"):
@@ -355,7 +355,7 @@ def test_rollout_strays_warn_until_30_days_after_the_release(f):
     # An advisory still blocks under block-new (a new finding); only the strays wait.
     assert r.gate("PR-01").decide("FAIL", 1, 0, date(2026, 12, 20)) == "block"
     assert r.gate("PR-01").decide("FAIL", 0, 1, date(2026, 12, 20)) == "warn"
-    assert r.gate("PR-01").decide("FAIL", 0, 1, date(2027, 3, 8)) == "block"
+    assert r.gate("PR-01").decide("FAIL", 0, 1, date(2027, 1, 16)) == "block"
 
 
 @pytest.mark.parametrize("f", ["config/suppressions.yml", "templates/settings/suppressions.yml"])
