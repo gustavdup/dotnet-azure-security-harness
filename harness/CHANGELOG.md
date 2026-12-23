@@ -10,6 +10,33 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.5 (unreleased)
+
+### Fixed
+
+- **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
+  `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
+  commit, never the pull request's tree or the image the gate built from it. Every other job a
+  harness repo pull request reaches with a write token was checked: none runs pull request code.
+- **Requirements files say versions, not sources** (SEC10-6): an agent change to a pip requirements
+  file may hold only `name==version` and `--hash=sha256:` lines (no index, find-links, trusted host,
+  include, editable, URL or path line); an unchanged version keeps its hashes; only `new-gate` and
+  `harness-fix` (a person's go-ahead) may add a package. `setup-job.sh` refuses an option or URL line
+  in `harness/requirements.txt` before pip reads it.
+- **What ships in the harness image is checked** (SEC10-2): `.dockerignore`, `*.dockerignore` and the
+  harness's Dockerfiles are agent-locked (in the harness repo every Dockerfile). The release and the
+  gate's image build compare the built image with the source tree (`harness/bin/image-tree-check.sh`):
+  exactly the tracked `harness/` files, `SOURCE` and the workflows, and every rule folder with as many
+  rule files as the source, so an ignore line that empties a rule folder fails the build.
+- **Cloud agent run approval judges the commit it approves** (SEC10-1): the files come from the compare
+  of the base with that commit, a pull request into another branch is refused, and nothing is approved
+  when the head moved while it was judged.
+- **app.yml scope keys left at their default** (SEC10-3): adding `infra_dir`, `root`, `solution`,
+  `test_globs` or `security_test_projects` with a narrower value than the default is a narrowed scope.
+- **A key written twice** (SEC10-4): refused in any YAML file an agent changes (outside test folders),
+  by the settings loader and by the release config; add-only changes (`new-gate`, `repo-config`) are
+  judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
+
 ## 4.0.0-beta.4 (23 Dec 2026)
 
 **The fourth beta of 4.0.0**: what an agent adds starts as block-new (owner decision 23 Dec 2026,
