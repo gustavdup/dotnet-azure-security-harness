@@ -41,3 +41,8 @@ data:
   approved_on: ""               # YYYY-MM-DD
   never_send: ["**/appsettings.Production.json", "**/*.pfx", "**/*.p12", "**/*.snk", "**/*.key"]
 accepted_gaps: []               # - { signal: <signal id>, owner: <name>, reason: <why>, expires: YYYY-MM-DD }
+# The missed-secret detector: a GitHub secret scanning alert the gate's Gitleaks scan did not report
+# becomes an issue for a person (never an agent change). A security signal: switching off a category
+# does not silence it, only enabled: false here (or the master switch). At most issues_per_scan new
+# issues per scan (1 to 20); the rest wait for the next scan.
+missed_secrets: { enabled: true, issues_per_scan: 5 }

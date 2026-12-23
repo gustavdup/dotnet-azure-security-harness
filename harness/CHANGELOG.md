@@ -52,6 +52,25 @@ and audit fixes.
 - No other setting, secret or Azure template changed.
 - For the stop and audit fixes: nothing beyond re-pinning the callers. A task left `harness-working` by a
   switch-off in beta.3 is handed over (or resumed by a new go-ahead) at the next decision on its issue.
+- For the new missed-secret detector: give the harness GitHub App the repository permission
+  "Secret scanning alerts: Read" and accept the changed permissions on each installation. Without it
+  the weekly scan says so and that detector does not run; everything else works as before.
+
+**Added**
+
+- **Missed-secret detector (self-improvement).** The weekly scan compares GitHub secret scanning
+  alerts (open, or resolved in the last 30 days other than as a false positive) with what the gate's
+  own Gitleaks scan reports at the same commit, path and line. An alert Gitleaks does not report
+  becomes one issue for a person (issue only, `harness-needs-human`, locked class `secrets`, no AI
+  role, no agent task; the Security owner assigned; `repo-config` in a product repo, `harness-fix` in
+  the harness repo), one per alert number. It says to rotate the secret first, then have a person
+  decide whether Gitleaks needs a rule, and never holds the secret or any part of it. In a private or
+  internal repo it names the path, line, commit and whether push protection was bypassed; in a public
+  repo (or when the visibility cannot be read) only the alert number, link and type. Missed secrets
+  take the `issues_per_run` slots first, within their own cap (new setting `missed_secrets`:
+  `enabled: true`, `issues_per_scan: 5`); a switched-off category does not silence them. The alerts
+  are read in the new job `si-secret-alerts` (environment `harness-self-improve`, no AI) with the
+  harness GitHub App's token scoped to Secret scanning alerts: read only.
 
 **Added**
 

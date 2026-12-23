@@ -442,7 +442,9 @@ def test_every_signal_kind_has_a_detector_module():
 
 SI_COMMANDS = {"switch", "detect", "triage", "role", "publish", "decide", "code", "push", "assign", "approve-runs", "judge",
                "apply-review", "outcome", "rollback", "lessons", "ignore", "backlog-report", "finding-issues", "status",
-               "doctor", "health"}
+               "doctor", "health",
+               # 4.0.0-beta.4 (group L): the missed-secret detector's input (si-secret-alerts)
+               "secret-alerts", "secret-alerts-match"}
 CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md"}
 
 

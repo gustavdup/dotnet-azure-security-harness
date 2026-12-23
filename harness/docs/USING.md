@@ -713,7 +713,13 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 (a job-level condition, so the run is skipped otherwise) and `.harness/self-improve.yml` says
 `enabled: true`. Triggers:
 
-- `schedule` (weekly): the scan with every detector, the health check and the status row;
+- `schedule` (weekly): the scan with every detector, the health check and the status row. The scan
+  also runs `si-secret-alerts` (environment `harness-self-improve`, no AI): the harness GitHub App's
+  token, scoped to Secret scanning alerts: read, lists the secret scanning alerts (the secret hidden),
+  and the gate's own Gitleaks command checks the commits they name. An alert Gitleaks does not report
+  becomes an issue for a person (rotate first, then decide on a Gitleaks rule; never the secret in
+  the issue). Without that App permission the job says what to grant and the detector does not run
+  ([SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md#what-finds-the-work-detectors));
 - `workflow_dispatch`, inputs `task` (`scan`, `manual`, `report` for the monthly lessons, `health`),
   and for `manual` either `category` and `text` (a short request) or `issue` (an existing issue
   number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty), and
@@ -1356,7 +1362,9 @@ Self-improvement settings (4.0.0), read from the default branch only; copy
 key is optional; a key left out takes the harness default (`harness/config/self-improve.yml`). Keys:
 `version`, `enabled` (false), `provider`, `code_engine`, `start`, `roles`, `categories`, `per_issue`,
 `limits`, `go_ahead_by`, `handoff_to`, `data` (`approved_by`, `approved_on`, `never_send` globs of files
-never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead). Harness
+never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead),
+`missed_secrets` (`enabled`, default true, the missed-secret detector's own switch; `issues_per_scan`,
+default 5, 1 to 20, its cap of new issues per scan; a switched-off category does not silence it). Harness
 only: `agent_editable_workflows` (the workflow exceptions for agents in the harness repo, with a
 go-ahead: `code-scanning` and `additive`), never read from a repo's own file. Every key and value:
 [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps). Agent-locked.

@@ -879,9 +879,12 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    default branch yet). These paths are agent-locked: a person's pull request.
 4. **Create the credentials** (only the ones the settings need; the harness never handles them):
    - engine `runner` (default): a **GitHub App** owned by the organisation (or you), with repository
-     permissions Contents, Pull requests and Issues: Read and write, Actions and Metadata: Read
-     (Workflows: Read and write for the harness repo only, whose push token always asks for it; never
-     Administration), installed on this repo. Its id goes in the variable
+     permissions Contents, Pull requests and Issues: Read and write, Actions, Metadata and Secret
+     scanning alerts: Read (Workflows: Read and write for the harness repo only, whose push token
+     always asks for it; never Administration), installed on this repo. Secret scanning alerts: Read
+     is for the missed-secret detector only; without it that detector does not run and the weekly
+     scan says so. Adding it to an existing App: change it in the App's settings, then accept the
+     changed permissions on each installation. Its id goes in the variable
      `HARNESS_SI_APP_ID`, its private key in the secret `HARNESS_SI_APP_PRIVATE_KEY` (make the key in the
      App's settings, left sidebar **Credentials > Key pairs > New key**; GitHub moved it there from the
      General page), and its bot login
