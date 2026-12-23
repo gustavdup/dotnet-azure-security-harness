@@ -75,7 +75,9 @@ def test_sec6_1_added_pytest_settings_above_the_tests_are_left_out(tmp_path, cfg
             "pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-p tests.test_000_new'\n"}.get(cfg, HOOK_INIT)
     o, r, files, _x = G._pipeline(tmp_path, {cfg: text, "tests/test_000_new.py": HONEST})
     assert not (r / "harness" / cfg).exists()
-    assert (o.status, o.reason) == ("FAIL", "tests_failed"), o
+    # The recording run never reads the added file. selftest-added runs on its own checkout, where the
+    # added settings may break the added tests' own run: then its results are missing (ERROR). Never a pass.
+    assert (o.status, o.reason) in (("FAIL", "tests_failed"), ("ERROR", "added_tests_missing")), o
 
 
 @pytest.mark.parametrize("rel", ["harness/tests/__init__.py", "harness/tests/sub/__init__.py", "app/tests/__init__.py",
