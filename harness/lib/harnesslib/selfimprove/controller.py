@@ -555,8 +555,9 @@ def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
     issue = step.reader.request("GET", f"/repos/{step.repo}/issues/{n}") or {}
     recs = ghfacts.records(step.reader, step.repo, n, step.writers)
     left = max(round(float(lim.budget_usd) - ghfacts.usage_of(recs).usd, 4), 0.0)
+    begun = ghfacts.last(recs, "start", "replan")       # a re-plan whose plan role failed counts as not begun
     retry = (not signal.issue_only and issue.get("state") == "open" and left > 0
-             and ghfacts.last(recs, "start") is None and not issues.has_plan(issue.get("body") or ""))
+             and (begun is None or begun.kind == "replan") and not issues.has_plan(issue.get("body") or ""))
     return left, retry
 
 
@@ -791,7 +792,8 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         # With the budget used up nothing retries: then it stops for a person, and the stop clears by
         # itself once the issue has a plan (_retry).
         left = float(step.settings.issue_limits(task.category).budget_usd) - ghfacts.usage_of(f.records).usd
-        if left > 0 and ghfacts.last(f.records, "start") is None:
+        begun = ghfacts.last(f.records, "start", "replan")     # a re-plan whose plan role failed: not begun
+        if left > 0 and (begun is None or begun.kind == "replan"):
             out.update(start="no", why="no plan yet: the next scan asks the plan role again (no work starts without one)")
             _status(step, task, ["No plan yet, so no work started: the plan role gave no answer or its job did not run "
                                  "(see above). The next scan asks it again while the issue's AI budget lasts; a person "
@@ -936,14 +938,17 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
 
 
 def _plan_not_read(step: Step, f: ghfacts.Facts, out: dict) -> bool:
-    """True (and said) when the go-ahead on the issue was given before its last re-plan (SI-13): it
-    was for the earlier plan, so no code starts on the new one until a person gives it again."""
+    """True (and said) when a valid go-ahead must not start code (SI-13, replan.go_ahead_problem): it was
+    given before the last re-plan, or the plan is stale and was not made again in this run. The label
+    is taken off with the reason, so adding it again runs the re-plan step."""
     from . import replan
-    why = replan.go_ahead_problem(f)
+    why = replan.go_ahead_problem(step, f)
     if not why:
         return False
-    out.update(start="no", why=why)
-    step.row(Stage.GO_AHEAD.value, "refused", "go_ahead_before_replan", f.task)
+    goahead.enforce(step.gh, step.repo, f.task.issue_number, names.LABEL_GO_AHEAD, goahead.GoAhead(False, reason=why))
+    f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+    out.update(start="no", why=why, stop_reason=f.task.stop_reason)
+    step.row(Stage.GO_AHEAD.value, "refused", "plan_stale", f.task)
     return True
 
 

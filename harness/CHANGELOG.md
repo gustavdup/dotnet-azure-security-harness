@@ -21,9 +21,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Upgrading from 4.0.0-beta.4
 
-- Nothing to do. Every plan written before this release counts as made for another harness version,
-  so the next go-ahead on a task that has not finished makes its plan again. `limits.plan_max_age_days`
-  (default 14, 1 to 365) in `self-improve.yml` sets how old a plan may be.
+- Every plan written before this release counts as made for another harness version, so the next
+  go-ahead on a task that has not finished makes its plan again. For a task the detector opened before
+  this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan records the
+  scope the detector names now (for a new scan workflow, with its agent-added registry entry), and the
+  re-plan applies it. Without it the new plan keeps the old scope.
+- `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a plan may be.
 
 ### Added
 

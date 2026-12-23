@@ -13,7 +13,8 @@ published plan. A plan with no record was made before this release.
 Stale (stale_reason), checked only when a person acts:
     harness_version   the plan was made for another harness version (or before plans recorded one)
     plan_stop         the task stopped after the plan was made, for a reason that says the plan
-                      does not work (PLAN_STOPS: the AI changed nothing, or the guard refused it)
+                      does not work (PLAN_STOPS: the AI changed nothing, the change was outside the
+                      scope, or the guard refused the patch)
     plan_age          the plan is older than limits.plan_max_age_days (default 14)
     scope_moved       the detector's latest scan saw another scope than the issue holds (a `scope`
                       record, written by triage for a task that already started)
@@ -53,8 +54,9 @@ COMMAND = "/replan"
 DEFAULT_MAX_AGE_DAYS = 14
 # Stops that say the plan does not work: the AI changed nothing (it could not follow the plan within the
 # rules), the guard refused the change the plan led to, or there was no plan at all.
-PLAN_STOPS = (StopReason.NO_CHANGE.value, StopReason.PATCH_REFUSED.value, StopReason.PROTECTED_PATH.value,
-              StopReason.OUTSIDE_CATEGORY.value, StopReason.CHECK_WEAKENED.value, StopReason.NO_PLAN.value)
+# protected_path and check_weakened are not here: they are security stops a person always takes over.
+PLAN_STOPS = (StopReason.NO_CHANGE.value, StopReason.PATCH_REFUSED.value, StopReason.OUTSIDE_CATEGORY.value,
+              StopReason.NO_PLAN.value)
 REASONS = ("harness_version", "plan_stop", "plan_age", "scope_moved", "no_plan", "forced")
 HISTORY_MARK = "<!-- harness-si:plan-history -->"
 OLD_MARK = "<!-- harness-si:plan-old -->"
@@ -256,8 +258,9 @@ def max_age_days(settings) -> int:
         return DEFAULT_MAX_AGE_DAYS
 
 
-def stale_reason(step, f: ghfacts.Facts, forced: bool = False) -> tuple[str, str]:
-    """(reason, plain words) why the plan should be made again, or ("", why not)."""
+def stale_reason(step, f: ghfacts.Facts, forced: bool = False, legacy_ok: bool = False) -> tuple[str, str]:
+    """(reason, plain words) why the plan should be made again, or ("", why not). legacy_ok: a plan
+    with no plan record is not stale for that alone (decide's check; the re-plan step re-plans it)."""
     from . import issues
     body = f.issue.get("body") or ""
     section = issues.split_sections(body)[1].get(issues.PLAN_SECTION) or ""
@@ -269,7 +272,7 @@ def stale_reason(step, f: ghfacts.Facts, forced: bool = False) -> tuple[str, str
     if not is_ai_plan(section) or (rec is not None and rec.fields.get("hash") and rec.fields["hash"] != plan_hash(section)):
         return "", "a person wrote or edited the plan: only /replan replaces it"
     cur = harness_version()
-    if rec is None or (cur and rec.fields.get("version") != cur):
+    if (rec is None and not legacy_ok) or (rec is not None and cur and rec.fields.get("version") != cur):
         was = rec.fields.get("version") if rec is not None else ""
         return "harness_version", (f"the plan was made for harness {was}" if was else
                                    "the plan was made before plans recorded their harness version") + f"; this is {cur or 'unknown'}"
@@ -284,17 +287,26 @@ def stale_reason(step, f: ghfacts.Facts, forced: bool = False) -> tuple[str, str
     return "", "the plan is current"
 
 
-def go_ahead_problem(f: ghfacts.Facts) -> str:
-    """Why a valid go-ahead must not start code ('' when it may): it was given before the last re-plan,
-    so for a plan nobody has read since. The re-plan step takes the label off; this holds should that
-    write have failed. (A go-ahead run whose re-plan step fails runs no decide at all: si-decide needs
-    si-triage, where the step runs, not to have failed.)"""
+def go_ahead_problem(step, f: ghfacts.Facts) -> str:
+    """Why a valid go-ahead must not start code ('' when it may). The re-plan step normally acts first,
+    in the go-ahead's own run; this holds when it did not (a newer event replaced that pending run, a
+    task pull request was open, a write failed):
+    - the go-ahead was given before the last re-plan, so for a plan nobody has read since;
+    - the plan is stale for a reason other than its age of record (a stop on it, its age, a moved
+      scope, another harness version on record). A plan from before plans had records counts by its
+      other facts only here (the go-ahead's own run re-plans it).
+    (A go-ahead run whose re-plan step fails runs no decide at all: si-decide needs si-triage, where
+    the step runs, not to have failed.)"""
     ev = ghfacts.last_labeled(f.events, names.LABEL_GO_AHEAD)
     at = ghfacts.parse_time((ev or {}).get("created_at"))
     rp = ghfacts.last(f.records, "replan")
     if rp is not None and (at is None or at <= rp.at):
         return ("the go-ahead was given for an earlier plan; a person reads the new plan and gives the go-ahead again "
                 f"(remove `{names.LABEL_GO_AHEAD}` first if it is on)")
+    reason, words = stale_reason(step, f, legacy_ok=True)
+    if reason and reason != "no_plan":
+        return (f"the plan is stale ({words}), so no work starts on it; a go-ahead added again makes a new plan "
+                f"first, or comment `{COMMAND}`")
     return ""
 
 
@@ -353,6 +365,17 @@ def run(step, n: int, event: dict) -> dict:
         at = ghfacts.parse_time((ev or {}).get("created_at"))
         if f.task.state == TaskState.NEEDS_HUMAN.value and stop is not None and (at is None or at <= stop.at):
             out["why"] = "the go-ahead was given before the stop; decide says so"
+            return out
+    if f.task.state == TaskState.NEEDS_HUMAN.value:
+        from .controller import RETRY_BY_GO_AHEAD
+        stop = f.task.stop_reason
+        if stop not in RETRY_BY_GO_AHEAD and stop not in PLAN_STOPS:
+            # A limit, a security stop or a failed review: a person takes over or raises the limit; a new
+            # plan never restarts the count (the raise labels and the ceilings in config.py hold).
+            out["why"] = f"stopped with {stop or 'a stop'}: a new plan does not lift it"
+            if trigger == "command":
+                _say(step, n, f"`{COMMAND}` was not applied: this task stopped with `{stop}`, which a new plan does not "
+                              "lift; a person takes it over (or raises the limit it stopped on).")
             return out
     busy = ""
     if names.LABEL_WORKING in f.labels:

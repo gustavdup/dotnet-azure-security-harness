@@ -464,11 +464,14 @@ plan role read and a hash of the plan), and a person's go-ahead checks it first.
 
 A go-ahead makes a **new plan** instead of starting work when the plan was made for another harness
 version (a plan from before 4.0.0-beta.5 has no record and counts as one), when the task stopped on
-it with `no_change`, `patch_refused`, `protected_path`, `outside_category` or `check_weakened` (the
-AI could not follow it, or the guard refused what it led to), when it is older than
+it with `no_change`, `patch_refused`, `outside_category` or `no_plan` (the AI could not follow it,
+or the guard refused what it led to), when it is older than
 `limits.plan_max_age_days` (default 14), when the detector's latest scan names another scope than
 the issue holds, or when the issue has no plan. A stop such as `provider_error`, `push_blocked` or
-`switched_off` says nothing about the plan: a go-ahead after it retries the same plan, as before.
+`switched_off` says nothing about the plan: a go-ahead after it retries the same plan, as before. A
+stop on a limit (attempts, budget, minutes, wall time, review rounds), a security stop
+(`protected_path`, `check_weakened`) or a failed review is never lifted by a new plan: a person takes
+it over or raises the limit, and neither a go-ahead nor `/replan` re-plans it.
 A plan a person wrote in the section, or edited after the harness published it, is never replaced
 by a go-ahead.
 
@@ -498,8 +501,12 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
 
 Nothing is re-planned while work runs or a task pull request is open (close it first), nor when the
 issue's AI budget is used up: then the go-ahead is taken off with a note, and a person may write the
-plan in the section instead. A go-ahead given before the latest re-plan never starts work. When the
-re-plan step fails, `si-decide` does not run in that run, so no code starts on the old plan.
+plan in the section instead. `si-decide` never starts work on a stale plan or with a go-ahead given
+before the latest re-plan: should the re-plan step not have run (a newer event replaced the
+go-ahead's pending run), it takes the go-ahead off with the reason, and adding it again re-plans.
+When the re-plan step fails, `si-decide` does not run in that run. The scope a re-plan applies is
+the one the detector's latest scan recorded: for a task opened before 4.0.0-beta.5, run a scan by
+hand before the go-ahead.
 
 **Outcomes and lessons.** When an agent pull request is merged, closed unmerged or gets changes
 requested, the harness records it on the task issue with an audit row and asks once for one reason

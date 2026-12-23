@@ -85,13 +85,13 @@ def _old_task(monkeypatch, w):
     n = issues.open_or_update(step.gh, W.REPO, _signal(OLD_PATHS), s)
     issues.publish(step.gh, W.REPO, n, _signal(OLD_PATHS), s, {"plan": (OLD_PLAN, None)})
     w.fake.tick(60)
-    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.4")    # the upgrade
     w.label(n, names.LABEL_GO_AHEAD)
     w.fake.tick(60)
     assert controller.decide(w.step(s), n)["start"] == "yes"
     w.fake.tick(60)
     controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, ["the AI changed no file"], settings=s, env=w.env)
     w.fake.tick(60)
+    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.4")    # the upgrade
     return n, s
 
 
@@ -404,3 +404,82 @@ def test_a_plan_the_ai_could_not_follow_is_made_again_on_the_same_release(monkey
     out = replan.run(w.step(s), n, _event_go_ahead(n))
     assert out["replanned"] and out["reason"] == "plan_stop"
     assert "makes a new plan first" in controller.STOP_WORDS[StopReason.NO_CHANGE.value]
+
+
+def _drop_plan_records(w, n):
+    """The shape of a task planned before plans had records: a usage record of the plan role only."""
+    for cid, c in list(w.r["comments"].items()):
+        if c["issue_number"] == n and c["body"].startswith("<!-- harness-si:c1 kind=plan "):
+            del w.r["comments"][cid]
+
+
+def test_a_task_planned_before_records_re_plans_on_the_go_ahead(monkeypatch):
+    from harnesslib.selfimprove import model
+    w = W.World()
+    s = _settings()
+    step = w.step(s)
+    n = issues.open_or_update(step.gh, W.REPO, _signal(OLD_PATHS), s)
+    issues.publish(step.gh, W.REPO, n, _signal(OLD_PATHS), s, {"plan": (OLD_PLAN, None)})
+    _drop_plan_records(w, n)
+    ghfacts.record_usage(w.as_(W.HARNESS), W.REPO, n, model.Usage(usd=0.0, tokens_in=10, estimated=False), "plan")
+    w.fake.tick(60)
+    w.label(n, names.LABEL_GO_AHEAD)
+    w.fake.tick(60)
+    assert controller.decide(w.step(s), n)["start"] == "yes"       # no record alone never blocks decide
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _relabel(w, n)
+    out = replan.run(w.step(s), n, _event_go_ahead(n))
+    assert out["replanned"] and out["reason"] == "harness_version"
+    assert "earlier release" in replan.split_history(_plan_section(w, n))[1][0]
+    # No scan has run since the upgrade: the scope is the one the issue had, and the plan role is told
+    # that the registry is outside it (a scan before the go-ahead brings the newer scope).
+    res, fake, _task = _plan_role(w, s, out["tasks"][0], n)
+    assert "The registry is NOT inside the allowed paths" in fake.prompts[-1]
+
+
+def test_decide_never_starts_a_stale_plan_when_the_re_plan_step_did_not_run(monkeypatch):
+    w = W.World()
+    s = _settings()
+    step = w.step(s)
+    n = issues.open_or_update(step.gh, W.REPO, _signal(NEW_PATHS), s)
+    issues.publish(step.gh, W.REPO, n, _signal(NEW_PATHS), s, {"plan": (OLD_PLAN, None)})
+    w.label(n, names.LABEL_GO_AHEAD)
+    w.fake.tick(60)
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _relabel(w, n)
+    # A newer event (a raise label, a stranger's /replan) replaced the go-ahead's pending run: its
+    # re-plan step saw no go-ahead and did nothing.
+    assert not replan.run(w.step(s), n, _event_command(n, by="reader"))["replanned"]
+    out = controller.decide(w.step(s), n)
+    assert out["start"] == "no" and "the plan is stale" in out["why"]
+    assert names.LABEL_GO_AHEAD not in w.labels(n)                    # added again, it re-plans
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_go_ahead(n))["reason"] == "plan_stop"
+
+
+@pytest.mark.parametrize("stop", [StopReason.LIMIT_ATTEMPTS.value, StopReason.CHECK_WEAKENED.value,
+                                  StopReason.REVIEW_NOT_PASSING.value])
+def test_a_new_plan_never_lifts_a_limit_or_security_stop(monkeypatch, stop):
+    w = W.World()
+    s = _settings()
+    step = w.step(s)
+    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.3")
+    n = issues.open_or_update(step.gh, W.REPO, _signal(OLD_PATHS), s)
+    issues.publish(step.gh, W.REPO, n, _signal(OLD_PATHS), s, {"plan": (OLD_PLAN, None)})
+    w.label(n, names.LABEL_GO_AHEAD)
+    w.fake.tick(60)
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    controller.stop_task(w.fake, W.REPO, n, stop, settings=s, env=w.env)
+    w.fake.tick(60)
+    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.4")
+    _relabel(w, n)
+    out = replan.run(w.step(s), n, _event_go_ahead(n))
+    assert not out["replanned"] and "does not lift it" in out["why"]
+    assert not replan.run(w.step(s), n, _event_command(n))["replanned"]
+    assert any("which a new plan does not lift" in c for c in w.comments(n))
+    assert names.LABEL_NEEDS_HUMAN in w.labels(n) and not _records(w, n, "replan")
+    out = controller.decide(w.step(s), n)
+    assert out["start"] == "no" and out["stop_reason"] == stop
