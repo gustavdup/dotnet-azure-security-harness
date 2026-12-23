@@ -1029,6 +1029,20 @@ jobs:
           set -euo pipefail
           case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
+      - # The code call sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, and Claude Code then needs bubblewrap to
+        # isolate the commands it runs. Ubuntu 24.04 limits unprivileged user namespaces, which bubblewrap
+        # uses; this throwaway runner allows them. A sandbox that still does not start stops the job here.
+        name: Command sandbox for the code call (bubblewrap)
+        if: contains(needs.si-switch.outputs.code_provider, 'claude') || contains(needs.si-switch.outputs.code_provider, 'foundry')
+        run: |
+          set -euo pipefail
+          inst() { sudo apt-get install -y -qq --no-install-recommends bubblewrap >/dev/null; }
+          inst || { sudo apt-get update -qq >/dev/null && inst; }
+          probe() { bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all --die-with-parent true; }
+          if ! probe 2>/dev/null; then
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 && echo "user namespaces allowed for bubblewrap"
+            probe || { echo "::error title=sandbox::bubblewrap cannot start on this runner; the code call needs it"; exit 3; }
+          fi
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
         if: contains(needs.si-switch.outputs.code_provider, 'foundry')
