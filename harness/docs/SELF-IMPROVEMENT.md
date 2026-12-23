@@ -619,7 +619,10 @@ names; a runner user can also use `sudo`. The person who reviews the pull reques
 to harness code and tests for anything that touches the test run or its files. Not built: recording
 HX-SELFTEST in a separate job from an artifact, with the floor and the added list computed there
 (that still trusts the JUnit file the pull request's run wrote), and a second run as a user that cannot
-write the runner's temp folder or the Python install.
+write the runner's temp folder or the Python install. The same residual covers a planted suite (SEC8-4):
+the harness self-test runs every `harness/validate/plants/manifest.d/*.yml` fragment in the pull
+request's tree, so a fragment and script a pull request adds run in the job that records HX-SELFTEST;
+the reviewer reads an added fragment and its script like any other change to tests.
 
 ### Workflows an agent may add to
 
@@ -642,7 +645,8 @@ base commit, so a pull request never brings its own.
   Docker action. `actions/checkout` always with `persist-credentials: false` and no `ref`,
   `repository`, `path` or `token`. The code scanning `init` and `analyze` actions only in a new job,
   with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts;
-  `init` only with `build-mode: none`, an explicit `languages` input (no autodetect) and interpreted
+  `init` only with `build-mode: none`, an explicit `languages` input (no autodetect: an empty or blank
+  value counts as not set, and every input an added step sets must hold a value) and interpreted
   language ids only: autobuild or a manual build runs the pull request's own build tooling before
   anyone reviews it, and GitHub's reference says the extractors of compiled languages may run build
   logic from the tree even with build mode none (a package restore, Gradle or Maven, build scripts).
@@ -753,8 +757,12 @@ HX-BOTPR, from the base commit's code, refuse an agent change:
   time either;
 - that adds a code scanning job (or a language to one) whose alert category could differ from what it
   analyses: the job must have one init step with `languages: ${{ matrix.language }}`, a matrix with the
-  single key `language` and no `category` input, and may scan only languages no base workflow scans, so
-  no existing scan's alert can fall under the new hold (`window_added`);
+  single key `language` and no `category` input, and may scan only languages no base workflow scans
+  (aliases of one CodeQL extractor, such as `javascript`, `typescript` and `javascript-typescript`,
+  count as one language), so no existing scan's alert can fall under the new hold (`window_added`). A
+  missing, empty or blank `languages` (CodeQL then detects the languages itself) is a scan of a
+  language nobody can name: refused, and while any workflow of the checkout has such a scan EST-07
+  holds no agent-added scan's alerts at all;
 - that changes or removes an existing entry (`check_weakened`, `window_changed`): a later attempt never
   rewrites a window; the task stops for a person;
 - that adds or changes a secret detection (Gitleaks) rule, in any category (the Gitleaks configuration
@@ -764,7 +772,11 @@ A new check reports new and backlog counts with `agentadded.split()` (a finding 
 request does not change is backlog), or block-new means nothing: a FAIL with no counts blocks. A
 `harness-fix` that makes an existing check stricter gives the new findings a rule id with its own entry;
 a rule written as Python inside an existing check has no boundary a diff can prove, so the prompts and
-the person's review are the control there.
+the person's review are the control there. Residual (SEC8-3, the same limit): a change to an
+existing rule's patterns is not seen as a change to that rule, so a `harness-fix` that moves patterns
+out of an existing rule into a new `harness-` rule with its own entry gives those findings a warn
+window; the person who reviews the pull request checks that a new rule's patterns are not taken from an
+existing one.
 
 **A person** may set any date with a reviewed change. An entry whose date is later than added + 56 days
 (stretched) needs an `owner:` (the gate refuses the file otherwise), and **every nightly lists it**

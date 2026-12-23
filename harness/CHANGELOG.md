@@ -154,6 +154,15 @@ to 4.0.0-beta.4").
 - **An `agent-added.yml` entry's `added` never changes** (FIX7-4): the pull request gate in the harness
   repo refuses a changed `added` (a configuration error) and an `added` later than tomorrow, so a
   postponed date is always "stretched" (needs an `owner:`, listed every nightly).
+- **An agent-added code scanning job must name its languages** (review round 8, SEC8-1): an init step
+  with an empty or blank `languages` (CodeQL then detects the languages itself), or none, is refused;
+  every input an added workflow step sets must hold a value, and a `need:` input of
+  `agent-workflow-actions.yml` must be set and not empty. EST-07 holds no agent-added scan's alerts while
+  any workflow has a scan whose languages cannot be read.
+- **CodeQL language aliases count as one language** (SEC8-2): `javascript`, `typescript` and
+  `javascript-typescript` (also `c`/`cpp`/`c-cpp`, `java`/`kotlin`/`java-kotlin`, `csharp`/`c#`) are
+  compared as one when an agent adds a scan and when EST-07 holds alerts, so a second alias never gets a
+  fresh 56-day window.
 
 ## 4.0.0-beta.3 (23 Dec 2026)
 

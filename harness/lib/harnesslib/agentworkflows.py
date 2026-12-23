@@ -418,6 +418,9 @@ def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, adde
     text = _scalar_text(value)
     if text is None:
         return [f"{where}: input {key} is not a plain value"]
+    if not text.strip():
+        # SEC8-1: an action reads an empty input as not set (codeql init then detects the languages itself)
+        return [f"{where}: input {key} is empty (set a value; an empty input means the action decides)"]
     m = _MATRIX_REF.fullmatch(text.strip())
     if m:
         name = m.group(1)
@@ -425,10 +428,14 @@ def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, adde
             return [f"{where}: input {key} names matrix.{name}, which the job does not have"]
         vals = (added_matrix or {}).get(name, matrix[name]) if added_matrix is not None else matrix[name]
         values = [_scalar_text(x) for x in vals]
+        if not values:
+            return [f"{where}: input {key} names matrix.{name}, which has no values"]
     elif "${{" in text:
         return [f"{where}: input {key}: an expression inside a longer value"]
     elif key in entry["list_inputs"]:
         values = [t for t in re.split(r"[\s,]+", text) if t]
+        if not values:
+            return [f"{where}: input {key} is an empty list (set at least one value)"]
     else:
         values = [text]
     bad = [v for v in values if v is None or not rx.fullmatch(v)]
@@ -468,7 +475,8 @@ def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, m
         if _scalar_text(with_.get(k)) != v:
             out.append(f"{where}: {action} needs with: {k}: {v}")
     for k in entry.get("need") or ():
-        if k not in with_:
+        # SEC8-1: set and not empty (an empty or blank value is the same as not set for the action)
+        if k not in with_ or not (_scalar_text(with_.get(k)) or "").strip():
             out.append(f"{where}: {action} needs with: {k} (set it; nothing is detected for an added step)")
     if "timeout-minutes" in step and not (type(step["timeout-minutes"]) is int and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes must be 1 to {MAX_TIMEOUT}")
@@ -724,7 +732,12 @@ def _existing_step_problems(bs, hs, where: str, cfg: dict, matrix: dict) -> list
             if any(t not in ht for t in bt):
                 out.append(f"{where}.with.{ik}: a value was removed")
                 continue
-            out += _input_problems(entry, str(ik), ", ".join(t for t in ht if t not in bt), f"{where}.with", matrix)
+            if not ht:
+                out.append(f"{where}.with.{ik}: is empty (set at least one value)")
+                continue
+            gained = [t for t in ht if t not in bt]
+            if gained:
+                out += _input_problems(entry, str(ik), ", ".join(gained), f"{where}.with", matrix)
     return out
 
 
