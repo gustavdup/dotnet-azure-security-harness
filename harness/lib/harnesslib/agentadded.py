@@ -154,13 +154,33 @@ def unshared_scans(aa: AgentAdded, repo_root) -> AgentAdded:
     if d is None or not d.is_dir():
         return AgentAdded(entries=others)
     scanned = base_scans([repo_root])
+    if any(x == UNRESOLVED for _w, x in scanned) or _unreadable_workflows(d):
+        # SEC8-1: a scan whose languages nobody can name (empty, detected, an expression) may cover any
+        # language, its own workflow's included: hold nothing.
+        return AgentAdded(entries=others)
     out = list(others)
     for e in aa.of("scans"):
-        keep = tuple(lang for lang in e.languages if not any(w != e.workflow and x == lang for w, x in scanned))
+        # SEC8-2: compared per extractor; the same workflow counts too when it scans the language under
+        # another alias (a second alias job would otherwise get a fresh window for the same alerts).
+        keep = tuple(lang for lang in e.languages if not any(
+            canon(x) == canon(lang) and (w != e.workflow or x != lang) for w, x in scanned))
         if keep:
             out.append(Entry(kind="scans", added=e.added, backlog_blocks_from=e.backlog_blocks_from,
                              workflow=e.workflow, languages=keep, issue=e.issue, owner=e.owner))
     return AgentAdded(entries=out)
+
+
+def _unreadable_workflows(d: Path) -> bool:
+    """True when a workflow file of the folder does not read as a YAML mapping (it may hold any scan)."""
+    for f in sorted(d.iterdir()):
+        if f.is_file() and f.suffix in (".yml", ".yaml"):
+            try:
+                doc = yaml.safe_load(f.read_text())
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                return True
+            if not isinstance(doc, dict):
+                return True
+    return False
 
 
 def _date(v, what: str) -> date:
@@ -355,20 +375,43 @@ def _rule_ids(text: str | None) -> set:
     return {str(r["id"]) for r in doc["rules"] if isinstance(r, dict) and r.get("id")}
 
 
+UNRESOLVED = "<unresolved>"
+
+# CodeQL language ids that name one extractor (SEC8-2): compared in one form, so a job for one alias is
+# not "a language no base workflow scans" next to a job for another.
+_CANON = {"javascript": "javascript-typescript", "typescript": "javascript-typescript",
+          "javascript-typescript": "javascript-typescript", "c": "c-cpp", "cpp": "c-cpp", "c-cpp": "c-cpp",
+          "java": "java-kotlin", "kotlin": "java-kotlin", "java-kotlin": "java-kotlin",
+          "csharp": "csharp", "c#": "csharp"}
+
+
+def canon(lang: str) -> str:
+    """One id per CodeQL extractor (javascript, typescript and javascript-typescript are one)."""
+    s = str(lang).strip().lower()
+    return _CANON.get(s, s)
+
+
 def _resolve(value, matrix: dict) -> list:
-    """The language ids of a codeql init `languages:` value, with ${{ matrix.<key> }} resolved."""
-    s = str(value or "").strip()
+    """The language ids of a codeql init `languages:` value, with ${{ matrix.<key> }} resolved. A missing,
+    empty or blank value (CodeQL then detects the languages itself), a value that is not plain text, or a
+    matrix value that is empty gives UNRESOLVED (SEC8-1): a scan of a language nobody can name."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (str, int)):
+        return [UNRESOLVED]
+    s = str(value).strip()
     m = re.fullmatch(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}", s)
     if m:
         vals = matrix.get(m.group(1)) if isinstance(matrix, dict) else None
-        out = [str(x) for x in vals] if isinstance(vals, list) else []
+        raw = list(vals) if isinstance(vals, list) else []
         for inc in (matrix.get("include") or []) if isinstance(matrix, dict) else []:
             if isinstance(inc, dict) and inc.get(m.group(1)) is not None:
-                out.append(str(inc[m.group(1)]))
-        return out or ["<unresolved>"]
+                raw.append(inc[m.group(1)])
+        out = [str(x).strip() if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()
+               else UNRESOLVED for x in raw]
+        return out or [UNRESOLVED]
     if "${{" in s:
-        return ["<unresolved>"]
-    return [x.strip() for x in s.split(",") if x.strip()]
+        return [UNRESOLVED]
+    out = [x.strip() for x in s.split(",") if x.strip()]
+    return out or [UNRESOLVED]
 
 
 def scans_of(text: str | None, rel: str) -> set:
@@ -571,7 +614,8 @@ def scan_job_problems(rel: str, base_text: str | None, head_text: str | None, ba
         langs = {lang for _w, lang in new_scans}
         if jid not in base_jobs:
             langs |= {lang for _w, lang in scans_of(_job_doc(jid, job), rel)}
-        again = sorted(langs & scanned_langs)
+        scanned_canon = {canon(x) for x in scanned_langs}
+        again = sorted(lang for lang in langs if canon(lang) in scanned_canon)
         if again:
             out.append(f"{where}: scans {', '.join(again)}, which a base workflow already scans (its alerts would "
                        "fall under this job's hold)")
