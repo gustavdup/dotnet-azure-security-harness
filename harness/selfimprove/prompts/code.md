@@ -32,8 +32,8 @@ attempt, fix that failure first.
   gives the new findings a rule id with its own entry. A new rule or check needs an id that is nowhere
   in the harness yet: a Semgrep rule id is `harness-<name>` (lower case, no dot) and a Checkov custom
   check id is `HX_<NAME>` in a check class in the custom-checks folder itself. A new code scanning job
-  has one init step with `languages: ${{ matrix.language }}`, a matrix with the single key `language`,
-  and scans only languages no workflow scans yet.
+  has one init step whose `languages` is exactly the `matrix.language` expression, a matrix with the
+  single key `language`, and scans only languages no workflow scans yet.
 - New tests and their data go in test folders. Never add a test runner, build or package settings
   file, and never change which tests are collected or how the test run ends: no `pytest_plugins`,
   no `pytest_` hook functions and no plugin registration in a test file, no process exit calls.
