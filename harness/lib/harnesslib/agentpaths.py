@@ -93,6 +93,9 @@ POLICY_FILE = "harness/lib/harnesslib/policy.py"
 # repo-config may change only these (and app.yml by additions only, checked by botpr on content).
 # .harness/ stands for the repo's settings folder (the caller's settings-dir, GATE-14).
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
+# repo-config in the harness repo also: its own update settings, which the drift check (updates.config_drift,
+# WF-02 and HX-VERSIONS) compares with dependabot.yml, so a new Dependabot entry needs its job there too.
+HARNESS_REPO_CONFIG_PATHS = ("harness/config/updates.yml",)
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
 
@@ -277,7 +280,7 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
             return bool(DEPENDENCY_FILES.match(p.rsplit("/", 1)[-1])) and not p.startswith(DEPENDENCY_FIX_NEVER_HARNESS)
         return True
     if cat == "repo-config":
-        return p in _repo_config_paths()
+        return p in _repo_config_paths() or (bool(harness_repo) and p in HARNESS_REPO_CONFIG_PATHS)
     if cat == "new-gate":
         return bool(harness_repo) and (p.startswith(NEW_GATE_FOLDERS) or is_test_path(path))
     if cat == "harness-fix":

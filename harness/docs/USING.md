@@ -2187,6 +2187,14 @@ Once a week (and on a few events) the harness looks for its own gaps and breakag
 Pipeline and workflow gaps (workflow hardening), secrets and the build are locked classes: the harness
 opens an issue for a person and an agent never changes them.
 
+A missing Dependabot entry names both `.github/dependabot.yml` and the update settings file the gate
+compares it with (`.harness/updates.yml`): the fix adds an entry to one and a matching job to the
+other. A coverage gap whose fix lives only where no agent task may write (a workflow, another
+agent-locked file, a repository setting such as the code scanning default setup) is opened for a
+person: the issue says "A person changes:" and why, gets `harness-needs-human`, uses no AI role and
+asks for no go-ahead (a `harness-go-ahead` added anyway is removed with the reason). With the shipped
+workflows every language code scanning gap is such an issue.
+
 For each root cause it opens **one issue** (label `harness-si` and `si:<category>`, never two for the
 same cause, and a closed one is not reopened for `reopen_cooldown_days`). Then:
 
