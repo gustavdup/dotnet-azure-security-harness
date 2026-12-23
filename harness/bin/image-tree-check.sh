@@ -39,7 +39,9 @@ if [ -n "$(awk -F'\t' 'NF != 2' "$work/tree")" ]; then
   exit 1
 fi
 {
-  sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}harness/\(.*\)\$|\3${TAB}harness/\3${TAB}\2${TAB}\1|p" "$work/tree"
+  # SOURCE is written by the build (the repo it was built in): compared with that file, not the blob.
+  sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}harness/\(.*\)\$|\3${TAB}harness/\3${TAB}\2${TAB}\1|p" "$work/tree" |
+    grep -v "^SOURCE${TAB}" || true
   printf 'SOURCE\tharness/SOURCE\t-\t-\n'
   sed -n "s|^\([0-9]*\) blob \([0-9a-f]*\)${TAB}\.github/workflows/\([^/]*\.yml\)\$|workflows/\3${TAB}.github/workflows/\3${TAB}\2${TAB}\1|p" "$work/tree"
 } | sort -u > "$work/expected"

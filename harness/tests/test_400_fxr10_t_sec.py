@@ -799,3 +799,16 @@ def test_requirements_bytes_that_are_not_plain_ascii_are_refused_on_the_byte_pat
     out = _dep(tmp_path, data)
     assert any(r == "outside_category" and "requirements.txt" in d for r, d in out), (label, texts(out))
     assert _req_check(tmp_path, data).returncode == 3, label
+
+
+def test_the_image_check_reads_a_tracked_source_file_from_the_build_not_the_commit(tmp_path):
+    repo, img = _tree(tmp_path)
+    (repo / "harness" / "SOURCE").write_text("committed/name\n")
+    _git(repo, "add", "-f", "harness/SOURCE")
+    _git(repo, "commit", "-qm", "track SOURCE")
+    (repo / "harness" / "SOURCE").write_text("acme/harness\n")                     # the build writes it
+    r = _check(img, repo)
+    assert r.returncode == 0, r.stderr
+    (img / "SOURCE").write_text("committed/name\n")
+    r = _check(img, repo)
+    assert r.returncode == 1 and "SOURCE in the image differs" in r.stderr, r.stderr
