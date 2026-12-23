@@ -690,12 +690,16 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 - `schedule` (weekly): the scan with every detector, the health check and the status row;
 - `workflow_dispatch`, inputs `task` (`scan`, `manual`, `report` for the monthly lessons, `health`),
   and for `manual` either `category` and `text` (a short request) or `issue` (an existing issue
-  number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty);
+  number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty), and
+  one that is not taken (who asked, a category that is not one of the five, no text and no issue)
+  says why in the detect step's log and the run's summary;
 - `workflow_run` (completed): a gate run on an agent pull request (judge the attempt), a red gate run
   on a Dependabot pull request (the dependency fix), a red nightly (a check that keeps reporting
   ERROR);
 - `issues` (labeled): `harness-go-ahead`, `harness-raise:attempts`, `harness-raise:budget`,
-  `harness-improve`, `si:snooze`, `si:wontfix`;
+  `harness-improve`, `si:snooze`, `si:wontfix`. A person can only add a label that exists:
+  `repo-baseline plan --apply` creates them all, and so does the first scan that finds something
+  (the triage job, missing ones only); `doctor` and the health check name the missing ones;
 - `issue_comment` (created): `/snooze` and `/wontfix`;
 - `pull_request_target` (opened, synchronize, reopened, closed, labeled) on agent heads only
   (`harness-si/`, `copilot/`): approving the agent's held workflow runs after the guard passes (engine
@@ -727,7 +731,8 @@ read-only repo permissions and only the credential of the provider the settings 
 `HARNESS_SI_FOUNDRY_RESOURCE`); they hold no GitHub write credential. A job with no AI (`si-push`,
 `si-rollback`) pushes and opens pull requests with the harness GitHub App (`HARNESS_SI_APP_ID`,
 `HARNESS_SI_APP_PRIVATE_KEY`); `si-judge` and `si-publish` (no AI either, also in the environment)
-mark a pull request ready with an App token scoped to pull requests only, or with
+mark a pull request ready, and put it back to draft, with an App token scoped to Pull requests and
+Contents write (GitHub refuses both calls without Contents write), or with
 `HARNESS_SI_AGENT_TOKEN` for engine `cloud-agent`, so the final gate run starts; `si-assign` hands the
 task to the Copilot cloud agent with `HARNESS_SI_AGENT_TOKEN`. The audit rows go to Azure from `si-send` (environment `harness-main`,
 Azure identity only, never on `pull_request_target`). It also reads `HARNESS_SI_WRITER_LOGINS` and
@@ -1782,7 +1787,7 @@ Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [READM
 | `BASELINE_TOKEN` / `ESTATE_READER_TOKEN` | GitHub secret | Fine-grained token, read only | The nightly's readers |
 | `ESTATE_GITHUB_TOKEN`, `ESTATE_DEPLOYMENTS_TOKEN` | GitHub secrets, harness repo | Read only | GH-ORG, EST-09, EST-05 |
 | The job token (`GITHUB_TOKEN`) | Every job | Least privilege per job; pull request jobs read only | Set by GitHub |
-| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Actions read, Metadata read; Workflows write only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready (a token scoped to pull requests only), so the final gate run starts; its jobs run no AI |
+| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Actions read, Metadata read; Workflows write only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready and puts it back to draft (a token scoped to Pull requests and Contents write: GitHub refuses both calls without Contents write), so the final gate run starts; its jobs run no AI |
 | `HARNESS_SI_AGENT_TOKEN` (4.0.0, engine `cloud-agent`) | Environment `harness-self-improve` | A person's fine-grained token (a dedicated machine user with a Copilot seat is best): selected repos, Metadata read, Actions, Contents, Issues and Pull requests read and write | Starts the Copilot cloud agent (GitHub accepts no App token for that); never in a job that runs AI or pull request code |
 | The self-improvement AI credential | Environment `harness-self-improve` | Copilot: the job token (`copilot-requests: write`) or `HARNESS_SI_COPILOT_TOKEN`; Claude: `HARNESS_SI_ANTHROPIC_API_KEY`; Claude subscription: `HARNESS_SI_CLAUDE_OAUTH_TOKEN`; Foundry: OIDC, Cognitive Services User on one resource | The model calls; no GitHub write |
 | `HARNESS_DRILL_TOKEN` (4.0.0) | Environment `harness-drills`, harness repo | Fine-grained, the drill test repos only | The scheduled drills |
@@ -2018,7 +2023,7 @@ after `releasecheck verify` says OK; tags are permanent). (4) **Publish**: run `
 
 Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, and since 4.0.0 the
 self-improvement helpers `ai-role.sh`, `si-route.sh`, `si-start-record.sh`, `si-parent.sh`,
-`si-dependabot.sh`) are run by the workflows, never by people. The agent hooks in
+`si-exclude.sh`, `si-dependabot.sh`) are run by the workflows, never by people. The agent hooks in
 `harness/selfimprove/hooks/` are loaded by Copilot and Claude Code inside the self-improvement jobs.
 
 ## 26. Troubleshooting and FAQ
