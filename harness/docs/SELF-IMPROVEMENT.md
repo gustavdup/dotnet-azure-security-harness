@@ -64,7 +64,11 @@ detect (code only) -> one open issue per root cause (fingerprint)
   gate runs the full gate on it anyway (an agent pull request always gets the full gate). It is
   marked ready only when it is green and the AI review passed; the full gate then runs once more on
   the final commit, and only when that is green are people asked to review. A red pull request is
-  never marked ready.
+  never marked ready. A gate that passed with warnings counts as green: the judge decides each
+  failed check as the gate does (the rollout mode on new and backlog findings), so a warning only,
+  for example one the default branch already has, is never sent back to the AI to fix (an unreadable
+  rollout keeps every failed check red). If GitHub refuses to mark the pull request ready (or to put
+  it back to draft), the task stops with `ready_refused` and GitHub's answer.
 - **When the loop stops early** the issue gets `harness-needs-human`, the pull request stays a
   draft, the status comment and one pull request comment say why with the numbers, and the issue is
   assigned per `handoff_to` (empty: `owners.yml` routing).
@@ -320,9 +324,13 @@ Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_pe
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
 Dependabot pull request turned green), `provider_error` (an AI call failed, no usable answer, or no
-plan), `data_not_approved`. What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error` or `data_not_approved`, take over the draft pull request, or close the
-issue.
+plan), `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
+the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
+the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
+missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
+go-ahead after `provider_error`, `data_not_approved` or `no_change` (added after the stop), fix the
+App's permissions and mark the pull request ready by hand after `ready_refused`, take over the draft
+pull request, or close the issue.
 
 The per-issue budget holds across calls: each AI call's cap is what is left of the issue's budget
 after every usage record since the start (the text roles of one scan share one running count), and

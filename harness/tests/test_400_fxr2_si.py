@@ -600,7 +600,7 @@ def test_si15_the_push_job_takes_only_a_commit_id_as_parent(tmp_path, parent, wa
     assert p.returncode == 0, p.stderr
     assert out.read_text().splitlines() == want
     handover = next(s for j in wf["jobs"].values() for s in j.get("steps") or []
-                    if s.get("if") == "steps.has.outputs.handover == 'yes'")
+                    if str(s.get("if", "")).startswith("steps.has.outputs.handover == 'yes'"))
     assert '--handover "$WHY"' in handover["run"] and handover["env"]["WHY"] == "${{ steps.has.outputs.handover_reason }}"
 
 

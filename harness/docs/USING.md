@@ -396,12 +396,22 @@ script runs. Installed folders (`node_modules`, `wwwroot/lib` and similar) are s
   version in `package.json` instead (`"packageManager": "yarn@4.5.0"`); corepack on the runner fetches
   that version. `.yarnrc.yml` is read as YAML, as yarn reads it, so any spelling of these keys counts,
   and a `.yarnrc.yml` that does not read as YAML is a finding too.
-- The npm audit runs in a clean copy of the lock file's folder (the lock and package files only), so
+- A `.corepack.env` beside a yarn lock is a finding too and yarn is not run; the audit runs corepack
+  with `COREPACK_ENV_FILE=0` and the public registry.
+- The npm audit runs in a clean copy: the lock file and the `package.json` of every folder the lock
+  names outside `node_modules` (each workspace, wherever it is, a link read through when it stays in
+  the repo). A folder the lock names without its `package.json` is ERROR. A lock entry marked `dev`
+  that runtime dependencies reach is audited as runtime. So
   the repo's `.npmrc` (a proxy, `strict-ssl=false`, another certificate authority) never decides where
   the audit request goes. Yarn reads its settings from the repo, so for a yarn lock a proxy or
   certificate setting in `.yarnrc.yml` (`httpsProxy`, `httpProxy`, `enableStrictSsl`, `caFilePath`,
   `networkSettings` and the like), `.yarnrc` or `.npmrc` (`https-proxy`, `proxy`, `strict-ssl`,
   `cafile`) is a finding (`audit_switched_off`). A runner that needs a proxy sets it in its own config.
+- A `.yarnrc` is read as Yarn 1 reads it (`key value`, `key: value`, quoted keys, `a, b value`, a
+  JSON line). A `--` line Yarn 1 would pass to `yarn audit` (`--audit.level`, `--audit.summary`,
+  `--audit.groups`, `--level`, `--cwd`, ...) is a finding; network and output flags such as
+  `--network-timeout` and command flags for other commands (`--install.frozen-lockfile`) are not. An
+  audit summary that counts High or Critical advisories it does not list is ERROR.
 - A repo with no `package.json` shows it as not configured. A yarn 2 or later repo needs corepack on
   the runner; without it the step reports ERROR `audit_could_not_run`, never a pass.
 - An exception is a PR-01-JS suppression by GHSA id with an owner, a different approver and an expiry.

@@ -290,6 +290,7 @@ STOP_WORDS = {
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
     StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
+    StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
 }
 
 
@@ -940,7 +941,8 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     # no reviewers before the full loop (green, AI review, final verdict) has run on that commit.
     ready = any(r.kind == "ready" and r.fields.get("sha") == sha for r in f.records) and not f.pr.get("draft")
     if not f.pr.get("draft") and not ready:
-        to_draft(step, int(f.pr["number"]))
+        if not _ready_call(step, f, out, to_draft, "put back to draft"):
+            return
         f.pr["draft"] = True
         step.notes.append(f"the pull request was ready without the harness marking {sha[:7]} ready: back to draft")
     lim = step.limits_for(f)
@@ -1022,11 +1024,32 @@ def failure_text(task, lines: list) -> str:
             + "\n".join(lines) + "\n")
 
 
+def _ready_call(step: Step, f: ghfacts.Facts, out: dict, call, what: str) -> bool:
+    """mark_ready or to_draft; a refusal (the ready identity lacks a permission, the token is not set,
+    GitHub answers an error) stops the task as ready_refused, with GitHub's answer, instead of exit 2
+    with the task left working and nobody told. An unreadable switch stays red; off passes through."""
+    try:
+        call(step, int(f.pr["number"]))
+        return True
+    except ghmod.SwitchUnreadable:
+        raise
+    except ghmod.GitHubError as exc:
+        _stop(step, f, out, StopReason.READY_REFUSED.value, f"GitHub {exc.status}", [
+            f"GitHub refused to {what} pull request #{f.pr['number']}: {result.one_line(str(exc.message or exc))[:200]}.",
+            "The ready identity is the harness App's token with Pull requests and Contents write (engine runner) or "
+            "the agent token (engine cloud-agent), passed as HARNESS_SI_READY_TOKEN. Check the App's permissions and "
+            "installation, then a person marks the pull request ready."])
+        return False
+
+
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
     if not f.pr.get("draft"):
         # someone marked it ready already: back to draft first, so marking it ready fires the final gate run
-        to_draft(step, int(f.pr["number"]))
-    mark_ready(step, int(f.pr["number"]))
+        if not _ready_call(step, f, out, to_draft, "put back to draft"):
+            return
+        f.pr["draft"] = True
+    if not _ready_call(step, f, out, mark_ready, "mark ready for review"):
+        return
     ghfacts.record(step.gh, step.repo, f.task.issue_number, "ready",
                    f"Marked ready for review on {sha[:7]} ({why}). The full gate runs on this commit; reviewers are "
                    "asked when it is green.", sha=sha)
@@ -1035,8 +1058,8 @@ def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
 
 
 def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> None:
-    if not ready:
-        mark_ready(step, int(f.pr["number"]))
+    if not ready and not _ready_call(step, f, out, mark_ready, "mark ready for review"):
+        return
     reviewers = request_reviewers(step, f)
     task = f.task
     rows = [f"| {r.fields.get('attempt', '')} | {r.fields.get('sha', '')[:7]} | {r.fields.get('result', '')} | "

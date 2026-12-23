@@ -129,10 +129,12 @@ def test_f1_inside_actions_without_the_ready_identity_nothing_is_marked():
     controller.judge(w.step(), w.gate(pr, "success")["id"])
     w.env = {k: v for k, v in w.env.items() if k != controller.READY_TOKEN_ENV}
     w.env["GITHUB_ACTIONS"] = "true"
-    with pytest.raises(ghmod.GitHubError, match="HARNESS_SI_READY_TOKEN is not set"):
-        controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    # FXR4-E: a clean stop (ready_refused) that says why, never exit 2 with the task left working.
+    out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    assert (out["next"], out["stop_reason"]) == ("stop", "ready_refused")
     assert w.draft(pr)
     assert not [x for x in w.fake.writes() if x[2] == "/graphql"]
+    assert any("HARNESS_SI_READY_TOKEN is not set" in c for c in w.comments(n))
 
 
 def test_f1_ready_client_uses_the_given_token_and_nothing_else():
@@ -565,7 +567,9 @@ def test_a02_the_push_job_runs_after_a_red_code_job_and_hands_over():
     has = next(s for s in push["steps"] if s.get("id") == "has")
     assert '-f "$p/change.patch"' in has["run"] and "handover=yes" in has["run"]
     hand = steps["Hand the task to a person (the code job made no change; nothing is pushed)"]
-    assert hand["if"] == "steps.has.outputs.handover == 'yes'" and "self-improve push" in hand["run"]
+    # FXR4-E (SI-5): and only when the switch, read now, is on.
+    assert hand["if"] == "steps.has.outputs.handover == 'yes' && steps.live.outputs.enabled == 'on'"
+    assert "self-improve push" in hand["run"]
     assert "steps.app.outputs.token" in hand["env"]["GH_API_TOKEN"]
 
 
