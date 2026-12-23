@@ -669,3 +669,113 @@ def test_rv_proofs_block_through_the_gate(tmp_path, case):
         commit(r, "rm")
     counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
     assert (o.status, o.reason) == ("FAIL", "secrets_found"), (case, counts, o)
+
+
+@pytest.mark.parametrize("where,attrs", [
+    ("src/.gitattributes", "*.cs diff=nodiff"),                       # atk3.sh i3[...]
+    ("src/.gitattributes", "*.cs -text eol=crlf ident"),
+    ("src/.gitattributes", "*.cs filter=nosuch"),
+    ("src/.gitattributes", "*.cs export-ignore linguist-generated -merge whitespace=-trailing-space encoding=UTF-16 delta"),
+    ("src/.gitattributes", "*.cs diff=cs -diff"),
+    (".gitattributes", "[attr]hide -diff -text\n*.cs hide"),           # atk2.sh i1
+    ("src/.gitattributes", "*.cs binary"),                            # atk2.sh i2
+])
+def test_rv_attribute_tricks_add_then_remove_leave_the_patch_readable(tmp_path, where, attrs):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / where).write_text(attrs + "\n")
+    (r / "src/S.cs").write_text(secret_cs())
+    commit(r, "add")
+    (r / "src/S.cs").write_text("class S { }\n")
+    commit(r, "remove")
+    scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert TOKEN in git(r, "log", "-p", f"{base}..HEAD")
+
+
+def test_rv_i4_attributes_file_deleted_with_the_secret_leaves_the_patch_readable(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/.gitattributes").write_text("*.cs -diff\n")
+    (r / "src/S.cs").write_text(secret_cs())
+    commit(r, "add")
+    git(r, "rm", "-q", "src/S.cs", "src/.gitattributes")
+    commit(r, "rm")
+    scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert TOKEN in git(r, "log", "-p", f"{base}..HEAD")
+
+
+def test_rv_i5_root_working_tree_encoding_is_written_again_as_utf8(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / ".gitattributes").write_text("*.cs working-tree-encoding=UTF-16LE -diff\n*.cs -text\n")
+    commit(r, "attrs")
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_bytes(secret_cs().encode("utf-16-le"))
+    commit(r, "add")
+    (r / "src/S.cs").unlink()
+    git(r, "checkout", "-q", "--", "src/S.cs")                         # as actions/checkout writes it
+    assert TOKEN.encode() not in (r / "src/S.cs").read_bytes()
+    scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert TOKEN in (r / "src/S.cs").read_text()
+
+
+def test_rv_m8_evil_merge_plain_utf8_secret_gets_a_copy(tmp_path):
+    # Gitleaks git mode reads no patch for a merge commit: a plain file only a merge has is copied.
+    r, _ = new_repo(tmp_path)
+    git(r, "checkout", "-q", "main")
+    (r / "b.txt").write_text("b\n")
+    base = commit(r, "b")
+    git(r, "checkout", "-q", "pr")
+    (r / "mine.txt").write_text("mine\n")
+    commit(r, "mine")
+    git(r, "merge", "-q", "--no-commit", "main")
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_text(secret_cs())
+    merge = commit(r, "merge")
+    git(r, "rm", "-q", "src/S.cs")
+    commit(r, "rm")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    hits = [(rel, i) for rel, i in m["encoded"].items() if i["path"] == "src/S.cs"]
+    assert hits == [(hits[0][0], {"path": "src/S.cs", "commit": merge, "encoding": "merge"})]
+    assert TOKEN in (tmp_path / "enc" / hits[0][0]).read_text()
+    assert not any(i["path"] in ("mine.txt", "b.txt") for i in m["encoded"].values())
+
+
+def test_rv_result_line_cannot_carry_a_workflow_command():
+    src = (HARNESS / "lib/harnesslib/__main__.py").read_text()
+    assert "{scanprep.safe_name(r.detail[:200])}" in src
+
+
+def test_rv_a_non_text_utf16_file_in_the_range_counts_once(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "cert.pfx").write_bytes(b"\xff\xfe" + secret_cs().encode("utf-16-le"))
+    c = commit(r, "add")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    rels = sorted(m["encoded"])
+    assert len(rels) == 2 and "tree/cert.pfx" in rels
+    mp = _manifest(tmp_path, **{k: m[k] for k in ("transcoded", "encoded")})
+    finding = lambda f, commit="": {"File": f, "RuleID": "github-pat", "StartLine": 1, "Secret": "REDACTED",
+                                    "Fingerprint": f"{commit}:{f}:github-pat:1", "Commit": commit, "Match": "REDACTED"}
+    enc = _report(tmp_path, "encoded", [finding("/encoded/" + rels[0]), finding("/encoded/" + rels[1])])
+    git_r, dir_r = _report(tmp_path, "git", []), _report(tmp_path, "dir", [])
+    o = scanners.parse_gitleaks({"git": git_r, "dir": dir_r, "encoded": enc}, mp, require_prep=True)
+    assert o.status == "FAIL" and len(o.findings) == 1, o.findings
+
+
+@docker
+def test_rv_m8_evil_merge_plain_secret_blocks_through_the_gate(tmp_path):
+    r, _ = new_repo(tmp_path)
+    git(r, "checkout", "-q", "main")
+    (r / "b.txt").write_text("b\n")
+    base = commit(r, "b")
+    git(r, "checkout", "-q", "pr")
+    (r / "mine.txt").write_text("mine\n")
+    commit(r, "mine")
+    git(r, "merge", "-q", "--no-ff", "--no-commit", "main")
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_text(secret_cs())
+    commit(r, "merge")
+    git(r, "rm", "-q", "src/S.cs")
+    commit(r, "rm")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert counts["git"] == 0 and counts["encoded"] == 1, counts       # git mode alone misses it
+    assert (o.status, o.reason) == ("FAIL", "secrets_found")

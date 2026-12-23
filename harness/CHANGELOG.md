@@ -60,7 +60,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `.tt`, `.cake` or extensionless file with an odd trailing byte or a lone surrogate passed); BOM-less
   UTF-16 or UTF-32 is found by where its NULs sit, in any file and with letters that are not ASCII; a
   history blob is checked for NUL bytes as a whole, not in its first 8000 bytes only; a file a merge
-  commit itself adds is in the range; a file whose name is not a text or source extension keeps its
+  commit itself adds is in the range, and since Gitleaks git mode reads no patch for a merge commit,
+  a plain text file only a merge commit has (an evil merge) is scanned from a copy; a file whose name is not a text or source extension keeps its
   bytes in the checkout (PR-04-KEYS reads them) and is scanned through its UTF-8 copy.
 - **A file name cannot write a workflow command into the log** (review of #307): scan-prep and the
   Full security scan print file names with line breaks and `%` escaped.

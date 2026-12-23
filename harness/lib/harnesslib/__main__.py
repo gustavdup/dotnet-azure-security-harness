@@ -293,7 +293,7 @@ def _finish(check_id: str, o: scanners.Outcome) -> int:
     found = [_locate(f) for f in o.findings]
     result.write_findings(FINDINGS, check_id, found)
     r = result.finish(RESULTS, check_id, **o.finish_kwargs())
-    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {r.detail[:200]}")
+    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {scanprep.safe_name(r.detail[:200])}")
     return 0
 
 

@@ -385,7 +385,8 @@ changing the repo) does this in the scanner's own throwaway checkout:
   copy goes with the next item's;
 - writes a UTF-8 copy of every UTF-16, UTF-32 or NUL-holding text blob the commits in the range add or
   change (merge commits included), and Gitleaks scans those copies in a third run (`encoded`), mapped
-  back to path and commit.
+  back to path and commit. Git mode reads no patch for a merge commit, so a file only a merge commit
+  has (an evil merge) is copied as it is too.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if

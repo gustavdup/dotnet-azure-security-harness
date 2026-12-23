@@ -333,10 +333,20 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
             first: dict[str, list[tuple[str, str]]] = {}
             for blob, path, c in entries:
                 first.setdefault(blob, []).append((path, c))
+            merges = set(_git(repo, "log", "--merges", "--format=%H", *shlex.split(log_opts or "")).decode().split())
             for blob, data in _read_blobs(repo, sorted(first)):
-                if b"\0" not in data and not any(data.startswith(b) for b, _ in BOMS):
-                    continue          # no NUL anywhere: git mode reads this blob as text itself
+                plain = b"\0" not in data and not any(data.startswith(b) for b, _ in BOMS)
                 for path, c in first[blob]:
+                    if plain:
+                        # No NUL anywhere: git mode reads this blob as text itself, unless only a
+                        # merge commit has it: Gitleaks git mode reads no patch for a merge.
+                        if c in merges:
+                            rel = f"{blob[:16]}/{path}"
+                            dest = encoded_out / rel
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(data)
+                            encoded[rel] = {"path": path, "commit": c, "encoding": "merge"}
+                        continue
                     kind, utf8 = classify(data, path)
                     if kind == "unreadable":
                         history_unreadable.append({"path": path, "commit": c})
@@ -427,7 +437,9 @@ def cmd_scan_prep(a) -> int:
         print(f"scan-prep: {safe_name(t['path'])} is {t['encoding']}: scanned as UTF-8")
     for rel, info in m["encoded"].items():
         where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
-        print(f"scan-prep: {safe_name(info['path'])} {where} is {info['encoding']}: its UTF-8 copy is scanned")
+        how = "only a merge commit has it: scanned from a copy" if info["encoding"] == "merge" \
+            else f"is {info['encoding']}: its UTF-8 copy is scanned"
+        print(f"scan-prep: {safe_name(info['path'])} {where} {how}")
     for p in m["blocking_unreadable"]:
         print(f"::error title=file not scannable::{safe_name(p)}: {UNREADABLE_ADVICE}")
     return 0

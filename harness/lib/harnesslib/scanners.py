@@ -770,6 +770,13 @@ def parse_gitleaks(reports: dict[str, Path], prep=None, require_prep: bool = Fal
             return Outcome("ERROR", f"gitleaks_report_format_{mode}")
         if mode == "encoded":
             data = scanprep.map_encoded(data, manifest)
+            # A file can have two copies there (its tree copy and the copy of the blob a commit
+            # added): the same match at the same line counts once, with the commit when one has it.
+            data.sort(key=lambda f: not f.get("Commit"))
+            once: dict[tuple, dict] = {}
+            for f in data:
+                once.setdefault((f.get("File"), f.get("RuleID"), f.get("Match"), f.get("StartLine")), f)
+            data = list(once.values())
         for f, fp in zip(data, gitleaks_fingerprints(data)):
             file = str(f.get("File", "")).removeprefix("/repo/")
             entry = {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],
