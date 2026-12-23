@@ -521,7 +521,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
     if harness_repo:
         # D14: what an agent adds starts as block-new, with its own agent-added.yml entry (added + 56 days).
         from datetime import datetime, timezone
-        fails += agentadded.change_problems(changed, base_root, head_root, datetime.now(timezone.utc).date(), created)
+        fails += agentadded.change_problems(changed, base_root, head_root, datetime.now(timezone.utc).date(), created,
+                                            tree_root=tree_root)
     return fails
 
 

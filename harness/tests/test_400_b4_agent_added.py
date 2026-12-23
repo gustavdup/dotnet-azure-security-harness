@@ -284,10 +284,36 @@ def test_est07_other_alerts_keep_their_deadlines():
 def test_shipped_registry_code_scan_extra_blocks_from_2027_02_17():
     w = AA.load_central(HARNESS / "config")
     (e,) = w.entries
-    assert (e.kind, e.workflow, e.languages, e.added, e.backlog_blocks_from, e.issue) == (
-        "scans", ".github/workflows/code-scan-extra.yml", ("python",), ADDED, DATE, 270)
+    wf = (HARNESS.parent / ".github/workflows/code-scan-extra.yml").read_text()
+    langs = {lang for _w, lang in AA.scans_of(wf, ".github/workflows/code-scan-extra.yml")}
+    assert (e.kind, e.workflow, set(e.languages), e.added, e.backlog_blocks_from, e.issue) == (
+        "scans", ".github/workflows/code-scan-extra.yml", langs, ADDED, DATE, 270)
     assert w.of("checks") == [] and w.of("rules") == []
-    assert "agent-added.yml" in (HARNESS.parent / ".github/workflows/code-scan-extra.yml").read_text()
+    assert "agent-added.yml" in wf
+
+
+def test_an_agents_first_entry_in_the_shipped_registry_is_a_pure_addition(tmp_path):
+    """new-gate may only add lines to an existing harness file: the shipped file keeps empty sections as
+    bare keys, so appending the first rule entry passes HX-BOTPR."""
+    import sys
+    sys.path.insert(0, str(HARNESS / "validate" / "plants"))
+    import g1_botpr as G
+    from harnesslib import botpr as B
+    shipped = (HARNESS / "config" / AA.FILE_NAME).read_text()
+    today = datetime.now(timezone.utc).date()
+    a, d = AA.window_dates(today)
+    head_reg = shipped.replace("rules:\n", f"rules:\n  - {{ check: PR-05, rule: harness-abp-new, added: {a}, backlog_blocks_from: {d} }}\n", 1)
+    assert AA.parse(yaml.safe_load(head_reg)).rule_until("PR-05", "harness-abp-new", today) == d
+    base = {G.HX_RULE_FILE: G.HX_RULE_TEXT, G.REGISTRY: shipped}
+    head = {G.HX_RULE_FILE: G.HX_RULE_TEXT + G.HX_RULE_NEW, G.REGISTRY: head_reg}
+    b, h = tmp_path / "b", tmp_path / "h"
+    for root, files in ((b, base), (h, head)):
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+    f = B.PrFacts(repo="acme/harness", pr_number=2, author_login="acme-harness[bot]", author_type="Bot",
+                  head_ref="harness-si/1-x", changed_files=sorted(base), task_issue=1, category="new-gate", go_ahead=True)
+    assert B.judge(f, b, h, True).ok
 
 
 # ---------------------------------------------------------------- the nightly (owner additions e and f)
@@ -319,3 +345,72 @@ def test_hx_selfimprove_carries_the_notes(monkeypatch):
         raise P.PolicyError("bad")
     monkeypatch.setattr(AA, "load_central", broken)
     assert health.agent_added_notes(date(2027, 2, 10)) == ["agent-added.yml could not be read: bad"]
+
+
+# ---------------------------------------------------------------- the command line (parse-checkov, parse-semgrep, EST-07)
+
+from test_331_A2_scope import _checkov_report as _a2_checkov_report  # noqa: E402
+from test_331_A2_scope import _result, repo  # noqa: E402,F401 - repo is a fixture
+from harnesslib import __main__ as M  # noqa: E402
+
+
+def _window(monkeypatch, **sections):
+    r = reg(**sections)
+    monkeypatch.setattr(AA, "load_central", lambda *a, **k: r)
+
+
+def _sidecar(tmp_path, cid):
+    return json.loads(next((tmp_path / "findings").rglob(f"{cid}.json")).read_text())
+
+
+def test_cli_parse_checkov_window_on_an_untouched_file(repo, tmp_path, monkeypatch):
+    import argparse
+    _window(monkeypatch, rules=[{"check": "PR-07", "rule": "CKV_AZURE_190", "added": "2026-12-23", "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
+    repo.change({"src/other.cs": "x\n"})
+    M.cmd_parse_checkov(argparse.Namespace(report=str(_a2_checkov_report(tmp_path)), baseline=None, dir="infra", base_ref=""))
+    r = _result(tmp_path, "PR-07")
+    assert (r.status, r.reason, r.new_findings, r.extra.get("WINDOW_FINDINGS")) == ("FAIL", A_REASON, 0, "1")
+    (f,) = _sidecar(tmp_path, "PR-07")
+    assert f["via"] == AA.VIA and f["blocks_from"] == "2099-01-01"
+    repo.change({"infra/storage.bicep": "resource sa 'x@1' = {}\n"})      # the pull request changes the file: new
+    M.cmd_parse_checkov(argparse.Namespace(report=str(_a2_checkov_report(tmp_path)), baseline=None, dir="infra", base_ref=""))
+    r = _result(tmp_path, "PR-07")
+    assert (r.reason, r.new_findings, r.extra.get("WINDOW_FINDINGS")) == ("new_findings", 1, None)
+
+
+def test_cli_parse_semgrep_window_on_a_full_scan(repo, tmp_path, monkeypatch):
+    import argparse
+    _window(monkeypatch, rules=[{"check": "PR-05", "rule": "harness-abp-new", "added": "2026-12-23", "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
+    M.cmd_parse_semgrep(argparse.Namespace(report=str(_semgrep_report(tmp_path)), diff_aware=False, baseline=None))
+    r = _result(tmp_path, "PR-05")
+    assert (r.status, r.reason, r.extra.get("WINDOW_FINDINGS")) == ("FAIL", A_REASON, "1")
+    assert _sidecar(tmp_path, "PR-05")[0]["via"] == AA.VIA
+
+
+@pytest.mark.parametrize("central", [True, False])
+def test_cli_est07_passes_the_registry_in_the_harness_repo_only(repo, tmp_path, monkeypatch, central):
+    import argparse
+    from harnesslib import paths, tokens
+    seen = {}
+
+    def fake(*a, **k):
+        seen.update(k)
+        return scanners.Outcome("PASS", "ok", 1, 1)
+    monkeypatch.setattr(estate, "github_alerts", fake)
+    monkeypatch.setattr(estate, "fetch_kev", lambda url: None)
+    monkeypatch.setattr(tokens, "pick", lambda env, cid: ("token", "x"))
+    monkeypatch.setattr(paths, "is_central", lambda: central)
+    _window(monkeypatch, scans=[{"workflow": ".github/workflows/x.yml", "languages": ["lang-a"], "added": "2026-12-23",
+                                 "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
+    M.cmd_estate(argparse.Namespace(check="EST-07", scope="", aw_state=None, manifest="", alerts_out=None, pages_out=None,
+                                    versions_out=None))
+    assert (seen["scan_windows"] is not None) is central and seen["today"]
+
+
+def test_controller_does_not_send_the_ai_to_fix_window_findings(monkeypatch, tmp_path):
+    from harnesslib.selfimprove import controller
+    (tmp_path / "rollout.yml").write_text("version: 1\ndefault: block\ngates: {}\n")
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", str(tmp_path))
+    res = {"PR-02-HX": R.Result("PR-02-HX", "FAIL", A_REASON, 0, 1, extra={"WINDOW_FINDINGS": "1"}),
+           "PR-05": R.Result("PR-05", "FAIL", "new_findings", 0, 1, new_findings=1, extra={"WINDOW_FINDINGS": "1"})}
+    assert controller.warned(res) == {"PR-02-HX"}

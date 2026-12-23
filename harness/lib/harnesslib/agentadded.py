@@ -15,8 +15,8 @@ The dates live in one registry, harness/config/agent-added.yml, read from the ha
     rules:    # a new rule inside an existing check (Semgrep rule id, Checkov HX_ id)
       - { check: PR-05, rule: harness-abp-example, added: 2026-12-23, backlog_blocks_from: 2027-02-17 }
     scans:    # a code scanning job an agent added to a workflow
-      - { workflow: .github/workflows/code-scan-extra.yml, languages: [python], added: 2026-12-23,
-          backlog_blocks_from: 2027-02-17, issue: 270 }
+      - { workflow: .github/workflows/scan-more.yml, languages: [lang-a], added: 2026-12-23,
+          backlog_blocks_from: 2027-02-17, issue: 302 }
 
 An agent writes exactly added + 56 days (the push guard and HX-BOTPR refuse anything else, and refuse a
 change to an entry that exists). A person may set any date with a reviewed change; an entry whose date
@@ -368,20 +368,31 @@ def added_targets(changed, base_root, head_root) -> list[tuple]:
     return out
 
 
-def change_problems(changed, base_root, head_root, today: date, created: date | None = None) -> list[tuple]:
+def change_problems(changed, base_root, head_root, today: date, created: date | None = None,
+                    tree_root=None) -> list[tuple]:
     """[(reason, detail)] for an agent change in the harness repo (botpr._core): every check, rule or code
     scanning job it adds needs its own new agent-added.yml entry with added the day of the change and
     backlog_blocks_from exactly added + 56 days; a new entry must name something this change adds (else it
     would give an existing check a warn window); an addition to a rule list with no window support
     (licences.yml) is a person's change. A changed or removed entry is weaken.py's window_changed.
-    today: the run's date (UTC). created: the pull request's creation date (HX-BOTPR); the guard has none."""
+    today: the run's date (UTC). created: the pull request's creation date (HX-BOTPR); the guard has none.
+    The registry is compared base to head only when the change touches it; otherwise its one version (the
+    head checkout, else tree_root: the guard's checkout, which on a later attempt holds the task's own
+    earlier entries) is both, since HX-BOTPR's base tree holds the changed files only."""
     from . import agentpaths, weaken
     fails: list[tuple] = []
-    reg_rel = next((str(c) for c in changed if (agentpaths.norm(str(c)) or "") == FILE_REL), FILE_REL)
-    head_entries, problem = _entries(_read(head_root, reg_rel))
+    reg_rel = next((str(c) for c in changed if (agentpaths.norm(str(c)) or "") == FILE_REL), None)
+    if reg_rel is not None:
+        head_text, base_text = _read(head_root, reg_rel), _read(base_root, reg_rel)
+    else:
+        head_text = _read(head_root, FILE_REL)
+        if head_text is None:
+            head_text = _read(tree_root, FILE_REL)
+        base_text = head_text
+    head_entries, problem = _entries(head_text)
     if problem:
         fails.append(("outside_category", f"{FILE_REL}: cannot be read: {problem}"))
-    base_entries, _ = _entries(_read(base_root, reg_rel))
+    base_entries, _ = _entries(base_text)
     base_targets = {t for e in base_entries for t in e.targets()}
     head_by_target = {t: e for e in head_entries for t in e.targets()}
     adds = added_targets(changed, base_root, head_root)

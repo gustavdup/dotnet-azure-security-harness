@@ -687,7 +687,7 @@ listed scanning action can read. Triggers: `pull_request`, `push` (the default b
 (`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
 not to the verdict. A person reviews and merges the pull request that adds or extends it. Each job it
 adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
-the entry's date (the Python scan of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines.
+the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines.
 
 #### `release.yml`
 

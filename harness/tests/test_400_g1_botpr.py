@@ -594,6 +594,19 @@ def test_guard_patch_applies_the_same_rule(tmp_path):
     assert B.guard_patch(repo, patch, "new-gate", harness_repo=True, go_ahead=True).ok
 
 
+def test_an_unchanged_registry_in_the_checkout_is_not_new(tmp_path):
+    """HX-BOTPR's base tree holds only the changed files while the head is the full checkout: a registry
+    the change does not touch is read once and its entries are existing ones (no window_added)."""
+    b, h, _ = trees(tmp_path, {RULES: G.HX_RULE_TEXT}, {RULES: G.HX_RULE_TEXT + G.HX_RULE_NEW,
+                                                         G.REGISTRY: G.registry(rules=[("PR-05", "harness-abp-new")],
+                                                                                added=TODAY - timedelta(days=40))})
+    assert B.judge(facts(changed_files=[RULES], **NG), b, h, True).ok
+    # the guard: the registry is only in the checkout (a later attempt's task branch), not in the patch
+    reg = G.registry(rules=[("PR-05", "harness-abp-new")])
+    repo, patch = _patch(tmp_path / "g", {RULES: G.HX_RULE_TEXT, G.REGISTRY: reg}, {RULES: G.HX_RULE_TEXT + G.HX_RULE_NEW})
+    assert B.guard_patch(repo, patch, "new-gate", harness_repo=True, go_ahead=True).ok
+
+
 def test_gather_reads_created_at():
     assert B._created("2026-12-23T08:04:33Z").isoformat() == "2026-12-23"
     assert B._created("") is None and B._created("soon") is None

@@ -674,8 +674,9 @@ self-improvement task adds enters as **block-new**:
   the check becomes a normal check like all the others.
 
 **The registry** is `harness/config/agent-added.yml` (`harnesslib/agentadded.py`, agent-locked). It is
-read from the harness's own config only, never from a product repo's settings folder, so the 56 days
-count from the day the change lands in the harness repo, one date in every repo.
+read from the harness's own config only, never from a product repo's settings folder, so a date is
+the same in every repo. The 56 days count from the day the agent writes the entry (at most a day
+before its pull request is opened); a person may move the date when the pull request merges.
 
 | Section | Entry | What the date does |
 |---|---|---|

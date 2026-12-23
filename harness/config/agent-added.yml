@@ -16,12 +16,14 @@
 # rules:  { check, rule, added, backlog_blocks_from, ... }              a Semgrep rule id or a Checkov HX_ id
 # scans:  { workflow, languages, added, backlog_blocks_from, ... }      a code scanning job (EST-07 holds its alerts)
 version: 1
-checks: []
-rules: []
+# Each section is a list; append a new entry under its key (an empty section stays a bare key, so an
+# agent's first entry is a pure addition).
+checks:
+rules:
 scans:
   - workflow: .github/workflows/code-scan-extra.yml
     languages: [python]
     added: 2026-12-23
     backlog_blocks_from: 2027-02-17
     issue: 270
-    note: "Added by a self-improvement task (DECISIONS-4.0 D13); its 29 open alerts fail EST-07 from this date"
+    note: "Added by a self-improvement task (DECISIONS-4.0 D13); its open alerts count for EST-07 from this date"
