@@ -95,7 +95,9 @@ class StopReason(str, Enum):
     OUTSIDE_CATEGORY = "outside_category"
     CHECK_WEAKENED = "check_weakened"
     NO_GO_AHEAD = "no_go_ahead"
-    PATCH_REFUSED = "patch_refused"            # engine runner: the guard refused the patch, or the push could not go ahead
+    PATCH_REFUSED = "patch_refused"            # engine runner: the guard refused the patch (or the patch is unusable)
+    PUSH_BLOCKED = "push_blocked"              # engine runner: the push could not go ahead (the default branch moved
+                                               # over the patch's files, a checkout mismatch); not a guard refusal (FIX5-7)
     INFRASTRUCTURE = "infrastructure"          # ERROR, cancelled, timed out or network after one re-run
     SAME_FAILURE = "same_failure"              # the same failure fingerprint as the attempt before
     LIMIT_ATTEMPTS = "limit_attempts"

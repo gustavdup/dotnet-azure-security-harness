@@ -31,7 +31,13 @@ TOOLS = ("none", "read", "code")
 
 
 class ProviderError(Exception):
-    """The provider could not answer, or answered outside its contract (schema, budget, timeout)."""
+    """The provider could not answer, or answered outside its contract (schema, budget, timeout).
+    limit: "turns" or "time" when the call ended because it reached its turn or time limit (the code
+    role's edits up to then are still in the working tree; FIX5-10), else ""."""
+
+    def __init__(self, *args, limit: str = ""):
+        super().__init__(*args)
+        self.limit = limit
 
 
 @dataclass
