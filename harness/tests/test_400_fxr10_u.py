@@ -513,3 +513,9 @@ def test_hx_versions_does_not_fail_a_job_with_nothing_to_update():
                "display_title": "docker in /harness - Update #9"}]
     rows = {r["id"]: r for r in V._job_rows(upd, failed, "", [], "", now, {}, {}, None, idle)}
     assert rows["docker-harness"]["state"] == "FAIL"           # a run that exists and failed is not hidden
+
+
+def test_setup_job_sees_harness_central_before_it_picks_images():
+    # image-sources runs inside setup-job.sh; the central-only actionlint pull needs HARNESS_CENTRAL there.
+    wf = (ROOT / ".github" / "workflows" / "full-scan.yml").read_text()
+    assert 'HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh"' in wf

@@ -15,8 +15,8 @@
 # it"): that is intended for the fixture app.
 #
 # Agent-locked (harness/lib/harnesslib/agentpaths.py, the agent hooks and CODEOWNERS): a
-# self-improvement task can never add an entry to close its own finding. HX-BOTPR and the push guard
-# also refuse an agent change that adds a project, solution or package manifest under one of these
+# self-improvement task can never add an entry to close its own finding. HX-BOTPR (the agent pull
+# request check) also refuses an agent change that adds a project, solution or package manifest under these
 # paths (moving a gap here would hide it). A person changes the list in a reviewed pull request.
 version: 1
 
