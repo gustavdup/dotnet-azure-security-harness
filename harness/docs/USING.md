@@ -985,7 +985,7 @@ what it shows:
 | Dashboard | Resource | What you use it for | Deployed by |
 | --- | --- | --- | --- |
 | **Action needed** | `<DASHBOARD_NAME>-action-needed` | Start here every morning: open findings, overdue items, pages, suppressions expiring, gates about to block | `setup.sh github-dashboards`, redeployed by every upgrade |
-| **Harness health** | `<DASHBOARD_NAME>-health` | Is the harness itself working: missed runs, ERRORs, versions and updates, drifted harness resources; since 4.0.0 a **Self-improvement** row (per repo: on or off, open tasks, stops in 7 days, the last weekly run, spend, limits) | `setup.sh github-dashboards` |
+| **Harness health** | `<DASHBOARD_NAME>-health` | Is the harness itself working: missed runs, ERRORs, versions and updates, drifted harness resources; since 4.0.0 a **Self-improvement** row (per repo: on or off, open tasks, stops in 7 days, the last weekly run, spend, limits) and since 4.0.0-beta.4 an **Issues** row (the harness's own issues by state and category, which need a person and why, age, opened and closed per week, agent pull request outcomes, attempts, review rounds and spend per task) | `setup.sh github-dashboards` |
 | **Pull requests and Actions** | `<DASHBOARD_NAME>-prs-actions` | Gate runs, Dependabot pull requests, Actions usage | `setup.sh github-dashboards` |
 | **Azure and Entra** | `<DASHBOARD_NAME>-azure-entra` | Azure and Entra alerts, the log tables' newest rows, the W-4c watch | `setup.sh estate-dashboard`, then the team's |
 
@@ -2438,4 +2438,8 @@ self-improvement is on.
 - The nightly writes a status row per repo; every step writes an audit row (`self_improve_event`) to
   Azure from the default branch. Rules SI-1 to SI-5 ([Alert routes reference](#alert-routes-reference))
   and the **Self-improvement** row of the Harness health dashboard read them: switch, open tasks, stops
-  in 7 days, last weekly run, spend this month.
+  in 7 days, last weekly run, spend this month. The nightly also writes one `self_improve_issue` row per
+  task issue (open, or closed in the last 8 days) and a marker row per listing; with the audit rows they
+  fill the **Issues** row: open issues by state, which need a person and why (with links), the oldest,
+  opened and closed per week, agent pull request outcomes (merged, rejected with the `si-reject` reason,
+  rolled back), and attempts, review rounds and spend per task.

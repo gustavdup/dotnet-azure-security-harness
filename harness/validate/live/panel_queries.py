@@ -122,7 +122,12 @@ def si_rows() -> list[dict]:
     """Planted self-improvement rows (harnesslib/collect.py SI_COLUMNS; switch stored as switch_state)."""
     K = _rules_kql()
     ev, st = K.si_event, K.si_status
-    dep = dict(category="dependency-fix")
+    dep, cfg = dict(category="dependency-fix"), dict(category="repo-config")
+
+    def iss(hours, run_id, **kw):
+        """A self_improve_issue row (selfimprove/health.py issue_row) of the nightly listing run_id."""
+        return dict(RecordType="self_improve_issue", repo="o/a", workflow="repo-nightly", run_id=run_id,
+                    TimeGenerated=K.ago(hours=hours), alert_title="Planted task", **kw)
     return [
         st("o/a", 30, switch_state="off", switch_reason="variable_not_on", snoozed=0, dismissed=0),
         st("o/a", 2, switch_state="on", switch_reason="on", provider="claude", code_engine="runner", start_policy="low-risk",
@@ -141,6 +146,21 @@ def si_rows() -> list[dict]:
         ev(age_min=50, stage="outcome", outcome="rejected", reason="wrong-fix", issue_number=2, pr_number=12, **dep),
         ev(age_min=40, stage="snooze", outcome="ok", reason="snoozed until 2027-01-30", issue_number=3, actor="owner"),
         ev(age_min=30, stage="dismiss", outcome="refused", reason="not_a_writer", issue_number=3, actor="someone"),
+        # beta.4 (group M): the Issues row. Run 6 is an older listing (issue 25 closed since: not "now").
+        iss(30, "6", stage="snapshot", row_count=1),
+        iss(30, "6", stage="new", issue_number=25, category="repo-config", mode="agent", opened_at=K.ago(days=9)),
+        iss(3, "8", stage="snapshot", row_count=3),
+        iss(3, "8", stage="working", issue_number=21, category="repo-config", mode="agent", opened_at=K.ago(days=4)),
+        iss(3, "8", stage="stopped", issue_number=22, category="repo-config", mode="agent", opened_at=K.ago(days=6)),
+        iss(3, "8", stage="needs-person", issue_number=24, category="repo-config", mode="issue-only", opened_at=K.ago(days=2)),
+        iss(3, "8", stage="closed", reason="completed", issue_number=25, category="repo-config", mode="agent",
+            opened_at=K.ago(days=9)),
+        ev(age_min=300, stage="issue", outcome="ok", reason="opened", issue_number=22, **cfg),
+        ev(age_min=290, stage="issue", outcome="ok", issue_number=24, source="coverage", **cfg),
+        ev(age_min=200, stage="stop", outcome="stopped", reason="same_failure", issue_number=22, **cfg),
+        ev(age_min=150, stage="ready", outcome="ok", issue_number=21, pr_number=31, **cfg),
+        ev(age_min=60, stage="outcome", outcome="merged", issue_number=23, pr_number=33, **cfg),
+        ev(age_min=55, stage="outcome", outcome="rejected", reason="rollback", issue_number=23, pr_number=33, **cfg),
         K.drill_row("D05", "FAIL", "high", "not_blocked"),
         K.drill_row("D06", "FAIL", "medium", "wrong_reason"),
         K.drill_row("E01", "PASS", "low", "blocked"),
@@ -171,7 +191,27 @@ SI_CHECKS = {
          lambda r: len(r) == 3 and _one(r, Drill="DRILL-D05", Result="not blocked") and _one(r, Drill="DRILL-D06", Result="failed")
          and _one(r, Drill="DRILL-E01", Result="blocked")),
     "Self-improvement steps (audit, newest 200)":
-        ("every planted step", lambda r: len(r) == 12),
+        ("every planted step", lambda r: len(r) == 18),
+    # beta.4 (group M): the Issues row
+    "Open harness issues by state and category":
+        ("repo-config: 1 ready for review, 1 stopped, 1 needing a person (issue 25 of the older listing left out)",
+         lambda r: _one(r, Category="repo-config", **{"Ready for review": 1, "Stopped": 1, "Needs a person": 1, "Open issues": 3})),
+    "Per repo: open, oldest, need a person":
+        ("o/a: 3 open, all 3 need a person, the oldest 6 days (issue 22)",
+         lambda r: _one(r, Repository="o/a", **{"Open issues": 3, "Need a person": 3, "Oldest issue": 22})),
+    "Issues that need a person, and why":
+        ("22 stopped (same_failure), 24 needs a person (coverage gap), 21 ready for review, never 25",
+         lambda r: _one(r, Issue=22, State="stopped") and _one(r, Issue=24, State="needs a person", Kind="coverage gap")
+         and _one(r, Issue=21, State="ready for review") and not _one(r, Issue=25)
+         and all("same_failure" in str(x.get("Why")) for x in r if x.get("Issue") == 22)),
+    "Agent pull requests: merged, rejected, rolled back":
+        ("33 rolled back, 11 merged, 12 rejected",
+         lambda r: _one(r, PR=33, Outcome="rolled back") and _one(r, PR=11, Outcome="merged") and _one(r, PR=12, Outcome="rejected")),
+    "Issue-only items routed to a person, by kind":
+        ("coverage gap 1 (issue 24), missed secret 0 (reserved)",
+         lambda r: _one(r, Kind="coverage gap", **{"Open issues": 1, "Oldest issue": 24}) and _one(r, Kind="missed secret", **{"Open issues": 0})),
+    "Attempts, AI review rounds and spend per task":
+        ("dependency-fix issue 1: 2 attempts, 0.75 USD", lambda r: _one(r, Issue=1, Attempts=2, **{"Spend (USD)": 0.75})),
 }
 
 

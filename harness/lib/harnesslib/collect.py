@@ -106,6 +106,13 @@ SEND_COLUMNS: dict[str, dict] = {
 # HARNESS_AZURE_SCHEMA by one) and writes the SI-1 to SI-5 rules on them. They never carry due or
 # route, so the overdue and paging rules cannot match them; dedup_key is the task's fingerprint.
 SI_EVENT, SI_STATUS = "self_improve_event", "self_improve_status"     # = selfimprove.names.RECORD_*
+# 4.0.0-beta.4 (group M): one row per task issue per night (the "Issues" row of Harness health), from
+# columns the table already has (schema 4, no new column): open issues now, and those closed lately.
+SI_ISSUE = "self_improve_issue"                                       # = selfimprove.names.RECORD_ISSUE
+# The issue's state, kept in the stage column of a self_improve_issue row (self-improvement rows never carry
+# state, which the alert rows use): from the issue's labels and GitHub state (selfimprove/health.py issue_row).
+# "snapshot" is the one marker row per listing (row_count: open issues), sent when none is open too.
+SI_ISSUE_STATES = ("new", "waiting", "working", "stopped", "needs-person", "closed", "snoozed", "dismissed", "snapshot")
 SI_STAGES = ("detect", "issue", "issue-review", "plan", "go-ahead", "start", "attempt", "review", "ready", "handoff",
              "stop", "outcome", "misuse", "snooze", "dismiss")    # = selfimprove.model.Stage
 # Columns that core/results.bicep did not have before 4.0.0 (type "real" is a float). Z1 added them
@@ -128,12 +135,17 @@ SI_COLUMNS: dict[str, dict] = {
     SI_EVENT: {**_COMMON, "issue_number": int, "pr_number": int, "dedup_key": str, "category": str, "stage": str,
                "actor": str, "provider": str, "model": str, "effort": str, "effort_honoured": bool, "attempt": int,
                "outcome": str, "reason": str, "check_id": str, "prompt_sha256": str, "prompt_bytes": int,
-               "spend_usd": "real", "spend_estimated": bool, "minutes": int},
+               "spend_usd": "real", "spend_estimated": bool, "minutes": int, "source": str},
     # One row per repo per night, sent when the switch is off too (the dashboard tile per repo).
     SI_STATUS: {**_COMMON, "switch": str, "switch_reason": str, "provider": str, "code_engine": str, "start_policy": str,
                 "open_tasks": int, "waiting": int, "working": int, "needs_human": int, "snoozed": int, "dismissed": int,
                 "stops_7d": int, "auto_starts_today": int, "open_agent_prs": int, "spend_day_usd": "real",
                 "spend_month_usd": "real", "last_run": str, "outcome": str},
+    # One row per task issue per night (open, or closed in the last days) and one marker row per listing.
+    # stage: the issue's state (SI_ISSUE_STATES); reason: GitHub's state_reason of a closed issue; mode: issue-only | agent;
+    # title: the issue title (stored as alert_title); opened_at: when the issue was opened (ISO time).
+    SI_ISSUE: {**_COMMON, "issue_number": int, "dedup_key": str, "category": str, "stage": str, "reason": str,
+               "mode": str, "title": str, "opened_at": str, "age_days": int, "row_count": int},
 }
 SI_OUTCOMES = frozenset({"ok", "refused", "waiting", "stopped", "merged", "rejected", "error"})
 
@@ -168,6 +180,8 @@ def si_row(record_type: str, **values) -> dict:
         raise ValueError(f"{SI_EVENT}: stage must be one of {', '.join(SI_STAGES)}")
     if record_type == SI_EVENT and "outcome" in row and row["outcome"] not in SI_OUTCOMES:
         raise ValueError(f"{SI_EVENT}: outcome must be one of {', '.join(sorted(SI_OUTCOMES))}")
+    if record_type == SI_ISSUE and row.get("stage") not in SI_ISSUE_STATES:
+        raise ValueError(f"{SI_ISSUE}: stage (the issue's state) must be one of {', '.join(SI_ISSUE_STATES)}")
     return row
 
 
@@ -953,7 +967,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("send")
     s.add_argument("--rows", required=True, help="folder with the collectors' .jsonl files (downloaded artifacts)")
     s.add_argument("--result", action="append", default=[], help="<collector>=<job result>, e.g. prs=success")
-    s = sub.add_parser("si-send", help="send self-improvement rows (self_improve_event, self_improve_status) "
+    s = sub.add_parser("si-send", help="send self-improvement rows (self_improve_event, self_improve_status, self_improve_issue) "
                                        "to HarnessResults_CL")
     s.add_argument("--rows", nargs="+", required=True,
                    help="files or folders (*.jsonl, *.json): JSON lines of rows, or a JSON object with row or rows")

@@ -689,7 +689,9 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
         line += "; issue only: a person makes this change (no AI role, no go-ahead)"
     set_status(gh, repo, n, None, [line], fields={"State": "needs a person" if signal.issue_only else "new",
                                                   "Fingerprint": fp, ROUTE_FIELD: route_key(signal)})
-    audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
+    # source: the detector (model.SignalKind), for the dashboard's issue-only items by kind (beta.4).
+    audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo,
+          source=signal.kind)
     return n
 
 
