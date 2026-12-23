@@ -83,6 +83,7 @@ rules:
   wf-docker-unpinned: "Pin the docker:// action by digest (image@sha256:...)."
   wf-action-unpinned: "Pin the action to a full 40-character commit SHA with the version in a comment (uses: owner/action@<sha> # vX.Y.Z)."
   wf-persist-credentials: "Add with: persist-credentials: false to the actions/checkout step."
+  wf-expression-injection: { what: "A run: script (or the script: of actions/github-script) expands a value an outside person sets (a pull request title, body or branch name, an issue or comment text, a commit message) with ${{ }}. GitHub pastes it into the script text before the shell runs it, so the value can run commands in the job with its token and secrets.", fix: "Pass the value through env: and read it as a quoted shell variable, for example env: TITLE: ${{ github.event.pull_request.title }} and run: echo \"$TITLE\" (process.env.TITLE in github-script). Writing ${{ env.TITLE }} in the script pastes it the same way." }
   wf-yaml: "Fix the YAML syntax; the line and column are in the message."
   wf-dependabot-drift: "Copy the value from .harness/updates.yml into .github/dependabot.yml as the message says, or change updates.yml if the new value is the one the team wants."
   wf-settings-dir: { what: "A gate caller passes another settings folder (settings-dir) than the callers on the base commit, so this pull request would be judged by settings nobody reviewed as the gate's.", fix: "Put settings-dir back to the base commit's value. To move the settings folder, change it in a pull request of its own that a repo administrator merges (harness/README.md#trust-boundaries)." }
@@ -95,7 +96,7 @@ rules:
   wf-si-untrusted: { what: "self-improve.yml checks out pull request code, or puts an event value or input into a run: script (pull_request_target runs with the default branch's secrets).", fix: "Check out the default branch or a commit the harness read through the API; pass event values through env: and quote them in the script." }
   wf-si-ai-credential: { what: "A job that runs the AI holds a GitHub write scope or a write secret, so an injected agent could write to GitHub.", fix: "Give AI jobs read scopes plus copilot-requests or id-token only; writes go in the jobs with no AI (si-push, si-assign, the controller jobs)." }
   wf-si-write-secret: { what: "The harness App key or the agent token is used by a job outside the environment harness-self-improve.", fix: "Run that job in environment: harness-self-improve (deployment branch: the default branch only), and keep the secret an environment secret, never a repo secret." }
-  wf-si-write-scope: { what: "A self-improve.yml job holds contents: write, administration: write, or default or blanket permissions.", fix: "List the scopes the job needs; pushes go through the harness App token in si-push, never the job token." }
+  wf-si-write-scope: { what: "A self-improve.yml job holds contents: write, administration: write, or default or blanket permissions.", fix: "List the scopes the job needs; pushes, and marking an agent pull request ready or back to draft, go through the harness App token (si-push, si-judge, si-publish), never the job token." }
 
   # Findings the scope and test-removal checks add (3.4.0); each finding carries the reason as its rule.
   project_outside_solution: { what: "A project file is not in the app.yml solution (or its ProjectReference closure), so it is never restored, audited for vulnerable packages, analysed or tested.", fix: "Add the project to the solution, or list it under projects_not_built in app.yml (a separate pull request: the base commit's list applies). It warns until PR-01's backlog_blocks_from date in rollout.yml, then blocks." }
@@ -261,6 +262,11 @@ reasons:
   "HX-SELFIMPROVE:credentials_missing": "Add the named secrets or variables to the harness-self-improve environment, or switch self-improvement off."
   "HX-SELFIMPROVE:agent_instructions_stale": "Run python -m harnesslib agents-md --write and merge the change."
   "HX-SELFIMPROVE:self_improve_off": "Self-improvement is off; the nightly still watches for activity while off. Nothing to do unless you want it on."
+  # HX-SELFTEST floor (4.0.0 beta.3, FIX4-5).
+  "HX-SELFTEST:tests_not_run": "Tests of the base commit that this pull request still defines did not run: something in the change (a test file that is a pytest plugin, a collection hook, a conftest change) drops them from the run. Remove that code; to retire a test, delete or rename it in the change."
+  "HX-SELFTEST:added_tests_missing": "The test files this pull request adds run in the job selftest-added, and its results are missing. Open that job's log; re-run the workflow. Each added test file name must use only letters, digits, _, ., / and -."
+  "HX-SELFTEST:added_results_mismatch": "The added test files' results name a test that is not in an added file. Something in the change wrote that job's results; remove it."
+  "HX-SELFTEST:base_tests_unreadable": "The base commit's tests could not be collected, so the pull request's run has nothing to be compared with; this is never a pass. Open the job log (step \"The base commit's tests\") and re-run the job."
   # Any check switched off in rollout.yml (4.0.0, group N4).
   "*:switched_off": "Switched off in rollout.yml (enabled: false); remove that entry to run it again."
 

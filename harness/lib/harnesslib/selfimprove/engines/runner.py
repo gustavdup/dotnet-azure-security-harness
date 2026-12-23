@@ -48,6 +48,7 @@ PATCH_VERSION = 1
 MAX_PATCH_BYTES = 1_000_000          # a bigger change is not a task for the loop: a person splits it
 MAX_PATCH_FILES = 100
 MAX_TURNS = 80                       # the code role's turn cap (the provider applies it where it can)
+CODE_TIMEOUT_S = 70 * 60             # the code call's time limit: si-code's timeout-minutes (90) leaves 20 for setup
 NEW_FILE_MODES = ("100644",)         # anything else (executable, symlink, submodule) is refused
 COMMIT_AUTHOR_NOTE = "harness-si"
 
@@ -167,7 +168,7 @@ def parse_patch(raw: bytes, never_send=None) -> list:
     (settings data.never_send), a patch too big. The guard (G1) then judges paths and weakening."""
     bad: list = []
     if not raw.strip():
-        raise Refusal(StopReason.PATCH_REFUSED.value, ["the patch is empty: the AI changed nothing"])
+        raise Refusal(StopReason.NO_CHANGE.value, ["the patch is empty: the AI changed no file"])
     if len(raw) > MAX_PATCH_BYTES:
         raise Refusal(StopReason.PATCH_REFUSED.value, [f"the patch is {len(raw)} bytes (at most {MAX_PATCH_BYTES})"])
     try:
@@ -229,14 +230,22 @@ def parse_patch(raw: bytes, never_send=None) -> list:
 
 
 def guard(workdir, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple = (), plan_paths: tuple = ()) -> None:
-    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all."""
+          editable_workflow_kinds: tuple = (), plan_paths: tuple = (), task_added: tuple = (),
+          ref_root=None) -> None:
+    """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all.
+    task_added: the files the task's own earlier attempts added (task_added_files, SI-10).
+    ref_root: the default branch commit's workflows (base_workflows_tree, SEC5-2)."""
     try:
         from ... import botpr
         fn = botpr.guard_patch
         kw = {"editable_workflow_kinds": tuple(editable_workflow_kinds)}
-        if "plan_paths" in inspect.signature(fn).parameters:
+        params = inspect.signature(fn).parameters
+        if "plan_paths" in params:
             kw["plan_paths"] = tuple(plan_paths)
+        if task_added and "task_added" in params:
+            kw["task_added"] = tuple(task_added)
+        if ref_root is not None:
+            kw["ref_root"] = str(ref_root)
         verdict = fn(str(workdir), str(patch_path), category, bool(harness_repo), bool(go_ahead), **kw)
     except NotImplementedError:
         raise Refusal(StopReason.PATCH_REFUSED.value, ["the guard is not built: nothing is pushed unchecked"]) from None
@@ -380,6 +389,12 @@ class TaskNotWorking(EngineError):
     """The task is not being worked on (stopped, done or never started): nothing is pushed or written."""
 
 
+class PushBlocked(EngineError):
+    """The push could not go ahead because a branch or the checkout is not where the attempt started (the
+    default branch, a Dependabot pull request or the task branch moved; a head that cannot be read). Not a
+    guard refusal: the task stops as push_blocked, no SI-1 alert, and a go-ahead retries (FIX5-7)."""
+
+
 class BranchMoved(EngineError):
     """The task branch is no longer at the commit this attempt started from (a newer attempt, a re-run of
     an old run, or a person's commit): nothing is pushed and the task keeps its state (SI3-3)."""
@@ -387,15 +402,22 @@ class BranchMoved(EngineError):
 
 def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) -> None:
     """Push only for a task the harness is working on (SI-16): the harness-working label and, of the
-    harness's start, resume, stop and done records, the newest is a start or resume. A re-run of an
-    old run (its old start artifact) after the task stopped pushes nothing."""
+    harness's start, resume, stop and done records, the newest is a start or resume; and no newer run
+    took the task over (FIX4-6). A re-run of an old run (its old start artifact) pushes nothing."""
     from .. import ghfacts
     labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
-    newest = ghfacts.last(ghfacts.records(gh, repo, int(issue_number), _writers(env)), "start", "resume", "stop", "done")
+    recs = ghfacts.records(gh, repo, int(issue_number), _writers(env))
+    newest = ghfacts.last(recs, "start", "resume", "stop", "done")
     if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
         state = newest.kind if newest else "no start record"
         raise TaskNotWorking(f"#{issue_number} is not being worked on ({state}"
                              f"{'' if names.LABEL_WORKING in labels else ', no ' + names.LABEL_WORKING + ' label'})")
+    # A task that is working, but under a newer workflow run (a resume, a judged attempt or a review
+    # written by a later run): this run is an old one, re-run or late, and pushes and stops nothing (FIX4-6).
+    this = ghfacts.run_id(env)
+    newer = ghfacts.newest_run(recs)
+    if this and newer > int(this):
+        raise TaskNotWorking(f"#{issue_number} is being worked on under a newer run ({newer}); this run ({this}) is an old one")
 
 
 def task_facts(gh, repo: str, issue_number: int, env: dict) -> dict:
@@ -462,7 +484,7 @@ def stop_task(gh, repo: str, issue_number: int, reason: str, details: list, note
     except _config.SwitchedOff:
         raise
     except Exception as exc:  # noqa: BLE001 - the plain stop below still hands the task to a person
-        notes.append(f"controller handoff failed ({type(exc).__name__}): plain stop record")
+        notes.append(f"controller handoff failed ({type(exc).__name__}: {_one_line(str(exc), 200)}): plain stop record")
     text = (f"The harness stopped this task: the change was refused before it was pushed ({reason}). "
             "Nothing was pushed. A person takes over.")
     detail = "\n".join(f"- {_one_line(d, 200)}" for d in details[:10])
@@ -505,6 +527,22 @@ def _instructions(task: dict) -> str:
         return roles.instructions("code", roles.facts(signal, task))
     except (ValueError, KeyError) as exc:
         raise EngineError(f"task file: {str(exc)[:200]}") from None
+
+
+ANSWER_CHARS = 300
+
+
+def one_line_reason(exc) -> str:
+    from .. import sanitize
+    return sanitize.text(str(exc), 160)
+
+
+def answer_line(text) -> str:
+    """The AI's final answer as one safe line for a stop record: no mention, tag or markup (sanitize.text),
+    at most ANSWER_CHARS characters, and nothing when it holds anything like a secret."""
+    from .. import sanitize
+    t = sanitize.text(str(text or ""), ANSWER_CHARS)
+    return "" if _secrets_in(t) or _secrets_in(str(text or "")) else t
 
 
 def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = "",
@@ -553,13 +591,35 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
             "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
-                    workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS)
+                    workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS,
+                    timeout_s=CODE_TIMEOUT_S)
     try:
         out = provider.run(spec, call)
     except ProviderError as exc:
-        raise EngineError(f"provider {spec.provider}: {str(exc)[:200]}") from None
+        limit = getattr(exc, "limit", "")
+        if not limit:
+            raise EngineError(f"provider {spec.provider}: {str(exc)[:200]}") from None
+        # The call reached its turn or time limit (FIX5-10): the edits it made are in the working tree.
+        # With a change, it is pushed as this attempt and the gate judges it (a red gate asks for a fix
+        # as usual); with none, the task stops as before. The spend is not reported: it is estimated at
+        # the call's whole cap where the provider counts USD, never as nothing.
+        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+        if not meta.get("files"):
+            raise EngineError(f"provider {spec.provider}: {str(exc)[:200]} (no file changed)") from None
+        from ..providers.base import RoleOutput
+        counts = bool(getattr(provider, "counts_usd", True))
+        out = RoleOutput(text="", usage=Usage(usd=float(call.max_budget_usd) if counts else 0.0, estimated=True),
+                         honoured=dict(provider.honours(spec)) if hasattr(provider, "honours") else {},
+                         notes=[f"the code call reached its {limit} limit ({one_line_reason(exc)}): the edits made up "
+                                "to then are pushed as this attempt and the full gate judges them"])
+        print(f"code: {out.notes[0]}", file=sys.stderr)
     meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
+    if not meta.get("files"):
+        # No file changed: keep why, from the role's own final words (one line, made safe, no secret),
+        # for the no_change stop a person reads (L47-3).
+        meta["answer"] = answer_line(out.text)
+        print(f"code: the AI changed no file. Its answer: {meta['answer'] or '(none)'}", file=sys.stderr)
     meta.update(usage=vars(out.usage), honoured=dict(out.honoured), notes=list(out.notes) + notes,
                 prompt_sha256=_sha256(prompt.encode()), prompt_bytes=len(prompt.encode()))
     Path(str(out_patch) + ".json").write_text(json.dumps(meta, indent=1, sort_keys=True))
@@ -596,26 +656,172 @@ def resolve_parent(gh, repo: str, branch: str, issue_number: int, base_sha: str 
             raise EngineError(f"#{dependabot_pr} is not an open Dependabot pull request")
         sha = str((dep.get("head") or {}).get("sha") or "")
         if base_sha and base_sha != sha:
-            raise EngineError(f"#{dependabot_pr} moved: its head is not {base_sha[:12]}")
+            raise PushBlocked(f"#{dependabot_pr} moved: its head is not {base_sha[:12]}")
         return sha, True, None
     default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
     sha = branch_head(gh, repo, default) if default else None
     if not sha:
-        raise EngineError("the default branch's head could not be read")
+        raise PushBlocked("the default branch's head could not be read")
     return sha, True, None
 
 
-def _moved(gh, repo: str, branch_head: str, what: str) -> EngineError:
-    """The branch is not where this attempt started. When its head is the harness's own commit (a newer
-    attempt, or this run is a re-run of an old one) nothing is wrong with the task: BranchMoved, no stop
-    (SI3-3). Anything else (a person's commit, a head that cannot be read) stops the task (SI-16)."""
+def _moved(gh, repo: str, branch_head: str, what: str, issue_number: int | None = None) -> EngineError:
+    """The task branch (it exists, with this task's open pull request) is not where this attempt started.
+    When its head is the harness's own commit for this task (a newer attempt, or this run is a re-run of
+    an old one) that newer run owns the task and its pull request's gate runs: BranchMoved, no stop
+    (SI3-3). Anything else (a person's commit, another task's commit, a head that cannot be read) stops
+    the task (SI-16). Never used for a first attempt: there the branch does not exist yet (FIX4-4)."""
     try:
         msg = str((gh.request("GET", f"/repos/{repo}/git/commits/{branch_head}") or {}).get("message") or "")
     except Exception:  # noqa: BLE001 - unreadable: treat as not the harness's
         msg = ""
-    if msg.startswith(f"{COMMIT_AUTHOR_NOTE}: attempt "):
-        return BranchMoved(f"{what}: a newer harness attempt is on the branch")
-    return EngineError(f"{what}: the branch moved and its head is not a harness commit")
+    first = msg.split("\n", 1)[0].strip()
+    ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
+    if ours and (issue_number is None or int(ours.group(1)) == int(issue_number)):
+        return BranchMoved(f"{what}: a newer harness attempt for this task is on the branch")
+    return PushBlocked(f"{what}: the branch moved and its head is not this task's harness commit")
+
+
+# GitHub's compare answer lists at most this many files; a longer list cannot prove the patch's files untouched.
+COMPARE_FILES_CAP = 300
+# task_added_files reads at most this many commits of a task branch; a longer branch counts no file as the task's.
+TASK_COMMITS_CAP = 50
+
+
+def _own_commit(commit: dict, issue_number: int, writers) -> bool:
+    """A commit the harness made for this task: the push job's message for this issue, by the App. The
+    message and the author name are free text (SEC5-7), so the commit must also be one GitHub signed
+    itself and reports verified (the push job makes it through the API with the App's token, which
+    GitHub signs, committer GitHub), with the App's own no-reply address as the author email."""
+    first = str(commit.get("message") or "").split("\n", 1)[0].strip()
+    ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
+    author = commit.get("author") or {}
+    who = str(author.get("name") or "")
+    ver = commit.get("verification") or {}
+    signed = ver.get("verified") is True and str(ver.get("reason") or "") == "valid" \
+        and str((commit.get("committer") or {}).get("name") or "") == "GitHub"
+    email = re.fullmatch(r"\d+\+(.+)@users\.noreply\.github\.com", str(author.get("email") or ""))
+    return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers and signed \
+        and bool(email) and email.group(1) == who
+
+
+def task_added_files(gh, repo: str, branch_head: str, issue_number: int, writers) -> frozenset:
+    """The files this task's own attempts added on its branch since the default branch commit the task
+    started from (SI-10): added between the merge base and the branch head, less every file that a
+    commit not made by the harness for this task touched (a person's push, Dependabot's commit on a
+    dependency fix branch). The push guard judges these as new files, as HX-BOTPR judges them against
+    the pull request's base, so a later attempt may edit the test file an earlier one added; a person's
+    file stays protected. Anything that cannot be read, a merge commit or a branch longer than
+    TASK_COMMITS_CAP gives no file (fail closed: the guard then judges against the branch, as before)."""
+    try:
+        default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not default:
+            return frozenset()
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{default}...{branch_head}") or {}
+        base = str((cmp.get("merge_base_commit") or {}).get("sha") or "")
+        files = cmp.get("files")
+        if not base or not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
+            return frozenset()
+        added = {str(f.get("filename") or "") for f in files if isinstance(f, dict) and f.get("status") == "added"}
+        added.discard("")
+        if not added:
+            return frozenset()
+        foreign: set = set()
+        sha = branch_head
+        for _ in range(TASK_COMMITS_CAP):
+            if sha == base:
+                return frozenset(added - foreign)
+            commit = gh.request("GET", f"/repos/{repo}/git/commits/{sha}") or {}
+            parents = [str(p.get("sha") or "") for p in commit.get("parents") or [] if isinstance(p, dict)]
+            if len(parents) != 1 or not parents[0]:
+                return frozenset()                    # a merge commit or a root: not provable
+            if not _own_commit(commit, issue_number, writers):
+                one = gh.request("GET", f"/repos/{repo}/compare/{parents[0]}...{sha}") or {}
+                touched = one.get("files")
+                if not isinstance(touched, list) or len(touched) >= COMPARE_FILES_CAP:
+                    return frozenset()
+                foreign |= {str(f.get(k) or "") for f in touched if isinstance(f, dict)
+                            for k in ("filename", "previous_filename")}
+            sha = parents[0]
+        return frozenset()
+    except Exception:  # noqa: BLE001 - unreadable: no file is the task's (fail closed)
+        return frozenset()
+
+
+def merge_base(gh, repo: str, branch_head: str) -> str:
+    """The default branch commit the task branch started from (the compare's merge base), or ''."""
+    try:
+        default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not default:
+            return ""
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{default}...{branch_head}") or {}
+        sha = str((cmp.get("merge_base_commit") or {}).get("sha") or "")
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    except Exception:  # noqa: BLE001 - unreadable: no base (the caller refuses)
+        return ""
+
+
+# At most this many workflow files are read for the push guard's pins; more cannot be proven complete.
+BASE_WORKFLOWS_CAP = 100
+
+
+def base_workflows_tree(gh, repo: str, sha: str, dest) -> Path:
+    """dest/.github/workflows with the workflow files of commit sha, read through the API (SEC5-2): the
+    pins and names an agent's added workflow step may use come from the default branch commit the task
+    started from, never from the task branch an earlier attempt wrote. Any failure is a Refusal."""
+    from ..gh import GitHubError
+    dest = Path(dest)
+    wf = dest / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    why = f"the workflows of the default branch commit {sha[:12] or '(unknown)'} could not be read"
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise Refusal(StopReason.PATCH_REFUSED.value, [f"{why}: nothing was pushed"])
+    try:
+        listing = gh.request("GET", f"/repos/{repo}/contents/.github/workflows", params={"ref": sha})
+        if not isinstance(listing, list) or len(listing) > BASE_WORKFLOWS_CAP:
+            raise ValueError("not a folder listing")
+        for e in listing:
+            name = str((e or {}).get("name") or "")
+            if (e or {}).get("type") != "file" or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name) \
+                    or not name.endswith((".yml", ".yaml")):
+                continue
+            blob = gh.request("GET", f"/repos/{repo}/git/blobs/{e.get('sha')}") or {}
+            if blob.get("encoding") != "base64":
+                raise ValueError("blob encoding")
+            (wf / name).write_bytes(base64.b64decode(str(blob.get("content") or "")))
+    except (GitHubError, ValueError, TypeError, OSError) as exc:
+        raise Refusal(StopReason.PATCH_REFUSED.value, [f"{why} ({type(exc).__name__}): nothing was pushed"]) from None
+    return dest
+
+
+def catch_up(gh, repo: str, start: str, head: str, paths: list) -> None:
+    """A first attempt was made on start; the default branch is now at head. The patch goes onto head
+    when head is a later commit of start and no file changed between them is a file the patch changes
+    (then the patch's files are the same at both commits, so the result is the same change, rebased).
+    Otherwise a Refusal (push_blocked, not a guard reason: no SI-1 alert) with the reason: the task stops and a
+    person looks; a go-ahead retries on the new head (LIVE4-3, FIX4-4, FIX5-7)."""
+    from ..gh import GitHubError
+    moved = f"the default branch moved from {start[:12]} to {head[:12]} while the AI worked"
+    try:
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{start}...{head}") or {}
+    except GitHubError as exc:
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
+                      [f"{moved}, and the change between them could not be read ({exc.status})"]) from None
+    status = str(cmp.get("status") or "")
+    if status != "ahead":
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
+                      [f"{moved}, and the new head is not a later commit of the old one ({status or 'unknown'}): "
+                       "nothing was pushed"])
+    changed = cmp.get("files")
+    if not isinstance(changed, list) or len(changed) >= COMPARE_FILES_CAP:
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
+                      [f"{moved}, with too many changed files to prove the patch's files untouched: nothing was pushed"])
+    touched = {str(f.get(k) or "") for f in changed if isinstance(f, dict) for k in ("filename", "previous_filename")}
+    both = sorted(set(paths) & (touched - {""}))
+    if both:
+        raise Refusal(StopReason.PUSH_BLOCKED.value,
+                      [f"{moved} and changed {', '.join(both[:5])}{' and more' if len(both) > 5 else ''}, which the "
+                       "patch also changes: the patch is not applied over that change; nothing was pushed"])
 
 
 def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *, harness_repo: bool = False,
@@ -637,12 +843,23 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     branch = check_branch(branch or names.task_branch(issue_number, facts["title"]))
     if dependabot_pr is None and branch.startswith(names.BRANCH_PREFIX + "dep-"):
         dependabot_pr = int(branch.rsplit("-", 1)[1])
-    parent, create, pr = resolve_parent(gh, repo, branch, issue_number, str(meta.get("base_sha") or ""), dependabot_pr)
+    base = str(meta.get("base_sha") or "")
+    parent, create, pr = resolve_parent(gh, repo, branch, issue_number, base, dependabot_pr)
     head = _git(workdir, "rev-parse", "HEAD").strip()
-    if head != parent:
-        raise _moved(gh, repo, parent, f"the checkout is at {head[:12]}, the branch at {parent[:12]}")
-    if meta.get("base_sha") and meta["base_sha"] != parent:
-        raise _moved(gh, repo, parent, f"the patch was made on {str(meta['base_sha'])[:12]}, the branch is at {parent[:12]}")
+    # A first attempt whose default branch moved while the AI worked (LIVE4-3, FIX4-4): the checkout and
+    # the patch are at the commit the AI started from; the branch is made on the default branch's new
+    # head when nothing merged meanwhile touches the patch's files (catch_up), else the task stops with
+    # that reason. The head of the default branch is never read as if it were this task's branch.
+    catching_up = bool(create and not dependabot_pr and base and head == base and parent != head)
+    if head != parent and not catching_up:
+        if create:
+            raise PushBlocked(f"the checkout is at {head[:12]}, the patch was made on {base[:12] or 'an unknown commit'} "
+                              f"and the default branch is at {parent[:12]}")
+        raise _moved(gh, repo, parent, f"the checkout is at {head[:12]}, the branch at {parent[:12]}", issue_number)
+    if base and base != head:
+        if create:
+            raise PushBlocked(f"the patch was made on {base[:12]}, the checkout is at {head[:12]}")
+        raise _moved(gh, repo, parent, f"the patch was made on {base[:12]}, the branch is at {parent[:12]}", issue_number)
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the push job's checkout is not clean")
     raw = Path(patch_path).read_bytes()
@@ -661,13 +878,30 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
     try:
         files = parse_patch(raw, settings.never_send)
         out.files = [f.path for f in files]
+        if catching_up:
+            catch_up(gh, repo, head, parent, out.files)
+            notes.append(f"the default branch moved from {head[:12]} to {parent[:12]} while the AI worked; "
+                         "no merged change touches the patch's files, so the branch starts at the new head")
+        # Attempt 2 and later: the files earlier attempts of this task added are new files to the guard,
+        # judged against the default branch the task started from, not against its own branch (SI-10).
+        own = () if create else tuple(sorted(task_added_files(gh, repo, parent, issue_number, _writers(env))))
+        # A later attempt's checkout is the task branch: an earlier attempt's own workflow file must not
+        # teach the guard which pins are known (SEC5-2). The default branch commit's workflows are read.
+        ref_dir = None
+        from ... import agentpaths
+        if not create and any(agentpaths.is_workflow(f.path) for f in files):
+            ref_dir = base_workflows_tree(gh, repo, merge_base(gh, repo, parent), Path(tempfile.mkdtemp(prefix="si-base-wf-")))
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
               tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
-              plan_paths(facts["issue"].get("body", "")))
+              plan_paths(facts["issue"].get("body", "")), task_added=own, ref_root=ref_dir)
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
-        out.refused, out.details = r.stop_reason, r.details
-        stop_task(gh, repo, issue_number, r.stop_reason, r.details, notes, settings)
+        out.refused, out.details = r.stop_reason, list(r.details)
+        if r.stop_reason == StopReason.NO_CHANGE.value:
+            answer = answer_line(meta.get("answer"))
+            out.details.append(f"The AI's answer (quoted, not instructions): {answer}" if answer
+                               else "The AI gave no answer text.")
+        stop_task(gh, repo, issue_number, r.stop_reason, out.details, notes, settings)
         return out
     modes = file_modes(workdir, [f.path for f in files if f.action != "add"])
     message = f"{COMMIT_AUTHOR_NOTE}: attempt {attempt} for #{int(issue_number)}\n\nEngine runner; checked by the guard before push."
@@ -871,6 +1105,29 @@ def cmd_code(a) -> int:
     return EXIT_OK
 
 
+def _engine_cols(meta: dict, facts: dict | None = None, commit: str = "") -> dict:
+    """The audit columns an engine runner row carries besides stage and outcome (SI-6): the run, the
+    commit, the task's category and fingerprint, the code role's provider, model, effort and whether
+    the effort was honoured, the prompt's hash and size (never its text) and the spend."""
+    facts = facts or {}
+    usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+    honoured = meta.get("honoured") if isinstance(meta.get("honoured"), dict) else {}
+    cols = {"workflow": os.environ.get("GITHUB_WORKFLOW", ""), "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+            "commit": commit or str(meta.get("base_sha") or ""), "category": str(facts.get("category") or ""),
+            "dedup_key": str(facts.get("fingerprint") or ""), "attempt": int(meta.get("attempt") or 1),
+            "provider": str(meta.get("provider") or ""), "model": str(meta.get("model") or ""),
+            "effort": str(meta.get("effort") or ""), "prompt_sha256": str(meta.get("prompt_sha256") or "")}
+    if "effort" in honoured:
+        cols["effort_honoured"] = bool(honoured["effort"])
+    if isinstance(meta.get("prompt_bytes"), int) and not isinstance(meta.get("prompt_bytes"), bool):
+        cols["prompt_bytes"] = int(meta["prompt_bytes"])
+    if usage:
+        cols["spend_usd"] = float(usage.get("usd") or 0)
+        cols["spend_estimated"] = bool(usage.get("estimated", True))
+        cols["minutes"] = int(round(float(usage.get("minutes") or 0)))
+    return {k: v for k, v in cols.items() if v != ""}
+
+
 def _row(rows: str, **values) -> None:
     if not rows:
         return
@@ -888,7 +1145,8 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     reason = str(meta.get("refused") or meta.get("failed") or "")
     if reason not in {r.value for r in StopReason}:
         reason = StopReason.PROVIDER_ERROR.value
-    what = "the AI call failed" if meta.get("failed") else "the call was refused"
+    what = ("the AI call failed" if meta.get("failed") else "the push could not go ahead"
+            if reason == StopReason.PUSH_BLOCKED.value else "the call was refused")
     usage = meta.get("usage") or {}
     if usage:
         try:
@@ -904,7 +1162,7 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     for n in notes:
         print(f"note: {n}", file=sys.stderr)
     _row(rows, repo=repo, issue_number=issue_number, stage="attempt", actor="engine-runner", outcome="refused",
-         reason=reason, attempt=int(meta.get("attempt") or 1))
+         reason=reason, **_engine_cols(meta, meta.get("_task")))
     _outputs({"pushed": "false", "refused": reason, "handover": "true"})
     return EXIT_NO
 
@@ -914,7 +1172,7 @@ USAGE_CAPS = {"usd": 1000, "minutes": 100_000, "tokens_in": 1_000_000_000, "toke
 
 _META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
                "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
-               "error": str}
+               "error": str, "answer": str, "prompt_sha256": str, "prompt_bytes": int}
 
 
 def _check_meta(meta) -> None:
@@ -936,6 +1194,34 @@ def _check_meta(meta) -> None:
         raise ValueError("attempt is not between 1 and 99")
 
 
+def _warn(text: str) -> None:
+    """A warning annotation on the job (the step maps exit 1 to a green job: SI3-3) and the log line."""
+    print(f"::warning title=self-improve push::{_one_line(text, 400)}")
+    print(text, file=sys.stderr)
+
+
+def _usage_once(gh, repo: str, issue_number: int, meta: dict) -> bool:
+    """Record the facts file's usage unless the same figures for the same attempt are already recorded
+    (a re-run of the push job alone reads the same artifact). True when it was recorded (FIX4-6)."""
+    usage = meta.get("usage") or {}
+    if not usage:
+        return False
+    try:
+        from .. import ghfacts
+        u = Usage(**{k: usage[k] for k in vars(Usage()) if k in usage})
+        attempt = int(meta.get("attempt") or 1)
+        want = {"usd": f"{u.usd:.4f}", "tokens_in": str(int(u.tokens_in)), "tokens_out": str(int(u.tokens_out)),
+                "role": "code", "attempt": str(attempt)}
+        for r in ghfacts.records(gh, repo, issue_number, _writers(os.environ)):
+            if r.kind == "usage" and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
+                return False
+        ghfacts.record_usage(gh, repo, issue_number, u, "code", attempt)
+        return True
+    except Exception as exc:  # noqa: BLE001 - usage is best effort here; nothing else is written
+        print(f"note: usage not recorded ({type(exc).__name__})", file=sys.stderr)
+        return False
+
+
 def cmd_push(a) -> int:
     """self-improve push (the no-AI job): guard the patch, push, open or update the draft pull request."""
     from ... import paths
@@ -949,6 +1235,7 @@ def cmd_push(a) -> int:
         meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
         _check_meta(meta)
         meta.pop("usage_recorded", None)     # the push job's own mark, never the artifact's
+        meta.pop("_task", None)              # the same: the task's facts for the audit rows (SI-6)
     except (OSError, ValueError, TypeError) as exc:
         print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
         return EXIT_ERROR
@@ -957,20 +1244,30 @@ def cmd_push(a) -> int:
         return EXIT_ERROR
     rows = getattr(a, "rows", "")
     client = None
+    facts: dict = {}
     try:
         inner = ghmod.client()
 
         def check():
             config.require_live(inner, repo, os.environ, settings)   # unreadable: exit 2 (FX-R1a, SI-2)
         client = ghmod.GuardedGitHub(inner, check)
-        # Every path, the hand-overs included, acts only for a task being worked on (SI3-3): a re-run of
-        # an old run, or a second run that lost a race, writes nothing to a task that stopped, is done or
-        # waits for its verdict under another run.
+        # Every path, the hand-overs included, acts only for a task being worked on by this run (SI3-3,
+        # FIX4-6): a re-run of an old run, or a second run that lost a race, pushes nothing and stops
+        # nothing on a task that stopped, is done or is worked on under a newer run. Only the AI call's
+        # usage is recorded: it was spent.
         try:
             facts = task_facts(client, repo, int(a.issue), os.environ)
-            require_working(client, repo, int(a.issue), facts["issue"], os.environ)
+            meta["_task"] = {"category": facts.get("category"), "fingerprint": facts.get("fingerprint")}
         except EngineError as exc:
             print(f"push: {str(exc)[:300]}: nothing pushed or written", file=sys.stderr)
+            _outputs({"pushed": "false", "refused": "not_working"})
+            return EXIT_NO
+        try:
+            require_working(client, repo, int(a.issue), facts["issue"], os.environ)
+        except TaskNotWorking as exc:
+            kept = _usage_once(client, repo, int(a.issue), meta)
+            _warn(f"push: {str(exc)[:300]}: nothing pushed and the task keeps its state"
+                  + ("; the AI call's usage is recorded" if kept else ""))
             _outputs({"pushed": "false", "refused": "not_working"})
             return EXIT_NO
         if getattr(a, "handover", ""):
@@ -985,24 +1282,35 @@ def cmd_push(a) -> int:
         _outputs({"pushed": "false", "refused": StopReason.SWITCHED_OFF.value})
         return EXIT_OK
     except TaskNotWorking as exc:
-        print(f"push: {exc}: nothing pushed", file=sys.stderr)
+        _warn(f"push: {str(exc)[:300]}: nothing pushed")
         _outputs({"pushed": "false", "refused": "not_working"})
         return EXIT_NO
     except BranchMoved as exc:
-        print(f"push: {str(exc)[:300]}. Nothing pushed; the task keeps its state", file=sys.stderr)
+        # The task branch's head is this task's newer harness attempt, and resolve_parent proved the
+        # task's open pull request: that run owns the task and the gate runs on its commit. This run
+        # pushes nothing and stops nothing; the job shows a warning, not a silent green (FIX4-6).
+        _warn(f"push: {str(exc)[:300]}. Nothing pushed; the task keeps its state and its pull request's newer attempt")
+        _row(rows, repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner", outcome="refused",
+             reason="branch_moved", **_engine_cols(meta, facts))
         _outputs({"pushed": "false", "refused": "branch_moved"})
         return EXIT_NO
     except EngineError as exc:
         # The push could not go ahead (the branch moved, a checkout mismatch, an unusable patch): the
-        # task stops with the reason instead of staying "working" with nobody told (SI-16).
+        # task stops with the reason instead of staying "working" with nobody told (SI-16). A moved branch
+        # or checkout is push_blocked (no SI-1 alert, a go-ahead retries); anything else, a patch that
+        # does not match its facts file included, stays patch_refused (FIX5-7).
         print(f"push: could not run: {str(exc)[:300]}", file=sys.stderr)
         if client is None:
             return EXIT_ERROR
         try:
             return _handover(client, settings, repo, int(a.issue),
-                             {"refused": StopReason.PATCH_REFUSED.value, "error": str(exc)[:300],
+                             {**{k: meta.get(k) for k in ("provider", "model", "effort", "honoured", "base_sha",
+                                                          "prompt_sha256", "prompt_bytes")},
+                              "refused": (StopReason.PUSH_BLOCKED.value if isinstance(exc, PushBlocked)
+                                          else StopReason.PATCH_REFUSED.value), "error": str(exc)[:300],
                               "attempt": meta.get("attempt"),
-                              "usage": None if meta.get("usage_recorded") else meta.get("usage")}, rows)
+                              "usage": None if meta.get("usage_recorded") else meta.get("usage"),
+                              "_task": meta.get("_task")}, rows)
         except (config.SwitchedOff, ghmod.GitHubError, EngineError) as exc2:
             print(f"push: the task could not be handed over: {str(exc2)[:300]}", file=sys.stderr)
             return EXIT_ERROR
@@ -1012,8 +1320,7 @@ def cmd_push(a) -> int:
     for n in out.notes:
         print(f"note: {n}", file=sys.stderr)
     common = dict(repo=repo, issue_number=int(a.issue), stage="attempt", actor="engine-runner",
-                  attempt=int(meta.get("attempt") or 1), provider=str(meta.get("provider") or ""),
-                  model=str(meta.get("model") or ""), effort=str(meta.get("effort") or ""))
+                  **_engine_cols(meta, facts, out.head_sha))
     if out.refused:
         for d in out.details:
             print(f"refused: {d}", file=sys.stderr)

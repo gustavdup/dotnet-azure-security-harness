@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import names
-from .model import RISK, Category, Signal, Task, Usage
+from .model import HARNESS_REPO_ONLY, RISK, Category, Signal, Task, Usage
 
 SECTIONS = ("What failed or is missing", "Evidence", "Affected", "Suspected cause and proposed approach",
             "Acceptance criteria", "Category and risk", "Limits", "Who does what")
@@ -67,6 +67,23 @@ def _defuse(s: str) -> str:
     return s
 
 
+# Code in AI text: a fenced block or an inline span whose opening backtick is not escaped.
+_AI_CODE = re.compile(r"(?<!\\)(`{3,}[^\n]*\n.*?\n`{3,}|`[^`\n]+`)", re.S)
+
+
+def _defuse_text(s: str) -> str:
+    """_defuse outside code. Inside code GitHub shows the characters as they are, where &lt; would show
+    as the five characters (SI-D1: `Repository&lt;User&gt;`); there a zero-width space after each <
+    keeps a tag or a hidden marker from forming, should GitHub read the span as text after all."""
+    out, pos = [], 0
+    for m in _AI_CODE.finditer(s):
+        out.append(_defuse(s[pos:m.start()]))
+        out.append(m.group(0).replace("<", "<\u200b"))
+        pos = m.end()
+    out.append(_defuse(s[pos:]))
+    return "".join(out)
+
+
 def code_span(value, limit: int = 200) -> str:
     """A name from outside (file, package, test) as an inline code span: inert markdown."""
     s = one_line(value, limit).replace("`", "'")
@@ -87,7 +104,7 @@ def ai_text(value, limit: int = MAX_AI_TEXT) -> str:
     # stripped first, so a first line that starts with other white space loses its heading too (SIGATE2-7)
     s = re.sub(r"(?m)^(?:[ \t]*#)+[ \t]*", "", s)      # every leading # run, however long or spaced (SI-3)
     s = re.sub(r"(?m)^[ \t]*(?:~{3,}|`{3,})", "```", s)     # every fence plain, so an open one can be closed
-    s = _defuse(s).strip()
+    s = _defuse_text(s).strip()
     if len(re.findall(r"(?m)^```", s)) % 2:
         s += "\n```"
     if len(s) > limit:
@@ -250,16 +267,20 @@ ACCEPTANCE = (
     "No check is weakened: no suppression, baseline, skip, rollout or scan scope change (HX-BOTPR).",
     "Tests cover the change.",
 )
+ACCEPTANCE_ISSUE_ONLY = "A person's change closes it: the next scan no longer reports it."
 ACCEPTANCE_BY_CATEGORY = {
     "dependency-fix": "The update's packages are at the new versions; no package is pinned back without a reason in the pull request.",
-    "missing-test": "Only new files in test projects; no existing test is changed or skipped.",
+    "missing-test": "Only new test files and test data in test folders; no existing test is changed or skipped; no test runner, build or package settings file.",
     "repo-config": "Settings are only added to; nothing existing is removed or loosened.",
     "new-gate": "The new check has unit tests, a plant that is BLOCKED and a passing control, and docs.",
     "harness-fix": "Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED.",
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",
-    "missing-test": "new files in test projects",
+    "missing-test": ("new files in test folders only: test source files, a test project file, and plain test data "
+                     "(.json, .txt, .csv, .tsv, .xml, .sql, .resx, .snap); never a test runner, build or package "
+                     "settings file (for example conftest.py, pytest.ini, package.json, tsconfig.json, "
+                     "xunit.runner.json, appsettings files, .runsettings files, Directory.Build files)"),
     "repo-config": ".github/dependabot.yml, .harness/updates.yml, .harness/app.yml (additions only)",
     "new-gate": "harness/** additions, fixture-app/**, tests, plants, docs",
     "harness-fix": "none yet: a person writes the paths here in backticks before the go-ahead (a path the AI plan names never counts)",
@@ -322,6 +343,9 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
+    elif signal.issue_only:
+        approach = (PERSON_PLAN + ": the harness asks no AI role for a plan, because no agent task may make "
+                    "this change. A person writes the approach here if it helps.")
     else:
         approach = (PLAN_MISSING + ": the `plan` role adds the suspected cause and the proposed approach here. "
                     "No work starts without a plan; a person may also write one here.")
@@ -329,7 +353,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
     if concerns:
         approach += "\n\n**Concerns from the issue review (AI, `review_issue` role):**\n\n" + "\n".join(f"- {c}" for c in concerns)
 
-    acc = [*ACCEPTANCE, ACCEPTANCE_BY_CATEGORY[cat.value]]
+    acc = [ACCEPTANCE_ISSUE_ONLY, ACCEPTANCE[1]] if signal.issue_only else [*ACCEPTANCE, ACCEPTANCE_BY_CATEGORY[cat.value]]
     acceptance = "\n".join(f"- [ ] {a}" for a in acc)
 
     paths = ", ".join(code_span(p, 120) for p in signal.allowed_paths[:30]) or DEFAULT_PATHS[cat.value]
@@ -337,12 +361,16 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
         paths = "package manifests and lock files only (in the harness repo, never the gate's own code)"
     starts = settings.starts_on_its_own(cat.value)
     cat_lines = [names.MARK_SCOPE, f"- Category: `{cat.value}`", f"- Risk: {risk} (fixed in the harness; settings cannot change it)",
-                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else ""),
-                 f"- May change: {paths}",
-                 f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts and not signal.issue_only
-                                                         else "waits for a person's `harness-go-ahead`")]
+                 f"- Found in: `{signal.repo}`" + (f"; the fix lands in `{signal.target_repo}`" if signal.target_repo else
+                                                   "; the fix lands in the harness repo, then a harness release"
+                                                   if cat in HARNESS_REPO_ONLY and not _central() else "")]
     if signal.issue_only:
-        cat_lines.append("- Issue only: the harness never starts work on this; a person fixes it.")
+        cat_lines += [f"- A person changes: {paths if signal.allowed_paths else 'what the summary above names'}",
+                      ISSUE_ONLY_LINE, f"- State: label `{names.LABEL_NEEDS_HUMAN}`; no `harness-go-ahead` is asked for or used."]
+    else:
+        cat_lines += [f"- May change: {paths}",
+                      f"- Start policy `{settings.start}`: " + ("starts on its own when the limits allow" if starts
+                                                               else "waits for a person's `harness-go-ahead`")]
     if signal.locked_class:
         cat_lines.append(f"- Locked class: `{signal.locked_class}` (can be snoozed for at most 30 days, never dismissed)")
 
@@ -436,6 +464,16 @@ def replace_sections(body: str, new_body: str, which: tuple) -> str:
 
 PLAN_SECTION = SECTIONS[3]
 PLAN_MISSING = "Not written yet"
+PERSON_PLAN = "A person makes this change"
+ISSUE_ONLY_LINE = "- Issue only: the harness never starts work on this; a person fixes it."
+
+
+def is_issue_only(body: str) -> bool:
+    """True when the issue's "Category and risk" section (harness-written, under the scope marker) says
+    a person makes the change: no AI role and no go-ahead starts work on it (controller.decide)."""
+    _h, secs, _t = split_sections(body or "")
+    text = secs.get(SECTIONS[5]) or ""
+    return names.MARK_SCOPE in text and any(ln.strip() == ISSUE_ONLY_LINE for ln in text.splitlines())
 
 
 def has_plan(body: str) -> bool:
@@ -444,7 +482,7 @@ def has_plan(body: str) -> bool:
     role failed or has not run) is no plan, and work never starts without one (controller.decide)."""
     _h, secs, _t = split_sections(body or "")
     text = (secs.get(PLAN_SECTION) or "").strip()
-    return bool(text) and not text.startswith(PLAN_MISSING)
+    return bool(text) and not text.startswith((PLAN_MISSING, PERSON_PLAN))
 
 
 def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
@@ -456,6 +494,20 @@ def _ensure_labels(gh, repo: str, wanted: list[str]) -> None:
                 gh.request("POST", f"/repos/{repo}/labels", {"name": name, "color": colour, "description": desc})
             except Exception as exc:  # noqa: BLE001 - created meanwhile (422): fine
                 if getattr(exc, "status", 0) != 422:
+                    raise
+
+
+def _hand_to_person(gh, repo: str, n: int, labels: list) -> None:
+    """harness-needs-human on, harness-waiting and an unused harness-go-ahead off."""
+    _ensure_labels(gh, repo, [names.LABEL_NEEDS_HUMAN])
+    if names.LABEL_NEEDS_HUMAN not in labels:
+        gh.request("POST", f"/repos/{repo}/issues/{n}/labels", {"labels": [names.LABEL_NEEDS_HUMAN]})
+    for lab in (names.LABEL_WAITING, names.LABEL_GO_AHEAD):
+        if lab in labels:
+            try:
+                gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{lab}")
+            except Exception as exc:  # noqa: BLE001 - already gone (404): fine
+                if getattr(exc, "status", 0) != 404:
                     raise
 
 
@@ -479,6 +531,117 @@ def create_issue(gh, repo: str, payload: dict) -> dict:
         return gh.request("POST", f"/repos/{repo}/issues", {k: v for k, v in payload.items() if k != "assignees"})
 
 
+_ROUTE_PREFIXES = ("- May change:", "- A person changes:")
+
+
+def route_lines(body: str) -> tuple:
+    """The lines of the "Category and risk" section that say who may change what: the `May change:` or
+    `A person changes:` line and the issue-only line. Two bodies with other lines here route the work
+    differently (an agent task with other paths, or a person instead of an agent)."""
+    _h, secs, _t = split_sections(body or "")
+    text = secs.get(SECTIONS[5]) or ""
+    return tuple(ln.strip() for ln in text.splitlines()
+                 if ln.strip().startswith(_ROUTE_PREFIXES) or ln.strip() == ISSUE_ONLY_LINE)
+
+
+ROUTE_FIELD = "Route"
+
+
+def route_key(signal) -> str:
+    """What the detector says about who may change what, as a short key kept in the status comment: the
+    sorted paths and issue only. A scan rewrites an issue's scope only when this changes, so a person's
+    own edit of the `May change:` line is never undone by the next scan with the same signal (FIX5-1)."""
+    raw = json.dumps([sorted(str(p) for p in signal.allowed_paths), bool(signal.issue_only)], separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def _plan_placeholder(body: str) -> bool:
+    _h, secs, _t = split_sections(body or "")
+    return (secs.get(PLAN_SECTION) or "").strip().startswith(PLAN_MISSING)
+
+
+def _started(gh, repo: str, n: int, labels: list) -> bool:
+    """Work began on the task: it is working, or the harness wrote a start, resume, attempt or review
+    record. A started task's scope is never rewritten by a scan (FIX5-1)."""
+    if names.LABEL_WORKING in labels:
+        return True
+    from . import ghfacts
+    return any(r.kind in ghfacts.WORK_START_KINDS for r in ghfacts.records(gh, repo, n))
+
+
+def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> int:
+    """The open issue with the signal's fingerprint, seen again. The evidence and the affected list are
+    always written again. When the task has not started and the detector now routes the work another way
+    (FIX5-1; SI-7 for the issues an earlier release opened):
+    - issue only now: the scope, the acceptance criteria and a plan placeholder are written again, and the
+      issue is handed to a person (harness-needs-human; harness-waiting and an unused go-ahead off);
+    - an agent task with other paths (or no longer issue only): the summary, the scope, the acceptance
+      criteria and the title are written again from the signal, the plan goes back to "Not written yet"
+      (the scan asks the text roles again), and a go-ahead given for the old scope is removed.
+    A detector that names no paths leaves a person's own `May change:` line alone. A started task keeps
+    its body: its pull request works to the scope it started with."""
+    n = found["number"]
+    labels = _labels(found)
+    old = found.get("body") or ""
+    if not splits(old):
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
+                                       "because the issue no longer has the harness's section headings"])
+        return n
+    key = route_key(signal)
+    stored = str(status_fields(gh, repo, n).get(ROUTE_FIELD) or "").strip()
+    # The detector's route changed since the harness last wrote this issue. An issue from before the key
+    # was kept has none: its body is compared once, then the key is stored.
+    moved = stored != key if stored else route_lines(old) != route_lines(body)
+    keep = {ROUTE_FIELD: key}
+    owned = bool(signal.allowed_paths) or bool(signal.issue_only) or is_issue_only(old)
+    if signal.issue_only:
+        wanted = (not is_issue_only(old) or moved or names.LABEL_NEEDS_HUMAN not in labels
+                  or _plan_placeholder(old))
+    else:
+        wanted = moved and owned
+    if wanted and not _started(gh, repo, n, labels):
+        if signal.issue_only:
+            which = (SECTIONS[1], SECTIONS[2], SECTIONS[4], SECTIONS[5]) + (
+                (PLAN_SECTION,) if _plan_placeholder(old) else ())
+        else:
+            which = SECTIONS[:6]
+        new_body = replace_sections(old, body, which)
+        patch = {"body": new_body}
+        if title and title != found.get("title"):
+            patch["title"] = title
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", patch)
+        if signal.issue_only:
+            _hand_to_person(gh, repo, n, labels)
+            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector: no agent task may make this "
+                                           "change, so a person makes it; no go-ahead is asked for or used"],
+                       fields={"State": "needs a person", **keep})
+            return n
+        dropped = []
+        for lab in (names.LABEL_GO_AHEAD,) + ((names.LABEL_NEEDS_HUMAN,) if is_issue_only(old) else ()):
+            if lab in labels:
+                try:
+                    gh.request("DELETE", f"/repos/{repo}/issues/{n}/labels/{lab}")
+                    dropped.append(lab)
+                except Exception as exc:  # noqa: BLE001 - already gone (404): fine
+                    if getattr(exc, "status", 0) != 404:
+                        raise
+        line = (f"seen again by the {signal.kind} detector with another scope: the scope, summary, acceptance "
+                "criteria and title were written again and the plan was reset (the text roles are asked again)")
+        if names.LABEL_GO_AHEAD in dropped:
+            line += f"; the `{names.LABEL_GO_AHEAD}` for the old scope was removed: give it again for the new one"
+        set_status(gh, repo, n, None, [line], fields={"State": "new", **keep})
+        return n
+    if wanted:
+        keep = {}          # started: the key stays as it was, so the change is still seen if work stops
+    new_body = replace_sections(old, body, (SECTIONS[1], SECTIONS[2]))
+    if new_body != old:
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"], fields=keep)
+    else:
+        set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector"], fields=keep)
+    return n
+
+
 def open_or_update(gh, repo: str, signal, settings) -> int:
     """The issue number: a new issue, or the open one with the same fingerprint updated (one line added).
     A closed one is reopened when its snooze or pending dismissal ended or it was closed as not
@@ -489,17 +652,7 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     found = find_by_fingerprint(gh, repo, fp)
     today = _now_text(gh)[:10]
     if found and found.get("state") == "open":
-        n = found["number"]
-        new_body = replace_sections(found.get("body") or "", body, (SECTIONS[1], SECTIONS[2]))
-        if not splits(found.get("body") or ""):
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; the evidence was not updated "
-                                           "because the issue no longer has the harness's section headings"])
-        elif new_body != (found.get("body") or ""):
-            gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector; evidence updated"])
-        else:
-            set_status(gh, repo, n, None, [f"seen again by the {signal.kind} detector"])
-        return n
+        return _update_open(gh, repo, found, signal, title, body)
     if found and found.get("state_reason") != "completed":
         n = found["number"]
         labels = _labels(found)
@@ -517,6 +670,8 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
                    fields={"Snoozed until": "", "Snoozed on": "", "Dismissed": "", "State": "reopened"})
         return n
     labels = [names.LABEL_TASK, names.category_label(signal.category)]
+    if signal.issue_only:
+        labels.append(names.LABEL_NEEDS_HUMAN)    # a person makes the change: no go-ahead is asked for
     _ensure_labels(gh, repo, labels)
     route = _route(signal)
     payload = {"title": title, "body": body, "labels": labels}
@@ -527,7 +682,10 @@ def open_or_update(gh, repo: str, signal, settings) -> int:
     line = f"opened on {today} by the {signal.kind} detector"
     if found:
         line += f"; an earlier issue for the same root cause (#{found['number']}) was closed as completed"
-    set_status(gh, repo, n, None, [line], fields={"State": "new", "Fingerprint": fp})
+    if signal.issue_only:
+        line += "; issue only: a person makes this change (no AI role, no go-ahead)"
+    set_status(gh, repo, n, None, [line], fields={"State": "needs a person" if signal.issue_only else "new",
+                                                  "Fingerprint": fp, ROUTE_FIELD: route_key(signal)})
     audit(stage="issue", outcome="ok", issue_number=n, dedup_key=fp, category=signal.category, repo=repo)
     return n
 
@@ -646,8 +804,42 @@ def load_task_file(path: Path) -> dict:
     return data
 
 
+def role_columns(rec: dict | None, spec=None) -> dict:
+    """The audit columns of a text role's row (SI-6): provider, model and effort (the record's, else the
+    settings'), whether the effort was honoured, the prompt's hash and size (never its text), the spend."""
+    rec = rec if isinstance(rec, dict) else {}
+    cols = {k: str(rec.get(k) or getattr(spec, k, "") or "") for k in ("provider", "model", "effort")}
+    honoured = rec.get("honoured") if isinstance(rec.get("honoured"), dict) else {}
+    if isinstance(honoured.get("effort"), bool):
+        cols["effort_honoured"] = honoured["effort"]
+    if rec.get("prompt_sha256"):
+        cols["prompt_sha256"] = str(rec["prompt_sha256"])
+    if isinstance(rec.get("prompt_bytes"), int) and not isinstance(rec.get("prompt_bytes"), bool) and rec["prompt_bytes"] > 0:
+        cols["prompt_bytes"] = rec["prompt_bytes"]
+    u = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
+    try:
+        if u:
+            cols["spend_usd"] = float(u.get("usd") or 0)
+            cols["spend_estimated"] = bool(u.get("estimated", True))
+            cols["minutes"] = int(round(float(u.get("minutes") or 0)))
+    except (TypeError, ValueError):
+        pass
+    return {k: v for k, v in cols.items() if v != ""}
+
+
+# Why a text role gave no answer, as the row's reason: the record's own code when it is one of these,
+# else provider_error (the provider ran and failed or its answer was refused).
+ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved")
+
+
+def role_failure_reason(rec: dict | None) -> str:
+    rec = rec if isinstance(rec, dict) else {}
+    code = str(rec.get("error") or rec.get("refused") or "")
+    return code if code in ROLE_FAILURE_REASONS else "provider_error"
+
+
 def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs: dict, task: Task | None = None,
-            failed: dict | None = None, usage: dict | None = None) -> str:
+            failed: dict | None = None, usage: dict | None = None, records: dict | None = None) -> str:
     """Put the role outputs into the issue's explanation, proposal and concerns; the rest of the body
     is rendered again from the signal. Returns the new body. failed: role -> why it gave no answer
     (said in the status comment; a missing plan keeps work from starting). usage: role -> model.Usage
@@ -692,13 +884,22 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
             "; no work starts until the issue has a plan (the next scan asks again, or a person writes one)"
             if role == "plan" else ""))
     set_status(gh, repo, issue_number, task, lines)
+    records = records or {}
+
+    def spec(role):
+        try:
+            return settings.role(role)
+        except Exception:  # noqa: BLE001 - a row without the settings' names is still a row
+            return None
     for role in used:
         audit(stage="issue-review" if role.startswith("review_issue") else ("plan" if role == "plan" else "issue"),
-              outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo)
+              outcome="ok", issue_number=issue_number, dedup_key=signal.fingerprint, category=signal.category, repo=repo,
+              **role_columns(records.get(role), spec(role)))
     for role, why in (failed or {}).items():
         audit(stage="issue-review" if role == "review_issue" else ("plan" if role == "plan" else "issue"),
-              outcome="error", reason="provider_error", issue_number=issue_number, dedup_key=signal.fingerprint,
-              category=signal.category, repo=repo)
+              outcome="error", reason=role_failure_reason(records.get(role)), issue_number=issue_number,
+              dedup_key=signal.fingerprint, category=signal.category, repo=repo,
+              **role_columns(records.get(role), spec(role)))
     return body
 
 
@@ -709,12 +910,13 @@ def cmd_publish(a) -> int:
         repo = data.get("repo") or signal.target_repo or _repo_env()
         n = int(data["issue_number"])
         task = Task.from_dict(data["task"]) if data.get("task") else None
-        outputs, failed, usage = {}, {}, {}
+        outputs, failed, usage, records = {}, {}, {}, {}
         for item in a.role_output or []:
             role, _, path = str(item).partition("=")
             if role not in ("create_issue", "review_issue", "plan") or not path:
                 raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
             rec = role_record(Path(path))
+            records[role] = rec
             why = role_failure(rec)
             if why:
                 failed[role] = why          # never published as if it were an answer
@@ -732,7 +934,8 @@ def cmd_publish(a) -> int:
             if role not in outputs and role not in failed:
                 failed[role] = "no output file (the AI job did not write one)"
         settings = _settings()
-        publish(writer(settings, repo), repo, n, signal, settings, outputs, task, failed=failed, usage=usage)
+        publish(writer(settings, repo), repo, n, signal, settings, outputs, task, failed=failed, usage=usage,
+                records=records)
         print(f"issue #{n}: published {', '.join(outputs) or 'nothing new'}")
         return 0
     return run_command("publish", go)

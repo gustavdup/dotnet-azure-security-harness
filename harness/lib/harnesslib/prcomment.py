@@ -181,6 +181,10 @@ def _fmt(template: str, f: dict, job_link: str) -> str:
     advisory becomes a link only when it holds a valid GHSA or CVE id, and the link is built from
     that id, never from the supplied value (review I4)."""
     adv = f.get("advisory") or ""
+    if not str(f.get("version") or "").strip():
+        # A tool that names no installed version (the npm and yarn audits, PR-01-JS): say nothing
+        # rather than "?" (G-1).
+        template = re.sub(r"[ ]*(?:version[ ]+)?\{version\}", "", template)
     vals = {"package": esc(f.get("package") or "the package", 120), "version": esc(f.get("version") or "?", 60),
             "severity": esc(f.get("severity") or "", 20), "job": job_link,
             "advisory": mdsafe.advisory_link(adv) or "the advisory"}
@@ -268,13 +272,20 @@ def _where(f: dict) -> str:
 
 def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bool = False, prev_assertion: str = "") -> str:
     if hint.what and hint.level == "rule":
-        return _fmt(hint.what, f, job_link)
+        # A rule hint is general; a finding about one test or project names it too (G-3: the row of a
+        # removed security test named neither the test nor the place).
+        text = _fmt(hint.what, f, job_link)
+        return f"{code(str(f['test']), 200)}: {text}" if f.get("test") else text
     if f.get("test"):
         a = f.get("assertion")
         if a and a == prev_assertion:
             return f"{code(f['test'])} failed: same message as above"
         failed = "not run (skip is not pass)" if "not run" in str(f.get("message", "")) else "failed"
         return f"{code(f['test'])} {failed}" + (f": {esc(redact(a), 300)}" if a else "")
+    if f.get("package") and check == "PR-11":
+        # A licence finding is not a vulnerability (G-4): its own message says the licence and the package.
+        msg = str(f.get("message") or "").strip()
+        return esc(redact(msg), 300) if msg else _fmt("{package} {version}: a licence the policy does not allow", f, job_link)
     if f.get("package"):
         sev = esc(f.get("severity") or ("High or Critical" if check == "PR-01" else "Moderate" if check == "PR-01-MED" else ""), 20)
         if dependabot:

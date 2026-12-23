@@ -396,12 +396,22 @@ script runs. Installed folders (`node_modules`, `wwwroot/lib` and similar) are s
   version in `package.json` instead (`"packageManager": "yarn@4.5.0"`); corepack on the runner fetches
   that version. `.yarnrc.yml` is read as YAML, as yarn reads it, so any spelling of these keys counts,
   and a `.yarnrc.yml` that does not read as YAML is a finding too.
-- The npm audit runs in a clean copy of the lock file's folder (the lock and package files only), so
+- A `.corepack.env` beside a yarn lock is a finding too and yarn is not run; the audit runs corepack
+  with `COREPACK_ENV_FILE=0` and the public registry.
+- The npm audit runs in a clean copy: the lock file and the `package.json` of every folder the lock
+  names outside `node_modules` (each workspace, wherever it is, a link read through when it stays in
+  the repo). A folder the lock names without its `package.json` is ERROR. A lock entry marked `dev`
+  that runtime dependencies reach is audited as runtime. So
   the repo's `.npmrc` (a proxy, `strict-ssl=false`, another certificate authority) never decides where
   the audit request goes. Yarn reads its settings from the repo, so for a yarn lock a proxy or
   certificate setting in `.yarnrc.yml` (`httpsProxy`, `httpProxy`, `enableStrictSsl`, `caFilePath`,
   `networkSettings` and the like), `.yarnrc` or `.npmrc` (`https-proxy`, `proxy`, `strict-ssl`,
   `cafile`) is a finding (`audit_switched_off`). A runner that needs a proxy sets it in its own config.
+- A `.yarnrc` is read as Yarn 1 reads it (`key value`, `key: value`, quoted keys, `a, b value`, a
+  JSON line). A `--` line Yarn 1 would pass to `yarn audit` (`--audit.level`, `--audit.summary`,
+  `--audit.groups`, `--level`, `--cwd`, ...) is a finding; network and output flags such as
+  `--network-timeout` and command flags for other commands (`--install.frozen-lockfile`) are not. An
+  audit summary that counts High or Critical advisories it does not list is ERROR.
 - A repo with no `package.json` shows it as not configured. A yarn 2 or later repo needs corepack on
   the runner; without it the step reports ERROR `audit_could_not_run`, never a pass.
 - An exception is a PR-01-JS suppression by GHSA id with an owner, a different approver and an expiry.
@@ -468,7 +478,8 @@ configured.
 HX-BOTPR (4.0.0, always blocks) judges every pull request by an agent or a bot: an author of type Bot,
 a login in `HARNESS_AGENT_LOGINS`, or a person's pull request on a branch the harness reserves for
 agents (`harness-si/`, `copilot/`). Dependabot's own pull requests are not judged unless an agent
-commit is on them. Identity comes from the event payload and the API only; labels never count. In the
+commit is on them. A commit that is already on the default branch (reviewed and merged there, such as in a
+pull request that merges the default branch into another branch) does not count. Identity comes from the event payload and the API only; labels never count. In the
 harness repo HX-BOTPR is decided by the base commit's code before any pull request code runs.
 
 | Reason | What it means | What a person does |
@@ -479,8 +490,12 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 | `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
-The one exception for workflows: in the harness repo, with a person's go-ahead, an agent may add values
-(never remove or change) to a code scanning workflow's `with:` block or matrix. Agent hooks for
+Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
+`new-gate` or `harness-fix` task: an agent may add values (never remove or change) to a code scanning
+workflow's `with:` block or matrix, and, when the task's "May change:" line names the file, it may add
+a workflow or add jobs and steps to one that is not locked, using only pinned actions from
+`harness/config/agent-workflow-actions.yml`, no `run:` step and no secrets (SELF-IMPROVEMENT.md,
+"Workflows an agent may add to"). The runner's guard refuses anything else before it is pushed. Agent hooks for
 Copilot and Claude Code (`harness/selfimprove/hooks/`) refuse the same paths while the agent works;
 they are a belt, HX-BOTPR is the control. A revert pull request the harness opened after a person's
 `si-rollback` label is recognised when it is exactly the revert of that merge; a person reviews and
@@ -663,6 +678,15 @@ The Full security scan, by hand only. Trigger: `workflow_call` (the product call
 
 The same scan for the harness repo itself. Trigger: `workflow_dispatch`.
 
+#### `code-scan-extra.yml`
+
+Harness repo only, and only once a self-improvement task adds it: extra code scanning for the harness
+repo's own files, added by an agent under the additive rule when the coverage check finds a gap a
+listed scanning action can read. Triggers: `pull_request`, `push` (the default branch) and `schedule`
+(cron `23 5 * * 1`, Mondays 05:23 UTC). Each job reads the code and writes code scanning results only
+(`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
+not to the verdict. A person reviews and merges the pull request that adds or extends it.
+
 #### `release.yml`
 
 Releases a harness version in two approved steps. Trigger: `workflow_dispatch`. Inputs: `version` (as
@@ -690,12 +714,16 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
 - `schedule` (weekly): the scan with every detector, the health check and the status row;
 - `workflow_dispatch`, inputs `task` (`scan`, `manual`, `report` for the monthly lessons, `health`),
   and for `manual` either `category` and `text` (a short request) or `issue` (an existing issue
-  number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty);
+  number); a manual request counts only from a person in `go_ahead_by` (repo admins when empty), and
+  one that is not taken (who asked, a category that is not one of the five, no text and no issue)
+  says why in the detect step's log and the run's summary;
 - `workflow_run` (completed): a gate run on an agent pull request (judge the attempt), a red gate run
   on a Dependabot pull request (the dependency fix), a red nightly (a check that keeps reporting
   ERROR);
 - `issues` (labeled): `harness-go-ahead`, `harness-raise:attempts`, `harness-raise:budget`,
-  `harness-improve`, `si:snooze`, `si:wontfix`;
+  `harness-improve`, `si:snooze`, `si:wontfix`. A person can only add a label that exists:
+  `repo-baseline plan --apply` creates them all, and so does the first scan that finds something
+  (the triage job, missing ones only); `doctor` and the health check name the missing ones;
 - `issue_comment` (created): `/snooze` and `/wontfix`;
 - `pull_request_target` (opened, synchronize, reopened, closed, labeled) on agent heads only
   (`harness-si/`, `copilot/`): approving the agent's held workflow runs after the guard passes (engine
@@ -727,7 +755,8 @@ read-only repo permissions and only the credential of the provider the settings 
 `HARNESS_SI_FOUNDRY_RESOURCE`); they hold no GitHub write credential. A job with no AI (`si-push`,
 `si-rollback`) pushes and opens pull requests with the harness GitHub App (`HARNESS_SI_APP_ID`,
 `HARNESS_SI_APP_PRIVATE_KEY`); `si-judge` and `si-publish` (no AI either, also in the environment)
-mark a pull request ready with an App token scoped to pull requests only, or with
+mark a pull request ready, and put it back to draft, with an App token scoped to Pull requests and
+Contents write (GitHub refuses both calls without Contents write), or with
 `HARNESS_SI_AGENT_TOKEN` for engine `cloud-agent`, so the final gate run starts; `si-assign` hands the
 task to the Copilot cloud agent with `HARNESS_SI_AGENT_TOKEN`. The audit rows go to Azure from `si-send` (environment `harness-main`,
 Azure identity only, never on `pull_request_target`). It also reads `HARNESS_SI_WRITER_LOGINS` and
@@ -1040,6 +1069,7 @@ The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIE
 | `HARNESS_SI_ANTHROPIC_API_KEY` | Environment `harness-self-improve` only | Provider `claude` with a key | With `claude` |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` | Environment `harness-self-improve` only | Provider `claude-subscription`: a token from `claude setup-token`, tied to the person who made it and their Claude plan's limits; lasts one year | With `claude-subscription` |
 | `HARNESS_SI_APP_PRIVATE_KEY` | Environment `harness-self-improve` only | The harness GitHub App's private key (engine `runner`) | With `runner` |
+| `HARNESS_SI_VARS_TOKEN` | Environment `harness-self-improve` only | A fine-grained token with Variables: read on the repo, nothing else: the self-improvement jobs read `HARNESS_SELF_IMPROVE` now with it, so switching off stops a run in progress | Optional; without it switching off acts from the next run |
 | `HARNESS_DRILL_TOKEN` | Environment `harness-drills`, harness repo | The scheduled drills on the test repos (fine-grained, those repos only: Contents, Pull requests and Workflows read and write; Actions and Metadata read) | For the drills |
 
 A self-improvement secret at repo or organisation level is refused: repo-baseline's
@@ -1323,8 +1353,8 @@ key is optional; a key left out takes the harness default (`harness/config/self-
 `version`, `enabled` (false), `provider`, `code_engine`, `start`, `roles`, `categories`, `per_issue`,
 `limits`, `go_ahead_by`, `handoff_to`, `data` (`approved_by`, `approved_on`, `never_send` globs of files
 never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead). Harness
-only: `agent_editable_workflows` (kinds of workflow an agent may add values to in the harness repo, with
-a go-ahead; today `code-scanning`), never read from a repo's own file. Every key and value:
+only: `agent_editable_workflows` (the workflow exceptions for agents in the harness repo, with a
+go-ahead: `code-scanning` and `additive`), never read from a repo's own file. Every key and value:
 [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps). Agent-locked.
 
 #### `self-improve-ignores.yml`
@@ -1376,6 +1406,13 @@ suppression). Harness only: `key_file_extensions`, `pem_private_key_marker`,
 
 Harness only. Keys: `workflows` (every check per workflow, with owner, response card, job and title) and
 `skip_allowlist` (checks allowed to report SKIPPED, each with a reason and expiry).
+
+#### `agent-workflow-actions.yml`
+
+Harness only, agent-locked. The actions an agent may add to a workflow in the harness repo (additive
+rule). Keys: `version`, `actions` (each: `uses`, `inputs` with the pattern each value must match,
+`list_inputs`, `require`, `new_jobs_only`) and `pins` (`action`, `sha`: a commit id allowed besides
+those the base commit's workflows already pin). A person adds an action by a reviewed pull request.
 
 #### `fix-hints.yml`
 
@@ -1639,6 +1676,35 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
 `advisory-watch` to `repo-watch` in `alert-routes.yml`. The new checks start in warn mode until 2027-01-21
 ([Gate modes](#gate-modes)).
 
+**Upgrading from 4.0.0-beta.2 to 4.0.0-beta.3**, for a product repo on the beta channel, in this order:
+
+1. Before the upgrade, search your own workflows (not the harness callers) for `${{ github.event...`
+   or `${{ github.head_ref }}` inside a `run:` script. WF-02 now reports that as expression injection
+   (`wf-expression-injection`) and a new WF-02 finding blocks, the upgrade pull request first. Move
+   each value to the step's `env:` and use the variable in the script, or record the existing ones with
+   `harnesslib wf-baseline`.
+2. `install-callers --version 4.0.0-beta.3 --apply` (above) re-pins the callers. In both
+   self-improvement callers (`self-improve.yml`, `self-improve-pr.yml`) it also adds the line
+   `HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}` under `secrets:` (`secret` in its
+   output): an environment secret reaches a harness job only when the caller passes it by name. A
+   caller kept by hand needs that line added the same way; `self-improve doctor` names a caller that
+   lacks it.
+3. Optional: the owner makes a fine-grained token with Variables: read on this repo, nothing else,
+   and stores it as the secret `HARNESS_SI_VARS_TOKEN` of the environment `harness-self-improve`, never
+   at repo level ([Two switches](#two-switches-both-off-by-default)). Without it nothing breaks:
+   switching off acts from the next run.
+4. No App permission changes; the other callers need no change by hand.
+5. With self-improvement in use, run `python -m harnesslib agents-md --write` and merge the change
+   ([Agent instructions](#agent-instructions-agents-md)): without the block in `AGENTS.md` the
+   nightly HX-SELFIMPROVE fails.
+6. The first gate run after the upgrade is the first run of the new yarn audit path for a repo with
+   `yarn.lock`: expect the same findings as before. An ERROR there means the audit could not run.
+7. Open self-improvement issues follow the detector on the next scan while no work has started on
+   them: an issue whose scope changed gets the new scope, a reset plan (the plan role is asked again)
+   and loses a go-ahead given for the old scope; an issue-only issue an earlier beta opened moves to
+   the person's state (`harness-needs-human`). A task that started keeps its scope. Stopped draft pull
+   requests from beta.2 are not migrated: close them, or take them over.
+
 ### Beta releases (opt in)
 
 A harness beta is a pre-release `vX.Y.Z-beta.N`. Betas never reach a repo on the stable channel
@@ -1782,7 +1848,7 @@ Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [READM
 | `BASELINE_TOKEN` / `ESTATE_READER_TOKEN` | GitHub secret | Fine-grained token, read only | The nightly's readers |
 | `ESTATE_GITHUB_TOKEN`, `ESTATE_DEPLOYMENTS_TOKEN` | GitHub secrets, harness repo | Read only | GH-ORG, EST-09, EST-05 |
 | The job token (`GITHUB_TOKEN`) | Every job | Least privilege per job; pull request jobs read only | Set by GitHub |
-| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Actions read, Metadata read; Workflows write only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready (a token scoped to pull requests only), so the final gate run starts; its jobs run no AI |
+| The harness GitHub App (4.0.0, self-improvement engine `runner`) | Installed on the repos; `HARNESS_SI_APP_ID` (variable), `HARNESS_SI_APP_PRIVATE_KEY` (environment `harness-self-improve`) | Contents write, Pull requests write, Issues write, Actions read, Metadata read; Workflows write only on the harness repo; never Administration or Actions write | Pushes the checked patch to `harness-si/` branches and opens the draft pull request; marks it ready and puts it back to draft (a token scoped to Pull requests and Contents write: GitHub refuses both calls without Contents write), so the final gate run starts; its jobs run no AI |
 | `HARNESS_SI_AGENT_TOKEN` (4.0.0, engine `cloud-agent`) | Environment `harness-self-improve` | A person's fine-grained token (a dedicated machine user with a Copilot seat is best): selected repos, Metadata read, Actions, Contents, Issues and Pull requests read and write | Starts the Copilot cloud agent (GitHub accepts no App token for that); never in a job that runs AI or pull request code |
 | The self-improvement AI credential | Environment `harness-self-improve` | Copilot: the job token (`copilot-requests: write`) or `HARNESS_SI_COPILOT_TOKEN`; Claude: `HARNESS_SI_ANTHROPIC_API_KEY`; Claude subscription: `HARNESS_SI_CLAUDE_OAUTH_TOKEN`; Foundry: OIDC, Cognitive Services User on one resource | The model calls; no GitHub write |
 | `HARNESS_DRILL_TOKEN` (4.0.0) | Environment `harness-drills`, harness repo | Fine-grained, the drill test repos only | The scheduled drills |
@@ -2018,7 +2084,7 @@ after `releasecheck verify` says OK; tags are permanent). (4) **Publish**: run `
 
 Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`, and since 4.0.0 the
 self-improvement helpers `ai-role.sh`, `si-route.sh`, `si-start-record.sh`, `si-parent.sh`,
-`si-dependabot.sh`) are run by the workflows, never by people. The agent hooks in
+`si-exclude.sh`, `si-dependabot.sh`) are run by the workflows, never by people. The agent hooks in
 `harness/selfimprove/hooks/` are loaded by Copilot and Claude Code inside the self-improvement jobs.
 
 ## 26. Troubleshooting and FAQ
@@ -2182,6 +2248,14 @@ Once a week (and on a few events) the harness looks for its own gaps and breakag
 Pipeline and workflow gaps (workflow hardening), secrets and the build are locked classes: the harness
 opens an issue for a person and an agent never changes them.
 
+A missing Dependabot entry names both `.github/dependabot.yml` and the update settings file the gate
+compares it with (`.harness/updates.yml`): the fix adds an entry to one and a matching job to the
+other. A coverage gap whose fix lives only where no agent task may write (a workflow, another
+agent-locked file, a repository setting such as the code scanning default setup) is opened for a
+person: the issue says "A person changes:" and why, gets `harness-needs-human`, uses no AI role and
+asks for no go-ahead (a `harness-go-ahead` added anyway is removed with the reason). With the shipped
+workflows every language code scanning gap is such an issue.
+
 For each root cause it opens **one issue** (label `harness-si` and `si:<category>`, never two for the
 same cause, and a closed one is not reopened for `reopen_cooldown_days`). Then:
 
@@ -2216,9 +2290,18 @@ Either switch off means no AI call, no issue, no pull request and no comment.
 
 **Kill switch.** `harness/azure/setup.sh self-improve off` (or set `HARNESS_SELF_IMPROVE` to anything
 but `on` in the repo's variables). It is never refused: every repo is tried, and the ones that could not be
-switched are listed at the end (exit 1). It takes effect at the next run, and in a run in progress at
-the first job that starts with the new value: each job reads the switch as it starts (from `vars`;
-a job token cannot read the variables API) and checks it before it writes. A Copilot cloud agent session already running is not stopped by
+switched are listed at the end (exit 1). It takes effect at the next run. GitHub fixes `vars` when a
+run starts (seen live: a job that started after the switch went off still read `on`), and a job
+token cannot read the variables API, so a run in progress stops only with the optional reader token
+`HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the repo, in the environment
+`harness-self-improve`, and passed by name by both self-improvement callers): then the jobs that call
+the AI or push (`si-roles`, `si-publish`, `si-code`, `si-push`, `si-assign`, `si-approve-runs`, `si-judge` and `si-review`) read the switch now, first thing and again before each write, and stop there
+when it is off. The other writing jobs (`si-triage` (opens and updates issues), `si-decide` (the start record and labels), `si-outcome`, `si-rollback`, `si-ignore` and `si-report`) are not in that environment and still act on the
+value the run started with: a scan in the same minute can still open its issues, and a go-ahead run
+can still write its start record. Without the token, cancel the run in progress: `gh run cancel <run
+id>` (each such job prints the command). The token is a fine-grained token that expires: when it
+has expired or lost Variables: read, every job above fails red at its switch read; make a new one
+and store it in the environment. A Copilot cloud agent session already running is not stopped by
 the variable: stop it in the repo's Agents tab; the harness ignores what it pushes from then on.
 Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 
@@ -2271,7 +2354,9 @@ is assigned (SI-3). To give it more, a person in `go_ahead_by` adds `harness-rai
 attempts, never past 6) or `harness-raise:budget` (doubles the budget and the minutes).
 
 Overall (`limits`): `auto_starts_per_day` 3, `auto_starts_per_week` 8, `open_agent_prs` 2,
-`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30. When
+`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30.
+Signals an agent task may act on take the `issues_per_run` slots first; issue-only ones (a person
+makes the change, for example a `new-gate` gap found in a product repo) come after them. When
 one is reached new tasks wait for a person's go-ahead, and the status comment says which limit (for
 example "automatic starts today: 3 of 3"). A day is the UTC calendar day, a week the last 7 days, a
 month the UTC calendar month.
@@ -2305,8 +2390,9 @@ days ahead).
   `si-reject:style` or `si-reject:other` (a person's label only).
 - **Monthly lessons**: one issue per month, kept current, with the agent pull requests per category
   (merged, rejected, rolled back), the reasons given and proposed instruction changes for a person to
-  make. No AI call; the harness changes nothing itself. `workflow_dispatch` with `task: report` runs it
-  on demand.
+  make. No AI call; the harness changes nothing itself. The weekly run writes it in the first week of
+  a month, for the month before; `workflow_dispatch` with `task: report` on any other day writes the
+  current month so far, and the job's notice says so.
 
 ### Agent instructions (agents-md)
 

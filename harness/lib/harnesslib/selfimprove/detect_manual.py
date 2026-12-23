@@ -85,15 +85,36 @@ def _agent_logins(gh, repo: str) -> set:
     return {x.strip().lower() for x in re.split(r"[,\s]+", value) if x.strip()}
 
 
-def _allowed(ctx, login: str, user_type: str = "") -> bool:
-    if not login or login.endswith("[bot]") or user_type == "Bot":
-        return False
+def _not_taken(ctx, why: str) -> list:
+    """A request that is not taken says why (FX-R4 LIVE4-10): a line in the signals file's no_input,
+    the detect step's log and the run summary, instead of a silent "0 signals". Facts only (logins,
+    the category name), never the request's own words."""
+    ctx.notes.append(f"manual request not taken: {why}")
+    return []
+
+
+def _safe(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.:\-\[\]]", "?", str(value or ""))[:60]
+
+
+def _refusal(ctx, login: str, user_type: str = "") -> str:
+    """"" when this person may ask, else why not."""
+    if not login:
+        return "the event names no person"
+    if login.endswith("[bot]") or user_type == "Bot":
+        return f"{_safe(login)} is a bot"
     if login.lower() in _agent_logins(ctx.gh, ctx.repo):
-        return False
+        return f"{_safe(login)} is an agent identity ({names.VAR_AGENT_LOGINS})"
     perm = permission(ctx.gh, ctx.repo, login)
     if ctx.settings.go_ahead_by:
-        return login.lower() in {x.lower() for x in ctx.settings.go_ahead_by} and perm in WRITE
-    return perm == "admin"
+        if login.lower() not in {x.lower() for x in ctx.settings.go_ahead_by}:
+            return f"{_safe(login)} is not in go_ahead_by of .harness/self-improve.yml"
+        return "" if perm in WRITE else f"{_safe(login)} has no write access to the repo"
+    return "" if perm == "admin" else f"{_safe(login)} is not a repo admin (go_ahead_by is empty: only admins may ask)"
+
+
+def _allowed(ctx, login: str, user_type: str = "") -> bool:
+    return not _refusal(ctx, login, user_type)
 
 
 def _default_category(ctx) -> str:
@@ -110,11 +131,16 @@ def _signal(ctx, category: str, identity: str, title: str, evidence: list, links
 def _from_dispatch(ctx, ev: dict) -> list:
     inputs = ev.get("inputs") or {}
     sender = ev.get("sender") or {}
-    if not _allowed(ctx, str(sender.get("login", "")), str(sender.get("type", ""))):
-        return []
+    # A dispatch of another task (scan, report, health) is no request: nothing to say about it.
+    asked = str(inputs.get("task") or "").strip() == "manual" or any(
+        str(inputs.get(k) or "").strip() for k in ("text", "issue"))
+    say = _not_taken if asked else (lambda _ctx, _why: [])
+    why = _refusal(ctx, str(sender.get("login", "")), str(sender.get("type", "")))
+    if why:
+        return say(ctx, why)
     category = str(inputs.get("category") or "").strip() or _default_category(ctx)
     if category not in names.CATEGORIES:
-        return []
+        return say(ctx, f"category '{_safe(category)}' is not one of {', '.join(names.CATEGORIES)}")
     issue = str(inputs.get("issue") or "").strip()
     text = str(inputs.get("text") or "").strip()
     if issue:
@@ -122,7 +148,8 @@ def _from_dispatch(ctx, ev: dict) -> list:
             raise Refused("the dispatch input issue is not an issue number: not taken")
         return _from_issue_number(ctx, int(issue), category, str(sender.get("login")))
     if not text:
-        return []
+        return say(ctx, "the dispatch inputs text and issue are both empty: write the request in text, "
+                               "or give an issue number")
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
     return [_signal(ctx, category, f"manual:request:{digest}", f"Manual request ({category}) from a maintainer",
                     _quoted(text), [], {"requested_by": str(sender.get("login"))})]
@@ -137,14 +164,16 @@ def _from_issue_number(ctx, number: int, category: str, requested_by: str) -> li
         raise Refused(f"issue #{number} could not be read (GitHub {exc.status}): not taken, no task opened") from None
     if not isinstance(issue, dict):
         raise Refused(f"issue #{number} could not be read: not taken, no task opened")
-    if "pull_request" in issue or names.LABEL_TASK in [lb.get("name") for lb in issue.get("labels") or []]:
-        return []
+    if "pull_request" in issue:
+        return _not_taken(ctx, f"#{number} is a pull request, not an issue")
+    if names.LABEL_TASK in [lb.get("name") for lb in issue.get("labels") or []]:
+        return _not_taken(ctx, f"issue #{number} is already a self-improvement task ({names.LABEL_TASK})")
     author = issue.get("user") or {}
     login = str(author.get("login", ""))
     if not login or login.endswith("[bot]") or author.get("type") == "Bot":
-        return []
+        return _not_taken(ctx, f"issue #{number} was opened by a bot")
     if permission(ctx.gh, ctx.repo, login) not in WRITE:
-        return []
+        return _not_taken(ctx, f"the author of issue #{number} has no write access to the repo")
     title = _quoted(issue.get("title"), "Issue title: ", 1, f"issue #{number}")
     body = _quoted(issue.get("body"), "Issue body: ", MAX_REQUEST_LINES - 2, f"issue #{number}")
     if not title and not body:
@@ -159,8 +188,9 @@ def _from_label(ctx, ev: dict) -> list:
     if ev.get("action") != "labeled" or (ev.get("label") or {}).get("name") != names.LABEL_IMPROVE:
         return []
     sender = ev.get("sender") or {}
-    if not _allowed(ctx, str(sender.get("login", "")), str(sender.get("type", ""))):
-        return []
+    why = _refusal(ctx, str(sender.get("login", "")), str(sender.get("type", "")))
+    if why:
+        return _not_taken(ctx, f"label {names.LABEL_IMPROVE}: {why}")
     issue = ev.get("issue") or {}
     labels = [lb.get("name", "") for lb in issue.get("labels") or []]
     cats = [lb[len(names.CATEGORY_LABEL_PREFIX):] for lb in labels if lb.startswith(names.CATEGORY_LABEL_PREFIX)
@@ -171,13 +201,17 @@ def _from_label(ctx, ev: dict) -> list:
 
 def detect(ctx) -> list:
     ev = ctx.event or {}
-    if ctx.gh is None or not ev:
+    if not ev:
         return []
+    asked = (str((ev.get("inputs") or {}).get("task") or "") == "manual"
+             or (ev.get("label") or {}).get("name") == names.LABEL_IMPROVE)
+    if ctx.gh is None:
+        return _not_taken(ctx, "GitHub cannot be read here, so who asked cannot be checked") if asked else []
     try:
         if "inputs" in ev and ev.get("inputs") is not None and "label" not in ev:
             return _from_dispatch(ctx, ev)
         if ev.get("issue") and ev.get("label"):
             return _from_label(ctx, ev)
-    except GitHubError:
-        return []      # cannot check who asked: not taken
+    except GitHubError as exc:
+        return _not_taken(ctx, f"GitHub {exc.status}: who asked could not be checked") if asked else []
     return []

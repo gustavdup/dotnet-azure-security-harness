@@ -148,14 +148,20 @@ def test_policy_lock_table_change_is_protected_even_when_larger(tmp_path):
 # ---------------------------------------------------------------- the workflow exception
 
 
-SCAN = G.CODESCAN
-WIDER = SCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")
+# SEC5-1 (beta.3): kind code-scanning is the additive rule narrowed to D5's shape, never a way around
+# it, so the values must be ones the input allowlist names and the May change line must name the file.
+SCAN = G.CODESCAN.replace("language: [lang-a]", "language: [ruby]").replace("jobs:\n", "permissions: {}\njobs:\n", 1).replace(
+    "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    timeout-minutes: 30\n").replace(
+    "      - uses: actions/checkout@1111111111111111111111111111111111111111\n",
+    "      - uses: actions/checkout@1111111111111111111111111111111111111111\n        with:\n          persist-credentials: false\n")
+WIDER = SCAN.replace("language: [ruby]", "language: [ruby, python]")
 KINDS = ("code-scanning",)
 
 
 def wf(tmp_path, after, before=SCAN, rel=".github/workflows/scan.yml", **kw):
     b, h, ch = trees(tmp_path, {rel: before}, {rel: after})
-    f = facts(changed_files=ch, category="new-gate", go_ahead=kw.pop("go_ahead", True))
+    f = facts(changed_files=ch, category="new-gate", go_ahead=kw.pop("go_ahead", True),
+              allowed_paths=kw.pop("allowed_paths", [rel]))
     return B.judge(f, b, h, kw.pop("harness_repo", True), kw.pop("kinds", KINDS))
 
 
@@ -183,7 +189,9 @@ def test_workflow_value_added_in_the_harness_repo_with_go_ahead(tmp_path):
     assert wf(tmp_path, WIDER).ok
     with_more = SCAN.replace("          languages: ${{ matrix.language }}\n",
                              "          languages: ${{ matrix.language }}\n          queries: security-extended\n")
-    assert wf(tmp_path / "2", with_more).ok
+    # SEC5-1: a new key in an existing with: block is no longer part of the exception (D5 let any key
+    # through that was not on a short deny list); only a list input of a listed action may gain values.
+    assert not wf(tmp_path / "2", with_more).ok
 
 
 @pytest.mark.parametrize("after,kw", [
@@ -196,12 +204,14 @@ def test_workflow_value_added_in_the_harness_repo_with_go_ahead(tmp_path):
     (WIDER.replace("  push:\n", "  pull_request_target:\n  push:\n"), {}),
     (WIDER.replace("      security-events: write\n", "      security-events: write\n      contents: write\n"), {}),
     (WIDER.replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    environment: prod\n"), {}),
-    (SCAN.replace("language: [lang-a]", "language: []"), {}),
+    (SCAN.replace("language: [ruby]", "language: []"), {}),
+    (WIDER, dict(allowed_paths=[])),                       # SEC5-1: no May change line for it
+    (SCAN.replace("language: [ruby]", "language: [ruby, lang-b]"), {}),   # SEC5-1: not in the allowlist
     (SCAN.replace("          languages: ${{ matrix.language }}\n",
                   "          languages: ${{ matrix.language }}\n          config-file: ./skip.yml\n"), {}),
     (SCAN.replace("          languages: ${{ matrix.language }}\n",
                   "          languages: ${{ matrix.language }}\n          token: ${{ secrets.X }}\n"), {}),
-    (SCAN.replace("language: [lang-a]", "language: [lang-a, '${{ github.event.pull_request.title }}']"), {}),
+    (SCAN.replace("language: [ruby]", "language: [ruby, '${{ github.event.pull_request.title }}']"), {}),
     (SCAN.replace("init@2222222222222222222222222222222222222222", "init@v3"), {}),
     (SCAN.replace("actions/checkout@1111111111111111111111111111111111111111", "evil/checkout@1111111111111111111111111111111111111111"), {}),
 ])
@@ -419,3 +429,54 @@ def test_reasons_are_the_contract():
     v = B._verdict([("no_task", "x"), ("check_weakened", "y")])
     assert v.reason == "check_weakened" and v.reason in model.BOTPR_REASONS
     assert json.dumps(v.details)
+
+
+# ---------------------------------------------------------------- commits already on the default branch
+
+
+AGENT_SHA, PERSON_SHA = "a" * 40, "b" * 40
+
+
+def _link_pr(tmp_path, *, author="alice", author_type="User", head_ref="chore/link-main", base_ref="feature/next",
+             commits=(), on_default=(AGENT_SHA,), default_in_event=True, compare_fails=False):
+    """A pull request into a non-default branch whose range holds commits (sha, login)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    f, n, _issue, body = G.make_fake(HARNESS.parent, tmp_path / "gh.json", author=author, head_ref=head_ref, category=None)
+    r = f.repo(G.REPO)
+    r["pulls"][str(n)]["commits"] = [{"sha": sha, "author": {"login": who}, "committer": {"login": "web-flow"}}
+                                     for sha, who in commits]
+    real = f.request
+
+    def request(method, path, *a, **k):
+        # compare/main...<sha>: "behind" when the commit is on the default branch (a2_git serves real
+        # repos only; these commits exist in no repo).
+        if "/compare/" in path:
+            if compare_fails:
+                raise RuntimeError("down")
+            return {"status": "behind" if path.rsplit("...", 1)[1] in on_default else "diverged"}
+        return real(method, path, *a, **k)
+    f.request = request
+    ev = G.event(n, author, author_type, head_ref, "1" * 40, "2" * 40, body, commits=len(commits))
+    ev["pull_request"]["base"]["ref"] = base_ref
+    if default_in_event:
+        ev["repository"]["default_branch"] = "main"
+    facts = B.gather(f, G.REPO, ev, [], None, [G.AGENT_APP])
+    return facts, B.applies(facts, [G.AGENT_APP])
+
+
+def test_a_merged_agent_commit_from_the_default_branch_does_not_make_a_link_pr_an_agent_pr(tmp_path):
+    facts, judged = _link_pr(tmp_path, commits=[(AGENT_SHA, G.AGENT_APP), (PERSON_SHA, "alice")])
+    assert not judged and G.AGENT_APP not in facts.commit_authors and "already on main" in " ".join(facts.notes)
+    # The default branch read from the API when the event does not carry it.
+    assert not _link_pr(tmp_path / "2", commits=[(AGENT_SHA, G.AGENT_APP)], default_in_event=False)[1]
+
+
+@pytest.mark.parametrize("kw", [
+    dict(commits=[(PERSON_SHA, G.AGENT_APP)]),                                  # agent commit not on main
+    dict(commits=[(AGENT_SHA, G.AGENT_APP)], base_ref="main"),                  # a pull request into main itself
+    dict(commits=[(AGENT_SHA, G.AGENT_APP)], compare_fails=True),               # not provable: counted
+    dict(commits=[(AGENT_SHA, G.AGENT_APP), (PERSON_SHA, "alice")], head_ref="harness-si/3-x"),   # agent branch (D23)
+    dict(author=G.AGENT_APP, author_type="Bot", head_ref="harness-si/3-x", commits=[(AGENT_SHA, G.AGENT_APP)]),
+])
+def test_agent_work_is_still_caught(tmp_path, kw):
+    assert _link_pr(tmp_path, **kw)[1]

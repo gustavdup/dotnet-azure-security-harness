@@ -55,7 +55,7 @@ SECRET_FILES = ("**/.env", "**/.env.*", "**/*.pfx", "**/*.p12", "**/*.key", "**/
                 "**/.npmrc", "**/.pypirc", "**/.netrc", "**/.git-credentials", "**/*.kdbx")
 LIMIT_KEYS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day",
               "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days")
-EDITABLE_WORKFLOW_KINDS = ("code-scanning",)
+EDITABLE_WORKFLOW_KINDS = ("code-scanning", "additive")
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$")
 _FP = re.compile(r"^[0-9a-f]{24}$")

@@ -40,6 +40,12 @@ CODE_DENIED = ("Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "
 PASS_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 QUIET_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
              "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+# The code role's build and test commands run code from the checkout: Claude Code strips its own
+# credential (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, cloud keys) from every child it starts when
+# this is set. It is on by default only when GITHUB_ACTIONS is true, which the allowlisted child
+# environment does not carry. It also forces permission mode default: Edit, Write and the build
+# commands are allowed by name (--allowedTools), so the code role keeps working.
+SCRUB_ENV = {"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
 
 
 class ClaudeCode(Provider):
@@ -89,7 +95,7 @@ class ClaudeCode(Provider):
             a += ["--model", spec.model]
         if spec.effort:
             a += ["--effort", spec.effort]
-        a += ["--max-turns", str(int(call.max_turns or _cli.DEFAULT_TURNS[call.tools]))]
+        a += ["--max-turns", str(_cli.turns(call))]
         if call.max_budget_usd and self.counts_usd:
             a += ["--max-budget-usd", f"{float(call.max_budget_usd):.2f}"]
         if call.output_schema is not None:
@@ -109,7 +115,19 @@ class ClaudeCode(Provider):
         prompt = _cli.render(call, mark)
         argv = self.argv(spec, call)
         cwd = call.workdir if call.tools != "none" and call.workdir else str(_cli.scratch_dir("si-role-"))
-        raw = self.cli.run(argv, prompt, self.child_env(), cwd, call.timeout_s)
+        env = self.child_env()
+        if call.tools == "code":
+            env.update(SCRUB_ENV)
+        try:
+            raw = self.cli.run(argv, prompt, env, cwd, call.timeout_s)
+        except _cli.ExitError as exc:
+            # Claude Code exits 1 when the result is an error and says why in the JSON result on stdout,
+            # with nothing on stderr (LIVE4-4): that reason is the error, not the tail of the JSON.
+            why = self.result_error(exc.stdout)
+            if why:
+                raise ProviderError(f"{exc.binary}: exit {exc.returncode}: the call ended with {why}",
+                                    limit=self.limit_of(why)) from None
+            raise
         answer, usage = self.parse(raw, prompt)
         text, value = parse_output(call, answer)
         return RoleOutput(text=text, json=value, usage=usage, honoured=self.honours(spec),
@@ -128,7 +146,8 @@ class ClaudeCode(Provider):
         if not isinstance(env, dict) or env.get("type", "result") != "result":
             raise ProviderError(f"{self.name}: no result in the answer")
         if env.get("is_error") or str(env.get("subtype", "success")) != "success":
-            raise ProviderError(f"{self.name}: the call ended with {self.error_text(env)}")
+            why = self.error_text(env)
+            raise ProviderError(f"{self.name}: the call ended with {why}", limit=self.limit_of(why))
         if env.get("structured_output") is not None:
             answer = json.dumps(env["structured_output"])
         else:
@@ -142,6 +161,28 @@ class ClaudeCode(Provider):
             usage = _cli.estimate(prompt, answer)
         return answer, usage
 
+    @classmethod
+    def result_error(cls, raw: str) -> str:
+        """The readable reason of an error result in raw (the last stdout line), or "" when raw holds no
+        result object or the result is not an error."""
+        lines = (raw or "").strip().splitlines()
+        try:
+            env = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            return ""
+        if isinstance(env, list):
+            env = next((e for e in reversed(env) if isinstance(e, dict) and e.get("type") == "result"), None)
+        if not isinstance(env, dict) or env.get("type") != "result":
+            return ""
+        if env.get("is_error") or str(env.get("subtype", "success")) != "success":
+            return cls.error_text(env)
+        return ""
+
+    @staticmethod
+    def limit_of(why: str) -> str:
+        """"turns" for Claude Code's turn-limit result (subtype error_max_turns), else ""."""
+        return "turns" if str(why).strip() == "error_max_turns" else ""
+
     @staticmethod
     def error_text(env: dict) -> str:
         """The subtype, and for an API error (a failed sign-in, a usage or rate limit: is_error true
@@ -151,9 +192,12 @@ class ClaudeCode(Provider):
         if subtype != "success":
             return subtype
         msg = str(env.get("result") or "")
+        status = env.get("api_error_status")
+        code = f" (API status {int(status)})" if isinstance(status, int) and not isinstance(status, bool) else ""
         if not msg.strip() or sanitize.secrets_in(msg):
-            return "an error (is_error)"
-        return "an error: " + sanitize.text(msg, 160)
+            return "an error (is_error)" + code
+        text = sanitize.text(msg, 160)
+        return "an error: " + text + ("" if str(status) in text else code)
 
     def notes(self, spec: RoleSpec, call: RoleCall) -> list:
         return []

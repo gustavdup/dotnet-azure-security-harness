@@ -56,6 +56,8 @@ LOCKED_PATTERNS = (
     # the harness repo: the code that judges an agent pull request, and what products copy and run
     "harness/lib/harnesslib/agentpaths.py",
     "harness/lib/harnesslib/botpr.py",
+    "harness/lib/harnesslib/agentworkflows.py",
+    "harness/config/agent-workflow-actions.yml",
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/guards.py",
     "harness/lib/harnesslib/selfimprove/**",
@@ -93,6 +95,9 @@ POLICY_FILE = "harness/lib/harnesslib/policy.py"
 # repo-config may change only these (and app.yml by additions only, checked by botpr on content).
 # .harness/ stands for the repo's settings folder (the caller's settings-dir, GATE-14).
 REPO_CONFIG_PATHS = (".github/dependabot.yml", ".github/dependabot.yaml", ".harness/updates.yml", ".harness/app.yml")
+# repo-config in the harness repo also: its own update settings, which the drift check (updates.config_drift,
+# WF-02 and HX-VERSIONS) compares with dependabot.yml, so a new Dependabot entry needs its job there too.
+HARNESS_REPO_CONFIG_PATHS = ("harness/config/updates.yml",)
 # dependency-fix may never change these folders.
 DEPENDENCY_FIX_NEVER = (".github/", ".harness/", "harness/config/")
 
@@ -214,13 +219,43 @@ _RUNNER_SETTINGS = re.compile(
     r"(^|[.-])(config|conf|setup|rc)\.[cm]?[jt]sx?$|^(gulpfile|gruntfile|jakefile)\.|^directory\.")
 
 
+# Test data an agent may add next to its tests (FIX4-9): plain data in a test folder, read by the test
+# code only. Never a name a tool reads by itself (package.json, tsconfig.json, global.json,
+# xunit.runner.json, appsettings*.json, launchSettings.json, *.config.json, *rc.json, ...).
+AGENT_TEST_DATA_EXT = (".json", ".txt", ".csv", ".tsv", ".xml", ".sql", ".resx", ".snap")
+_DATA_SETTINGS = re.compile(
+    r"^(package|package-lock|npm-shrinkwrap|tsconfig|jsconfig|global|deno|cypress|nodemon|testenvironments|"
+    r"packages|launchsettings|appsettings|composer|lerna|nx|turbo|project|requirements|constraints|nuget|"
+    r"stryker|codecov|renovate|dependabot)([.\-_].*)?$|"
+    r"(config|settings|(^|[.\-_])(conf|setup|rc|runner|props|targets))$", re.IGNORECASE)
+
+
+def is_agent_test_data(path: str) -> bool:
+    """A plain test data file an agent may add: in a test folder (by the folder, not only the name),
+    with a data extension, and not a name any runner, build or package tool reads by itself."""
+    p = norm(path)
+    if p is None:
+        return False
+    orig = str(path).split("/")
+    name = p.rsplit("/", 1)[-1]
+    if not name.endswith(AGENT_TEST_DATA_EXT) or _RUNNER_SETTINGS.search(name):
+        return False
+    stem = name.rsplit(".", 1)[0]
+    if not stem or _DATA_SETTINGS.search(stem):
+        return False
+    return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
+
+
 def is_agent_test_file(path: str) -> bool:
     """A file an agent may add for missing-test (and the strictest set): a test path by is_agent_test_path,
-    with a test source or project extension, and not a runner or build settings name."""
+    with a test source or project extension, and not a runner or build settings name; or plain test
+    data in a test folder (is_agent_test_data)."""
     p = norm(path)
     if p is None or not is_agent_test_path(path):
         return False
     name = p.rsplit("/", 1)[-1]
+    if name.endswith(AGENT_TEST_DATA_EXT):
+        return is_agent_test_data(path)
     return name.endswith(AGENT_TEST_EXT) and not _RUNNER_SETTINGS.search(name)
 
 
@@ -247,7 +282,7 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
             return bool(DEPENDENCY_FILES.match(p.rsplit("/", 1)[-1])) and not p.startswith(DEPENDENCY_FIX_NEVER_HARNESS)
         return True
     if cat == "repo-config":
-        return p in _repo_config_paths()
+        return p in _repo_config_paths() or (bool(harness_repo) and p in HARNESS_REPO_CONFIG_PATHS)
     if cat == "new-gate":
         return bool(harness_repo) and (p.startswith(NEW_GATE_FOLDERS) or is_test_path(path))
     if cat == "harness-fix":

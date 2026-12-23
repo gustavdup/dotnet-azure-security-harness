@@ -35,7 +35,7 @@ TODAY = date(2026, 12, 22)
     "tests/Directory.Build.targets", "tests/Foo.Tests/Directory.Build.props", "tests/Foo.Tests/x.runsettings",
     "tests/Foo.Tests/xunit.runner.json", "tests/jest.config.js", "tests/vitest.config.mts", "tests/package.json",
     "tests/tsconfig.json", "tests/.editorconfig", "tests/.gitattributes", "tests/.mocharc.js", "tests/setup.py",
-    "tests/karma.conf.js", "tests/Foo.Tests/x.targets", "tests/data.json",
+    "tests/karma.conf.js", "tests/Foo.Tests/x.targets",   # tests/data.json: test data is allowed (FIX4-9)
 ])
 def test_si3_1_a_runner_or_build_settings_file_is_never_an_agent_test_file(path):
     for cat in ("missing-test", ""):

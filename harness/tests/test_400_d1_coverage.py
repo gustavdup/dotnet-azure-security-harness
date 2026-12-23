@@ -322,7 +322,7 @@ def test_new_ecosystem_needs_dependabot_and_a_gate(tmp_path, hx):
     assert [g.identity for g in eco] == ["coverage:ecosystem:mix:dependabot", "coverage:ecosystem:mix:gate"]
     dep, gate = eco
     assert dep.in_repo and detect_coverage.to_signal(dep, "acme/app", False, HX).category == Category.REPO_CONFIG.value
-    assert detect_coverage.to_signal(dep, "acme/app", False, HX).allowed_paths == [".github/dependabot.yml"]
+    assert detect_coverage.to_signal(dep, "acme/app", False, HX).allowed_paths == [".github/dependabot.yml", ".harness/updates.yml"]
     assert gate.tools and not gate.in_repo
     assert detect_coverage.to_signal(gate, "acme/app", False, HX).category == Category.NEW_GATE.value
 

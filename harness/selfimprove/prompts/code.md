@@ -5,8 +5,28 @@ tests, in the working tree. Attempt $attempt. When the data holds a failure summ
 attempt, fix that failure first.
 
 - Change only files inside these paths: $allowed_paths.
-- Never weaken, skip, delete or suppress a check or a test; never edit workflows, harness settings,
-  agent instructions or the files that guard them.
+- Never weaken, skip, delete or suppress a check or a test; never edit harness settings, agent
+  instructions or the files that guard them.
+- Edit a workflow only when the paths above name it, and then only add: jobs, steps at the end of a
+  job, matrix values. Each added step only `uses:` an action listed in
+  harness/config/agent-workflow-actions.yml, pinned to the commit id and `# vX.Y.Z` comment the
+  repo's workflows already use for it, with only the inputs that file lists for it; no `run:`, `env:`
+  or secrets; nothing removed or changed. The exact shape the harness accepts (anything else is
+  refused before it is pushed, and the task stops for a person):
+  - a new file has only the top-level keys `name`, `on`, `permissions` and `jobs`: no `concurrency`,
+    no `env`, no `defaults`;
+  - triggers `push`, `pull_request` and `schedule` only: no `workflow_dispatch`;
+  - a job has only `name`, `runs-on` (a hosted runner), `permissions`, `needs`, `if`, `strategy`,
+    `timeout-minutes` and `steps`; permissions at most `contents: read`, `actions: read` and
+    `security-events: write`: no `packages`, no other write;
+  - a step has only `name`, `id`, `uses`, `with` and `timeout-minutes`;
+  - a code scanning init step sets `build-mode: none`; the analyze step takes no inputs (no
+    `category`);
+  - plain YAML: no tabs, anchors or aliases, and quote values such as `on`, `off`, `yes` or `no`.
+- New tests and their data go in test folders. Never add a test runner, build or package settings
+  file, and never change which tests are collected or how the test run ends: no `pytest_plugins`,
+  no `pytest_` hook functions and no plugin registration in a test file, no process exit calls.
+  The harness refuses a change that does.
 - Write plain text files only: no executable bit, no symlinks, no binary files (the harness refuses
   a change that has one).
 - Build and run the tests before you finish. Leave the changes in the working tree; do not commit

@@ -28,14 +28,14 @@ def test_si8_runner_guard_gets_the_editable_workflow_kinds_from_config_load(tmp_
     monkeypatch.setattr(botpr, "guard_patch", fake_guard)
     world = W.World(tmp_path)
     s = W.settings(world.root)
-    assert s.agent_editable_workflows == ("code-scanning",)      # what config.load gives: kind names
+    assert s.agent_editable_workflows == ("code-scanning", "additive")      # what config.load gives: kind names
     eng = runner.RunnerEngine(checkout=world.checkout, provider=W.Coder(W.write("tests/test_more.py", "x = 1\n")),
                               settings=s, env={})
     req = EngineRequest(repo=W.REPO, issue_number=world.issue, category="missing-test", spec=s.role("code"),
                         instructions="x", branch=names.task_branch(world.issue, "Add a test for calc"),
                         base_ref="main", attempt=1, pr_number=None)
     r = eng.start(world.guarded(s), req)
-    assert r.started and seen == [("code-scanning",)]
+    assert r.started and seen == [("code-scanning", "additive")]
 
 
 # ---------------------------------------------------------------- SIGATE2-1, -3, -7: the issue body
@@ -600,7 +600,7 @@ def test_si15_the_push_job_takes_only_a_commit_id_as_parent(tmp_path, parent, wa
     assert p.returncode == 0, p.stderr
     assert out.read_text().splitlines() == want
     handover = next(s for j in wf["jobs"].values() for s in j.get("steps") or []
-                    if s.get("if") == "steps.has.outputs.handover == 'yes'")
+                    if str(s.get("if", "")).startswith("steps.has.outputs.handover == 'yes'"))
     assert '--handover "$WHY"' in handover["run"] and handover["env"]["WHY"] == "${{ steps.has.outputs.handover_reason }}"
 
 

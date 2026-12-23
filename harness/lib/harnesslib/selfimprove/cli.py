@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -44,7 +45,10 @@ OUT = _a("--out", required=True, help="output file")
 # command -> (module, function, owner group, help, contract arguments)
 SELF_IMPROVE: dict[str, tuple] = {
     "switch": (f"{PKG}.cli", "cmd_switch", "F0", "print enabled=on|off and the reason (GITHUB_OUTPUT lines)",
-               [_a("--github-output", action="store_true", help="also append the lines to $GITHUB_OUTPUT")]),
+               [_a("--github-output", action="store_true", help="also append the lines to $GITHUB_OUTPUT"),
+                _a("--live", action="store_true",
+                   help="read the switch as it is now (HARNESS_SI_VARS_TOKEN), not as the run started; "
+                        "the first step of every job that calls the AI or writes")]),
     "detect": (f"{PKG}.cli", "cmd_detect", "F0", "run the detectors and write the signals file",
                [OUT, _a("--only", default="", help="comma-separated detector kinds (default: all)"),
                 _a("--results", default="", help="result files of the triggering run (workflow_run)"),
@@ -198,12 +202,69 @@ def register_checks(sub) -> None:
 
 def cmd_switch(a) -> int:
     from . import config
+    if getattr(a, "live", False):
+        return _switch_live(a)
     s = config.switch_state(os.environ, _settings())
     lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}"]
     print("\n".join(lines))
     if a.github_output and os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
+    return EXIT_OK
+
+
+def _switch_live(a) -> int:
+    """`switch --live` (SI-5): GitHub fixes the `vars` context when a workflow run starts, so a run that
+    was on when it started stays on in every later job. The first step of each job that calls the AI
+    or writes (si-roles, si-code, si-review, si-push) reads the variable now, through the reader token
+    HARNESS_SI_VARS_TOKEN (Variables: read; that step only), and the job's later steps run only when
+    it says on. Off: enabled=off, HARNESS_SELF_IMPROVE=off for the job's later steps, exit 0. A read
+    that fails: exit 2 (red, nothing written). No reader token inside GitHub Actions: the value the run
+    started with (source=run-start), with a notice saying how to stop this run now."""
+    from . import config, gh as ghmod, names
+    from ..policy import PolicyError
+    env = os.environ
+    repo = str(env.get("GITHUB_REPOSITORY", "")).strip()
+    in_actions = str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true"
+    token = str(env.get(ghmod.VARS_TOKEN_ENV, "")).strip()
+    try:
+        settings = _settings()
+    except PolicyError as exc:
+        print(f"harness configuration error: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    if in_actions and not token:
+        s = config.switch_state(env, settings)
+        on, reason, source = s.on, s.reason, "run-start"
+    else:
+        try:
+            reader = None if token else ghmod.client(read_only=True)
+            config.require_live(reader, repo, env, settings)
+            on, reason = True, "on"
+        except config.SwitchedOff as exc:
+            on, reason = False, str(exc) or "variable_not_on"
+        except ghmod.GitHubError as exc:
+            print(f"::error title=self-improvement::{names.VAR_SWITCH} could not be read now "
+                  f"({str(exc)[:200]}): this job stops and writes nothing", file=sys.stderr)
+            return EXIT_ERROR
+        source = "live"
+    lines = [f"enabled={'on' if on else 'off'}", f"reason={reason}", f"source={source}"]
+    print("\n".join(lines))
+    if not on:
+        print(f"self-improvement is off ({reason}, read {'now' if source == 'live' else 'as this run started'}): "
+              "this job stops here, before any AI call or write")
+    elif source == "run-start":
+        run = str(env.get("GITHUB_RUN_ID", "")).strip()
+        print(f"::notice title=self-improvement::{names.VAR_SWITCH} is the value this run started with (GitHub "
+              f"fixes vars when a run starts; {ghmod.VARS_TOKEN_ENV} is not set, so it cannot be read now). "
+              f"Switching it off acts from the next run; to stop this run now: gh run cancel {run or 'RUN_ID'}"
+              + (f" --repo {repo}" if repo else ""))
+    if a.github_output and env.get("GITHUB_OUTPUT"):
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    if not on and env.get("GITHUB_ENV"):
+        # The job's later harness commands see off too (their own switch check reads this).
+        with open(env["GITHUB_ENV"], "a", encoding="utf-8") as f:
+            f.write(f"{names.VAR_SWITCH}=off\n")
     return EXIT_OK
 
 
@@ -225,10 +286,18 @@ def cmd_detect(a) -> int:
         results_dir=Path(a.results) if a.results else None, event=event)
     result = detect.run(ctx, [k for k in a.only.split(",") if k] or None)
     detect.write(Path(a.out), result)
-    for line in result.not_run + result.failed + result.no_input:
+    lines = result.not_run + result.failed + result.no_input
+    for line in lines:
         print(f"detector {line}", file=sys.stderr)
-    print(f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed, "
-          f"{len(result.no_input)} not run for want of input")
+    head = (f"{len(result.signals)} signals, {len(result.not_run)} detectors not built, {len(result.failed)} failed, "
+            f"{len(result.no_input)} not run for want of input")
+    print(head)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if summary and lines:
+        # The run's summary page: why a request was not taken, or a detector did not run (LIVE4-10).
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write("### Self-improvement detect\n\n" + head + "\n\n"
+                     + "".join(f"- {re.sub(r'[`<>]', '', x)[:300]}\n" for x in lines) + "\n")
     if result.failed:
         return EXIT_ERROR
     return EXIT_NOT_BUILT if result.not_run else EXIT_OK

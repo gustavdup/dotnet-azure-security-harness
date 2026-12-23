@@ -553,7 +553,9 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
     - wf-si-ai-credential: a job that runs the AI (ai-role.sh, `self-improve code`) holds no GitHub
       write scope (only copilot-requests and id-token) and none of the write secrets;
     - wf-si-write-secret: the App key and the agent token only in jobs in harness-self-improve;
-    - wf-si-write-scope: no job holds contents: write, administration or write-all."""
+    - wf-si-write-scope: no job holds contents: write, administration or write-all. What needs Contents
+      write (the push; the ready and draft calls, which GitHub refuses without it) uses the harness
+      App's token, minted in a job in harness-self-improve, never the job token."""
     out: list[str] = []
     jobs = doc.get("jobs") or {}
     if not isinstance(jobs, dict):
@@ -577,7 +579,7 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
         for scope in ("contents", "administration"):
             if str(perms.get(scope, "")).strip().lower() == "write":
                 out.append(_P("wf-si-write-scope", path, f"{path}:{jname}: self-improve.yml may never hold {scope}: write "
-                              "(the harness App pushes, from the environment harness-self-improve)"))
+                              "(the harness App pushes and marks pull requests ready, from the environment harness-self-improve)"))
         steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
         for st in steps:
             uses = str(st.get("uses", ""))
@@ -638,6 +640,160 @@ def _top_check_write_problems(path: str, perms) -> list:
                f"no workflow job may hold it")]
 
 
+# WF-02 expression injection (4.0.0, G-2): a `${{ }}` expression is pasted into the script text before
+# the shell (or github-script's JavaScript) runs it, so an event value a pull request author, an issue
+# or comment writer or a committer chooses can run commands in the job. These are the values such a
+# person sets; a dotted path, `*` for any one item of a list ([0], ['x'] and ["x"] are read the same).
+UNTRUSTED_CONTEXT = tuple(p.split(".") for p in (
+    "github.head_ref",
+    "github.event.issue.title", "github.event.issue.body",
+    "github.event.pull_request.title", "github.event.pull_request.body",
+    "github.event.pull_request.head.ref", "github.event.pull_request.head.label",
+    "github.event.pull_request.head.repo.default_branch",
+    "github.event.comment.body", "github.event.review.body", "github.event.review_comment.body",
+    "github.event.discussion.title", "github.event.discussion.body",
+    "github.event.pages.*.page_name",
+    "github.event.commits.*.message", "github.event.commits.*.author.name", "github.event.commits.*.author.email",
+    "github.event.commits.*.committer.name", "github.event.commits.*.committer.email",
+    "github.event.head_commit.message", "github.event.head_commit.author.name", "github.event.head_commit.author.email",
+    "github.event.head_commit.committer.name", "github.event.head_commit.committer.email",
+    "github.event.workflow_run.head_branch", "github.event.workflow_run.display_title",
+    "github.event.workflow_run.head_commit.message", "github.event.workflow_run.head_commit.author.name",
+    "github.event.workflow_run.head_commit.author.email", "github.event.workflow_run.pull_requests.*.head.ref",
+    "github.event.check_suite.head_branch", "github.event.check_run.check_suite.head_branch",
+    "github.event.merge_group.head_commit.message",
+    # SEC5-9: label, milestone and release text. Not github.ref_name: on a pull request it is
+    # "<n>/merge", and only people with push access name the branch of a push (github.head_ref covers
+    # a pull request's branch).
+    "github.event.label.name", "github.event.label.description",
+    "github.event.milestone.title", "github.event.milestone.description",
+    "github.event.release.name", "github.event.release.body", "github.event.release.tag_name",
+))
+# Not followed (documented limit, CHECKS.md WF-02): `inputs.*` of a workflow_call or workflow_dispatch
+# (the caller or the person who starts it chose them) and step or job outputs.
+_INJ_EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+_EXPR_REF = re.compile(r"(?<![\w.'\"])(github|env)((?:\.[\w*-]+)*)", re.I)
+
+
+def _expr_refs(expr: str) -> list[str]:
+    """The context paths an expression reads, lower case (expressions ignore case), with x['y'] as x.y
+    and a list index as *."""
+    e = re.sub(r"\s*\[\s*(['\"])([^'\"]*)\1\s*\]", lambda m: "." + m.group(2), expr)
+    e = re.sub(r"\s*\[\s*(\d+|\*)\s*\]", ".*", e)
+    e = re.sub(r"\s*\.\s*", ".", e)
+    return [(m.group(1) + m.group(2)).lower() for m in _EXPR_REF.finditer(e)]
+
+
+def _untrusted_ref(ref: str) -> bool:
+    """True when the path is (or holds, or is part of) a value an outside person sets: toJSON(github.event)
+    and github.event.pull_request hold the title too."""
+    parts = ref.split(".")
+    for u in UNTRUSTED_CONTEXT:
+        n = min(len(parts), len(u))
+        if all(a == b or "*" in (a, b) for a, b in zip(parts[:n], u[:n])):
+            return True
+    return False
+
+
+def _expressions(text: str) -> list[str]:
+    """The bodies of the ${{ }} expressions in text. A string literal ('...', '' is a quote inside it)
+    may hold "}}" without ending the expression (SEC5-9)."""
+    out, i, n = [], 0, len(text)
+    while True:
+        start = text.find("${{", i)
+        if start < 0:
+            return out
+        j, quote = start + 3, False
+        while j < n:
+            c = text[j]
+            if quote:
+                if c == "'" and text[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                if c == "'":
+                    quote = False
+            elif c == "'":
+                quote = True
+            elif text.startswith("}}", j):
+                break
+            j += 1
+        out.append(text[start + 3:j])
+        i = j + 2
+
+
+def _only_a_comparison(expr: str) -> bool:
+    """True when the expression's value can only be true or false: a comparison at the top level with
+    no && or || there (those return one of their operands, which may be the event value)."""
+    bare = re.sub(r"'(?:[^']|'')*'", "''", expr)
+    depth, top = 0, []
+    for c in bare:
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif depth == 0:
+            top.append(c)
+    t = "".join(top)
+    return bool(re.search(r"==|!=|<=|>=|<|>", t)) and "&&" not in t and "||" not in t
+
+
+def _env_map(*levels) -> dict:
+    out: dict = {}
+    for level in levels:
+        if isinstance(level, dict):
+            out.update({str(k).lower(): str(v) for k, v in level.items()})
+    return out
+
+
+def injection_problems(path: str, doc: dict) -> list:
+    """WF-02 `wf-expression-injection`: a run: script, or the script: of actions/github-script, that
+    expands an untrusted event value (UNTRUSTED_CONTEXT) itself or through an env value that holds one
+    (`${{ env.TITLE }}` is pasted in the same way). Passing the value through env: and reading
+    "$TITLE" in the shell is the safe form and is not reported."""
+    out = []
+    for jname, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            uses = str(step.get("uses", ""))
+            scripts = []
+            if "run" in step:
+                scripts.append(("a run: script", str(step.get("run") or "")))
+            if uses.split("@")[0].lower() == "actions/github-script" and isinstance(step.get("with"), dict) \
+                    and "script" in step["with"]:
+                scripts.append(("a github-script script:", str(step["with"].get("script") or "")))
+            if not scripts:
+                continue
+            env = _env_map(doc.get("env"), job.get("env"), step.get("env"))
+            # Followed to a fixed point (SEC5-9): B: ${{ env.A }} holds what A holds.
+            tainted: set = set()
+            while True:
+                more = {k for k, v in env.items() if k not in tainted and any(
+                    _untrusted_ref(r) or (r.startswith("env.") and r.split(".")[1] in tainted)
+                    for x in _expressions(v) if not _only_a_comparison(x) for r in _expr_refs(x))}
+                if not more:
+                    break
+                tainted |= more
+            seen = set()
+            for what, text in scripts:
+                for expr in _expressions(text):
+                    if _only_a_comparison(expr):
+                        continue
+                    for ref in _expr_refs(expr):
+                        bad = _untrusted_ref(ref) if ref.startswith("github") else \
+                            ref.startswith("env.") and ref.split(".")[1] in tainted
+                        if bad and ref not in seen:
+                            seen.add(ref)
+                            via = f" (env.{ref.split('.')[1]} holds an event value)" if ref.startswith("env.") else ""
+                            out.append(_P("wf-expression-injection", path,
+                                          f"{path}:{jname}: {what} expands ${{{{ {ref} }}}}{via} into the script "
+                                          "text: expression injection (a title, branch name, comment or commit "
+                                          "message can run commands); pass it through env: and quote \"$VAR\""))
+    return out
+
+
 def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
                        verdict_template: dict | None = None, channel: str | None = None, pin_lookup=None) -> Outcome:
     """WF-01 and WF-02 in one pass. A product repo's run (`harness_source` set) also checks every
@@ -674,6 +830,7 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         if doc.get("permissions", None) != {}:
             problems.append(_P("wf-top-permissions", path, f"{path}: top-level permissions must be {{}}"))
         problems += _top_check_write_problems(path, doc.get("permissions"))
+        problems += injection_problems(path, doc)
         on_pr = "pull_request" in events
         for jname, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
@@ -750,6 +907,8 @@ WF_RULES = (
     ("wf-docker-unpinned", "not pinned by digest"),
     ("wf-action-unpinned", "is not pinned to a full commit SHA"),
     ("wf-persist-credentials", "without persist-credentials: false"),
+    # 4.0.0 (G-2): an untrusted event value pasted into a run: or github-script script.
+    ("wf-expression-injection", "expression injection"),
     ("wf-yaml", "not valid YAML"),
     # 3.3.1 (G8): a caller passes another settings-dir than the base commit's callers.
     ("wf-settings-dir", "settings-dir"),
@@ -770,7 +929,8 @@ WF_RULES = (
 # WF-02, workflow hygiene: rules whose problem weakens one workflow but not the gate itself. Every
 # other rule, and any problem no rule matches, is WF-01 (gate integrity, locked): fail closed.
 WF_HYGIENE_RULES = frozenset({"wf-timeout", "wf-top-permissions", "wf-persist-credentials", "wf-action-unpinned",
-                              "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift"})
+                              "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift",
+                              "wf-expression-injection"})
 WF_INTEGRITY_RULES = frozenset(r for r, _ in WF_RULES) - WF_HYGIENE_RULES
 
 

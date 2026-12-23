@@ -129,10 +129,12 @@ def test_f1_inside_actions_without_the_ready_identity_nothing_is_marked():
     controller.judge(w.step(), w.gate(pr, "success")["id"])
     w.env = {k: v for k, v in w.env.items() if k != controller.READY_TOKEN_ENV}
     w.env["GITHUB_ACTIONS"] = "true"
-    with pytest.raises(ghmod.GitHubError, match="HARNESS_SI_READY_TOKEN is not set"):
-        controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    # FXR4-E: a clean stop (ready_refused) that says why, never exit 2 with the task left working.
+    out = controller.apply_review(w.step(), n, {"verdict": "pass", "findings": []})
+    assert (out["next"], out["stop_reason"]) == ("stop", "ready_refused")
     assert w.draft(pr)
     assert not [x for x in w.fake.writes() if x[2] == "/graphql"]
+    assert any("HARNESS_SI_READY_TOKEN is not set" in c for c in w.comments(n))
 
 
 def test_f1_ready_client_uses_the_given_token_and_nothing_else():
@@ -233,9 +235,10 @@ def test_a04_a_failed_text_role_is_said_and_no_plan_means_no_start(tmp_path, rol
         assert d["start"] == "yes", d                         # the plan is there: work may start
         return
     assert not issues.has_plan(body)
-    assert (rc, d["start"], d["stop_reason"]) == (1, "no", "provider_error")
-    assert names.LABEL_NEEDS_HUMAN in w.labels(n) and names.LABEL_WORKING not in w.labels(n)
-    assert any("no plan" in c for c in w.comments(n))
+    # no plan, no start (SI-8): the next scan retries the roles, so nobody is called and no provider is blamed
+    assert (rc, d["start"], d.get("stop_reason", "")) == (1, "no", ""), d
+    assert names.LABEL_NEEDS_HUMAN not in w.labels(n) and names.LABEL_WORKING not in w.labels(n)
+    assert any("No plan yet, so no work started" in c for c in w.comments(n))
     assert not w.provider_calls("code")
     # the next scan sends the issue to the roles again, the plan comes back, and the stop clears
     t = w.triage(F.missing_test())
@@ -254,7 +257,7 @@ def test_a04_a_person_may_write_the_plan_and_an_unchanged_issue_is_not_asked_aga
     n = w.triage(F.missing_test())["tasks"][0]["issue_number"]
     w.roles(n)
     w.publish(n)
-    assert w.decide(n)[1]["stop_reason"] == "provider_error"
+    assert w.decide(n)[1]["start"] == "no"
     body = w.issue(n)["body"]
     i = body.index(issues.PLAN_SECTION)
     j = body.index("\n## ", i + 1)
@@ -565,7 +568,9 @@ def test_a02_the_push_job_runs_after_a_red_code_job_and_hands_over():
     has = next(s for s in push["steps"] if s.get("id") == "has")
     assert '-f "$p/change.patch"' in has["run"] and "handover=yes" in has["run"]
     hand = steps["Hand the task to a person (the code job made no change; nothing is pushed)"]
-    assert hand["if"] == "steps.has.outputs.handover == 'yes'" and "self-improve push" in hand["run"]
+    # FXR4-E (SI-5): and only when the switch, read now, is on.
+    assert hand["if"] == "steps.has.outputs.handover == 'yes' && steps.live.outputs.enabled == 'on'"
+    assert "self-improve push" in hand["run"]
     assert "steps.app.outputs.token" in hand["env"]["GH_API_TOKEN"]
 
 

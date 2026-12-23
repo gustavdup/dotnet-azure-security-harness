@@ -37,7 +37,9 @@ def edits(f, v, q):
     i = r and r["issues"].get(str(v.get("number")))
     if not i:
         return 200, {"data": {"repository": {"issue": None}}}
-    nodes = [{"editedAt": e["at"], "editor": {"login": e["actor"]}} for e in i.get("_edits", [])]
+    # GraphQL shape, as GitHub answers it: a bot's login has no "[bot]" suffix; __typename says Bot (LIVE4-5).
+    nodes = [{"editedAt": e["at"], "editor": {"__typename": "Bot" if e["actor"].endswith("[bot]") else "User",
+                                              "login": e["actor"].removesuffix("[bot]")}} for e in i.get("_edits", [])]
     return 200, {"data": {"repository": {"issue": {"userContentEdits": {"nodes": nodes}}}}}
 
 

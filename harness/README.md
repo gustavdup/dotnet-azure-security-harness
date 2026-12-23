@@ -1347,7 +1347,7 @@ job id `verdict` or the name "Final verdict" (or the old name `verdict`), the ca
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `4.0.0-beta.2 (OWNER/dotnet-azure-security-harness)`; anything else (for
+version and source, for example `4.0.0-beta.3 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1537,20 +1537,20 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.ghc
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v4.0.0-beta.2, the harness at `OWNER/dotnet-azure-security-harness` and the product
+The examples use release v4.0.0-beta.3, the harness at `OWNER/dotnet-azure-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v4.0.0-beta.2 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.2 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.3 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.3 https://github.com/OWNER/dotnet-azure-security-harness
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
    remote; `install-callers` in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)
    does it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v4.0.0-beta.2`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v4.0.0-beta.3`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
@@ -1664,16 +1664,17 @@ automation pushes `v*` tags with a token sets `restrict_creation = false` in `.h
 An environment with required reviewers (`harness-release`, `prod`) is applied with
 `can_admins_bypass: false`, so a repo admin cannot deploy or release past the reviewers; `verify`
 FAILs `env.<name>.admin_bypass` while the live value is true (GitHub's default).
-The example releases 4.0.0-beta.1.
+The example releases version X.Y.Z (tag `vX.Y.Z`); for a beta read X.Y.Z-beta.N. Put the version
+you release in every place it says X.Y.Z.
 
-1. Merge the change through a pull request, with `harness/VERSION` (`4.0.0-beta.1`) and a
+1. Merge the change through a pull request, with `harness/VERSION` (`X.Y.Z`) and a
    `harness/CHANGELOG.md` entry. Call that merge commit on `main` X.
-2. **Build.** Run the `release` workflow on `main` with version `4.0.0-beta.1` and step `build`, and
+2. **Build.** Run the `release` workflow on `main` with version `X.Y.Z` and step `build`, and
    approve the run. Before it builds, `harnesslib.releasecheck preflight` checks that:
    - X is on `main` and was merged there through a pull request whose "Final verdict" passed;
-   - `harness/VERSION` and the CHANGELOG say 4.0.0-beta.1;
-   - no tag `v4.0.0-beta.2` exists (read through the API with the job token, so a private repo works),
-     and no image `ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.1` exists;
+   - `harness/VERSION` and the CHANGELOG say X.Y.Z;
+   - no tag `vX.Y.Z` exists (read through the API with the job token, so a private repo works),
+     and no image `ghcr.io/OWNER/dotnet-azure-security-harness:X.Y.Z` exists;
    - `harness/config/release.yml` can work on this repo: `attestation: required` on a private repo
      stops here, before anything is built ([Attestation and the repo's plan](#release-attestation)).
 
@@ -1681,9 +1682,9 @@ The example releases 4.0.0-beta.1.
    under the staging tag `:rc-<commit>` only. It writes a CycloneDX SBOM of the image, attests the
    build provenance and the SBOM for the image digest (GitHub artifact attestations; skipped with
    `attestation: unavailable`), pulls the image by digest and checks it (and verifies the
-   attestations), and uploads the artifact `release-image-4.0.0-beta.1` (the image reference and the
-   SBOM). Only the job's last step adds the `:4.0.0-beta.1` tag to that digest. A failure before that step
-   leaves only `rc-<commit>`: fix the cause and run build again. Once `:4.0.0-beta.1` exists the version is
+   attestations), and uploads the artifact `release-image-X.Y.Z` (the image reference and the
+   SBOM). Only the job's last step adds the `:X.Y.Z` tag to that digest. A failure before that step
+   leaves only `rc-<commit>`: fix the cause and run build again. Once `:X.Y.Z` exists the version is
    used: a failure after it means releasing the next patch version. The run summary prints the
    command for step 3.
 3. **Tag (repo admin, by hand).** Paste the command from the build run's summary. It is one chain
@@ -1695,23 +1696,23 @@ The example releases 4.0.0-beta.1.
    ```sh
    git fetch origin && git switch --detach X \
      && test -z "$(git status --porcelain)" \
-     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.2@sha256:<digest from step 2> \
-     && git add .github/workflows && git commit -m "Release v4.0.0-beta.2: pin the harness image" \
-     && test -z "$(git status --porcelain)" && git tag -a v4.0.0-beta.2 -m v4.0.0-beta.2 \
-     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.releasecheck verify v4.0.0-beta.2 --repo OWNER/dotnet-azure-security-harness \
-     && git push origin v4.0.0-beta.2     # the tag only: no release/* branch on GitHub
+     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-azure-security-harness:X.Y.Z@sha256:<digest from step 2> \
+     && git add .github/workflows && git commit -m "Release vX.Y.Z: pin the harness image" \
+     && test -z "$(git status --porcelain)" && git tag -a vX.Y.Z -m vX.Y.Z \
+     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.releasecheck verify vX.Y.Z --repo OWNER/dotnet-azure-security-harness \
+     && git push origin vX.Y.Z     # the tag only: no release/* branch on GitHub
    git switch main
    ```
 
-   If it stopped, nothing was pushed: remove a local tag with `git tag -d v4.0.0-beta.2`, fix the cause
+   If it stopped, nothing was pushed: remove a local tag with `git tag -d vX.Y.Z`, fix the cause
    and run it again. A workflow's own `GITHUB_TOKEN` cannot change workflow files, so a person
    makes this commit. The commit never reaches `main`, because `main` keeps an empty pin: the
    harness repo's own gate runs the harness from its checkout.
-4. **Publish.** Run the `release` workflow on `main` again with version `4.0.0-beta.1` and step
+4. **Publish.** Run the `release` workflow on `main` again with version `X.Y.Z` and step
    `publish`, and approve it. It runs the checks in [Verifying a harness release](#verifying-a-harness-release)
    on the tag. It creates the GitHub release only when every check passes, with the image
-   reference in the notes and two assets: the SBOM (`harness-4.0.0-beta.1.sbom.cdx.json`) and the image
-   reference (`harness-4.0.0-beta.1.ref.txt`, which `verify` reads once the run artifact has expired). If
+   reference in the notes and two assets: the SBOM (`harness-X.Y.Z.sbom.cdx.json`) and the image
+   reference (`harness-X.Y.Z.ref.txt`, which `verify` reads once the run artifact has expired). If
    a check fails, no release is made. The tag cannot be moved or deleted (ruleset), so tell the
    product repos not to take it, fix the cause and release the next patch version.
 
@@ -1763,7 +1764,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.2 --repo OWNER/dotnet-azure-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.3 --repo OWNER/dotnet-azure-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1782,7 +1783,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.2@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.3@sha256:<digest> \
   --repo OWNER/dotnet-azure-security-harness \
   --signer-workflow OWNER/dotnet-azure-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners

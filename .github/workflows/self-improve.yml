@@ -5,12 +5,15 @@
 #
 # OFF BY DEFAULT. The repo variable HARNESS_SELF_IMPROVE is the master switch (plan 3.9): unless it
 # is exactly `on`, the first job is skipped at job level and every other job with it, so nothing
-# runs, no AI is called and nothing is written. Every command checks the variable before each write,
-# as fresh as the job can read it: the value the job started with (vars; a job token cannot read the
-# variables API), or a live read when a reader token with Variables: read is given
-# (HARNESS_SI_VARS_TOKEN). Switch it off and the next run does nothing; a run in progress stops at
-# the first job that starts with the new value (whether GitHub gives a later job of the same run the
-# new value is TO-TEST row "switch off mid-run"). A live read that fails stops the write, red. `.harness/self-improve.yml`
+# runs, no AI is called and nothing is written. GitHub fixes the `vars` context when a run starts
+# (seen live: a job that started after the switch went off still read on), so a job token cannot
+# see a change during the run, and it cannot read the variables API either. With the optional
+# reader token HARNESS_SI_VARS_TOKEN (Variables: read) the jobs in the environment harness-self-improve
+# (si-roles, si-publish, si-code, si-push, si-assign, si-approve-runs, si-judge, si-review) read the
+# variable now: the "Switch (read now)" step first, then before each write; off stops the job there
+# (SI-5). si-triage, si-decide, si-outcome, si-rollback, si-ignore and si-report have no environment,
+# so they act on the run's start value. Without the token, switching off acts from the next run:
+# cancel a run in progress with `gh run cancel <run id>`. A live read that fails stops the write, red. `.harness/self-improve.yml`
 # `enabled:` must be true too.
 #
 # Triggers (the caller in a product repo, harness/templates/caller/self-improve.yml, and this file's
@@ -100,6 +103,10 @@ on:
       HARNESS_SI_APP_PRIVATE_KEY:
         required: false
       HARNESS_SI_CLAUDE_OAUTH_TOKEN:
+        required: false
+      # The reader token (a fine-grained token with Variables: read on this repo, nothing else): the
+      # jobs read HARNESS_SELF_IMPROVE now with it, so switching off stops a run in progress (SI-5).
+      HARNESS_SI_VARS_TOKEN:
         required: false
 
 permissions: {}
@@ -501,7 +508,7 @@ jobs:
     needs: [si-switch, si-triage]
     if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-triage.outputs.issues != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100   # three role calls of up to 30 minutes each (providers.base.RoleCall.timeout_s), plus setup
     environment: harness-self-improve
     strategy:
       fail-fast: false
@@ -562,6 +569,15 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - # SI-5: the switch as it is now. GitHub fixes vars when a run starts, so a run that started on
+        # stays on in every job; this step reads the variable through the reader token (Variables:
+        # read, this step only) and the job's AI call and writes run only when it says on. No reader
+        # token: the run's start value, and a notice how to stop the run (gh run cancel).
+        name: Switch (read now)
+        id: live
+        env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}
+        run: python -m harnesslib self-improve switch --live --github-output
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: contains(needs.si-switch.outputs.text_providers, 'claude') || contains(needs.si-switch.outputs.text_providers, 'foundry') || contains(needs.si-switch.outputs.text_providers, 'copilot')
         with:
@@ -587,17 +603,44 @@ jobs:
         with:
           name: si-tasks
           path: ${{ runner.temp }}/si
-      - # The task for this issue, with the issue as GitHub has it now (read token only).
+      - # The task for this issue, with the issue as GitHub has it now (read token only). The read is
+        # tried twice (it changes nothing). A failure here is this job's, never the provider's (SI-8):
+        # the step says why in an error annotation, fails the job, and writes one record per role with
+        # error task_file_unreadable, so si-publish and the audit rows give that reason; no AI role runs.
         name: Task file
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ matrix.issue }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           d="$RUNNER_TEMP/si"
-          jq --argjson n "$N" '.tasks[] | select(.issue_number == $n)' "$d/tasks.json" > "$d/task-base.json"
-          gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '{title: .title, body: (.body // "")}' > "$d/issue.json"
-          jq -s '.[0] + {repo: env.GITHUB_REPOSITORY, issue: .[1]}' "$d/task-base.json" "$d/issue.json" > "$d/task.json"
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          fail() {
+            why=$(printf '%s' "$1" | tr '\r\n' '  ' | head -c 300)
+            echo "::error title=self-improve roles::issue #$N: the task file could not be built ($why); no AI role ran"
+            for role in create_issue review_issue plan; do
+              jq -n --arg role "$role" --arg n "$N" --arg why "$why" '{version: 1, role: $role, issue_number: ($n | tonumber? // null),
+                ok: false, refused: "", error: "task_file_unreadable",
+                detail: ("the role job could not build its task file (" + $why + "); no AI provider was called")}' > "$out/$role.json"
+            done
+            exit 1
+          }
+          jq -e --argjson n "$N" '[.tasks[] | select(.issue_number == $n)]
+            | if length > 0 then .[0] else error("si-tasks lists no task for this issue") end' \
+            "$d/tasks.json" > "$d/task-base.json" 2> "$d/jq.err" || fail "the task list: $(cat "$d/jq.err")"
+          ok=0
+          for try in 1 2; do
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '{title: .title, body: (.body // "")}' > "$d/issue.json" 2> "$d/gh.err"; then
+              ok=1
+              break
+            fi
+            echo "reading issue #$N, try $try: $(head -c 300 "$d/gh.err")"
+            if [ "$try" = 1 ]; then sleep "${SI_RETRY_SECONDS:-15}"; fi
+          done
+          [ "$ok" = 1 ] || fail "reading the issue from GitHub: $(cat "$d/gh.err")"
+          jq -s '.[0] + {repo: env.GITHUB_REPOSITORY, issue: .[1]}' "$d/task-base.json" "$d/issue.json" > "$d/task.json" 2> "$d/jq.err" \
+            || fail "joining the task and the issue: $(cat "$d/jq.err")"
       - # plan reads a throwaway checkout under RUNNER_TEMP (never_send files are deleted from it).
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -606,6 +649,7 @@ jobs:
           persist-credentials: false
       - name: create_issue, review_issue, plan
         id: roles
+        if: steps.live.outputs.enabled == 'on'
         run: |
           set +e
           mv "$GITHUB_WORKSPACE/si-read" "$RUNNER_TEMP/read"
@@ -633,6 +677,7 @@ jobs:
           retention-days: 30
           overwrite: true
       - name: Result
+        if: steps.live.outputs.enabled == 'on'
         env:
           RC: ${{ steps.roles.outputs.rc }}
         run: exit "${RC:-2}"
@@ -721,6 +766,7 @@ jobs:
       - name: Publish (the issue sections and the status comment)
         if: needs.si-triage.outputs.issues != ''
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ github.token }}
           N: ${{ matrix.issue }}
         run: |
@@ -743,19 +789,23 @@ jobs:
           name: si-review-out
           path: ${{ runner.temp }}/review
       - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
-        # event the workflow token raises, so the App (engine runner) marks it, scoped to that alone.
-        name: Ready identity (the App, pull requests only)
+        # event the workflow token raises, so the App (engine runner) marks it, and puts it back to
+        # draft. GitHub refuses both GraphQL calls (ready, draft) without Contents: write, which the
+        # job token may never hold here (WF-01): the App's token gets it, for these two calls only.
+        name: Ready identity (the App, pull requests and contents)
         id: ready-app
         if: needs.si-judge.outputs.review_issues != '' && needs.si-switch.outputs.code_engine == 'runner'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Apply the review (one more attempt, or mark ready)
         id: review
         if: needs.si-judge.outputs.review_issues != ''
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_READY_TOKEN: ${{ steps.ready-app.outputs.token || (needs.si-switch.outputs.code_engine == 'cloud-agent' && secrets.HARNESS_SI_AGENT_TOKEN) || '' }}
           N: ${{ matrix.issue }}
@@ -896,6 +946,8 @@ jobs:
       contents: read
       packages: read         # pull the harness image when its package is private
       issues: read
+      pull-requests: read    # the task facts (the task pull request) and the parent commit (si-parent.sh)
+      actions: read          # the task facts: the gate runs of the task pull request
       copilot-requests: write
       id-token: write
     env:
@@ -956,6 +1008,15 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - # SI-5: the switch as it is now. GitHub fixes vars when a run starts, so a run that started on
+        # stays on in every job; this step reads the variable through the reader token (Variables:
+        # read, this step only) and the job's AI call and writes run only when it says on. No reader
+        # token: the run's start value, and a notice how to stop the run (gh run cancel).
+        name: Switch (read now)
+        id: live
+        env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}
+        run: python -m harnesslib self-improve switch --live --github-output
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: contains(needs.si-switch.outputs.code_provider, 'claude') || contains(needs.si-switch.outputs.code_provider, 'foundry') || contains(needs.si-switch.outputs.code_provider, 'copilot')
         with:
@@ -982,7 +1043,7 @@ jobs:
         # push job checks out the same commit and refuses when the branch moved meanwhile.
         name: Parent commit
         id: parent
-        if: steps.record.outcome == 'success'
+        if: steps.record.outcome == 'success' && steps.live.outputs.enabled == 'on'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash "$HARNESS_HOME/bin/si-parent.sh" "$RUNNER_TEMP/start"
@@ -992,15 +1053,39 @@ jobs:
           ref: ${{ steps.parent.outputs.sha }}
           path: si-work
           persist-credentials: false
+      - # A .NET repo (app.yml names a solution): the SDK its global.json pins, so the AI's own build
+        # and test commands run as the gate's do. Read from the settings only (app-env), never run.
+        name: The app's .NET SDK (a .NET repo only)
+        id: sdk
+        if: steps.parent.outputs.sha != ''
+        run: |
+          app=$(python -P -m harnesslib app-env 2>/dev/null) || { echo "no .NET app in .harness/app.yml: no SDK set up"; exit 0; }
+          echo "dotnet=true" >> "$GITHUB_OUTPUT"
+          g=$(sed -n 's/^APP_GLOBAL_JSON=//p' <<< "$app")
+          if [ -n "$g" ] && [ -f "si-work/$g" ]; then echo "file=si-work/$g" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.sdk.outputs.dotnet == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - # The SDK global.json pins; an out-of-date pin is PR-09's finding, so this step may fail and
+        # the 10.0.x SDK above is the fallback.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
       - name: Code (AI; the only output is a patch file)
         id: code
-        if: steps.parent.outputs.sha != ''
+        if: steps.parent.outputs.sha != '' && steps.live.outputs.enabled == 'on'
         env:
           GH_API_TOKEN: ${{ github.token }}
           N: ${{ matrix.issue }}
         run: |
           set +e
           mv "$GITHUB_WORKSPACE/si-work" "$RUNNER_TEMP/work"
+          # Build and test by-products the repo's .gitignore may lack never become part of the patch
+          # (the patch is every change in the work tree, untracked files included).
+          bash "$HARNESS_HOME/bin/si-exclude.sh" "$RUNNER_TEMP/work"
           mkdir -p "$RUNNER_TEMP/patch"
           s="$RUNNER_TEMP/start"
           args=(--issue "$N" --workdir "$RUNNER_TEMP/work" --out-patch "$RUNNER_TEMP/patch/change.patch")
@@ -1015,7 +1100,7 @@ jobs:
         # crash) still hands over: this facts file tells the push job (no AI, the App's token) to stop
         # the task with the reason. The code command writes its own when it could say more.
         name: Hand-over facts (no change was made)
-        if: always() && steps.record.outcome == 'success' && steps.code.outcome != 'success'
+        if: always() && steps.record.outcome == 'success' && steps.code.outcome != 'success' && steps.live.outputs.enabled == 'on'
         env:
           N: ${{ matrix.issue }}
           CODE: ${{ steps.code.outcome }}
@@ -1133,6 +1218,15 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - # SI-5: the switch as it is now. GitHub fixes vars when a run starts, so a run that started on
+        # stays on in every job; this step reads the variable through the reader token (Variables:
+        # read, this step only) and the job's AI call and writes run only when it says on. No reader
+        # token: the run's start value, and a notice how to stop the run (gh run cancel).
+        name: Switch (read now)
+        id: live
+        env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}
+        run: python -m harnesslib self-improve switch --live --github-output
       - if: steps.has.outputs.sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1143,10 +1237,10 @@ jobs:
         # repo, for the code scanning exception (plan 4.2, D5); never in a product repo.
         name: App token
         id: app
-        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL != '1'
+        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL != '1' && steps.live.outputs.enabled == 'on'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1154,10 +1248,10 @@ jobs:
           permission-actions: read
       - name: App token (harness repo)
         id: app-central
-        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL == '1'
+        if: (steps.has.outputs.sha != '' || steps.has.outputs.handover == 'yes') && env.HARNESS_CENTRAL == '1' && steps.live.outputs.enabled == 'on'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1165,8 +1259,9 @@ jobs:
           permission-actions: read
           permission-workflows: write
       - name: Guard, then push and open or update the draft pull request (no AI here)
-        if: steps.has.outputs.sha != ''
+        if: steps.has.outputs.sha != '' && steps.live.outputs.enabled == 'on'
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ steps.app.outputs.token || steps.app-central.outputs.token }}
           N: ${{ matrix.issue }}
         run: |
@@ -1182,8 +1277,9 @@ jobs:
           # 1 = the guard refused the patch: never pushed, the task stopped with the reason.
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
       - name: Hand the task to a person (the code job made no change; nothing is pushed)
-        if: steps.has.outputs.handover == 'yes'
+        if: steps.has.outputs.handover == 'yes' && steps.live.outputs.enabled == 'on'
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ steps.app.outputs.token || steps.app-central.outputs.token }}
           N: ${{ matrix.issue }}
           WHY: ${{ steps.has.outputs.handover_reason }}
@@ -1273,9 +1369,19 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
-      - name: Assign the agent, or ask it for a fix
-        if: steps.record.outcome == 'success'
+      - # SI-5: the switch as it is now. GitHub fixes vars when a run starts, so a run that started on
+        # stays on in every job; this step reads the variable through the reader token (Variables:
+        # read, this step only) and the job's AI call and writes run only when it says on. No reader
+        # token: the run's start value, and a notice how to stop the run (gh run cancel).
+        name: Switch (read now)
+        id: live
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}
+        run: python -m harnesslib self-improve switch --live --github-output
+      - name: Assign the agent, or ask it for a fix
+        if: steps.record.outcome == 'success' && steps.live.outputs.enabled == 'on'
+        env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
           N: ${{ matrix.issue }}
@@ -1344,6 +1450,7 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - name: Guard the pushed head, then approve its held workflow runs
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_AGENT_TOKEN: ${{ secrets.HARNESS_SI_AGENT_TOKEN }}
           PR: ${{ needs.si-switch.outputs.pr }}
@@ -1438,19 +1545,24 @@ jobs:
           path: ${{ runner.temp }}/findings
           merge-multiple: true
       - # Marking the pull request ready must start the final gate run: GitHub starts no run for an
-        # event the workflow token raises. Engine runner: the App, scoped to pull requests only;
-        # engine cloud-agent: the agent token. Everything else the judge writes uses the workflow token.
-        name: Ready identity (the App, pull requests only)
+        # event the workflow token raises. Engine runner: the App; engine cloud-agent: the agent token.
+        # The same identity puts a pull request back to draft. GitHub refuses both GraphQL calls
+        # (ready, draft) without Contents: write, which the job token may never hold here (WF-01), so
+        # the App's token gets it, used for these two calls only. Everything else the judge writes
+        # uses the workflow token.
+        name: Ready identity (the App, pull requests and contents)
         id: ready-app
         if: needs.si-switch.outputs.code_engine == 'runner'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Judge (next=fix|review|rerun|confirm|done|stop|none)
         id: judge
         env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}   # the switch read now before each write (SI-5)
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_READY_TOKEN: ${{ steps.ready-app.outputs.token || (needs.si-switch.outputs.code_engine == 'cloud-agent' && secrets.HARNESS_SI_AGENT_TOKEN) || '' }}
           RUN_ID: ${{ needs.si-switch.outputs.run_id }}
@@ -1570,6 +1682,15 @@ jobs:
           { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - # SI-5: the switch as it is now. GitHub fixes vars when a run starts, so a run that started on
+        # stays on in every job; this step reads the variable through the reader token (Variables:
+        # read, this step only) and the job's AI call and writes run only when it says on. No reader
+        # token: the run's start value, and a notice how to stop the run (gh run cancel).
+        name: Switch (read now)
+        id: live
+        env:
+          HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}
+        run: python -m harnesslib self-improve switch --live --github-output
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: contains(needs.si-switch.outputs.text_providers, 'claude') || contains(needs.si-switch.outputs.text_providers, 'foundry') || contains(needs.si-switch.outputs.text_providers, 'copilot')
         with:
@@ -1597,6 +1718,7 @@ jobs:
           path: ${{ runner.temp }}/review
       - name: Review (AI; reads the diff, writes nothing)
         id: review
+        if: steps.live.outputs.enabled == 'on'
         run: |
           set +e
           d="$RUNNER_TEMP/review"
@@ -1745,7 +1867,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.HARNESS_SI_APP_ID }}
+          client-id: ${{ vars.HARNESS_SI_APP_ID }}
           private-key: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -1899,13 +2021,23 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - # The weekly backlog report is not AI: the repo nightly writes it, under its own switch
         # (HARNESS_FINDING_ISSUES), with the finding issues.
+        # The lessons for the month before run in the first week of a month. A task=report run on any
+        # other day writes this month's lessons so far (the same issue is kept current when the month
+        # is reported again), and the job says so; a scan on those days says when the next one runs (SI-9).
         name: The monthly lessons in the first week
         env:
           GH_API_TOKEN: ${{ github.token }}
+          ROUTE: ${{ needs.si-switch.outputs.route }}
         run: |
           set -euo pipefail
           if [ "$(date -u +%-d)" -le 7 ]; then
             python -m harnesslib self-improve lessons --month "$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"
+          elif [ "$ROUTE" = report ]; then
+            month=$(date -u +%Y-%m)
+            echo "::notice title=self-improve report::the monthly lessons run on days 1 to 7 for the month before; this task=report run writes $month so far"
+            python -m harnesslib self-improve lessons --month "$month"
+          else
+            echo "::notice title=self-improve report::no lessons today: they run on days 1 to 7 of a month (next on $(date -u -d "$(date -u +%Y-%m-01) +1 month" +%Y-%m-%d)); task=report writes this month so far"
           fi
       - # The audit rows of this job (self_improve_event, JSON lines); the sender is Z1's.
         name: Upload the audit rows
@@ -1973,16 +2105,18 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - # Log only (4.0.0-beta.1): this job has no credentials and no nightly aggregation, so its
         # health result is a preview, never a verdict. HX-SELFIMPROVE is judged by the repo nightly
-        # (`self-improve health --nightly`); a red step here would be a false alarm.
+        # (`self-improve health --nightly`); a red step here would be a false alarm. The credentials
+        # are secrets of the environment harness-self-improve, which this job does not use: reported
+        # as not checked here (--no-credentials), never as missing.
         name: HX-SELFIMPROVE preview (log only) and the status
         env:
           GH_API_TOKEN: ${{ github.token }}
           HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}
         run: |
           set +e
-          python -m harnesslib self-improve health
+          python -m harnesslib self-improve health --no-credentials
           rc=$?
-          python -m harnesslib self-improve status --json --out harness-out/archive/self-improve-status.json >/dev/null
+          python -m harnesslib self-improve status --no-credentials --json --out harness-out/archive/self-improve-status.json >/dev/null
           echo "::notice title=HX-SELFIMPROVE preview::self-improve health exit $rc (log only; the repo nightly judges HX-SELFIMPROVE)"
           exit 0
       - name: Results

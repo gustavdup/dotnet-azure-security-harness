@@ -91,13 +91,22 @@ def update_ref(f, p, body, q):
     return 200, {"ref": f"refs/heads/{b}", "object": {"sha": sha, "type": "commit"}}
 
 
+# The committer GitHub writes on the commits it makes through the API (its web-flow identity).
+WEB_FLOW_EMAIL = "noreply" + "@" + "github.com"
+
+
 def get_commit(f, p, body, q):
     d, _ = _dir(f, p)
-    out = _git(d, "show", "-s", "--format=%T%n%P%n%B", p["sha"]) if d else None
+    out = _git(d, "show", "-s", "--format=%T%n%P%n%an%n%ae%n%cn%n%ce%n%B", p["sha"]) if d else None
     if not out or out.returncode != 0:
         return 404, {"message": "Not Found"}
-    tree, parents, *msg = out.stdout.decode().split("\n")
+    tree, parents, name, email, cname, cemail, *msg = out.stdout.decode().split("\n")
+    # GitHub signs the commits it makes through the API (committer GitHub): verified. A pushed commit
+    # here carries no signature: not verified.
+    signed = cname == "GitHub" and cemail == WEB_FLOW_EMAIL
     return 200, {"sha": p["sha"], "tree": {"sha": tree}, "parents": [{"sha": x} for x in parents.split() if x],
+                 "author": {"name": name, "email": email}, "committer": {"name": cname, "email": cemail},
+                 "verification": {"verified": signed, "reason": "valid" if signed else "unsigned"},
                  "message": "\n".join(msg).strip()}
 
 
@@ -143,14 +152,48 @@ def create_commit(f, p, body, q):
     for parent in body.get("parents", []):
         args += ["-p", parent]
     when = f.now().replace("T", " ").replace("Z", " +0000")
-    who = f.actor.replace("[bot]", "-bot")
-    env = {"GIT_AUTHOR_NAME": f.actor, "GIT_AUTHOR_EMAIL": f"{who}@users.noreply.github.com",
-           "GIT_COMMITTER_NAME": f.actor, "GIT_COMMITTER_EMAIL": f"{who}@users.noreply.github.com",
+    # As GitHub makes an API commit: the actor's no-reply address (<id>+<login>), committer GitHub.
+    env = {"GIT_AUTHOR_NAME": f.actor, "GIT_AUTHOR_EMAIL": f"1000+{f.actor}@users.noreply.github.com",
+           "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": WEB_FLOW_EMAIL,
            "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
     out = _git(d, *args, input_=str(body.get("message", "")).encode(), env=env)
     if out.returncode != 0:
         return 422, {"message": "commit refused"}
     return 201, {"sha": out.stdout.decode().strip(), "author": {"name": f.actor}}
+
+
+def compare(f, p, body, q):
+    """GET compare/{base}...{head}: status (identical, ahead, behind, diverged) and the files the head
+    changed since the merge base, as GitHub answers them (filename, status, previous_filename)."""
+    d, _ = _dir(f, p)
+    base, sep, head = p["basehead"].partition("...")
+    if not d or not sep:
+        return 404, {"message": "Not Found"}
+    for c in (base, head):
+        if _git(d, "cat-file", "-e", f"{c}^{{commit}}").returncode != 0:
+            return 404, {"message": "Not Found"}
+    if _git(d, "rev-parse", base).stdout == _git(d, "rev-parse", head).stdout:
+        status = "identical"
+    elif _git(d, "merge-base", "--is-ancestor", base, head).returncode == 0:
+        status = "ahead"
+    elif _git(d, "merge-base", "--is-ancestor", head, base).returncode == 0:
+        status = "behind"
+    else:
+        status = "diverged"
+    mb = _git(d, "merge-base", base, head).stdout.decode().strip()
+    files = []
+    if mb:
+        out = _git(d, "diff", "--name-status", "-M", mb, head).stdout.decode()
+        kinds = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "T": "changed", "C": "copied"}
+        for line in out.splitlines():
+            parts = line.split("\t")
+            e = {"filename": parts[-1], "status": kinds.get(parts[0][:1], "modified")}
+            if parts[0].startswith(("R", "C")):
+                e["previous_filename"] = parts[1]
+            files.append(e)
+    return 200, {"status": status, "merge_base_commit": {"sha": mb}, "files": files,
+                 "ahead_by": int(_git(d, "rev-list", "--count", f"{base}..{head}").stdout or 0),
+                 "behind_by": int(_git(d, "rev-list", "--count", f"{head}..{base}").stdout or 0)}
 
 
 ROUTES = [
@@ -163,4 +206,5 @@ ROUTES = [
     ("POST", R + "/git/blobs", create_blob),
     ("POST", R + "/git/trees", create_tree),
     ("POST", R + "/git/commits", create_commit),
+    ("GET", R + "/compare/{basehead}", compare),
 ]
