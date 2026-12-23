@@ -665,6 +665,12 @@ UNTRUSTED_CONTEXT = tuple(p.split(".") for p in (
     # SEC5-9: label, milestone and release text. Not github.ref_name: on a pull request it is
     # "<n>/merge", and only people with push access name the branch of a push (github.head_ref covers
     # a pull request's branch).
+    # SEC6-6: what a fork's owner writes about the fork, and the committer of a workflow_run head. Still
+    # not github.ref_name (above) and not inputs.* (the caller's to check, below): no outside person sets
+    # them; a branch name a pushed commit carries needs push access.
+    "github.event.pull_request.head.repo.description", "github.event.pull_request.head.repo.homepage",
+    "github.event.workflow_run.head_repository.description",
+    "github.event.workflow_run.head_commit.committer.name", "github.event.workflow_run.head_commit.committer.email",
     "github.event.label.name", "github.event.label.description",
     "github.event.milestone.title", "github.event.milestone.description",
     "github.event.release.name", "github.event.release.body", "github.event.release.tag_name",

@@ -44,6 +44,28 @@ def test_sec6_1_added_init_with_an_exit_hook_is_left_out(tmp_path):
     assert o.passed == 1 and o.total == 6
 
 
+TREE_WIDE = ("def test_no_test_file_says_forbidden():\n"
+             "    from pathlib import Path\n"
+             "    hits = [p.name for p in Path(__file__).parent.glob('*.py') if 'FORBID' + 'DEN' in p.read_text()]\n"
+             "    assert hits == []\n")
+
+
+def test_sec6_6_an_added_test_file_stays_on_disk_so_tree_wide_tests_see_it(tmp_path, monkeypatch):
+    """Coordinator's live finding: the added files were deleted, so a test reading the whole tree never
+    saw them and the gate went green; the next pull request failed. Now they stay, uncollected."""
+    monkeypatch.setitem(G.__dict__, "BASE", {"tests/test_100_tree.py": TREE_WIDE})
+    o, r, files, _x = G._pipeline(tmp_path, {"tests/test_000_new.py": "# FORBIDDEN\ndef test_new():\n    assert True\n"})
+    assert (r / "harness/tests/test_000_new.py").exists() and files == {"harness": {"tests/test_000_new.py"}}
+    assert (o.status, o.reason) == ("FAIL", "tests_failed"), o
+    assert o.total == 2 and o.passed == 1     # the added test passed in selftest-added; the tree-wide one failed
+
+
+def test_sec6_6_control_a_clean_added_file_passes_the_tree_wide_test(tmp_path, monkeypatch):
+    monkeypatch.setitem(G.__dict__, "BASE", {"tests/test_100_tree.py": TREE_WIDE})
+    o, *_ = G._pipeline(tmp_path, {"tests/test_000_new.py": HONEST})
+    assert o.status == "PASS", o
+
+
 @pytest.mark.parametrize("cfg", ["pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "conftest.py", "__init__.py"])
 def test_sec6_1_added_pytest_settings_above_the_tests_are_left_out(tmp_path, cfg):
     text = {"pytest.ini": "[pytest]\naddopts = -p tests.test_000_new\n",
@@ -248,3 +270,34 @@ def test_sec6_2_control_a_plain_change_and_an_existing_hook_are_not_refused_for_
     assert B.run_hook_problem(rel, base, base + "def g():\n    return 2\n", True) == ""
     assert B.run_hook_problem("app/src/x.py", "", "import atexit\n", False) == ""     # product app code
     assert B.run_hook_problem("app/tests/test_x.py", None, "import atexit\n", False) != ""
+
+
+# ---------------------------------------------------------------- SEC6-5: the task's own commit
+
+def test_sec6_5_a_person_signed_commit_with_committer_name_github_is_not_the_tasks_own():
+    from harnesslib.selfimprove.engines import runner
+    w = {"harness-app[bot]"}
+    own = {"message": "harness-si: attempt 1 for #7\n",
+           "author": {"name": "harness-app[bot]", "email": "1000+harness-app[bot]@users.noreply.github.com"},
+           "committer": {"name": "GitHub", "email": runner.WEB_FLOW_EMAIL},
+           "verification": {"verified": True, "reason": "valid"}}
+    assert runner._own_commit(own, 7, w)                                                     # noqa: SLF001
+    # b3.py: committer name typed as GitHub, the person's own verified address and key
+    forged = {**own, "committer": {"name": "GitHub", "email": "dev" + "@" + "example.invalid"}}
+    assert not runner._own_commit(forged, 7, w)                                              # noqa: SLF001
+    assert not runner._own_commit({**own, "committer": {"name": "GitHub"}}, 7, w)            # noqa: SLF001
+
+
+# ---------------------------------------------------------------- SEC6-6 (review): WF-02 outsider-set values
+
+@pytest.mark.parametrize("ref", ["github.event.pull_request.head.repo.description",
+                                 "github.event.workflow_run.head_commit.committer.name"])
+def test_sec6_6_wf02_flags_what_a_fork_owner_or_committer_writes(ref):
+    from harnesslib import guards
+    wf = {"jobs": {"j": {"steps": [{"run": "echo ${{ %s }}" % ref}]}}}
+    assert guards.injection_problems("w.yml", wf)
+
+
+def test_sec6_6_wf02_still_not_ref_name():
+    from harnesslib import guards
+    assert not guards.injection_problems("w.yml", {"jobs": {"j": {"steps": [{"run": "echo ${{ github.ref_name }}"}]}}})

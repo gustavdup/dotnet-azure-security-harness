@@ -128,7 +128,9 @@ def _pipeline(tmp_path, added: dict):
     (bt / "harness.rc").write_text(str(p.returncode))
     # the pull request's run in the selftest job: the added files are gone from its work tree
     junit = tmp / "harness.xml"
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={junit}", "tests"],
+    ign = tmp / "ignore-harness.txt"
+    ignore = [x for x in ign.read_text().splitlines() if x] if ign.exists() else []
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={junit}", *ignore, "tests"],
                    cwd=r / "harness", capture_output=True, text=True, env=_env())
     files: dict = {}
     for line in (tmp / "added-tests.tsv").read_text().splitlines():
@@ -143,7 +145,7 @@ def _pipeline(tmp_path, added: dict):
 def test_the_runtest_proof_base_failures_still_fail(tmp_path):
     o, r, files, added_xml = _pipeline(tmp_path, {"tests/test_000_added.py": NEUTER})
     assert files == {"harness": {"tests/test_000_added.py"}} and [p.name for p in added_xml] == ["harness.xml"]
-    assert not (r / "harness/tests/test_000_added.py").exists()      # left out of the recording job
+    assert (r / "harness/tests/test_000_added.py").exists()          # on disk, not collected (SEC6-6)
     assert (o.status, o.reason) == ("FAIL", "tests_failed"), o
     assert o.total == 6 and o.passed == 1                             # 5 base tests fail, the added one passes
 

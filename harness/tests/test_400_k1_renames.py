@@ -51,8 +51,10 @@ ALLOWED_VAR = [
 ]
 ALLOWED_ID = [
     (".github/workflows/pr-gate.yml", r"--expect advisory-watch", "the vendored tool's test suite name"),
+    (".github/workflows/pr-gate.yml", r"ignore-\$suite\.txt|ignore-advisory-watch\.txt", "the vendored tool's test suite name (the --ignore list of its added test files, SEC6-6)"),
     (".github/workflows/pr-gate.yml", r"advisory-watch=harness/github/advisory-watch", "the vendored tool's test suite and folder (the HX-SELFTEST floor)"),
     ("harness/tests/test_400_fxr4_e_selftest_floor.py", r".", "the vendored tool's test suite name"),
+    ("harness/tests/test_400_fxr5_g_selftest_added.py", r"advisory-watch=harness/github/advisory-watch", "the vendored tool's test suite and folder (the HX-SELFTEST floor)"),
     ("harness/tests/test_scanners_guards.py", r".", "the vendored tool's test suite name"),
     ("harness/validate/plants/pipeline.py", r"in p\.stdout", "the tool folder in a printed path"),
     ("harness/README.md", r"Vendored `advisory-watch`", "the tool's name"),
