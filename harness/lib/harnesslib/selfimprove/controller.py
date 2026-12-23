@@ -678,6 +678,10 @@ def _maybe_resume(step: Step, f: ghfacts.Facts, out: dict) -> None:
                 goahead.enforce(step.gh, step.repo, f.task.issue_number, label, ga)
                 f.labels = [x for x in f.labels if x != label]
                 step.row(Stage.MISUSE.value, "refused", "raise_not_valid", f.task, actor=ga.by)
+    lifts = RAISE_LIFTS.get(f.task.stop_reason)
+    for label in (names.LABEL_RAISE_ATTEMPTS, names.LABEL_RAISE_BUDGET):
+        if label in f.labels and label != lifts:
+            _raise_not_applied(step, f, label)
     if f.task.stop_reason in RETRY_BY_GO_AHEAD and _retry(step, f, out):
         return
     label = RAISE_LIFTS.get(f.task.stop_reason)
@@ -692,6 +696,26 @@ def _maybe_resume(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     by = ghfacts.last_labeled(f.events, label)
     _start(step, f, f"raise:{((by or {}).get('actor') or {}).get('login', '')}", out, kind="resume")
+
+
+def _raise_not_applied(step: Step, f: ghfacts.Facts, label: str) -> None:
+    """A valid raise label on a task whose stop it does not lift (SI-4): say so once, and take the label
+    off, so the person who added it gets an answer and the next event does not ask again."""
+    n, reason = f.task.issue_number, f.task.stop_reason or "unknown"
+    lifted = sorted(r for r, x in RAISE_LIFTS.items() if x == label)
+    text = (f"The label `{label}` was not applied: this task stopped with `{reason}` "
+            f"({STOP_WORDS.get(reason, reason.replace('_', ' '))}). `{label}` lifts only "
+            f"{' and '.join(f'`{r}`' for r in lifted)}, so the label is removed and nothing restarts.")
+    if reason in RETRY_BY_GO_AHEAD:
+        text += f" To retry, a person allowed to give the go-ahead adds `{names.LABEL_GO_AHEAD}` (remove it first if it is on)."
+    elif reason in RAISE_LIFTS:
+        text += f" This stop is lifted by `{RAISE_LIFTS[reason]}`."
+    else:
+        text += " A person takes over this task (the pull request, if any, stays draft)."
+    _labels(step, n, remove=[label])
+    f.labels = [x for x in f.labels if x != label]
+    step.gh.request("POST", f"/repos/{step.repo}/issues/{n}/comments", {"body": text})
+    step.row(Stage.GO_AHEAD.value, "refused", "raise_not_applicable", f.task)
 
 
 def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
