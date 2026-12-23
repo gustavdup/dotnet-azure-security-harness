@@ -141,7 +141,7 @@ def test_defaults_are_off_runner_low_risk_and_the_d4_limits(tmp_path):
     assert s.issue_limits("dependency-fix") == model.IssueLimits(3, 5.0, 90, 24, 2)
     assert s.limits == {"auto_starts_per_day": 3, "auto_starts_per_week": 8, "open_agent_prs": 2, "spend_usd_per_day": 10,
                         "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30}
-    assert s.agent_editable_workflows == ("code-scanning",) and not s.data_approved
+    assert s.agent_editable_workflows == ("code-scanning", "additive") and not s.data_approved
     assert s.role("code") == model.RoleSpec("code", "copilot", "auto", "high", engine="runner")
     assert s.role("review").copilot_code_review == "off" and s.role("plan").engine == ""
 

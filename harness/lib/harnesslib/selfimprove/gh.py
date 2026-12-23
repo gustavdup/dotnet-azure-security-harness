@@ -169,6 +169,15 @@ class SwitchUnreadable(GitHubError):
     is red (exit 2), never "off and green"."""
 
 
+def unwrap(gh):
+    """The client under any GuardedGitHub wrappers (L47-2: a guarded App client is still a real client;
+    seen as "not HttpGitHub", the switch was read through the API, which answers 403 in a job)."""
+    seen = 0
+    while isinstance(gh, GuardedGitHub) and seen < 10:
+        gh, seen = gh.inner, seen + 1
+    return gh
+
+
 def live_variable(gh, repo: str, name: str, env: dict | None = None):
     """A switch or setting variable as fresh as this job can read it (None when not set).
 
@@ -185,7 +194,7 @@ def live_variable(gh, repo: str, name: str, env: dict | None = None):
     token = str(env.get(VARS_TOKEN_ENV, "")).strip()
     if token:
         return read_variable(HttpGitHub(token, read_only=True), repo, name)
-    if str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true" and isinstance(gh, HttpGitHub):
+    if str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true" and isinstance(unwrap(gh), HttpGitHub):
         # `${{ vars.X }}` gives "" for an unset variable, so a name missing from the environment means
         # the workflow did not pass it: unknown, never "off" or "nobody" (SIGATE2-6).
         if name not in env:

@@ -468,7 +468,8 @@ configured.
 HX-BOTPR (4.0.0, always blocks) judges every pull request by an agent or a bot: an author of type Bot,
 a login in `HARNESS_AGENT_LOGINS`, or a person's pull request on a branch the harness reserves for
 agents (`harness-si/`, `copilot/`). Dependabot's own pull requests are not judged unless an agent
-commit is on them. Identity comes from the event payload and the API only; labels never count. In the
+commit is on them. A commit that is already on the default branch (reviewed and merged there, such as in a
+pull request that merges the default branch into another branch) does not count. Identity comes from the event payload and the API only; labels never count. In the
 harness repo HX-BOTPR is decided by the base commit's code before any pull request code runs.
 
 | Reason | What it means | What a person does |
@@ -479,8 +480,12 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 | `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
-The one exception for workflows: in the harness repo, with a person's go-ahead, an agent may add values
-(never remove or change) to a code scanning workflow's `with:` block or matrix. Agent hooks for
+Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
+`new-gate` or `harness-fix` task: an agent may add values (never remove or change) to a code scanning
+workflow's `with:` block or matrix, and, when the task's "May change:" line names the file, it may add
+a workflow or add jobs and steps to one that is not locked, using only pinned actions from
+`harness/config/agent-workflow-actions.yml`, no `run:` step and no secrets (SELF-IMPROVEMENT.md,
+"Workflows an agent may add to"). The runner's guard refuses anything else before it is pushed. Agent hooks for
 Copilot and Claude Code (`harness/selfimprove/hooks/`) refuse the same paths while the agent works;
 they are a belt, HX-BOTPR is the control. A revert pull request the harness opened after a person's
 `si-rollback` label is recognised when it is exactly the revert of that merge; a person reviews and
@@ -662,6 +667,15 @@ The Full security scan, by hand only. Trigger: `workflow_call` (the product call
 #### `full-scan-harness.yml`
 
 The same scan for the harness repo itself. Trigger: `workflow_dispatch`.
+
+#### `code-scan-extra.yml`
+
+Harness repo only, and only once a self-improvement task adds it: extra code scanning for the harness
+repo's own files, added by an agent under the additive rule when the coverage check finds a gap a
+listed scanning action can read. Triggers: `pull_request`, `push` (the default branch) and `schedule`
+(cron `23 5 * * 1`, Mondays 05:23 UTC). Each job reads the code and writes code scanning results only
+(`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
+not to the verdict. A person reviews and merges the pull request that adds or extends it.
 
 #### `release.yml`
 
@@ -1328,8 +1342,8 @@ key is optional; a key left out takes the harness default (`harness/config/self-
 `version`, `enabled` (false), `provider`, `code_engine`, `start`, `roles`, `categories`, `per_issue`,
 `limits`, `go_ahead_by`, `handoff_to`, `data` (`approved_by`, `approved_on`, `never_send` globs of files
 never sent to an AI), `accepted_gaps` (signal, owner, reason, expiry at most 180 days ahead). Harness
-only: `agent_editable_workflows` (kinds of workflow an agent may add values to in the harness repo, with
-a go-ahead; today `code-scanning`), never read from a repo's own file. Every key and value:
+only: `agent_editable_workflows` (the workflow exceptions for agents in the harness repo, with a
+go-ahead: `code-scanning` and `additive`), never read from a repo's own file. Every key and value:
 [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps). Agent-locked.
 
 #### `self-improve-ignores.yml`
@@ -1381,6 +1395,13 @@ suppression). Harness only: `key_file_extensions`, `pem_private_key_marker`,
 
 Harness only. Keys: `workflows` (every check per workflow, with owner, response card, job and title) and
 `skip_allowlist` (checks allowed to report SKIPPED, each with a reason and expiry).
+
+#### `agent-workflow-actions.yml`
+
+Harness only, agent-locked. The actions an agent may add to a workflow in the harness repo (additive
+rule). Keys: `version`, `actions` (each: `uses`, `inputs` with the pattern each value must match,
+`list_inputs`, `require`, `new_jobs_only`) and `pins` (`action`, `sha`: a commit id allowed besides
+those the base commit's workflows already pin). A person adds an action by a reviewed pull request.
 
 #### `fix-hints.yml`
 

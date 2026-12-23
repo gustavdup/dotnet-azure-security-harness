@@ -19,6 +19,11 @@ The workflow exception (plan 4.2, owner decision D5): in the harness repo only, 
 go-ahead (never an automatic start), a workflow recognised by its content as a code scanning workflow
 (every step uses only the checkout and code scanning actions) may gain values in an existing `with:`
 block or in a job's `strategy.matrix`, and nothing else.
+
+The additive rule (kind `additive`, owner decision 23 Dec 2026, DECISIONS-4.0 D13; agentworkflows.py):
+in the harness repo only, a new-gate or harness-fix task with a person's go-ahead may add a workflow
+file, or extend one that is not locked, when the task's harness-written "May change:" line names that
+exact path. Added steps only use pinned, listed actions; nothing that exists is removed or narrowed.
 """
 from __future__ import annotations
 
@@ -33,7 +38,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from . import agentpaths, weaken
+from . import agentpaths, agentworkflows, weaken
 
 CHECK_ID = "HX-BOTPR"
 
@@ -42,6 +47,7 @@ DEPENDABOT_LOGIN = "dependabot[bot]"
 # in the HARNESS_AGENT_LOGINS variable.
 KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
 EDITABLE_KIND_CODE_SCANNING = "code-scanning"
+EDITABLE_KIND_ADDITIVE = agentworkflows.KIND
 # Never editable by an agent, whatever their content (by file stem).
 NEVER_EDITABLE_WORKFLOWS = frozenset({"pr-gate", "gate", "release", "self-improve", "repo-nightly", "repo-watch",
                                       "full-scan", "full-scan-harness", "dependabot-auto-merge"})
@@ -207,16 +213,29 @@ WORKFLOW_CATEGORIES = ("new-gate", "harness-fix")
 
 
 def workflow_edit_problems(base_text: str | None, head_text: str | None, rel: str, go_ahead: bool,
-                           harness_repo: bool, editable_workflow_kinds: tuple, category: str = "") -> list:
-    """Why this workflow change is not the narrow exception ([] when it is)."""
+                           harness_repo: bool, editable_workflow_kinds: tuple, category: str = "",
+                           plan_paths=(), ref_root=None, head_executable: bool = False) -> list:
+    """Why this workflow change is not one of the exceptions ([] when it is): the code scanning
+    exception (D5, kind code-scanning) or the additive rule (D13, kind additive; plan_paths: the task's
+    May change globs, ref_root: a tree with the base commit's workflows)."""
+    kinds = tuple(editable_workflow_kinds or ())
     if not harness_repo:
         return ["workflows are agent-locked in a product repo"]
-    if EDITABLE_KIND_CODE_SCANNING not in tuple(editable_workflow_kinds or ()):
+    if EDITABLE_KIND_CODE_SCANNING not in kinds and EDITABLE_KIND_ADDITIVE not in kinds:
         return ["no workflow kind is agent-editable (agent_editable_workflows)"]
     if str(category or "") not in WORKFLOW_CATEGORIES:
         return [f"a {category or 'task with no provable category'} task never changes a workflow"]
     if not go_ahead:
         return ["a workflow change needs a person's go-ahead on the task"]
+    d5 = (_code_scanning_problems(base_text, head_text, rel) if EDITABLE_KIND_CODE_SCANNING in kinds
+          else ["the code scanning exception is off (agent_editable_workflows)"])
+    if not d5 or EDITABLE_KIND_ADDITIVE not in kinds:
+        return d5
+    return agentworkflows.problems(base_text, head_text, rel, plan_paths, ref_root, head_executable)
+
+
+def _code_scanning_problems(base_text: str | None, head_text: str | None, rel: str) -> list:
+    """D5: an existing code scanning workflow gains values in a with: block or a matrix."""
     if PurePosixPath(rel).stem.lower() in NEVER_EDITABLE_WORKFLOWS:
         return ["this workflow is never agent-editable"]
     if base_text is None or head_text is None:
@@ -227,6 +246,8 @@ def workflow_edit_problems(base_text: str | None, head_text: str | None, rel: st
         return ["the workflow is not valid YAML"]
     if not (is_code_scanning(b) and is_code_scanning(h)):
         return ["not a code scanning workflow (only the checkout and code scanning actions, pinned, no run: step)"]
+    if "workflow_call" in agentworkflows.triggers(b) or "workflow_call" in agentworkflows.triggers(h):
+        return ["a reusable workflow (workflow_call) is shared with product repos: never agent-editable"]
     problems = _diff(b, h, (), False)
     if head_text.count("secrets.") > base_text.count("secrets."):
         problems.append("adds a secrets. reference")
@@ -303,6 +324,40 @@ def test_project_problem(rel: str, roots) -> str:
     return ""
 
 
+# What a test file of an agent may never add (FIX4-5): code that changes which tests are collected or
+# how the test run ends. A test module that names itself in pytest_plugins (or defines a pytest_ hook
+# some other way) becomes a plugin that can drop every other test; an exit call ends the run early.
+# Deliberately strict: a false hit stops the task for a person, a miss lets the tests run nothing.
+_RUN_CONTROL = (
+    ("python", (".py",), re.compile(
+        r"pytest_plugins|\bdef\s+pytest_\w+|pluginmanager|sys\s*\.\s*modules|\bos\s*\.\s*_exit|\bsys\s*\.\s*exit\s*\(|"
+        r"(?<![\w.])setattr\s*\(|\bglobals\s*\(|(?<![\w.])vars\s*\(|__dict__|__builtins__|(?<![\w.])exec\s*\(|"
+        r"(?<![\w.])eval\s*\(|__import__")),
+    ("javascript", (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"), re.compile(
+        r"\bprocess\s*\.\s*(?:exit\s*\(|exitCode\b|reallyExit\b|kill\s*\()")),
+    (".NET", (".cs", ".fs", ".vb"), re.compile(
+        r"\bEnvironment\s*\.\s*(?:Exit|FailFast)\s*\(|\bModuleInitializer\b")),
+    ("go", (".go",), re.compile(r"\bfunc\s+TestMain\s*\(|\bos\s*\.\s*Exit\s*\(")),
+)
+
+
+def run_control_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+    """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
+    files only; conftest.py is a runner settings name there and never allowed). Other categories, whose
+    paths a plan or the harness repo decides, are not checked here."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    if head_t is None or name == "conftest.py" or not agentpaths.is_test_path(rel):
+        return ""
+    for lang, exts, pat in _RUN_CONTROL:
+        if name.endswith(exts):
+            new = len(pat.findall(head_t)) - len(pat.findall(base_t or ""))
+            if new > 0:
+                hit = pat.search(head_t).group(0).strip()[:40]
+                return (f"{rel}: a test file may not change which tests are collected or how the test run ends "
+                        f"({lang}: {hit})")
+    return ""
+
+
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
           editable_workflow_kinds: tuple, plan_paths, tree_root=None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
@@ -326,7 +381,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         lock = agentpaths.locked_by(rel)
         if lock:
             if agentpaths.is_workflow(rel):
-                why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat)
+                why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat,
+                                             plan_paths=plan_paths, ref_root=tree_root or base_root,
+                                             head_executable=hp.is_file() and bool(hp.stat().st_mode & 0o111))
                 if not why:
                     continue          # the narrow exception: allowed, and checked for weakening below
                 fails.append(("protected_path", f"{rel}: {'; '.join(why[:3])}"))
@@ -357,6 +414,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
+        why = run_control_problem(rel, base_t, head_t) if cat in new_files_only else ""
+        if why:
+            fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     return fails
@@ -536,6 +596,18 @@ def plan_paths_from_body(body: str) -> list:
     return out
 
 
+def _on_default_branch(gh, repo: str, default: str, base_ref: str, sha: str) -> bool:
+    """True only when the API proves the commit is reachable from the default branch (and the pull
+    request does not target it). Unknown counts as not (the commit is then counted: fail closed)."""
+    if not default or base_ref == default or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False
+    try:
+        cmp_ = gh.request("GET", f"/repos/{repo}/compare/{default}...{sha}") or {}
+    except Exception:  # noqa: BLE001 - not readable: counted
+        return False
+    return str(cmp_.get("status") or "") in ("behind", "identical")
+
+
 def task_from_pr(head_ref: str, body: str) -> tuple:
     """(issue number or None, note). From the reserved branch harness-si/<n>-... or the body
     (ghfacts.pr_task_claim: the marker on the first line, or on a copilot/ branch one closing keyword,
@@ -573,11 +645,23 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         want = pr.get("commits")
         if isinstance(want, int) and len(commits) < want:
             raise FactsError(f"{len(commits)} of {want} commits could be read")
+    agents = _logins(agent_logins) | set(KNOWN_AGENT_LOGINS)
+    default = str((event.get("repository") or {}).get("default_branch") or "")
+    base_ref = str((pr.get("base") or {}).get("ref") or "")
+    if commits and not default:
+        try:
+            default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        except Exception:  # noqa: BLE001 - not known: every commit counts
+            default = ""
     for c in commits:
-        for who in ("author", "committer"):
-            login = ((c or {}).get(who) or {}).get("login")
-            if login:
-                facts.commit_authors.append(str(login))
+        logins = [str(((c or {}).get(who) or {}).get("login")) for who in ("author", "committer")
+                  if ((c or {}).get(who) or {}).get("login")]
+        if _logins(logins) & agents and _on_default_branch(gh, repo, default, base_ref, str((c or {}).get("sha") or "")):
+            # Already on the default branch: reviewed and merged there (a branch that merges the default
+            # branch in carries it). Not this pull request's agent work.
+            facts.notes.append(f"commit {str(c.get('sha'))[:12]} by {', '.join(logins)} is already on {default}: not counted")
+            continue
+        facts.commit_authors += logins
     n, note = task_from_pr(facts.head_ref, str(pr.get("body") or ""))
     if n is None:
         facts.notes.append(note)
@@ -755,6 +839,14 @@ def _diff_raw(repo: Path, base: str) -> list:
     return out
 
 
+def _base_workflows(repo: Path, base: str) -> list:
+    """The workflow files at the base commit (the additive rule reads their pins and names)."""
+    ls = subprocess.run(["git", "-C", str(repo), "ls-tree", "-z", "--name-only", base, "--", ".github/workflows/"],
+                        capture_output=True, check=False)
+    names = [x.decode("utf-8", "replace") for x in ls.stdout.split(b"\0") if x]
+    return [n for n in names if n.count("/") == 2 and n.endswith((".yml", ".yaml"))]
+
+
 def _base_tree(repo: Path, base: str, changed: list, dest: Path) -> None:
     """The changed files as they are at the base commit (only those)."""
     for rel in changed:
@@ -837,7 +929,7 @@ def main(a) -> int:
                 return 0
             if why:
                 facts.notes.append(why)
-            _base_tree(repo_root, since, changed, d / "base")
+            _base_tree(repo_root, since, sorted(set(changed) | set(_base_workflows(repo_root, since))), d / "base")
             v = judge(facts, d / "base", repo_root, paths.is_central(), settings.agent_editable_workflows)
         if v.ok:
             r = result.finish(results, CHECK_ID, "PASS", "", passed=1, total=1,
