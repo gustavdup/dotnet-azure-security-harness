@@ -91,14 +91,23 @@ def update_ref(f, p, body, q):
     return 200, {"ref": f"refs/heads/{b}", "object": {"sha": sha, "type": "commit"}}
 
 
+# The committer GitHub writes on the commits it makes through the API (its web-flow identity).
+WEB_FLOW_EMAIL = "noreply" + "@" + "github.com"
+
+
 def get_commit(f, p, body, q):
     d, _ = _dir(f, p)
-    out = _git(d, "show", "-s", "--format=%T%n%P%n%an%n%ae%n%B", p["sha"]) if d else None
+    out = _git(d, "show", "-s", "--format=%T%n%P%n%an%n%ae%n%cn%n%ce%n%B", p["sha"]) if d else None
     if not out or out.returncode != 0:
         return 404, {"message": "Not Found"}
-    tree, parents, name, email, *msg = out.stdout.decode().split("\n")
+    tree, parents, name, email, cname, cemail, *msg = out.stdout.decode().split("\n")
+    # GitHub signs the commits it makes through the API (committer GitHub): verified. A pushed commit
+    # here carries no signature: not verified.
+    signed = cname == "GitHub" and cemail == WEB_FLOW_EMAIL
     return 200, {"sha": p["sha"], "tree": {"sha": tree}, "parents": [{"sha": x} for x in parents.split() if x],
-                 "author": {"name": name, "email": email}, "message": "\n".join(msg).strip()}
+                 "author": {"name": name, "email": email}, "committer": {"name": cname, "email": cemail},
+                 "verification": {"verified": signed, "reason": "valid" if signed else "unsigned"},
+                 "message": "\n".join(msg).strip()}
 
 
 def create_blob(f, p, body, q):
@@ -143,9 +152,9 @@ def create_commit(f, p, body, q):
     for parent in body.get("parents", []):
         args += ["-p", parent]
     when = f.now().replace("T", " ").replace("Z", " +0000")
-    who = f.actor.replace("[bot]", "-bot")
-    env = {"GIT_AUTHOR_NAME": f.actor, "GIT_AUTHOR_EMAIL": f"{who}@users.noreply.github.com",
-           "GIT_COMMITTER_NAME": f.actor, "GIT_COMMITTER_EMAIL": f"{who}@users.noreply.github.com",
+    # As GitHub makes an API commit: the actor's no-reply address (<id>+<login>), committer GitHub.
+    env = {"GIT_AUTHOR_NAME": f.actor, "GIT_AUTHOR_EMAIL": f"1000+{f.actor}@users.noreply.github.com",
+           "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": WEB_FLOW_EMAIL,
            "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
     out = _git(d, *args, input_=str(body.get("message", "")).encode(), env=env)
     if out.returncode != 0:

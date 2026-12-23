@@ -800,7 +800,28 @@ def cmd_parse_junit(a):
         # A pull request: the base commit's collection is the floor (FIX4-5); missing or failed is ERROR.
         base = scanners.read_base_tests(Path(a.base_tests), expect or sorted(p.stem for p in paths))
     trees = dict(t.split("=", 1) for t in (getattr(a, "tree", None) or []) if "=" in t)
-    return _finish(a.check, scanners.parse_junit(paths, expect, base, {k: Path(v) for k, v in trees.items()}))
+    rev = str(getattr(a, "head_rev", "") or "")
+    if rev:
+        # FIX5-3: "still defined" is read from the commit, not from the work tree the tests ran in.
+        if not re.fullmatch(r"[0-9a-f]{40}", rev):
+            return _finish(a.check, scanners.Outcome("ERROR", "base_tests_unreadable", detail=f"--head-rev {rev[:60]!r} is not a commit id"))
+        readers = {k: scanners.git_reader(REPO, rev, v) for k, v in trees.items()}
+    else:
+        readers = {k: Path(v) for k, v in trees.items()}
+    added_paths, added_files = None, None
+    if getattr(a, "added_list", ""):
+        # SEC5-4: the added test files ran in their own job; its JUnit files and the list of those files.
+        added_files = {}
+        try:
+            lines = Path(a.added_list).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return _finish(a.check, scanners.Outcome("ERROR", "added_tests_missing", detail="the list of added test files is missing"))
+        for line in lines:
+            suite, _, rel = line.partition("\t")
+            if suite and rel:
+                added_files.setdefault(suite, set()).add(rel)
+        added_paths = sorted({Path(p) for g in (getattr(a, "added_glob", None) or []) for p in glob.glob(g)})
+    return _finish(a.check, scanners.parse_junit(paths, expect, base, readers, added_paths, added_files))
 
 
 def cmd_parse_gitleaks(a):
@@ -1914,6 +1935,9 @@ def main(argv=None) -> int:
     s.add_argument("--base-tests", default="", help="folder of the base commit's collection (<suite>.txt, <suite>.rc): "
                    "a base test still in the source that did not run fails (a pull request)")
     s.add_argument("--tree", action="append", help="SUITE=FOLDER: the suite's folder in the pull request's checkout")
+    s.add_argument("--head-rev", default="", help="read the --tree folders from this commit (git show), not the work tree")
+    s.add_argument("--added-list", default="", help="file of SUITE<tab>PATH lines: the test files the pull request adds")
+    s.add_argument("--added-glob", action="append", help="JUnit files (<suite>.xml) of the job that ran the added test files")
     s.set_defaults(fn=cmd_parse_junit)
     s = sub.add_parser("test-projects"); s.add_argument("--kind", choices=("security", "unit"), required=True)
     s.add_argument("--from-root", action="store_true", help="paths relative to app.yml root")

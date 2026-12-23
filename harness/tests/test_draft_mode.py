@@ -65,8 +65,9 @@ def test_the_draft_flag_comes_from_the_event_payload_only():
     on = wf.get("on") or wf[True]
     assert on["workflow_call"]["inputs"]["draft-quick-checks"]["default"] is False
     jobs = wf["jobs"]
-    for name in ("build-test", "security-tests", "iac", "selftest", "dependency-review"):
-        assert NOT_DRAFT in str(jobs[name]["if"]) and jobs[name]["needs"] == ["mode"], name
+    for name in ("build-test", "security-tests", "iac", "selftest", "selftest-added", "dependency-review"):
+        want = ["mode", "selftest-added"] if name == "selftest" else ["mode"]     # SEC5-4
+        assert NOT_DRAFT in str(jobs[name]["if"]) and jobs[name]["needs"] == want, name
     for name in ("secrets", "semgrep", "policy", "verdict", "comment"):
         assert "draft" not in str(jobs[name].get("if", "")) and "mode" not in str(jobs[name].get("if", "")), name
     for name in ("secrets", "semgrep", "policy"):

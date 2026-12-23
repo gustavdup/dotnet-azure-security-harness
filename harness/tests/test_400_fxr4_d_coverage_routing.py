@@ -203,10 +203,12 @@ def _central_lang_signal(tmp_path, hx, wf_name: str, wf_text: str, kinds=("code-
     return detect_coverage.to_signal(g, "acme/app", True, "acme/app", repo, kinds)
 
 
-def test_harness_repo_code_scanning_workflow_inside_the_exception_stays_agent_work(tmp_path, hx):
+def test_harness_repo_code_scanning_workflow_is_a_persons_since_d5_needs_the_additive_rule(tmp_path, hx):
+    # SEC5-1 (beta.3): kind code-scanning no longer bypasses the additive rule, which locks codeql.yml by
+    # name and allows only listed inputs and languages: the old D5-only route is a person's change now.
     s = _central_lang_signal(tmp_path, hx, "codeql.yml", SCAN_ONLY)
-    assert s.category == Category.HARNESS_FIX.value and not s.issue_only
-    assert s.allowed_paths == [".github/workflows/codeql.yml"] and "person_only" not in s.data
+    assert s.category == Category.HARNESS_FIX.value and s.issue_only
+    assert "never agent-editable" in s.data["person_only"][0]
 
 
 @pytest.mark.parametrize("name,text,kinds,why", [

@@ -193,7 +193,15 @@ def live_variable(gh, repo: str, name: str, env: dict | None = None):
     env = os.environ if env is None else env
     token = str(env.get(VARS_TOKEN_ENV, "")).strip()
     if token:
-        return read_variable(HttpGitHub(token, read_only=True), repo, name)
+        value = read_variable(HttpGitHub(token, read_only=True), repo, name)
+        if value is None and str(env.get(name) or "").strip():
+            # SEC5-8: the run started with a value, the repository has none: an organisation or
+            # environment variable, which the reader token (repository variables only) cannot see.
+            # Not "off" in silence: the job stops red and says so.
+            raise GitHubError(404, f"{name} is not a repository variable (this run started with a value from an "
+                                   "organisation or environment variable); the reader token reads repository "
+                                   "variables only: keep the switch as a repository variable", "vars")
+        return value
     if str(env.get("GITHUB_ACTIONS", "")).strip().lower() == "true" and isinstance(unwrap(gh), HttpGitHub):
         # `${{ vars.X }}` gives "" for an unset variable, so a name missing from the environment means
         # the workflow did not pass it: unknown, never "off" or "nobody" (SIGATE2-6).

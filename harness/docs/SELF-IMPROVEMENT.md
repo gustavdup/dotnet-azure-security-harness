@@ -486,7 +486,9 @@ quarantined test only.
   - Kind `code-scanning` (decision D5): a workflow whose jobs use only the code scanning actions
     (recognised by content, never by name) may gain values in a step's `with:` block or a job's
     matrix: no new step, job, trigger, secret reference, environment, permission or expression,
-    nothing removed, actions pinned. Never a reusable (`workflow_call`) workflow.
+    nothing removed, actions pinned. Never a reusable (`workflow_call`) workflow. Since 4.0.0 beta.3
+    the same change must also pass the additive rule (the task's "May change:" line names the file,
+    only listed inputs and values): kind `code-scanning` narrows that rule and is never a way around it.
   - Kind `additive` (decision D13): see [Workflows an agent may add to](#workflows-an-agent-may-add-to).
 - **Untrusted text** (Dependabot bodies, commit messages, issue and pull request text, tool output,
   logs) is never interpolated into a `run:` line, never reaches a role with tools, and is passed to
@@ -554,8 +556,23 @@ base commit, so a pull request never brings its own.
   Docker action. `actions/checkout` always with `persist-credentials: false` and no `ref`,
   `repository`, `path` or `token`. The code scanning `init` and `analyze` actions only in a new job,
   with no `category` or `upload` input, so an added analysis can never replace an existing one's alerts;
-  `init` only with `build-mode: none` and the language ids that need no build (a build would run the
-  pull request's own build tooling before anyone reviews it).
+  `init` only with `build-mode: none`, an explicit `languages` input (no autodetect) and interpreted
+  language ids only: autobuild or a manual build runs the pull request's own build tooling before
+  anyone reviews it, and GitHub's reference says the extractors of compiled languages may run build
+  logic from the tree even with build mode none (a package restore, Gradle or Maven, build scripts).
+  A gap of a compiled language stays a person's change.
+- **Pins come from the default branch.** The pins an added step may use are read from the step
+  `uses:` values of the workflows of the default branch commit the task started from: never a comment
+  or a `run:` script, and on a later attempt never the task branch (the push job reads that commit's
+  workflows through the API; if it cannot, nothing is pushed).
+- **Nothing GitHub would refuse.** GitHub does not start a file it refuses, so an addition it refuses
+  would stop every existing scan of the file. `needs:` names another job of the file (no cycle); job
+  ids are unique ignoring case and step ids unique per job; one `on` key; cron fields in range;
+  `push` filters only `branches`, `tags`, `paths`; `pull_request` filters only `branches`, `paths` and
+  the types `opened`, `synchronize`, `reopened`, `ready_for_review`; an added job's `if:` only
+  `vars.HARNESS_CODE_SECURITY == 'true'`.
+- **No borrowed names.** An added workflow or job never takes a reserved check name ("Final verdict",
+  "Branch verdict", "HX-BOTPR") or a name a base workflow or job already uses.
 - **Every added job** sets its own permissions, at most `contents: read`, `actions: read` and
   `security-events: write`, a `timeout-minutes` (at most 360) and a GitHub-hosted runner; never
   `container`, `services`, `environment`, `env`, `defaults`, `continue-on-error`, `outputs` or a

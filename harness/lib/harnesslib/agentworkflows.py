@@ -12,8 +12,15 @@ What an added part may hold, because a pull request's workflows run before anyon
   with only the inputs that file allows; never `run:`, `env:`, `shell:` or a local or Docker action;
 - jobs with their own permissions, at most contents: read, actions: read, security-events: write,
   a timeout, a hosted runner; never `container`, `services`, `environment`, `env` or a reusable call;
-- triggers push, pull_request and schedule only; filters only on a new trigger; an existing trigger
-  stays as it is, except that schedule may gain entries;
+- triggers push, pull_request and schedule only; filters only on a new trigger (push: branches, tags,
+  paths; pull_request: branches, paths and the types opened, synchronize, reopened, ready_for_review);
+  an existing trigger stays as it is, except that schedule may gain entries (cron fields in range);
+- nothing GitHub would refuse, which would stop the whole file (SEC5-5): needs only names another job
+  of the file (no cycle), job ids unique ignoring case, step ids unique per job, one `on` key, and an
+  added job's `if:` only from ALLOWED_IFS;
+- no check name that is reserved (Final verdict, Branch verdict, HX-BOTPR) or that a base workflow or
+  job already uses (SEC5-6); pins only from the step `uses:` values of the default branch commit's
+  workflows, never a comment or the task branch (SEC5-2);
 - no `secrets`, and no expression other than `${{ matrix.<name> }}` (whose values must then pass the
   input's own pattern).
 Locked whatever the task: self-improve*, release* and every gate workflow by name; by content any
@@ -58,6 +65,17 @@ NEW_FILE_TOP = ("name", "on", "permissions", "jobs")
 NEW_JOB_KEYS = ("name", "runs-on", "permissions", "needs", "if", "strategy", "timeout-minutes", "steps")
 NEW_STEP_KEYS = ("name", "id", "uses", "with", "timeout-minutes")
 MAX_TIMEOUT = 360
+# Filters an added trigger may hold (SEC5-5: GitHub refuses a filter the event does not have, and then
+# the whole file stops running) and the pull_request activity types a scan needs.
+TRIGGER_FILTERS = {"push": ("branches", "tags", "paths"), "pull_request": ("branches", "paths", "types"), "schedule": ()}
+PR_TYPES = frozenset({"opened", "synchronize", "reopened", "ready_for_review"})
+# The only `if:` an added job may hold (SEC5-5): a free condition can be one GitHub refuses, or read
+# event values, variables or the token.
+ALLOWED_IFS = frozenset({"vars.HARNESS_CODE_SECURITY == 'true'"})
+# Check names an added workflow or job may never carry (SEC5-6): the required check, the gate's verdict
+# the release preflight reads, and the agent guard. Names a base workflow already uses are refused too.
+RESERVED_CHECK_NAMES = frozenset({"verdict", "final verdict", "branch verdict", "hx-botpr"})
+_CRON_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
 
 _PATH = re.compile(r"^\.github/workflows/[a-z0-9][a-z0-9-]{0,60}\.ya?ml$")
 _USES = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$")
@@ -67,7 +85,6 @@ _MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
 _RUNNER = re.compile(r"^(ubuntu|windows|macos)-[a-z0-9.]{1,12}$")
 _CRON = re.compile(r"^[0-9*/,-]+( [0-9*/,-]+){4}$")
 _PLAIN = re.compile(r"^[A-Za-z0-9_.+/*-]{1,80}$")
-_IF = re.compile(r"^[A-Za-z0-9_.' =!&|()-]{1,200}$")
 _NAME = re.compile(r"^[A-Za-z0-9_ .,:()/+-]{1,80}$")
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,50}$")
 _YAML11 = re.compile(r"^(?:y|n|yes|no|on|off|[-+]?0[0-7]+|[-+]?0x[0-9a-fA-F]+|[-+]?0b[01]+|[-+]?\d+(?::\d+)+(?:\.\d*)?|"
@@ -92,7 +109,7 @@ def load_actions(path: Path | None = None) -> dict:
         raise Refused(f"{CONFIG_REL}: version 1 and an actions list are needed")
     actions = []
     for i, a in enumerate(data["actions"]):
-        if not isinstance(a, dict) or not set(a) <= {"uses", "inputs", "list_inputs", "require", "new_jobs_only"} \
+        if not isinstance(a, dict) or not set(a) <= {"uses", "inputs", "list_inputs", "require", "need", "new_jobs_only"} \
                 or not isinstance(a.get("uses"), str) or not isinstance(a.get("inputs") or {}, dict):
             raise Refused(f"{CONFIG_REL}: actions[{i}] is not an action entry")
         try:
@@ -101,6 +118,7 @@ def load_actions(path: Path | None = None) -> dict:
             raise Refused(f"{CONFIG_REL}: actions[{i}] has a pattern that is not a regular expression") from None
         actions.append({"uses": a["uses"].lower(), "inputs": inputs, "list_inputs": [str(x) for x in a.get("list_inputs") or []],
                         "require": {str(k): str(v) for k, v in (a.get("require") or {}).items()},
+                        "need": [str(x) for x in a.get("need") or []],
                         "new_jobs_only": a.get("new_jobs_only") is True})
     pins: dict = {}
     for i, p_ in enumerate(data.get("pins") or []):
@@ -129,9 +147,29 @@ def listed_in_versions(path: Path | None = None) -> tuple:
             {str(c.get("id")).lower() for c in comps if c.get("type") == "runner"})
 
 
+_PIN_LINE = re.compile(r"^[ ]*(?:-[ ]+)?uses:[ ]*['\"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_./-]*)?@([0-9a-f]{40})['\"]?"
+                       r"(?:[ ]+#[ ]*(\S+))?[ ]*$")
+
+
+def _step_pins(doc) -> set:
+    """{(owner/repo, commit id)} of the step `uses:` values of a parsed workflow (never comments,
+    never text inside a run: script)."""
+    out: set = set()
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    for job in (jobs or {}).values() if isinstance(jobs, dict) else ():
+        for step in (job.get("steps") or []) if isinstance(job, dict) and isinstance(job.get("steps"), list) else ():
+            m = _USES.match(str(step.get("uses") or "")) if isinstance(step, dict) else None
+            if m:
+                out.add((f"{m.group(1)}/{m.group(2)}".lower(), m.group(4)))
+    return out
+
+
 def known_pins(root, cfg: dict | None = None) -> dict:
     """{owner/repo: {commit id: {version comments}}} the workflows in root's .github/workflows pin,
-    plus the list's pins (no comment known: any `vX...` comment)."""
+    plus the list's pins (no comment known: any `vX...` comment). A pin counts only as a step's
+    `uses:` value of the parsed workflow (SEC5-2): a comment or a run: script that names a commit id
+    teaches nothing. root must be a tree of the default branch commit the task started from, never
+    the task branch (the caller's job). A workflow that cannot be parsed gives no pin."""
     out: dict = {}
     for k, v in ((cfg or {}).get("pins") or {}).items():
         for sha in v:
@@ -140,10 +178,17 @@ def known_pins(root, cfg: dict | None = None) -> dict:
     if d is not None and d.is_dir() and not d.is_symlink():
         for f in sorted(d.iterdir()):
             if f.suffix in (".yml", ".yaml") and f.is_file() and not f.is_symlink():
-                for m in _PIN_IN_TEXT.finditer(f.read_bytes().decode("utf-8", "replace")):
-                    got = out.setdefault(m.group(1).lower(), {}).setdefault(m.group(2), set())
-                    if m.group(3):
-                        got.add(m.group(3))
+                text = f.read_bytes().decode("utf-8", "replace")
+                try:
+                    real = _step_pins(yaml.safe_load(text))
+                except yaml.YAMLError:
+                    continue
+                for repo, sha in real:
+                    out.setdefault(repo, {}).setdefault(sha, set())
+                for line in text.split("\n"):
+                    m = _PIN_LINE.match(line)
+                    if m and (m.group(1).lower(), m.group(2)) in real and m.group(3):
+                        out[m.group(1).lower()][m.group(2)].add(m.group(3))
     return out
 
 
@@ -370,6 +415,9 @@ def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, m
     for k, v in entry["require"].items():
         if _scalar_text(with_.get(k)) != v:
             out.append(f"{where}: {action} needs with: {k}: {v}")
+    for k in entry.get("need") or ():
+        if k not in with_:
+            out.append(f"{where}: {action} needs with: {k} (set it; nothing is detected for an added step)")
     if "timeout-minutes" in step and not (isinstance(step["timeout-minutes"], int) and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes must be 1 to {MAX_TIMEOUT}")
     for k in ("name", "id"):
@@ -417,8 +465,8 @@ def _new_job_problems(jid, job, cfg: dict, pins: dict) -> list:
     if not _RUNNER.match(str(job.get("runs-on") or "")) or str(job.get("runs-on")).lower() not in cfg.get("versions_runners", ()):
         out.append(f"{where}: runs-on must be a GitHub-hosted runner listed in harness/versions.yml "
                    f"({', '.join(sorted(cfg.get('versions_runners', ()))) or 'none'})")
-    if "if" in job and not _IF.match(str(job["if"])):
-        out.append(f"{where}: if has characters that are not allowed")
+    if "if" in job and " ".join(str(job["if"]).split()) not in ALLOWED_IFS:
+        out.append(f"{where}: if may only be one of: {'; '.join(sorted(ALLOWED_IFS))}")
     needs = job.get("needs", [])
     if not all(isinstance(n, str) and _ID.match(n) for n in (needs if isinstance(needs, list) else [needs])):
         out.append(f"{where}: needs must name jobs")
@@ -461,16 +509,39 @@ def _trigger_problems(b: dict, h: dict) -> list:
         elif name == "schedule":
             out += _schedule_problems(hc if isinstance(hc, list) else [hc])
         elif hc is not None:
-            if not isinstance(hc, dict) or not set(map(str, hc)) <= set(FILTER_LISTS) \
+            allowed = TRIGGER_FILTERS.get(name, ())
+            if not isinstance(hc, dict) or not set(map(str, hc)) <= set(allowed) \
                     or any(not isinstance(v, list) or any(not isinstance(x, str) or not _PLAIN.match(x) for x in v)
                            for v in hc.values()):
-                out.append(f"on.{name}: only lists of plain branches, tags, paths or types")
+                out.append(f"on.{name}: only lists of plain {', '.join(allowed)}")
+            elif any(t not in PR_TYPES for t in hc.get("types") or []):
+                out.append(f"on.{name}: types only from {', '.join(sorted(PR_TYPES))}")
     return out
 
 
+def _cron_ok(cron: str) -> bool:
+    """Five fields, each a list of *, n, n-m, with an optional /step, inside its field's range (SEC5-5)."""
+    if not _CRON.match(cron):
+        return False
+    for field_, (lo, hi) in zip(cron.split(" "), _CRON_RANGES):
+        for part in field_.split(","):
+            rng, _, step = part.partition("/")
+            if step and not (step.isdigit() and 1 <= int(step) <= hi):
+                return False
+            if rng == "*":
+                continue
+            a, _, b = rng.partition("-")
+            if not a.isdigit() or (b and not b.isdigit()):
+                return False
+            x, y = int(a), int(b or a)
+            if not (lo <= x <= y <= hi):
+                return False
+    return True
+
+
 def _schedule_problems(entries) -> list:
-    return [f"on.schedule: {str(e)[:40]} is not one cron entry" for e in entries
-            if not (isinstance(e, dict) and set(e) == {"cron"} and isinstance(e["cron"], str) and _CRON.match(e["cron"]))]
+    return [f"on.schedule: {str(e)[:40]} is not one cron entry with fields in range" for e in entries
+            if not (isinstance(e, dict) and set(e) == {"cron"} and isinstance(e["cron"], str) and _cron_ok(e["cron"]))]
 
 
 def _existing_job_problems(jid, bj, hj, cfg: dict, pins: dict) -> list:
@@ -627,6 +698,96 @@ def _added_lines(base_text: str | None, head_text: str) -> list:
     return [line for tag, _i1, _i2, j1, j2 in sm.get_opcodes() if tag in ("replace", "insert") for line in hl[j1:j2]]
 
 
+def _norm(name) -> str:
+    return " ".join(str(name).split()).lower()
+
+
+def names_in_use(root, skip: str = "") -> tuple:
+    """({workflow names}, {check names of jobs: name, or the id when there is none}) of the workflows
+    in root's .github/workflows other than skip, normalised (SEC5-6)."""
+    wfs, jobs = set(), set()
+    d = Path(root) / WORKFLOWS_DIR if root is not None else None
+    if d is None or not d.is_dir() or d.is_symlink():
+        return wfs, jobs
+    for f in sorted(d.iterdir()):
+        if f.suffix not in (".yml", ".yaml") or not f.is_file() or f.is_symlink() or f.name == PurePosixPath(skip).name:
+            continue
+        try:
+            doc = yaml.safe_load(f.read_bytes().decode("utf-8", "replace"))
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        if doc.get("name"):
+            wfs.add(_norm(doc["name"]))
+        for jid, job in (doc.get("jobs") or {}).items() if isinstance(doc.get("jobs"), dict) else ():
+            jobs.add(_norm(job.get("name") if isinstance(job, dict) and job.get("name") else jid))
+    return wfs, jobs
+
+
+def _validity_problems(h: dict, bj: dict) -> list:
+    """What GitHub would refuse in the file as a whole (SEC5-5): such a file does not start at all, so
+    an addition GitHub refuses removes every existing scan of the file without removing a line."""
+    out = []
+    if "on" in h and True in h:
+        out.append("top level: both a quoted 'on' and a plain on key (GitHub reads one, the rule the other)")
+    hj = h.get("jobs") if isinstance(h.get("jobs"), dict) else {}
+    seen: dict = {}
+    for jid in hj:
+        k = str(jid).lower()
+        if k in seen:
+            out.append(f"jobs.{jid}: the job id {seen[k]} already exists (job ids ignore case)")
+        seen.setdefault(k, str(jid))
+    for jid, job in hj.items():
+        if not isinstance(job, dict):
+            continue
+        ids = [str(st["id"]) for st in job.get("steps") or [] if isinstance(st, dict) and "id" in st]
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            out.append(f"jobs.{jid}: step id {dup[0]} is used twice")
+        if jid in bj:
+            continue
+        needs = job.get("needs", [])
+        for n in needs if isinstance(needs, list) else [needs]:
+            if str(n) not in hj or str(n) == str(jid):
+                out.append(f"jobs.{jid}: needs {str(n)[:40]}, which is not another job of this file")
+    graph = {str(j): [str(n) for n in (v.get("needs") if isinstance(v.get("needs"), list) else [v.get("needs")])
+                      if n is not None] for j, v in hj.items() if isinstance(v, dict)}
+    state: dict = {}
+
+    def cyc(n) -> bool:
+        if state.get(n) == 1:
+            return True
+        if state.get(n) == 2 or n not in graph:
+            return False
+        state[n] = 1
+        if any(cyc(m) for m in graph[n]):
+            return True
+        state[n] = 2
+        return False
+    if any(cyc(j) for j in graph):
+        out.append("jobs: the needs of the jobs form a cycle")
+    return out
+
+
+def _name_problems(h: dict, b: dict | None, rel: str, ref_root) -> list:
+    """SEC5-6: an added workflow or job may not carry a reserved check name or one a base workflow uses."""
+    wfs, jobs = names_in_use(ref_root, rel)
+    out = []
+    if b is None and h.get("name") and (_norm(h["name"]) in wfs or _norm(h["name"]) in RESERVED_CHECK_NAMES):
+        out.append(f"top level: the workflow name {str(h['name'])[:60]!r} is reserved or already used by another workflow")
+    bj = (b or {}).get("jobs") or {}
+    in_file = {_norm(j.get("name") if isinstance(j, dict) and j.get("name") else jid) for jid, j in bj.items()} \
+        if isinstance(bj, dict) else set()
+    for jid, job in (h.get("jobs") or {}).items() if isinstance(h.get("jobs"), dict) else ():
+        if jid in bj or not isinstance(job, dict):
+            continue
+        n = _norm(job.get("name") or jid)
+        if n in RESERVED_CHECK_NAMES or n in jobs or n in in_file:
+            out.append(f"jobs.{jid}: the check name {str(job.get('name') or jid)[:60]!r} is reserved or already used by a job")
+    return out
+
+
 def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=(), ref_root=None,
              head_executable: bool = False, actions_file: Path | None = None) -> list:
     """Why this change to a workflow is not an additive change an agent may make ([] when it is).
@@ -713,6 +874,8 @@ def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=
     if any(re.search(r"\bsecrets\b", line) for line in _added_lines(base_text, head_text)):
         out.append("an added line names secrets")
     out += _comment_problems(_added_lines(base_text, head_text), pins)
+    out += _validity_problems(h, bj if isinstance(bj, dict) else {})
+    out += _name_problems(h, b, rel, ref_root)
     if not out:
         from . import guards
         res = guards.workflow_hardening({rel: head_text})

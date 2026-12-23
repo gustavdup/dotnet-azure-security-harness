@@ -148,14 +148,20 @@ def test_policy_lock_table_change_is_protected_even_when_larger(tmp_path):
 # ---------------------------------------------------------------- the workflow exception
 
 
-SCAN = G.CODESCAN
-WIDER = SCAN.replace("language: [lang-a]", "language: [lang-a, lang-b]")
+# SEC5-1 (beta.3): kind code-scanning is the additive rule narrowed to D5's shape, never a way around
+# it, so the values must be ones the input allowlist names and the May change line must name the file.
+SCAN = G.CODESCAN.replace("language: [lang-a]", "language: [ruby]").replace("jobs:\n", "permissions: {}\njobs:\n", 1).replace(
+    "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    timeout-minutes: 30\n").replace(
+    "      - uses: actions/checkout@1111111111111111111111111111111111111111\n",
+    "      - uses: actions/checkout@1111111111111111111111111111111111111111\n        with:\n          persist-credentials: false\n")
+WIDER = SCAN.replace("language: [ruby]", "language: [ruby, python]")
 KINDS = ("code-scanning",)
 
 
 def wf(tmp_path, after, before=SCAN, rel=".github/workflows/scan.yml", **kw):
     b, h, ch = trees(tmp_path, {rel: before}, {rel: after})
-    f = facts(changed_files=ch, category="new-gate", go_ahead=kw.pop("go_ahead", True))
+    f = facts(changed_files=ch, category="new-gate", go_ahead=kw.pop("go_ahead", True),
+              allowed_paths=kw.pop("allowed_paths", [rel]))
     return B.judge(f, b, h, kw.pop("harness_repo", True), kw.pop("kinds", KINDS))
 
 
@@ -183,7 +189,9 @@ def test_workflow_value_added_in_the_harness_repo_with_go_ahead(tmp_path):
     assert wf(tmp_path, WIDER).ok
     with_more = SCAN.replace("          languages: ${{ matrix.language }}\n",
                              "          languages: ${{ matrix.language }}\n          queries: security-extended\n")
-    assert wf(tmp_path / "2", with_more).ok
+    # SEC5-1: a new key in an existing with: block is no longer part of the exception (D5 let any key
+    # through that was not on a short deny list); only a list input of a listed action may gain values.
+    assert not wf(tmp_path / "2", with_more).ok
 
 
 @pytest.mark.parametrize("after,kw", [
@@ -196,12 +204,14 @@ def test_workflow_value_added_in_the_harness_repo_with_go_ahead(tmp_path):
     (WIDER.replace("  push:\n", "  pull_request_target:\n  push:\n"), {}),
     (WIDER.replace("      security-events: write\n", "      security-events: write\n      contents: write\n"), {}),
     (WIDER.replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    environment: prod\n"), {}),
-    (SCAN.replace("language: [lang-a]", "language: []"), {}),
+    (SCAN.replace("language: [ruby]", "language: []"), {}),
+    (WIDER, dict(allowed_paths=[])),                       # SEC5-1: no May change line for it
+    (SCAN.replace("language: [ruby]", "language: [ruby, lang-b]"), {}),   # SEC5-1: not in the allowlist
     (SCAN.replace("          languages: ${{ matrix.language }}\n",
                   "          languages: ${{ matrix.language }}\n          config-file: ./skip.yml\n"), {}),
     (SCAN.replace("          languages: ${{ matrix.language }}\n",
                   "          languages: ${{ matrix.language }}\n          token: ${{ secrets.X }}\n"), {}),
-    (SCAN.replace("language: [lang-a]", "language: [lang-a, '${{ github.event.pull_request.title }}']"), {}),
+    (SCAN.replace("language: [ruby]", "language: [ruby, '${{ github.event.pull_request.title }}']"), {}),
     (SCAN.replace("init@2222222222222222222222222222222222222222", "init@v3"), {}),
     (SCAN.replace("actions/checkout@1111111111111111111111111111111111111111", "evil/checkout@1111111111111111111111111111111111111111"), {}),
 ])

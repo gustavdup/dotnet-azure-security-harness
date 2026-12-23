@@ -170,7 +170,7 @@ def test_the_selftest_job_collects_the_base_commit_and_records_with_the_floor():
     run_i = next(i for i, n in enumerate(names) if n.startswith("Harness, advisory watch"))
     base_i = next(i for i, n in enumerate(names) if n.startswith("The base commit's tests"))
     rec_i = names.index("Record HX-SELFTEST")
-    assert run_i < base_i < rec_i                       # after the pull request's own tests ran
+    assert base_i < run_i < rec_i                       # before the pull request's own tests run (FIX5-3)
     base = steps[base_i]
     assert base["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
     assert "github.event.pull_request.base.sha != ''" in base["if"]

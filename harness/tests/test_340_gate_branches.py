@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 PRGATE = WF / "pr-gate.yml"
 CALLERS = (WF / "gate.yml", ROOT / "harness/templates/caller/pr-gate.yml")
-GATED = ("build-test", "security-tests", "iac", "selftest", "dependency-review")
+GATED = ("build-test", "security-tests", "iac", "selftest", "selftest-added", "dependency-review")
 QUICK = ("secrets", "semgrep", "policy")
 NAME = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || github.event_name == 'pull_request' && github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}"
 
@@ -137,7 +137,9 @@ def test_the_mode_job_reads_only_the_event_payload_inputs_and_one_variable():
 def test_only_the_full_gate_jobs_wait_for_the_mode():
     jobs = _jobs()
     for name in GATED:
-        assert jobs[name]["needs"] == ["mode"] and "needs.mode.outputs.light == 'false'" in jobs[name]["if"], name
+        # selftest also waits for selftest-added (SEC5-4: the added test files run there first)
+        want = ["mode", "selftest-added"] if name == "selftest" else ["mode"]
+        assert jobs[name]["needs"] == want and "needs.mode.outputs.light == 'false'" in jobs[name]["if"], name
     for name in QUICK:
         assert "needs" not in jobs[name] and "if" not in jobs[name], name
     assert jobs["verdict"]["needs"][0] == "mode" and jobs["verdict"]["if"] == "always()"

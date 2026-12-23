@@ -230,9 +230,11 @@ def parse_patch(raw: bytes, never_send=None) -> list:
 
 
 def guard(workdir, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple = (), plan_paths: tuple = (), task_added: tuple = ()) -> None:
+          editable_workflow_kinds: tuple = (), plan_paths: tuple = (), task_added: tuple = (),
+          ref_root=None) -> None:
     """botpr.guard_patch (group G1). Refusal when it refuses, and when it cannot run at all.
-    task_added: the files the task's own earlier attempts added (task_added_files, SI-10)."""
+    task_added: the files the task's own earlier attempts added (task_added_files, SI-10).
+    ref_root: the default branch commit's workflows (base_workflows_tree, SEC5-2)."""
     try:
         from ... import botpr
         fn = botpr.guard_patch
@@ -242,6 +244,8 @@ def guard(workdir, patch_path, category: str, harness_repo: bool, go_ahead: bool
             kw["plan_paths"] = tuple(plan_paths)
         if task_added and "task_added" in params:
             kw["task_added"] = tuple(task_added)
+        if ref_root is not None:
+            kw["ref_root"] = str(ref_root)
         verdict = fn(str(workdir), str(patch_path), category, bool(harness_repo), bool(go_ahead), **kw)
     except NotImplementedError:
         raise Refusal(StopReason.PATCH_REFUSED.value, ["the guard is not built: nothing is pushed unchecked"]) from None
@@ -685,11 +689,20 @@ TASK_COMMITS_CAP = 50
 
 
 def _own_commit(commit: dict, issue_number: int, writers) -> bool:
-    """A commit the harness made for this task: the push job's message for this issue, by the App."""
+    """A commit the harness made for this task: the push job's message for this issue, by the App. The
+    message and the author name are free text (SEC5-7), so the commit must also be one GitHub signed
+    itself and reports verified (the push job makes it through the API with the App's token, which
+    GitHub signs, committer GitHub), with the App's own no-reply address as the author email."""
     first = str(commit.get("message") or "").split("\n", 1)[0].strip()
     ours = re.fullmatch(rf"{re.escape(COMMIT_AUTHOR_NOTE)}: attempt \d+ for #(\d+)", first)
-    who = str((commit.get("author") or {}).get("name") or "")
-    return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers
+    author = commit.get("author") or {}
+    who = str(author.get("name") or "")
+    ver = commit.get("verification") or {}
+    signed = ver.get("verified") is True and str(ver.get("reason") or "") == "valid" \
+        and str((commit.get("committer") or {}).get("name") or "") == "GitHub"
+    email = re.fullmatch(r"\d+\+(.+)@users\.noreply\.github\.com", str(author.get("email") or ""))
+    return bool(ours) and int(ours.group(1)) == int(issue_number) and who in writers and signed \
+        and bool(email) and email.group(1) == who
 
 
 def task_added_files(gh, repo: str, branch_head: str, issue_number: int, writers) -> frozenset:
@@ -733,6 +746,52 @@ def task_added_files(gh, repo: str, branch_head: str, issue_number: int, writers
         return frozenset()
     except Exception:  # noqa: BLE001 - unreadable: no file is the task's (fail closed)
         return frozenset()
+
+
+def merge_base(gh, repo: str, branch_head: str) -> str:
+    """The default branch commit the task branch started from (the compare's merge base), or ''."""
+    try:
+        default = str((gh.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+        if not default:
+            return ""
+        cmp = gh.request("GET", f"/repos/{repo}/compare/{default}...{branch_head}") or {}
+        sha = str((cmp.get("merge_base_commit") or {}).get("sha") or "")
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    except Exception:  # noqa: BLE001 - unreadable: no base (the caller refuses)
+        return ""
+
+
+# At most this many workflow files are read for the push guard's pins; more cannot be proven complete.
+BASE_WORKFLOWS_CAP = 100
+
+
+def base_workflows_tree(gh, repo: str, sha: str, dest) -> Path:
+    """dest/.github/workflows with the workflow files of commit sha, read through the API (SEC5-2): the
+    pins and names an agent's added workflow step may use come from the default branch commit the task
+    started from, never from the task branch an earlier attempt wrote. Any failure is a Refusal."""
+    from ..gh import GitHubError
+    dest = Path(dest)
+    wf = dest / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    why = f"the workflows of the default branch commit {sha[:12] or '(unknown)'} could not be read"
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise Refusal(StopReason.PATCH_REFUSED.value, [f"{why}: nothing was pushed"])
+    try:
+        listing = gh.request("GET", f"/repos/{repo}/contents/.github/workflows", params={"ref": sha})
+        if not isinstance(listing, list) or len(listing) > BASE_WORKFLOWS_CAP:
+            raise ValueError("not a folder listing")
+        for e in listing:
+            name = str((e or {}).get("name") or "")
+            if (e or {}).get("type") != "file" or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name) \
+                    or not name.endswith((".yml", ".yaml")):
+                continue
+            blob = gh.request("GET", f"/repos/{repo}/git/blobs/{e.get('sha')}") or {}
+            if blob.get("encoding") != "base64":
+                raise ValueError("blob encoding")
+            (wf / name).write_bytes(base64.b64decode(str(blob.get("content") or "")))
+    except (GitHubError, ValueError, TypeError, OSError) as exc:
+        raise Refusal(StopReason.PATCH_REFUSED.value, [f"{why} ({type(exc).__name__}): nothing was pushed"]) from None
+    return dest
 
 
 def catch_up(gh, repo: str, start: str, head: str, paths: list) -> None:
@@ -826,9 +885,15 @@ def run_push(gh, settings, repo: str, issue_number: int, patch_path, workdir, *,
         # Attempt 2 and later: the files earlier attempts of this task added are new files to the guard,
         # judged against the default branch the task started from, not against its own branch (SI-10).
         own = () if create else tuple(sorted(task_added_files(gh, repo, parent, issue_number, _writers(env))))
+        # A later attempt's checkout is the task branch: an earlier attempt's own workflow file must not
+        # teach the guard which pins are known (SEC5-2). The default branch commit's workflows are read.
+        ref_dir = None
+        from ... import agentpaths
+        if not create and any(agentpaths.is_workflow(f.path) for f in files):
+            ref_dir = base_workflows_tree(gh, repo, merge_base(gh, repo, parent), Path(tempfile.mkdtemp(prefix="si-base-wf-")))
         guard(workdir, patch_path, facts["category"], harness_repo, go_ahead(gh, repo, issue_number, settings),
               tuple(settings.agent_editable_workflows),     # kind names, as config.load gives them (SI-8)
-              plan_paths(facts["issue"].get("body", "")), task_added=own)
+              plan_paths(facts["issue"].get("body", "")), task_added=own, ref_root=ref_dir)
         contents = new_contents(workdir, patch_path, files)
     except Refusal as r:
         out.refused, out.details = r.stop_reason, list(r.details)

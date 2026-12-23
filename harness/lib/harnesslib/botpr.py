@@ -18,7 +18,9 @@ reviews and merges it like any pull request. Anything short of that proof is jud
 The workflow exception (plan 4.2, owner decision D5): in the harness repo only, with a person's
 go-ahead (never an automatic start), a workflow recognised by its content as a code scanning workflow
 (every step uses only the checkout and code scanning actions) may gain values in an existing `with:`
-block or in a job's `strategy.matrix`, and nothing else.
+block or in a job's `strategy.matrix`, and nothing else. Since 4.0.0 beta.3 (SEC5-1) every such change
+must also pass the additive rule below (its May change line and its input allowlist): kind
+code-scanning only narrows that rule, it is never a separate way through.
 
 The additive rule (kind `additive`, owner decision 23 Dec 2026, DECISIONS-4.0 D13; agentworkflows.py):
 in the harness repo only, a new-gate or harness-fix task with a person's go-ahead may add a workflow
@@ -227,11 +229,14 @@ def workflow_edit_problems(base_text: str | None, head_text: str | None, rel: st
         return [f"a {category or 'task with no provable category'} task never changes a workflow"]
     if not go_ahead:
         return ["a workflow change needs a person's go-ahead on the task"]
-    d5 = (_code_scanning_problems(base_text, head_text, rel) if EDITABLE_KIND_CODE_SCANNING in kinds
-          else ["the code scanning exception is off (agent_editable_workflows)"])
-    if not d5 or EDITABLE_KIND_ADDITIVE not in kinds:
-        return d5
-    return agentworkflows.problems(base_text, head_text, rel, plan_paths, ref_root, head_executable)
+    # One strict rule for every agent workflow edit (SEC5-1): the additive rule (the task's May change
+    # line names the path, the input allowlist of agent-workflow-actions.yml, pinned listed actions)
+    # always applies. Kind code-scanning alone narrows it further to D5's shape (an existing code
+    # scanning workflow that only gains values); it is never a way around the additive rule.
+    out = list(agentworkflows.problems(base_text, head_text, rel, plan_paths, ref_root, head_executable))
+    if EDITABLE_KIND_ADDITIVE not in kinds:
+        out += [p for p in _code_scanning_problems(base_text, head_text, rel) if p not in out]
+    return out
 
 
 def _code_scanning_problems(base_text: str | None, head_text: str | None, rel: str) -> list:
@@ -341,14 +346,26 @@ _RUN_CONTROL = (
 )
 
 
-def run_control_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
+# A second line for every category (SEC5-4, FIX5-3): a Python test that reaches the test session or its
+# items (request.session.items, item.runtest = ..., config.hook) can drop or neuter the other tests
+# without any word above. The real fix is that added test files never run in the job that records
+# HX-SELFTEST (pr-gate selftest-added); this list cannot be complete.
+_RUN_CONTROL_ALL = (
+    ("python", (".py",), re.compile(
+        r"\bsession\s*\.\s*items\b|\brequest\s*\.\s*session\b|\bitem\s*\.\s*session\b|\.\s*runtest\s*=|"
+        r"\bconfig\s*\.\s*hook\b|\bpytest_plugins\b|\bdef\s+pytest_\w+")),
+)
+
+
+def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_categories: bool = False) -> str:
     """A test file that gains run-control code. Checked for missing-test and the strictest set (new test
-    files only; conftest.py is a runner settings name there and never allowed). Other categories, whose
-    paths a plan or the harness repo decides, are not checked here."""
+    files only; conftest.py is a runner settings name there and never allowed). all_categories: only the
+    session and collection words of _RUN_CONTROL_ALL, for every other category (a plan or the harness
+    repo decides their paths)."""
     name = rel.rsplit("/", 1)[-1].lower()
     if head_t is None or name == "conftest.py" or not agentpaths.is_test_path(rel):
         return ""
-    for lang, exts, pat in _RUN_CONTROL:
+    for lang, exts, pat in (_RUN_CONTROL_ALL if all_categories else _RUN_CONTROL + _RUN_CONTROL_ALL):
         if name.endswith(exts):
             new = len(pat.findall(head_t)) - len(pat.findall(base_t or ""))
             if new > 0:
@@ -359,10 +376,12 @@ def run_control_problem(rel: str, base_t: str | None, head_t: str | None) -> str
 
 
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple, plan_paths, tree_root=None) -> list:
+          editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
     tree_root: the full checkout at the base when base_root and head_root hold only the changed files
-    (the project files a new test file sits in are read from it)."""
+    (the project files a new test file sits in are read from it). ref_root: a tree with the workflows of
+    the default branch commit the task started from (the pins an added step may use, SEC5-2); without
+    it, tree_root, then base_root."""
     from .selfimprove import model
     fails: list = []
     in_category = []
@@ -382,7 +401,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         if lock:
             if agentpaths.is_workflow(rel):
                 why = workflow_edit_problems(base_t, head_t, rel, go_ahead, harness_repo, editable_workflow_kinds, cat,
-                                             plan_paths=plan_paths, ref_root=tree_root or base_root,
+                                             plan_paths=plan_paths, ref_root=ref_root or tree_root or base_root,
                                              head_executable=hp.is_file() and bool(hp.stat().st_mode & 0o111))
                 if not why:
                     continue          # the narrow exception: allowed, and checked for weakening below
@@ -414,7 +433,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
-        why = run_control_problem(rel, base_t, head_t) if cat in new_files_only else ""
+        why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
@@ -478,14 +497,18 @@ def _patch_modes(raw: bytes) -> list:
 
 
 def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahead: bool,
-                editable_workflow_kinds: tuple = (), plan_paths=(), task_added=()) -> Verdict:
+                editable_workflow_kinds: tuple = (), plan_paths=(), task_added=(), ref_root=None) -> Verdict:
     """The same rules on a patch before it is pushed (engine runner, group A2). The patch is applied
     to a copy of the changed files, never to repo_root. A patch that cannot be read or applied is
     refused (reason protected_path, detail "patch not applied: ..."): nothing about it can be proven.
     task_added: the files this task's own earlier attempts added on its branch since the default branch
     commit the task started from (SI-10). They are judged as new files, as HX-BOTPR judges them against
     the pull request's base: attempt 2 may edit the test file attempt 1 added. A file a person's or any
-    other commit on the branch touched is never in it (the push job leaves it out)."""
+    other commit on the branch touched is never in it (the push job leaves it out).
+    ref_root: a tree holding .github/workflows of the default branch commit the task started from (the
+    pins and workflow names an added workflow step may use, SEC5-2). Without it the checkout is used,
+    which is only right for a first attempt (the checkout is then that commit): with task_added set (a
+    later attempt, whose checkout is the task branch) a patch that changes a workflow is refused."""
     repo_root = Path(repo_root)
     own = {str(x) for x in (task_added or ())}
     try:
@@ -522,6 +545,9 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
             return Verdict(False, "protected_path", [f"protected_path: {m}" for m in modes])
         if not changed:
             return Verdict(False, "protected_path", ["protected_path: patch not applied: it changes no file"])
+        if ref_root is None and own and any(agentpaths.is_workflow(c) for c in changed):
+            return Verdict(False, "protected_path", ["protected_path: a later attempt changes a workflow, and the "
+                                                     "default branch commit's workflows were not given to the guard"])
         base, head = work / "base", work / "head"
         base.mkdir()
         head.mkdir()
@@ -545,7 +571,7 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
         if a.returncode != 0:
             return Verdict(False, "protected_path", [f"protected_path: patch not applied: {a.stderr.decode(errors='replace')[:200]}"])
         return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths,
-                              tree_root=repo_root))
+                              tree_root=repo_root, ref_root=Path(ref_root) if ref_root is not None else None))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
