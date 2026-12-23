@@ -352,7 +352,7 @@ def test_hx_selfimprove_carries_the_notes(monkeypatch):
 from test_331_A2_scope import _checkov_report as _a2_checkov_report  # noqa: E402
 from test_331_A2_scope import _result, repo  # noqa: E402,F401 - repo is a fixture
 from harnesslib import __main__ as M  # noqa: E402
-from scanprep_manifest import clean_manifest  # noqa: E402
+from test_fix330_H_analysers import clean_manifest  # noqa: E402
 
 
 def _window(monkeypatch, **sections):

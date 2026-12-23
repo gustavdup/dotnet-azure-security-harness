@@ -1,5 +1,6 @@
 """3.3.0 fix H (review I15, M33): security analysers silenced outside suppressions.yml, the
 analyser canary, and anonymous endpoints only through PR-05 suppressions."""
+import json
 import os
 import subprocess
 import sys
@@ -12,7 +13,6 @@ import yaml
 from harnesslib import analysers as AN
 from harnesslib import policy as P
 from harnesslib import scanners as S
-from scanprep_manifest import clean_manifest  # noqa: E402
 
 HARNESS = Path(__file__).resolve().parent.parent
 GUARD = yaml.safe_load((HARNESS / "config" / "guard.yml").read_text())
@@ -251,6 +251,15 @@ def test_canary_props_and_sources(tmp_path):
 
 def _git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def clean_manifest(folder):
+    """A clean scan-prep manifest (4.0.0-beta.5 FR10-1): parse-gitleaks and parse-semgrep are ERROR without one.
+    Here, in a test file the base commit has, so the tests that import it run in HX-SELFTEST too."""
+    p = Path(folder) / "scan-prep.json"
+    p.write_text(json.dumps({"version": 1, "attributes_neutralised": True, "transcoded": [], "unreadable": [],
+                             "blocking_unreadable": [], "range": None, "encoded": {}, "copies": ""}))
+    return p
 
 
 def _run(tmp_path, repo, *args):

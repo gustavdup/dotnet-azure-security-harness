@@ -10,7 +10,7 @@ import yaml
 from harnesslib import __main__ as M
 from harnesslib import policy as Pol
 from harnesslib import scanners as S
-from scanprep_manifest import clean_manifest  # noqa: E402
+from test_fix330_H_analysers import clean_manifest  # noqa: E402
 
 HARNESS = Path(__file__).resolve().parent.parent
 
