@@ -410,6 +410,30 @@ def _scalar_text(v) -> str | None:
     return None
 
 
+# Whitespace as JavaScript's String.prototype.trim sees it (the actions are JavaScript): Unicode white
+# space, line ends and the byte order mark.
+_JS_TRIM = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+
+
+def list_values(text: str) -> tuple[list, str]:
+    """(values, problem) of a list input, split the way the action splits it (SEC9-1): CodeQL splits
+    `languages` and `queries` on commas only and trims each part. So a value holding white space inside
+    (`a b`, one value per line) is one value CodeQL does not know, and an empty part (`a,`, `,a`, `a,,b`)
+    is an empty value: both stop the scan at its init step. Refused, as is a value given twice."""
+    parts = [_JS_TRIM.sub("", p) for p in str(text).split(",")]
+    if not any(parts):
+        return [], "is an empty list (set at least one value)"
+    if not all(parts):
+        return [], "has an empty value (a leading, trailing or doubled comma; values are comma separated)"
+    spaced = next((p for p in parts if re.search(r"[\s\ufeff]", p)), None)
+    if spaced is not None:
+        return [], (f"value {spaced[:40]!r} holds white space (the action splits on commas only: "
+                    "separate values with a comma)")
+    if len(set(parts)) != len(parts):
+        return [], "names a value twice"
+    return parts, ""
+
+
 def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, added_matrix: dict | None = None) -> list:
     """One with: value of an added step (or the added part of an existing list input)."""
     rx = next((r for k, r in entry["inputs"].items() if fnmatch.fnmatchcase(key, k)), None)
@@ -433,9 +457,9 @@ def _input_problems(entry: dict, key: str, value, where: str, matrix: dict, adde
     elif "${{" in text:
         return [f"{where}: input {key}: an expression inside a longer value"]
     elif key in entry["list_inputs"]:
-        values = [t for t in re.split(r"[\s,]+", text) if t]
-        if not values:
-            return [f"{where}: input {key} is an empty list (set at least one value)"]
+        values, problem = list_values(text)
+        if problem:
+            return [f"{where}: input {key} {problem}"]
     else:
         values = [text]
     bad = [v for v in values if v is None or not rx.fullmatch(v)]
@@ -727,17 +751,24 @@ def _existing_step_problems(bs, hs, where: str, cfg: dict, matrix: dict) -> list
             if entry is None or ik not in entry["list_inputs"] or "${{" in str(bv) + str(hv):
                 out.append(f"{where}.with.{ik}: changed (only a list input of an action in {CONFIG_REL} may gain values)")
                 continue
-            bt = [t for t in re.split(r"[\s,]+", str(bv)) if t]
-            ht = [t for t in re.split(r"[\s,]+", str(hv)) if t]
+            if _scalar_text(hv) is None or _scalar_text(bv) is None:
+                out.append(f"{where}.with.{ik}: not a plain value")
+                continue
+            # SEC9-1: the new value is read the way the action reads it, and must be well formed whatever it
+            # gains; the base value is read leniently (a person may have written it another way).
+            ht, problem = list_values(_scalar_text(hv))
+            if problem:
+                out.append(f"{where}.with.{ik}: {problem}")
+                continue
+            bt = [t for t in (_JS_TRIM.sub("", x) for x in _scalar_text(bv).split(",")) if t]
             if any(t not in ht for t in bt):
                 out.append(f"{where}.with.{ik}: a value was removed")
                 continue
-            if not ht:
-                out.append(f"{where}.with.{ik}: is empty (set at least one value)")
-                continue
             gained = [t for t in ht if t not in bt]
-            if gained:
-                out += _input_problems(entry, str(ik), ", ".join(gained), f"{where}.with", matrix)
+            if not gained:
+                out.append(f"{where}.with.{ik}: changed but gains no value (an existing step may only gain values)")
+                continue
+            out += _input_problems(entry, str(ik), ", ".join(gained), f"{where}.with", matrix)
     return out
 
 
