@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import itertools
 import re
 from pathlib import Path, PurePosixPath
 
@@ -61,6 +62,12 @@ NEW_TRIGGERS = ("push", "pull_request", "schedule")
 FILTER_LISTS = ("branches", "tags", "paths", "types")
 ALLOWED_PERMISSIONS = {"contents": {"read", "none"}, "actions": {"read", "none"},
                        "security-events": {"read", "write", "none"}}
+# Token scopes GitHub knows (SEC6-3: an unknown scope is refused by GitHub even with `none`, and the file
+# then does not start). vulnerability-alerts and copilot-requests: the harness's own workflows use them.
+KNOWN_SCOPES = frozenset({"actions", "artifact-metadata", "attestations", "checks", "contents", "deployments",
+                          "discussions", "id-token", "issues", "models", "packages", "pages", "pull-requests",
+                          "repository-projects", "security-events", "statuses", "vulnerability-alerts",
+                          "copilot-requests"})
 NEW_FILE_TOP = ("name", "on", "permissions", "jobs")
 NEW_JOB_KEYS = ("name", "runs-on", "permissions", "needs", "if", "strategy", "timeout-minutes", "steps")
 NEW_STEP_KEYS = ("name", "id", "uses", "with", "timeout-minutes")
@@ -89,6 +96,16 @@ _NAME = re.compile(r"^[A-Za-z0-9_ .,:()/+-]{1,80}$")
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,50}$")
 _YAML11 = re.compile(r"^(?:y|n|yes|no|on|off|[-+]?0[0-7]+|[-+]?0x[0-9a-fA-F]+|[-+]?0b[01]+|[-+]?\d+(?::\d+)+(?:\.\d*)?|"
                      r"[-+]?\.(?:inf|nan))$", re.I)
+# SEC6-3: the spellings of a plain bool, int or float that YAML 1.2 (GitHub) and PyYAML (YAML 1.1, the
+# rule) read as the same value. Any other spelling PyYAML resolves to bool, int or float (`true:` for
+# `on:`, `3_0`, `True`, `+0x1`) or that YAML 1.2 reads as a number while PyYAML reads text (`1e3`,
+# `0o17`) is refused: the rule would compare one file and GitHub run another.
+_CORE_SPELLING = {
+    "tag:yaml.org,2002:bool": re.compile(r"^(?:true|false)$"),
+    "tag:yaml.org,2002:int": re.compile(r"^-?(?:0|[1-9][0-9]*)$"),
+    "tag:yaml.org,2002:float": re.compile(r"^-?(?:0|[1-9][0-9]*)\.[0-9]+$"),
+}
+_CORE_NUMBER_TEXT = re.compile(r"^[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+$|^0o[0-7]+$|^[-+]?\.(?:inf|nan)$", re.I)
 
 
 class Refused(Exception):
@@ -221,6 +238,40 @@ def _mapping(loader, node, deep=False):
 _Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 
 
+def _spelling_problem(node, top_key: bool = False, key: bool = False) -> str:
+    """SEC6-3: a plain scalar whose spelling YAML 1.2 and PyYAML may read differently ('' when none)."""
+    if not isinstance(node, yaml.ScalarNode) or node.style is not None:
+        return ""
+    if top_key and node.value == "on":
+        return ""
+    if key and node.tag == "tag:yaml.org,2002:bool":
+        return node.value     # a key PyYAML reads as True or False: `true:` for `on:` at the top level
+    pat = _CORE_SPELLING.get(node.tag)
+    if pat is not None and not pat.match(node.value):
+        return node.value
+    if node.tag == "tag:yaml.org,2002:str" and _CORE_NUMBER_TEXT.match(node.value):
+        return node.value
+    return ""
+
+
+def _spellings(node, out: list, top: bool = True) -> None:
+    if isinstance(node, yaml.ScalarNode):
+        bad = _spelling_problem(node)
+        if bad:
+            out.append(bad)
+    elif isinstance(node, yaml.SequenceNode):
+        for x in node.value:
+            _spellings(x, out, False)
+    elif isinstance(node, yaml.MappingNode):
+        for k, v in node.value:
+            bad = _spelling_problem(k, top_key=top, key=True) if isinstance(k, yaml.ScalarNode) else ""
+            if bad:
+                out.append(bad)
+            elif not isinstance(k, yaml.ScalarNode):
+                _spellings(k, out, False)
+            _spellings(v, out, False)
+
+
 def _plain_scalars(node, out, key=False):
     if isinstance(node, yaml.ScalarNode):
         if node.style is None and not key:
@@ -255,6 +306,7 @@ def parse(text: str) -> dict:
         odd: list = []
         _plain_scalars(nodes[0], odd)
         bad = [x for x in odd if _YAML11.match(x)]
+        _spellings(nodes[0], bad)
         if bad:
             raise Refused(f"a value YAML parsers read differently: {bad[0][:20]!r} (quote it)")
         doc = yaml.load(text, Loader=_Strict)  # noqa: S506 - _Strict is a SafeLoader
@@ -295,7 +347,7 @@ def _permission_problems(perm, where: str) -> list:
         return [f"{where}: permissions {str(perm)[:20]} (a write-all or read-all token)"]
     out = []
     for k, v in perm.items():
-        if str(v) not in ALLOWED_PERMISSIONS.get(str(k), {"none"}):
+        if str(v) not in ALLOWED_PERMISSIONS.get(str(k), {"none"} if str(k) in KNOWN_SCOPES else set()):
             out.append(f"{where}: {k}: {v}")
     return out
 
@@ -418,11 +470,13 @@ def _new_step_problems(step, where: str, cfg: dict, pins: dict, new_job: bool, m
     for k in entry.get("need") or ():
         if k not in with_:
             out.append(f"{where}: {action} needs with: {k} (set it; nothing is detected for an added step)")
-    if "timeout-minutes" in step and not (isinstance(step["timeout-minutes"], int) and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
+    if "timeout-minutes" in step and not (type(step["timeout-minutes"]) is int and 0 < step["timeout-minutes"] <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes must be 1 to {MAX_TIMEOUT}")
-    for k in ("name", "id"):
-        if k in step and not (_NAME if k == "name" else _ID).match(_MATRIX_REF.sub("x", str(step[k]))):
-            out.append(f"{where}: {k} {str(step[k])[:40]!r} has characters that are not allowed")
+    if "name" in step and not _NAME.match(_MATRIX_REF.sub("x", str(step["name"]))):
+        out.append(f"{where}: name {str(step['name'])[:40]!r} has characters that are not allowed")
+    # SEC6-3: a step id is a plain literal (GitHub refuses an expression there and an id starting with __)
+    if "id" in step and (type(step["id"]) is not str or not _ID.match(step["id"]) or step["id"].startswith("__")):
+        out.append(f"{where}: id {str(step['id'])[:40]!r} has characters that are not allowed (a plain id, no expression)")
     return out
 
 
@@ -433,9 +487,14 @@ def _matrix_of(job: dict, where: str, out: list) -> dict:
     if not isinstance(strat, dict) or not set(map(str, strat)) <= {"matrix", "fail-fast", "max-parallel"}:
         out.append(f"{where}.strategy: only matrix, fail-fast and max-parallel")
         return {}
-    mx = strat.get("matrix") or {}
-    if not isinstance(mx, dict):
-        out.append(f"{where}.strategy.matrix: not a mapping")
+    # SEC6-3: GitHub reads fail-fast as a boolean and max-parallel as a number, and refuses an empty matrix
+    if "fail-fast" in strat and type(strat["fail-fast"]) is not bool:
+        out.append(f"{where}.strategy.fail-fast: true or false")
+    if "max-parallel" in strat and not (type(strat["max-parallel"]) is int and strat["max-parallel"] > 0):
+        out.append(f"{where}.strategy.max-parallel: a whole number above 0")
+    mx = strat.get("matrix")
+    if not isinstance(mx, dict) or not mx:
+        out.append(f"{where}.strategy.matrix: a mapping with at least one list of values")
         return {}
     for k, v in mx.items():
         if str(k) in ("include", "exclude") or not isinstance(v, list) or not v:
@@ -450,7 +509,7 @@ def _new_job_problems(jid, job, cfg: dict, pins: dict) -> list:
     if not isinstance(job, dict):
         return [f"{where}: not a job mapping"]
     out = []
-    if not _ID.match(str(jid)) or str(jid).lower() == "verdict":
+    if not _ID.match(str(jid)) or str(jid).startswith("__") or str(jid).lower() == "verdict":
         out.append(f"{where}: the job id is not allowed")
     extra = sorted(set(map(str, job)) - set(NEW_JOB_KEYS))
     if extra:
@@ -460,7 +519,7 @@ def _new_job_problems(jid, job, cfg: dict, pins: dict) -> list:
     else:
         out += _permission_problems(job["permissions"], where)
     t = job.get("timeout-minutes")
-    if not (isinstance(t, int) and not isinstance(t, bool) and 0 < t <= MAX_TIMEOUT):
+    if not (type(t) is int and 0 < t <= MAX_TIMEOUT):
         out.append(f"{where}: timeout-minutes 1 to {MAX_TIMEOUT} is needed")
     if not _RUNNER.match(str(job.get("runs-on") or "")) or str(job.get("runs-on")).lower() not in cfg.get("versions_runners", ()):
         out.append(f"{where}: runs-on must be a GitHub-hosted runner listed in harness/versions.yml "
@@ -741,13 +800,15 @@ def _validity_problems(h: dict, bj: dict) -> list:
     for jid, job in hj.items():
         if not isinstance(job, dict):
             continue
-        ids = [str(st["id"]) for st in job.get("steps") or [] if isinstance(st, dict) and "id" in st]
+        ids = [str(st["id"]).lower() for st in job.get("steps") or [] if isinstance(st, dict) and "id" in st]
         dup = sorted({i for i in ids if ids.count(i) > 1})
         if dup:
-            out.append(f"jobs.{jid}: step id {dup[0]} is used twice")
+            out.append(f"jobs.{jid}: step id {dup[0]} is used twice (step ids ignore case)")
         if jid in bj:
             continue
         needs = job.get("needs", [])
+        if isinstance(needs, list) and len(set(map(str, needs))) != len(needs):
+            out.append(f"jobs.{jid}: needs names the same job twice")
         for n in needs if isinstance(needs, list) else [needs]:
             if str(n) not in hj or str(n) == str(jid):
                 out.append(f"jobs.{jid}: needs {str(n)[:40]}, which is not another job of this file")
@@ -777,15 +838,46 @@ def _name_problems(h: dict, b: dict | None, rel: str, ref_root) -> list:
     if b is None and h.get("name") and (_norm(h["name"]) in wfs or _norm(h["name"]) in RESERVED_CHECK_NAMES):
         out.append(f"top level: the workflow name {str(h['name'])[:60]!r} is reserved or already used by another workflow")
     bj = (b or {}).get("jobs") or {}
-    in_file = {_norm(j.get("name") if isinstance(j, dict) and j.get("name") else jid) for jid, j in bj.items()} \
-        if isinstance(bj, dict) else set()
+    in_file: set = set()
+    for jid, j in bj.items() if isinstance(bj, dict) else ():
+        in_file |= _rendered_names(jid, j)
+    added: set = set()
     for jid, job in (h.get("jobs") or {}).items() if isinstance(h.get("jobs"), dict) else ():
         if jid in bj or not isinstance(job, dict):
             continue
-        n = _norm(job.get("name") or jid)
-        if n in RESERVED_CHECK_NAMES or n in jobs or n in in_file:
-            out.append(f"jobs.{jid}: the check name {str(job.get('name') or jid)[:60]!r} is reserved or already used by a job")
+        raw = str(job.get("name") or jid)
+        if "${{" in raw and not _SCAN_NAME.match(raw):
+            out.append(f"jobs.{jid}: the job name {raw[:60]!r} holds an expression; an added job's name is plain text "
+                       "or '<text> (${{ matrix.language }})' / '<text> ${{ matrix.language }}'")
+            continue
+        names = _rendered_names(jid, job)
+        if names & (RESERVED_CHECK_NAMES | jobs | in_file | added):
+            out.append(f"jobs.{jid}: the check name {raw[:60]!r} is reserved or already used by a job")
+        added |= names
     return out
+
+
+# SEC6-4: the one expression an added job's name may hold, so every check name it renders is known.
+_SCAN_NAME = re.compile(r"^([^$]{1,60}) (\(?)\$\{\{ matrix\.language \}\}(\)?)$")
+
+
+def _rendered_names(jid, job) -> set:
+    """The check names a job shows (normalised): its name, or each name its matrix renders for the
+    fixed form '<text> (${{ matrix.language }})'."""
+    if not isinstance(job, dict):
+        return {_norm(jid)}
+    raw = str(job.get("name") or jid)
+    m = _SCAN_NAME.match(raw)
+    strat = job.get("strategy") if isinstance(job.get("strategy"), dict) else {}
+    mx = strat.get("matrix") if isinstance(strat.get("matrix"), dict) else {}
+    langs = mx.get("language") if isinstance(mx.get("language"), list) else []
+    if m and langs:
+        return {_norm(f"{m.group(1)} {m.group(2)}{x}{m.group(3)}") for x in langs} | {_norm(raw)}
+    lists = [v for v in mx.values() if isinstance(v, list) and v] if "${{" not in raw else []
+    if lists and len(lists) == len(mx):
+        # GitHub names each matrix job of a job with a plain name "<name> (<value>, <value>)"
+        return {_norm(f"{raw} ({', '.join(str(x) for x in combo)})") for combo in itertools.product(*lists)} | {_norm(raw)}
+    return {_norm(raw)}
 
 
 def problems(base_text: str | None, head_text: str | None, rel: str, plan_paths=(), ref_root=None,

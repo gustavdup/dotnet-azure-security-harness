@@ -1159,7 +1159,7 @@ jobs:
               "$BASE_SHA" HEAD -- "$dir/tests" | grep -E '(^|/)(test_[^/]*|[^/]*_test)\.py$')
             [ "${#files[@]}" -gt 0 ] || continue
             echo "$suite: ${#files[@]} added test file(s)"
-            (cd "$dir" && "${clean[@]}" python -m pytest -q -p no:cacheprovider --rootdir . --junitxml="$out/$suite.xml" "${files[@]}")
+            (cd "$dir" && "${clean[@]}" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:cacheprovider --rootdir . --junitxml="$out/$suite.xml" "${files[@]}")
           done
           true   # HX-SELFTEST in the selftest job reads the JUnit files
       - name: Upload the added test files' results
@@ -1182,7 +1182,7 @@ jobs:
     needs: [mode, selftest-added]
     if: inputs.selftest && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20                # 3.4.0 round 3: the suite passed 9 minutes; 10 cancelled it
+    timeout-minutes: 30                # 3.4.0: 9 minutes; 23 Dec 2026 runners took 15 to 20 (main 19:54), 20 cancelled it
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
@@ -1209,6 +1209,7 @@ jobs:
           set -uo pipefail
           list="$RUNNER_TEMP/added-tests.tsv"
           : > "$list"
+          for suite in harness advisory-watch repo-baseline; do : > "$RUNNER_TEMP/ignore-$suite.txt"; done
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           for pair in harness=harness advisory-watch=harness/github/advisory-watch repo-baseline=harness/github/repo-baseline; do
             suite="${pair%%=*}" dir="${pair#*=}"
@@ -1221,14 +1222,40 @@ jobs:
                 echo "::error title=HX-SELFTEST::an added test file name the harness cannot read safely"
                 rm -f "$list"; exit 0          # no list: the record step says ERROR, never a pass
               fi
+              # SEC6-1, SEC6-6: an added test file stays on disk (tests that read the whole tree must see
+              # it) but is never collected: --ignore, written here before any pull request code runs.
+              # Every other added file under the tests folder is removed, whatever its name (conftest.py,
+              # __init__.py or a helper module runs as soon as pytest or a test imports it). Only the
+              # files pytest collects go in the list (the record step wants a result for each).
               case "$f" in
-                */conftest.py|*/test_*.py|*_test.py)
+                */test_*.py|*_test.py)
                   printf '%s\t%s\n' "$suite" "${f#"$dir"/}" >> "$list"
-                  rm -f -- "$f" ;;
+                  printf -- '--ignore=%s\n' "${f#"$dir"/}" >> "$RUNNER_TEMP/ignore-$suite.txt"
+                  echo "not collected: $f" ;;
+                */conftest.py)
+                  printf '%s\t%s\n' "$suite" "${f#"$dir"/}" >> "$list"
+                  rm -f -- "$f"; echo "left out: $f" ;;
+                *)
+                  rm -f -- "$f"; echo "left out: $f" ;;
               esac
             done < "$RUNNER_TEMP/added-$suite.txt"
+            # ... and the files pytest reads or imports by itself in the suite folder and every folder
+            # above it (settings, the rootdir marker, conftest.py, __init__.py; pytest 9.2 findpaths).
+            up="$dir" names=()
+            while :; do
+              for n in pytest.ini .pytest.ini pytest.toml .pytest.toml pyproject.toml tox.ini setup.cfg setup.py conftest.py __init__.py; do
+                names+=("${up:+$up/}$n")
+              done
+              [ -n "$up" ] || break
+              case "$up" in */*) up="${up%/*}" ;; *) up="" ;; esac
+            done
+            if ! git diff --name-only --no-renames --diff-filter=A "$BASE_SHA" HEAD -- "${names[@]}" > "$RUNNER_TEMP/added-cfg-$suite.txt"; then
+              echo "::error title=HX-SELFTEST::the files this pull request adds could not be listed"
+              rm -f "$list"; exit 0            # no list: the record step says ERROR, never a pass
+            fi
+            while IFS= read -r f; do rm -f -- "$f"; echo "left out: $f"; done < "$RUNNER_TEMP/added-cfg-$suite.txt"
           done
-          echo "Left out (run in selftest-added):"; cat "$list"
+          echo "Left out of the list (run in selftest-added):"; cat "$list"
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Test dependencies (hash-pinned)
         # Before the base commit's collection, which needs pytest; installs no pull request test code.
@@ -1282,10 +1309,17 @@ jobs:
           # The checkout's harness/ (the tests read the repo around it), not the image copy.
           src="$GITHUB_WORKSPACE/harness"
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
-          pt=(python -m pytest -q -p no:cacheprovider)
-          (cd "$src" && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
-          (cd "$src/github/advisory-watch" && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
-          (cd "$src/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
+          # No plugin from an installed package's entry points (SEC6-1; requirements-dev.txt needs none).
+          pt=(env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:cacheprovider)
+          # The added test files are on disk but not collected (the leave-out step's --ignore lists,
+          # read here before the first pull request test runs).
+          i_h=() i_a=() i_r=()
+          [ -f "$RUNNER_TEMP/ignore-harness.txt" ] && mapfile -t i_h < "$RUNNER_TEMP/ignore-harness.txt"
+          [ -f "$RUNNER_TEMP/ignore-advisory-watch.txt" ] && mapfile -t i_a < "$RUNNER_TEMP/ignore-advisory-watch.txt"
+          [ -f "$RUNNER_TEMP/ignore-repo-baseline.txt" ] && mapfile -t i_r < "$RUNNER_TEMP/ignore-repo-baseline.txt"
+          (cd "$src" && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" "${i_h[@]}" tests)
+          (cd "$src/github/advisory-watch" && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" "${i_a[@]}" tests)
+          (cd "$src/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" "${i_r[@]}" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
       - name: actionlint on the workflows and the caller templates (HX-ACTIONLINT)
         if: always() && env.HARNESS_CENTRAL == '1'

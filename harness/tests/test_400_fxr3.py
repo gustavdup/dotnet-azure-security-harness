@@ -44,7 +44,7 @@ def test_si3_1_a_runner_or_build_settings_file_is_never_an_agent_test_file(path)
 
 @pytest.mark.parametrize("path", [
     "harness/tests/test_new.py", "tests/Foo.Tests/FooTests.cs", "tests/Foo.Tests/Foo.Tests.csproj",
-    "tests/foo.test.js", "tests/helpers.ts", "tests/__init__.py", "pkg/x_test.go",
+    "tests/foo.test.js", "tests/helpers.ts", "pkg/x_test.go",   # tests/__init__.py: refused since SEC6-1
 ])
 def test_si3_1_test_source_and_project_files_stay_allowed(path):
     assert agentpaths.allowed("missing-test", path) and agentpaths.allowed("", path)
@@ -56,7 +56,8 @@ def test_si3_1_botpr_refuses_a_new_pytest_ini_in_a_test_folder(tmp_path):
     (head / "harness" / "tests").mkdir(parents=True)
     (head / "harness" / "tests" / "pytest.ini").write_text("[pytest]\naddopts = --co\n")
     fails = botpr._core(["harness/tests/pytest.ini"], base, head, "missing-test", True, False, (), ())
-    assert any(r == "outside_category" and "pytest.ini" in d for r, d in fails), fails
+    # SEC6-1: refused for every category as a pytest settings file (before the category check)
+    assert any(r in ("outside_category", "protected_path") and "pytest.ini" in d for r, d in fails), fails
 
 
 def _junit(path, cases):

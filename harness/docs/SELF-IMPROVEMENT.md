@@ -339,9 +339,12 @@ by itself once the issue has a plan),
 `data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
-missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
+missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
+adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
+SEC6-3). What a person does next: raise a limit with a raise label, give a new
 go-ahead after `provider_error`, `data_not_approved`, `no_change` or `push_blocked` (added after the stop), fix the
-App's permissions and mark the pull request ready by hand after `ready_refused`, take over the draft
+App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
+the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
 
 The per-issue budget holds across calls: each AI call's cap is what is left of the issue's budget
@@ -535,6 +538,37 @@ quarantined test only.
   `harness-self-improve`: it reports the credentials as not checked in that job
   (`--no-credentials`), never as missing. Missing self-improvement labels are a note.
 
+### What HX-SELFTEST proves for an agent pull request
+
+HX-SELFTEST is recorded in the job that ran the pull request's tests, as the same user. Code a pull
+request brings into that run can therefore rewrite the result files before the record step reads them
+(SEC6-2). What is in place:
+
+- A test file a pull request adds is never collected in that job: it stays on disk, so tests that read
+  the whole tree still see it, and runs in `selftest-added`, whose results only count for the added
+  files. Every other file the pull request adds under a tests folder (`conftest.py`, `__init__.py`,
+  helper modules) and the files pytest reads by itself in the suite folder and above it (`pytest.ini`,
+  `.pytest.ini`, `pytest.toml`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `setup.py`, `conftest.py`,
+  `__init__.py`) are removed before any of its code runs (SEC6-1). Plugins from installed packages are
+  not loaded (`PYTEST_DISABLE_PLUGIN_AUTOLOAD`).
+- No agent task adds or changes an `__init__.py` in a test folder, a pytest settings file, or a pytest
+  section in `pyproject.toml` or `setup.cfg`; missing-test adds only `test_*.py` and `*_test.py` as
+  Python files (SEC6-1).
+- A changed test file (any repo) or Python file of the harness repo may not gain an exit, signal or
+  start-up hook (`atexit`, `signal`, `os._exit`, `sys.excepthook`, `weakref.finalize`, `__del__`,
+  `sitecustomize`, `.pth`, ...), and a test file may not gain a name of the result files (`junit`,
+  `RUNNER_TEMP`, `GITHUB_*`, `harness-out`). The rule is a word list and cannot be complete.
+
+Residual risk, stated plainly: for a pull request that changes harness code or existing tests (a
+`harness-fix` or `new-gate` task, which always has a person's go-ahead), a green HX-SELFTEST is not
+proof that the tests passed. Code in a changed module or test can still reach the result files, the
+base collection in `$RUNNER_TEMP`, the harness home and the Python install by a route no word list
+names; a runner user can also use `sudo`. The person who reviews the pull request reads every change
+to harness code and tests for anything that touches the test run or its files. Not built: recording
+HX-SELFTEST in a separate job from an artifact, with the floor and the added list computed there
+(that still trusts the JUnit file the pull request's run wrote), and a second run as a user that cannot
+write the runner's temp folder or the Python install.
+
 ### Workflows an agent may add to
 
 Owner decision 23 Dec 2026 (DECISIONS-4.0 D13): an agent may add steps and jobs, never remove any. The
@@ -570,9 +604,20 @@ base commit, so a pull request never brings its own.
   ids are unique ignoring case and step ids unique per job; one `on` key; cron fields in range;
   `push` filters only `branches`, `tags`, `paths`; `pull_request` filters only `branches`, `paths` and
   the types `opened`, `synchronize`, `reopened`, `ready_for_review`; an added job's `if:` only
-  `vars.HARNESS_CODE_SECURITY == 'true'`.
+  `vars.HARNESS_CODE_SECURITY == 'true'`. Step ids are plain (no expression, not starting with `__`)
+  and unique ignoring case, `needs` names a job once, token scopes are ones GitHub knows,
+  `fail-fast` is a boolean, `max-parallel` and every `timeout-minutes` a whole number, and a matrix is
+  never empty (SEC6-3).
+- **Ready only after its own run (SEC6-3, B3).** A static rule cannot know every form GitHub refuses,
+  so the harness marks a pull request that adds or changes a workflow ready only when that workflow
+  has a run of its own on the head commit that ended success (or skipped by its own `if:`). With no
+  finished run yet, or a red one, the pull request stays a draft and the task stops for a person
+  (`workflow_not_green`), who re-runs the gate once that run has finished.
 - **No borrowed names.** An added workflow or job never takes a reserved check name ("Final verdict",
-  "Branch verdict", "HX-BOTPR") or a name a base workflow or job already uses.
+  "Branch verdict", "HX-BOTPR") or a name a base workflow or job already uses. Names are compared as
+  GitHub renders them: an added job's name holds no expression other than the fixed form
+  `<text> ${{ matrix.language }}` (or in brackets), and a plain name with a matrix is compared as
+  `<name> (<value>)` for every value (SEC6-4).
 - **Every added job** sets its own permissions, at most `contents: read`, `actions: read` and
   `security-events: write`, a `timeout-minutes` (at most 360) and a GitHub-hosted runner; never
   `container`, `services`, `environment`, `env`, `defaults`, `continue-on-error`, `outputs` or a
@@ -583,7 +628,10 @@ base commit, so a pull request never brings its own.
   matrix values may not reach a `run:`, `env:` or `runs-on:` line.
 - **Text read one way only.** No byte order mark, carriage return or tab; added lines printable ASCII;
   no YAML anchor, alias, tag, merge key, duplicate key or second document; no value that YAML 1.1 and
-  GitHub read differently (`yes`, `no`, `on`, `off`, octal); the file is not executable. The result
+  GitHub read differently (`yes`, `no`, `on`, `off`, octal); every plain boolean, whole number and
+  decimal in the one spelling both read the same (`true`/`false`, `30`, `1.5`: never `True`, `3_0`,
+  `1e3`), and no key that reads as a boolean other than the top-level `on` (`true:` for `on:` is
+  refused, SEC6-3); the file is not executable. The result
   must also pass WF-01 (pins, permissions, timeouts, the reserved "Final verdict" name).
 - **Locked whatever the task.** By name: the gate, release, self-improve (and every `self-improve*`
   and `release*` file), nightly, watch, full-scan, auto-merge and `codeql` workflows. By content: any

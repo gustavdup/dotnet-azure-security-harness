@@ -240,10 +240,29 @@ def is_agent_test_data(path: str) -> bool:
     name = p.rsplit("/", 1)[-1]
     if not name.endswith(AGENT_TEST_DATA_EXT) or _RUNNER_SETTINGS.search(name):
         return False
+    if fnmatch.fnmatchcase(name, "test*.txt"):
+        return False          # SEC6-1: pytest runs test*.txt as a doctest file by default
     stem = name.rsplit(".", 1)[0]
     if not stem or _DATA_SETTINGS.search(stem):
         return False
     return any(_TEST_DIR_STRICT.search(d) or _TEST_DIR_PASCAL.search(d) for d in orig[:-1])
+
+
+# A Python file an agent may add as a test: only the names pytest collects (test_*.py, *_test.py), never
+# __init__.py or a helper module next to the tests (SEC6-1).
+_PY_COLLECTED = re.compile(r"(^test_[^/]*|_test)\.py$")
+
+# Files pytest reads or imports by itself, without a test naming them (SEC6-1): its settings files, the
+# rootdir marker setup.py, and __init__.py (with rootdir-based packages pytest imports every __init__.py
+# from a test folder up to the first folder without one). Taken from pytest 9.2 config/findpaths.py.
+PYTEST_SETTINGS_NAMES = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini")
+PYTEST_SHARED_SETTINGS = ("pyproject.toml", "setup.cfg")
+
+
+def in_test_folder(path: str) -> bool:
+    """True when a folder of the path is a test folder (tests, test, __tests__, spec(s), *.Tests ...)."""
+    p = norm(path)
+    return p is not None and any(_TEST_DIR.search(d) for d in p.split("/")[:-1])
 
 
 def is_agent_test_file(path: str) -> bool:
@@ -256,6 +275,8 @@ def is_agent_test_file(path: str) -> bool:
     name = p.rsplit("/", 1)[-1]
     if name.endswith(AGENT_TEST_DATA_EXT):
         return is_agent_test_data(path)
+    if name.endswith(".py") and not _PY_COLLECTED.search(name):
+        return False          # SEC6-1: __init__.py or a helper module runs when a test imports it
     return name.endswith(AGENT_TEST_EXT) and not _RUNNER_SETTINGS.search(name)
 
 

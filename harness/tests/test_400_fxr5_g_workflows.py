@@ -274,7 +274,7 @@ def test_reserved_or_used_names_are_refused(tmp_path, text):
 
 def _commit(**kw):
     c = {"message": "harness-si: attempt 1 for #7\n", "author": {"name": "harness-app[bot]",
-         "email": "1000+harness-app[bot]@users.noreply.github.com"}, "committer": {"name": "GitHub"},
+         "email": "1000+harness-app[bot]@users.noreply.github.com"}, "committer": {"name": "GitHub", "email": "noreply" + "@" + "github.com"},
          "verification": {"verified": True, "reason": "valid"}}
     c.update(kw)
     return c
