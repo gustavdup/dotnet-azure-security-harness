@@ -779,3 +779,10 @@ def test_rv_m8_evil_merge_plain_secret_blocks_through_the_gate(tmp_path):
     counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
     assert counts["git"] == 0 and counts["encoded"] == 1, counts       # git mode alone misses it
     assert (o.status, o.reason) == ("FAIL", "secrets_found")
+
+
+def test_rv_a_binary_that_reads_as_cjk_is_binary_outside_source_names():
+    # A real PDF with NULs on one side decoded to CJK only: binary unless the name is a source file.
+    data = b"%PDF-1.4\r\n" + ("中文" * 400 + "\u00e9" * 50).encode("utf-16-le")
+    assert scanprep.classify(data, "art/bullet.pdf") == ("binary", None)
+    assert scanprep.classify(data, "src/S.cs")[0] == "utf-16-le"

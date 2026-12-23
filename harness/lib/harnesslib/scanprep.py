@@ -131,7 +131,10 @@ def classify(data: bytes, path: str = "") -> tuple[str, bytes | None]:
     if enc:
         unit = 4 if "32" in enc else 2
         text = data[:len(data) - len(data) % unit].decode(enc, errors="replace")
-        if _texty(text):
+        # Outside the text and source names, mostly ASCII letters as well: a binary (a PDF, a font)
+        # with NULs on one side reads as CJK, and is left as binary.
+        ascii_ok = is_text_path(path) or sum(c < "\x80" for c in text) >= 0.3 * len(text)
+        if ascii_ok and _texty(text):
             return enc, text.encode("utf-8")
     try:
         text = data.decode("utf-8")

@@ -58,7 +58,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **scan-prep reads what the review of the first version found it missed** (review of #307): a UTF-16
   or UTF-32 file with a byte order mark is read whatever its name, with bad sequences replaced (a
   `.tt`, `.cake` or extensionless file with an odd trailing byte or a lone surrogate passed); BOM-less
-  UTF-16 or UTF-32 is found by where its NULs sit, in any file and with letters that are not ASCII; a
+  UTF-16 or UTF-32 is found by where its NULs sit, with letters that are not ASCII, in a text or
+  source file, and in any other file when most of its letters are ASCII (a PDF that reads as CJK
+  stays binary); a
   history blob is checked for NUL bytes as a whole, not in its first 8000 bytes only; a file a merge
   commit itself adds is in the range, and since Gitleaks git mode reads no patch for a merge commit,
   a plain text file only a merge commit has (an evil merge) is scanned from a copy; a file whose name is not a text or source extension keeps its
