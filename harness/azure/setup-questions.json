@@ -233,7 +233,7 @@
         "harness/azure/lib/dashboard_definition.py"
       ],
       "revision": 8,
-      "template_hash": "48b5f62716fa9d47",
+      "template_hash": "cc38b88e68f57671",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",

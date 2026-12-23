@@ -1834,9 +1834,10 @@ let kinds = {T}
 | summarize arg_max(TimeGenerated, source) by repo, issue_number
 | project repo, issue_number, source;
 let nowIssues = snap
-| where stage !in ("snapshot", "closed", "snoozed", "dismissed")
+| where stage != "snapshot"
 | join kind=inner (newest | project repo, run_id) on repo, run_id
 | summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number
+| where stage !in ("closed", "snoozed", "dismissed")
 | project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at
 | join kind=leftouter why on repo, issue_number
 | join kind=leftouter kinds on repo, issue_number
