@@ -95,7 +95,7 @@ class ClaudeCode(Provider):
             a += ["--model", spec.model]
         if spec.effort:
             a += ["--effort", spec.effort]
-        a += ["--max-turns", str(int(call.max_turns or _cli.DEFAULT_TURNS[call.tools]))]
+        a += ["--max-turns", str(_cli.turns(call))]
         if call.max_budget_usd and self.counts_usd:
             a += ["--max-budget-usd", f"{float(call.max_budget_usd):.2f}"]
         if call.output_schema is not None:
@@ -125,7 +125,8 @@ class ClaudeCode(Provider):
             # with nothing on stderr (LIVE4-4): that reason is the error, not the tail of the JSON.
             why = self.result_error(exc.stdout)
             if why:
-                raise ProviderError(f"{exc.binary}: exit {exc.returncode}: the call ended with {why}") from None
+                raise ProviderError(f"{exc.binary}: exit {exc.returncode}: the call ended with {why}",
+                                    limit=self.limit_of(why)) from None
             raise
         answer, usage = self.parse(raw, prompt)
         text, value = parse_output(call, answer)
@@ -145,7 +146,8 @@ class ClaudeCode(Provider):
         if not isinstance(env, dict) or env.get("type", "result") != "result":
             raise ProviderError(f"{self.name}: no result in the answer")
         if env.get("is_error") or str(env.get("subtype", "success")) != "success":
-            raise ProviderError(f"{self.name}: the call ended with {self.error_text(env)}")
+            why = self.error_text(env)
+            raise ProviderError(f"{self.name}: the call ended with {why}", limit=self.limit_of(why))
         if env.get("structured_output") is not None:
             answer = json.dumps(env["structured_output"])
         else:
@@ -175,6 +177,11 @@ class ClaudeCode(Provider):
         if env.get("is_error") or str(env.get("subtype", "success")) != "success":
             return cls.error_text(env)
         return ""
+
+    @staticmethod
+    def limit_of(why: str) -> str:
+        """"turns" for Claude Code's turn-limit result (subtype error_max_turns), else ""."""
+        return "turns" if str(why).strip() == "error_max_turns" else ""
 
     @staticmethod
     def error_text(env: dict) -> str:

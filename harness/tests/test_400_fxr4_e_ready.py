@@ -80,3 +80,18 @@ def test_the_reason_has_words_and_is_documented():
     assert StopReason.READY_REFUSED.value in controller.STOP_WORDS
     doc = (HARNESS / "docs" / "SELF-IMPROVEMENT.md").read_text()
     assert "`ready_refused`" in doc and "`no_change`" in doc
+
+
+def test_fix5_6_a_refused_draft_call_in_the_confirmation_path_stops_the_task():
+    """The final gate on the ready pull request was red: back to draft and the run repeated once. A refused
+    draft call there stops the task as ready_refused (it was a bare call: exit 2, nobody told)."""
+    w, n, pr = _green_task()
+    out = controller.apply_review(w.step(), n, PASS)
+    assert out["next"] == "confirm" and not w.draft(pr)
+    step = w.step()
+    step.ready_gh = Refusing()
+    out = controller.judge(step, w.gate(pr, "failure")["id"])
+    assert (out["next"], out["stop_reason"]) == ("stop", StopReason.READY_REFUSED.value)
+    assert names.LABEL_NEEDS_HUMAN in w.labels(n)
+    assert any("GitHub refused to put back to draft" in c for c in w.comments(n))
+    assert not any(r.kind == "confirm" for r in ghfacts.records(w.fake, W.REPO, n, step.writers))

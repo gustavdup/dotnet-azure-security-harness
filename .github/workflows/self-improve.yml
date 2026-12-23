@@ -8,10 +8,12 @@
 # runs, no AI is called and nothing is written. GitHub fixes the `vars` context when a run starts
 # (seen live: a job that started after the switch went off still read on), so a job token cannot
 # see a change during the run, and it cannot read the variables API either. With the optional
-# reader token HARNESS_SI_VARS_TOKEN (Variables: read) every job that calls the AI or writes reads
-# the variable now: the "Switch (read now)" step first, then before each write; off stops the job
-# there (SI-5). Without it, switching off acts from the next run: cancel a run in progress with
-# `gh run cancel <run id>`. A live read that fails stops the write, red. `.harness/self-improve.yml`
+# reader token HARNESS_SI_VARS_TOKEN (Variables: read) the jobs in the environment harness-self-improve
+# (si-roles, si-publish, si-code, si-push, si-assign, si-approve-runs, si-judge, si-review) read the
+# variable now: the "Switch (read now)" step first, then before each write; off stops the job there
+# (SI-5). si-triage, si-decide, si-outcome, si-rollback, si-ignore and si-report have no environment,
+# so they act on the run's start value. Without the token, switching off acts from the next run:
+# cancel a run in progress with `gh run cancel <run id>`. A live read that fails stops the write, red. `.harness/self-improve.yml`
 # `enabled:` must be true too.
 #
 # Triggers (the caller in a product repo, harness/templates/caller/self-improve.yml, and this file's

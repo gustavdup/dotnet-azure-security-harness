@@ -326,7 +326,10 @@ limits for `claude-subscription`) is the hard stop behind the monthly figure.
 Wait reasons: `start_policy_never`, `high_risk`, `harness_pins`, `auto_starts_per_day`,
 `auto_starts_per_week`, `open_agent_prs`, `spend_usd_per_day`, `spend_usd_per_month`,
 `data_not_approved`. Stop reasons: `switched_off`, `protected_path`, `outside_category`,
-`check_weakened`, `no_go_ahead`, `patch_refused`, `infrastructure` (after one re-run),
+`check_weakened`, `no_go_ahead`, `patch_refused` (the guard refused the patch, or the patch could not be
+used), `push_blocked` (the push could not go ahead: the default branch moved and changed a file the
+patch also changes, or the checkout did not match; not a guard reason, so no SI-1 alert),
+`infrastructure` (after one re-run),
 `same_failure` (the same failure fingerprint twice), `limit_attempts`, `limit_budget`,
 `limit_minutes`, `limit_wall_time`, `limit_review_rounds`, `spend_day`, `spend_month`,
 `review_not_passing`, `confirmation_red` (the final run red twice), `signal_gone` (for example the
@@ -337,7 +340,7 @@ by itself once the issue has a plan),
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission). What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved` or `no_change` (added after the stop), fix the
+go-ahead after `provider_error`, `data_not_approved`, `no_change` or `push_blocked` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, take over the draft
 pull request, or close the issue.
 
@@ -363,10 +366,12 @@ after the switch went off still read `on`), GitHub answers 403 to a job token on
 and an App token cannot ask for Variables. So a run in progress is stopped only through the
 optional reader token `HARNESS_SI_VARS_TOKEN` (a fine-grained token with Variables: read on the
 repo, nothing else; an environment secret of `harness-self-improve`, passed by name by the caller):
-every job that calls the AI or writes (`si-roles`, `si-code`, `si-review`, `si-push`, `si-assign`)
-first runs `self-improve switch --live`, which reads the variable now, and its AI call and writes run
-only when that says on; the writer steps (push, publish, apply-review, judge, approve-runs) also read
-it now before each write. Off: the job stops there, exit 0, nothing written; a task in progress
+the jobs in that environment (`si-roles`, `si-publish`, `si-code`, `si-push`, `si-assign`, `si-approve-runs`, `si-judge` and `si-review`) first run `self-improve switch --live`, which reads the
+variable now, and their AI call and writes run only when that says on; the writer steps (push,
+publish, apply-review, judge, approve-runs) also read it now before each write. The writing jobs
+outside the environment (`si-triage` (opens and updates issues), `si-decide` (the start record and labels), `si-outcome`, `si-rollback`, `si-ignore` and `si-report`) cannot see the token and act on the value the run started with.
+The token expires: once it has expired or lost Variables: read, every job above fails red at its
+switch read until a new one is stored. Off: the job stops there, exit 0, nothing written; a task in progress
 keeps its state (no stop is written while off). Without the reader token, switching off acts from
 the next run; each of those jobs prints `gh run cancel <run id>` to stop the run in progress. A
 live read that fails stops every write and the job is red, never "off and green" (decision B24). A cloud agent session already running is not stopped by the variable (GitHub has no

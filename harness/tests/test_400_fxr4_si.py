@@ -204,10 +204,10 @@ def test_live4_3_a_merge_that_changes_the_patchs_file_stops_with_the_reason(worl
     patch, meta = _first_attempt(world)
     _merge_to_main(world, "tests/test_more.py", "def test_other():\n    assert 1\n", "harness-si: attempt 1 for #5 (#41)")
     out = runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.base), meta=meta, env={})
-    assert not out.pushed and out.refused == "patch_refused"
+    assert not out.pushed and out.refused == "push_blocked"
     assert any("tests/test_more.py" in d and "default branch moved" in d for d in out.details)
     stops = _stops(world)
-    assert stops and stops[-1].fields.get("reason") == "patch_refused"     # not left "working" with nobody told
+    assert stops and stops[-1].fields.get("reason") == "push_blocked"     # not left "working" with nobody told
     body = world.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{stops[-1].comment_id}")["body"]
     assert "tests/test_more.py" in body and "default branch moved" in body
     assert names.LABEL_NEEDS_HUMAN in [lb["name"] for lb in
@@ -222,7 +222,7 @@ def test_live4_3_a_default_branch_that_is_not_a_later_commit_stops(world):
                   W.git(world.root, "--git-dir", str(world.origin), "rev-parse", f"{world.base}^{{tree}}"))
     W.git(world.root, "--git-dir", str(world.origin), "update-ref", "refs/heads/main", other)
     out = runner.run_push(world.guarded(s), s, W.REPO, world.issue, patch, world.checkout(world.base), meta=meta, env={})
-    assert not out.pushed and out.refused == "patch_refused" and "not a later commit" in out.details[0]
+    assert not out.pushed and out.refused == "push_blocked" and "not a later commit" in out.details[0]
     assert _stops(world)
 
 

@@ -161,6 +161,53 @@ def _shape(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.strip().splitlines())
 
 
+_SECRETS_HEAD = re.compile(r"^(?P<ind>[ \t]*)secrets:[ \t]*(?:#.*)?$")
+_SECRET_LINE = re.compile(r"^(?P<ind>[ \t]+)(?P<name>[A-Za-z_][A-Za-z0-9_]*):[ \t]*\$\{\{[ \t]*secrets\.(?P=name)[ \t]*\}\}[ \t]*$")
+
+
+def _secret_block(lines: list) -> tuple | None:
+    """(index of the `secrets:` line, its indent, [(index, name, indent)] of its by-name entries) of the one
+    `secrets:` block that passes secrets by name; None when there is none or more than one."""
+    found = []
+    for i, line in enumerate(lines):
+        m = _SECRETS_HEAD.match(line)
+        if not m:
+            continue
+        ind, entries = len(m.group("ind").expandtabs()), []
+        for j in range(i + 1, len(lines)):
+            ln = lines[j]
+            if not ln.strip() or ln.lstrip().startswith("#"):
+                continue
+            if len(ln) - len(ln.lstrip()) <= ind:
+                break
+            e = _SECRET_LINE.match(ln)
+            if e:
+                entries.append((j, e.group("name"), e.group("ind")))
+        found.append((i, ind, entries))
+    return found[0] if len(found) == 1 else None
+
+
+def add_secrets(text: str, template: str) -> tuple:
+    """(new text, names added): the template's by-name `secrets:` lines the caller does not pass yet, added
+    after its last one (FIX5-4: HARNESS_SI_VARS_TOKEN reaches the harness jobs only when the caller names it).
+    Nothing is removed or reordered. A caller with no such block, or more than one, is left as it is."""
+    want = _secret_block(template.splitlines())
+    lines = text.splitlines(keepends=True)
+    have = _secret_block([ln.rstrip("\n").rstrip("\r") for ln in lines])
+    if not want or not have or not have[2]:
+        return text, []
+    names_have = {n for _j, n, _i in have[2]}
+    missing = [n for _j, n, _i in want[2] if n not in names_have]
+    if not missing:
+        return text, []
+    last, _n, ind = have[2][-1]
+    nl = "\r\n" if lines[last].endswith("\r\n") else "\n"
+    if not lines[last].endswith(("\n", "\r")):
+        lines[last] += nl
+    add = [f"{ind}{n}: ${{{{ secrets.{n} }}}}{nl}" for n in missing]
+    return "".join(lines[:last + 1] + add + lines[last + 1:]), missing
+
+
 PRT = "pull_request_target"
 
 
@@ -271,6 +318,21 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     branch = _branch_value(list(existing.values()) + list(renamed.values()))
     seen = {"own": 0, "other": 0, "foreign": set()}
 
+    def _with_secrets(target: Path, text: str, tpl: str) -> str:
+        """A self-improvement caller gets the template's by-name secrets it lacks (FIX5-4)."""
+        new, added = add_secrets(text, tpl)
+        if added:
+            out.writes[target] = new
+            out.lines.append(f"secret {_rel(target, repo)}: added {', '.join(added)} to secrets: (passed by name)")
+        elif not (_secret_block(text.splitlines()) or (0, 0, []))[2]:
+            # No by-name block to add to (none, `secrets: inherit`, or more than one): say what to write.
+            want = [n for _j, n, _i in (_secret_block(tpl.splitlines()) or (0, 0, []))[2]]
+            if want:
+                name = target.name if target.name in OPTIONAL else OPTIONAL[0]
+                out.notes.append(f"{_rel(target, repo)}: pass the self-improvement secrets by name under secrets: as "
+                                 f"harness/templates/caller/{name} does ({', '.join(want)}); not changed here")
+        return new
+
     def repin(target: Path, old: str) -> str:
         """Re-pin one existing caller; the new text."""
         rel = _rel(target, repo)
@@ -319,11 +381,17 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
         new = repin(target, old)
+        if t.name in OPTIONAL:
+            new = _with_secrets(target, new, tpl)
         if _shape(new) != _shape(rendered):
             out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
     for name, old in renamed.items():
-        repin(wf_dir / name, old)
+        new = repin(wf_dir / name, old)
+        if any(m.group("wf") in optional_wfs for m in _pins(new, workflows)):
+            for t in templates:
+                if t.name in OPTIONAL:
+                    new = _with_secrets(wf_dir / name, new, t.read_text(encoding="utf-8"))
     # The beta.1 self-improvement caller held pull_request_target beside its other triggers; it now lives
     # in self-improve-pr.yml and WF-01 refuses it beside others (wf-si-prt-split). Say exactly what to do.
     si_files = {n: existing[n] for n in OPTIONAL if n in existing}

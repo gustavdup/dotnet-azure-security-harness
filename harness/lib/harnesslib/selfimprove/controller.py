@@ -280,7 +280,10 @@ STOP_WORDS = {
     StopReason.OUTSIDE_CATEGORY.value: "the change touches a path this task's category does not allow",
     StopReason.CHECK_WEAKENED.value: "the change weakens a check",
     StopReason.NO_GO_AHEAD.value: "no valid go-ahead or task matches the pull request",
-    StopReason.PATCH_REFUSED.value: "the change was not pushed: the guard refused it or the push could not go ahead (see below)",
+    StopReason.PATCH_REFUSED.value: "the change was not pushed: the guard refused it (see below)",
+    StopReason.PUSH_BLOCKED.value: ("the change was not pushed: the push could not go ahead, for example the default "
+                                    "branch moved and changed a file the patch also changes (see below); not a guard "
+                                    "refusal; a go-ahead given after the stop retries on the new head"),
     StopReason.INFRASTRUCTURE.value: "the gate could not run (infrastructure or a flaky failure) twice",
     StopReason.SAME_FAILURE.value: "the same failure as the attempt before",
     StopReason.SPEND_DAY.value: "the daily AI spend limit is reached",
@@ -725,7 +728,7 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -1067,7 +1070,8 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
         return
     # red on the ready pull request: the confirmation run (a flake, it passed minutes before)
     if ready and not confirmed_red:
-        to_draft(step, int(f.pr["number"]))
+        if not _ready_call(step, f, out, to_draft, "put back to draft"):
+            return
         ghfacts.record(step.gh, step.repo, n, "confirm", f"The full gate on the ready pull request was red on {sha[:7]}; "
                        "back to draft, the run is repeated once.", sha=sha, result="red")
         step.gh.request("POST", f"/repos/{step.repo}/actions/runs/{run_id}/rerun")
