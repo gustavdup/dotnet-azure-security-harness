@@ -5,8 +5,13 @@ tests, in the working tree. Attempt $attempt. When the data holds a failure summ
 attempt, fix that failure first.
 
 - Change only files inside these paths: $allowed_paths.
-- Never weaken, skip, delete or suppress a check or a test; never edit workflows, harness settings,
-  agent instructions or the files that guard them.
+- Never weaken, skip, delete or suppress a check or a test; never edit harness settings, agent
+  instructions or the files that guard them.
+- Edit a workflow only when the paths above name it, and then only add: jobs, steps at the end of a
+  job, matrix values. Each added step only `uses:` an action listed in
+  harness/config/agent-workflow-actions.yml, pinned to the commit id and `# vX.Y.Z` comment the
+  repo's workflows already use for it; no `run:`, `env:` or secrets; nothing removed or changed.
+  Anything else is refused before it is pushed.
 - New tests and their data go in test folders. Never add a test runner, build or package settings
   file, and never change which tests are collected or how the test run ends: no `pytest_plugins`,
   no `pytest_` hook functions and no plugin registration in a test file, no process exit calls.

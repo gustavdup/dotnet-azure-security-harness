@@ -10,5 +10,7 @@ Write markdown with exactly these parts:
 3. Tests: which tests prove the fix, and where they go.
 4. Risks: what could break, and how the gate would show it.
 
-Never plan to weaken, skip or suppress a check, change a workflow, or edit harness settings. If the
+Never plan to weaken, skip or suppress a check, or edit harness settings. Plan a workflow change only
+for a workflow the allowed paths name, and only as additions: listed, pinned actions, no `run:` step,
+no secrets, nothing removed (harness/config/agent-workflow-actions.yml). If the
 issue cannot be fixed inside the allowed paths, say so in one sentence and stop. At most 600 words.

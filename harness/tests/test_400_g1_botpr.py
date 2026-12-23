@@ -435,11 +435,17 @@ def _link_pr(tmp_path, *, author="alice", author_type="User", head_ref="chore/li
     r = f.repo(G.REPO)
     r["pulls"][str(n)]["commits"] = [{"sha": sha, "author": {"login": who}, "committer": {"login": "web-flow"}}
                                      for sha, who in commits]
-    r["default_commits"] = list(on_default)
-    if compare_fails:
-        r.pop("default_commits")
-        f.request = (lambda real: (lambda m, p, *a, **k: (_ for _ in ()).throw(RuntimeError("down"))
-                                   if "/compare/" in p else real(m, p, *a, **k)))(f.request)
+    real = f.request
+
+    def request(method, path, *a, **k):
+        # compare/main...<sha>: "behind" when the commit is on the default branch (a2_git serves real
+        # repos only; these commits exist in no repo).
+        if "/compare/" in path:
+            if compare_fails:
+                raise RuntimeError("down")
+            return {"status": "behind" if path.rsplit("...", 1)[1] in on_default else "diverged"}
+        return real(method, path, *a, **k)
+    f.request = request
     ev = G.event(n, author, author_type, head_ref, "1" * 40, "2" * 40, body, commits=len(commits))
     ev["pull_request"]["base"]["ref"] = base_ref
     if default_in_event:
