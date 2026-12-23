@@ -2276,10 +2276,10 @@ union distinct count mv-expand parse serialize make-series sample getschema as i
 
 # Kusto reserved words a column could be named after (render properties, join parameters). Used bare
 # as a column the query does not parse (beta.4 live: `Title = title` failed); quote it ['title'] or
-# name the column otherwise. `kind` is fine as the parameter of join, lookup and union (kind=inner).
+# name the column otherwise. `kind` is fine as the parameter of join, lookup, union, make-series, mv-expand.
 RESERVED_WORDS = frozenset("""title xtitle ytitle xcolumn ycolumns ysplit xaxis yaxis xmin xmax ymin ymax legend
 series accumulate anomalycolumns panels kind""".split())
-_KIND_PARAM = re.compile(r"\b(join|lookup|union)\s+kind\s*=")
+_KIND_PARAM = re.compile(r"(\b(join|lookup|union|make-series)|mv-expand)\s+kind\s*=")
 
 
 def reserved_refs(q: str) -> list[str]:
@@ -2288,7 +2288,7 @@ def reserved_refs(q: str) -> list[str]:
     s = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)
     s = re.sub(r"@?'(?:[^'\\]|\\.)*'", "''", s)
     out = []
-    for m in re.finditer(r"(?<![\w.$])([A-Za-z_]\w*)\b(?!\s*\()", s):
+    for m in re.finditer(r"(?<![\w.$-])([A-Za-z_]\w*)\b(?!\s*\()", s):
         w = m.group(1)
         if w not in RESERVED_WORDS:
             continue

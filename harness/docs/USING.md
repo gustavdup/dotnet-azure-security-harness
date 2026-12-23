@@ -1755,7 +1755,7 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
 4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 8), from a
    clone of the release. Without it the Harness health dashboard has no **Issues** row. `setup.sh
    upgrade` always redeploys `github-alerts` and `github-dashboards`, and `core` or `notify` too when
-   their revision rose (`setup.sh status` shows each step's deployed revision beside this release's);
+   their revision rose (`setup.sh status` shows core's and notify's deployed revision beside this release's);
    `setup.sh github-dashboards` alone is the narrow path that writes the dashboards and nothing else.
    No other Azure template changed for an estate already at schema 4 (`HARNESS_AZURE_SCHEMA` 4 on the
    repos, the 4.0.0 core): the new issue rows use columns its results table has. An estate still on the

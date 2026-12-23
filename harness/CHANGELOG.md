@@ -19,7 +19,7 @@ None from the dashboard fixes below.
 ### Upgrading from 4.0.0-beta.4
 
 1. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards` alone, the narrow
-   path), from a clone of the release. Without it the two Issues tables that list titles keep failing.
+   path; revision 8 to 9), from a clone of the release. Without it the two Issues tables that list titles keep failing.
    An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or
    `setup.sh upgrade`, which redeploys core because its revision rose (W-4 pages the on-call owner once).
 

@@ -232,8 +232,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 8,
-      "template_hash": "cc38b88e68f57671",
+      "revision": 9,
+      "template_hash": "b956ea6ccd4f3086",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",

@@ -229,3 +229,16 @@ def test_status_names_upgrade_when_core_is_behind(tmp_path, deployed, want):
     assert p.returncode == 0, p.stdout + p.stderr
     assert want.format(r=ST.CORE_REV) in _status_line(p.stdout, "core")
     assert ST.writes(calls) == []
+
+
+def test_lint_accepts_kind_on_make_series_and_mv_expand():
+    assert B.lint("T | mv-expand kind=array x | make-series kind=nonempty c = count() on t step 1d") == []
+
+
+def test_github_dashboards_revision_rose_with_this_change():
+    import subprocess
+    import sys
+    p = subprocess.run([sys.executable, "-I", str(AZURE / "lib" / "questions.py"), "--json"], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    step = next(s for s in json.loads(p.stdout)["steps"] if s["id"] == "github-dashboards")
+    assert step["revision"] >= 9      # beta.4 shipped revision 8; the Issues title fix changes health.json
