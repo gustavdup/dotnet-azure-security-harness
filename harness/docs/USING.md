@@ -2048,7 +2048,15 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `plan` of step 14 again, then with `--apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
    the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
    that never reports would hold every pull request. Without the add-on there is nothing to do.
-19. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+19. With `HARNESS_CODE_SECURITY` set to `true` and JavaScript or TypeScript in the repo (an ASP.NET Zero
+   MVC app has many files under `wwwroot`): from the bump on, CodeQL analyses them too, under the
+   category `harness-codeql/javascript-typescript`. Expect a first backlog in the Security tab. EST-07
+   holds those alerts until 2027-02-22 and then counts them with the normal deadlines, so a repo that
+   upgrades later has less time. New alerts in the code a pull request changes are blocked at once by
+   the code scanning rule. Alerts of a repo's own `/language:javascript-typescript` analysis keep their
+   normal deadlines. An old `/language:javascript-typescript` analysis that no longer uploads shows as
+   stale in the Security tab and can be deleted there.
+20. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
    `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
    package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
    `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
