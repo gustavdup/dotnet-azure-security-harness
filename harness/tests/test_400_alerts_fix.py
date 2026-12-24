@@ -182,13 +182,16 @@ def test_event_rule_holds_its_rows_and_keys_them(rule):
         assert not re.search(r"(?<!\w)" + re.escape(col) + r" > ago\((\d+)m\)(?! and bin\()", q), (name, col)
 
 
-def test_w4_key_is_change_operation_caller_and_resource():
-    """Recheck of #328 (S-R1): the resource is part of the key, so a second delete of another resource
-    with the same operation, caller and CorrelationId pages on its own."""
+def test_w4_key_is_change_operation_caller_and_target():
+    """Recheck of #328 (S-R1) and the coordinator's call on page volume: a delete (or a Logic App
+    disable) is keyed by its resource, a write by its resource type; the alert lists every resource."""
     q = next(r[6] for r in RULES if r[1] == "w4-monitoring-changed")
     assert "Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)" in q
-    assert "by Change, Operation, Caller, Resource = _ResourceId" in q
-    assert 'Key = strcat(Operation, " by ", Caller, " on ", Resource, " (", Change, ")")' in q
+    assert ('Target = iff(Operation endswith "/DELETE" or Operation endswith "/DISABLE/ACTION", _ResourceId, '
+            'extract("^(.*)/[^/]+$", 1, Operation))') in q
+    assert "by Change, Operation, Caller, Target, _ResourceId" in q and "by Change, Operation, Caller, Target\n" in q
+    assert "Resources = make_bag(bag_pack(_ResourceId, n), 50), Rows = sum(n)" in q
+    assert 'Key = strcat(Operation, " by ", Caller, " on ", Target, " (", Change, ")")' in q
     q = next(r[6] for r in RULES if r[1] == "page-not-acknowledged")
     assert "by dedup_key" in q and "iff(n <= 250, dedup_key," in q
 
@@ -330,17 +333,40 @@ def test_model_tolerance_is_the_hold_minus_a_period_and_the_lag():
     assert azure_stateful(ok, lambda t: returned("slot", srows, t, period, hold, lag), 2) == {s: 1}
 
 
-def test_model_w4_second_resource_under_one_change_pages():
-    """S-R1: two DIAGNOSTICSETTINGS/DELETE by one caller under one CorrelationId, 40 minutes apart, on
-    two resources. Keyed with the resource: two pages; without it the second hid behind the first."""
+def _w4_key(change, op, caller, resource):
+    """The W-4 key as the query builds it."""
+    op = op.upper()
+    target = resource if op.endswith("/DELETE") or op.endswith("/DISABLE/ACTION") else op.rsplit("/", 1)[0]
+    return (change, op, caller, target)
+
+
+def _w4_fired(events):
     period, hold, lag = 15, 120, 5
-    events = [(("c1", "DELETE", "u", "/r/a"), T0 + timedelta(minutes=3)),
-              (("c1", "DELETE", "u", "/r/b"), T0 + timedelta(minutes=43))]
-    runs = _runs(period, "even")
-    with_res = azure_stateful(runs, lambda t: returned("key", events, t, period, hold, lag), 2)
-    assert sorted(with_res.values()) == [1, 1]
-    without = [(k[:3], x) for k, x in events]
-    assert azure_stateful(runs, lambda t: returned("key", without, t, period, hold, lag), 2) == {("c1", "DELETE", "u"): 1}
+    rows = [(_w4_key(*e), x) for e, x in events]
+    return azure_stateful(_runs(period, "even"), lambda t: returned("key", rows, t, period, hold, lag), 2)
+
+
+def test_model_w4_deploy_of_20_rules_is_one_page():
+    rule_w = "Microsoft.Insights/scheduledQueryRules/write"
+    events = [(("c1", rule_w, "deployer", f"/r/rule{i}"), T0 + timedelta(seconds=20 * i)) for i in range(20)]
+    assert sum(_w4_fired(events).values()) == 1
+
+
+def test_model_w4_two_deletes_under_one_change_are_two_pages():
+    """S-R1: two DIAGNOSTICSETTINGS/DELETE by one caller under one CorrelationId, 40 minutes apart."""
+    d = "Microsoft.Insights/diagnosticSettings/delete"
+    events = [(("c1", d, "u", "/r/a"), T0 + timedelta(minutes=3)), (("c1", d, "u", "/r/b"), T0 + timedelta(minutes=43))]
+    assert sorted(_w4_fired(events).values()) == [1, 1]
+
+
+def test_model_w4_new_resource_type_in_the_same_change_pages():
+    rule_w = "Microsoft.Insights/scheduledQueryRules/write"
+    events = [(("c1", rule_w, "u", "/r/rule1"), T0 + timedelta(minutes=3)),
+              (("c1", rule_w, "u", "/r/rule2"), T0 + timedelta(minutes=30)),
+              (("c1", "Microsoft.Logic/workflows/write", "u", "/r/la"), T0 + timedelta(minutes=40))]
+    fired = _w4_fired(events)
+    assert sorted(fired.values()) == [1, 1] and {k[3] for k in fired} == {
+        "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES", "MICROSOFT.LOGIC/WORKFLOWS"}
 
 
 def _v2_keys(signins, t, travel_h, lag):

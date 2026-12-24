@@ -335,12 +335,21 @@ def plants(t):
         judge_rows("P-W4c W-4: a second diagnostic setting deleted, same caller and CorrelationId, another resource",
                    "w4-monitoring-changed", [], [("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
                                                   "/subscriptions/x/resourcegroups/rg/providers/x/y/b")],
-                   key=("Operation", "Resource"),
+                   key=("Operation", "Target"),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
                        act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
                            minutes=HELD_OUT_MIN, change="c1", res="a"),
                        act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
                            change="c1", res="b")]))
+        # A deploy that writes three scheduled query rules is one page; a Logic App write in the same
+        # change is another type and pages on its own.
+        judge_rows("P-W4d W-4: three rules written by one deploy (one page) and a Logic App in the same change",
+                   "w4-monitoring-changed", [], [(rule_w,), ("MICROSOFT.LOGIC/WORKFLOWS/WRITE",)], key=("Operation",),
+                   prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c5", res="r1"),
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c5", res="r2"),
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c5", res="r3"),
+                       act("Microsoft.Logic/workflows/write", "Microsoft.Logic/workflows/write", change="c5", res="la")]))
         # A key first seen before the hold is not returned again for a later row of it; a row ingested
         # in the last lagMinutes waits for a later run.
         judge_rows("C-W4 control: a later row of a key first seen before the hold, and a row ingested 2 minutes ago",

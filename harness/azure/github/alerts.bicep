@@ -10,7 +10,7 @@
 //   az deployment group create -g <rg> -n harness-github-alerts -f harness/azure/github/alerts.bicep \
 //     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=ag-<stem>-page pageTextActionGroupName=ag-<stem>-page-text \
 //        notifyActionGroupName=ag-<stem>-notify pageLevels="$(python3 harness/azure/lib/paging_levels.py --json)"
-// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner (once per resource it writes).
+// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner (once per resource type it writes).
 
 targetScope = 'resourceGroup'
 
@@ -296,10 +296,11 @@ var rules = [
     // says so first. 3.4.0 (group V): a Tags API write logs Microsoft.Resources/tags/write and also the
     // resource's own write (with that authorization action); a tag-only change is not a blinding
     // change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
-    // 4.0.0-beta.5: one page per changed resource, keyed by its CorrelationId (the row's own _ItemId
-    // when it has none), its operation, its caller and the resource: a different operation, caller or
-    // resource under the same CorrelationId pages on its own (a reused correlation id cannot hide a
-    // later change). The alert shows the row count.
+    // 4.0.0-beta.5: keyed by the CorrelationId (the row's own _ItemId when it has none), the operation,
+    // the caller and the target: for a delete (or a Logic App disable) the resource, so every delete
+    // pages; for a write the resource type, so one deploy of many rules of one type pages once and
+    // another type in the same change pages on its own (a reused correlation id cannot hide a later
+    // change). The alert lists each resource with its row count (Resources, up to 50).
     suffix: 'w4-monitoring-changed'
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
@@ -322,11 +323,13 @@ AzureActivity
     "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
 | where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"
 | extend Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)
-| summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, CallerIpAddress), Rows = count() by Change, Operation, Caller, Resource = _ResourceId
+| extend Target = iff(Operation endswith "/DELETE" or Operation endswith "/DISABLE/ACTION", _ResourceId, extract("^(.*)/[^/]+$", 1, Operation))
+| summarize fs = min(ingestion_time()), arg_min(TimeGenerated, CallerIpAddress), n = count() by Change, Operation, Caller, Target, _ResourceId
+| summarize first_seen = min(fs), arg_min(TimeGenerated, CallerIpAddress), Resources = make_bag(bag_pack(_ResourceId, n), 50), Rows = sum(n) by Change, Operation, Caller, Target
 | where __HELD__
-| extend Key = strcat(Operation, " by ", Caller, " on ", Resource, " (", Change, ")")
+| extend Key = strcat(Operation, " by ", Caller, " on ", Target, " (", Change, ")")
 __CAP__
-| project TimeGenerated, Key, Operation, Resource, Rows, Caller, CallerIpAddress, CorrelationId = Change, first_seen
+| project TimeGenerated, Key, Operation, Target, Resources, Rows, Caller, CallerIpAddress, CorrelationId = Change, first_seen
 ''', '__HELD__', firstSeenHeld), '__CAP__', capKeys)
     window: 'PT3H'
     frequency: freq

@@ -64,8 +64,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `Slot`, the ingestion period of a row, for the row rules (github part: W-6, verdict failed on main,
   finding opened, SI-1, SI-2, SI-3, SI-5; estate starter rules W-1, W-2, W-3, N-4, N-5, N-6, N-8, which at
   the default 5-minute period alerted twice for every row; VPN V-1, V-3b, V-4, V-5, V-6, V-6b; the team
-  rule example); the change for W-4 (CorrelationId, operation, caller and resource, so a later change
-  under the same CorrelationId still pages); the alert for
+  rule example); the change for W-4 (CorrelationId, operation, caller and, for a delete, the resource or,
+  for a write, the resource type: every delete pages, a deploy of many rules of one type pages once,
+  and a later change under the same CorrelationId still pages; the alert lists each resource with its
+  row count); the alert for
   page-not-acknowledged (one backup page per page); the item for the overdue and KEV overdue rules and
   the run for main-verdict-missing. A run that is late, retried or skipped loses nothing while some run
   happens within about 1.5 hours (3 hours for the hourly rules). A key resolves by itself about 2 to 3
@@ -73,7 +75,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   escalation Logic Apps skip it); the hold is longer than the escalation wait, so a page never resolves
   before its backup page. Past 250 keys in one run, the newer keys share one overflow key per period
   of their first row (Azure evaluates at most 300 alerts per run of a stateful rule), so a new item
-  still alerts within a period. A run of `setup.sh core` now pages W-4 once per resource it writes
+  still alerts within a period. A run of `setup.sh core` now pages W-4 once per resource type it writes
   (the data collection rule and the results table: two pages). VPN V-2 and V-3 read every row
   ingested 5 minutes ago or earlier, so a spray or two-country sign-ins still going on alert, once per
   address or user while the pattern lasts; V-2 alerts again when the user signs in from another
