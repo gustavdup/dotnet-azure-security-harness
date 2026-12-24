@@ -149,6 +149,46 @@ def fallback_ref(mirror: str, hub: str) -> str:
     return hub
 
 
+# The declared extension point for a new job (review of #325): harness/config/job-images.yml, one
+# entry per job JOB_IMAGES does not list (`jobs: {<job>: [<tool>, ...]}`), each tool a folder of
+# harness/images. An agent's new-gate task adds a job there; it never changes this file.
+JOB_IMAGES_FILE = "config/job-images.yml"
+_JOB = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
+def job_images(home: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """JOB_IMAGES with the entries of harness/config/job-images.yml (home: the harness folder). A job
+    JOB_IMAGES already lists, an unknown key, a job or tool name of another shape, or a tool with no
+    image folder is a PolicyError: the file only adds."""
+    from .weaken import strict_load
+    home = Path(home) if home is not None else Path(__file__).resolve().parents[2]
+    f = home / JOB_IMAGES_FILE
+    out = dict(JOB_IMAGES)
+    if not f.is_file():
+        return out
+    try:
+        doc = strict_load(f.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - any YAML error: the file is not usable
+        raise PolicyError(f"{JOB_IMAGES_FILE}: not valid YAML ({type(exc).__name__})") from None
+    if not isinstance(doc, dict) or set(doc) - {"version", "jobs"} or doc.get("version") != 1:
+        raise PolicyError(f"{JOB_IMAGES_FILE}: only `version: 1` and `jobs:` may be set")
+    jobs = doc.get("jobs") or {}
+    if not isinstance(jobs, dict):
+        raise PolicyError(f"{JOB_IMAGES_FILE}: jobs is not a mapping")
+    for job, tools in jobs.items():
+        if not isinstance(job, str) or not _JOB.match(job):
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {str(job)[:40]!r} is not a job id")
+        if job in JOB_IMAGES:
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job} is already in versions.JOB_IMAGES (the file only adds jobs)")
+        if not isinstance(tools, list) or not all(isinstance(t, str) and _TOOL.match(t) for t in tools):
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job}: a list of image names")
+        missing = [t for t in tools if not (home / "images" / t / "Dockerfile").is_file()]
+        if missing:
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job}: no image {', '.join(missing)} in harness/images")
+        out[job] = tuple(tools)
+    return out
+
+
 # Images a job pulls in the harness repo only, on top of JOB_IMAGES (the step that runs them is
 # `if: env.HARNESS_CENTRAL == '1'`): full-scan repo runs HX-SHELLCHECK with the actionlint image.
 CENTRAL_JOB_IMAGES: dict[str, tuple[str, ...]] = {"repo": ("actionlint",)}
@@ -158,7 +198,8 @@ def image_sources(images_dir: Path, base: str, job: str | None, central: bool = 
     """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all).
     central: the harness repo, where CENTRAL_JOB_IMAGES are pulled too."""
     pins = image_pins(images_dir)
-    tools = None if job is None or job not in JOB_IMAGES else set(JOB_IMAGES[job])
+    listed = job_images(Path(images_dir).parent)
+    tools = None if job is None or job not in listed else set(listed[job])
     if tools is not None and central:
         tools |= set(CENTRAL_JOB_IMAGES.get(job, ()))
     out = []
