@@ -37,7 +37,8 @@ def _cell(text: str) -> str:
 
 def load(path: Path = CHECKS) -> list[dict]:
     """Every check with its workflow, in checks.yml order."""
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    from .weaken import strict_load         # SEC11-1: checks.yml is agent-writable (new-gate)
+    data = strict_load(path.read_text(encoding="utf-8"))
     out = []
     for wf, body in (data.get("workflows") or {}).items():
         for c in (body or {}).get("checks") or []:

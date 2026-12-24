@@ -247,7 +247,9 @@ def _code_scanning_problems(base_text: str | None, head_text: str | None, rel: s
     if base_text is None or head_text is None:
         return ["a workflow may not be added or deleted"]
     try:
-        b, h = yaml.safe_load(base_text), yaml.safe_load(head_text)
+        # The strict reader (SEC11-1): a key written twice or a recursive anchor is not a valid workflow.
+        b = yaml.load(base_text, Loader=weaken._NoDuplicateKeys)   # noqa: S506,SLF001 - a SafeLoader subclass
+        h = yaml.load(head_text, Loader=weaken._NoDuplicateKeys)   # noqa: S506,SLF001
     except yaml.YAMLError:
         return ["the workflow is not valid YAML"]
     if not (is_code_scanning(b) and is_code_scanning(h)):
@@ -601,26 +603,38 @@ def _kept(b, h) -> bool:
     return type(b) is type(h) and b == h
 
 
+def _yaml_why(exc: Exception) -> str:
+    """A short reason for a YAML error, one line, no file content beyond the parser's own words."""
+    why = str(getattr(exc, "problem", "") or getattr(exc, "context", "") or type(exc).__name__)
+    return " ".join(why.split())[:100]
+
+
 def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: bool) -> list:
     """[(reason, detail)] for a YAML file an agent changes: a key written twice (any category), and for an
     add-only change a base value that is changed or removed. [] for a test file or an unchanged file."""
     if head_t is None or base_t == head_t or not rel.lower().endswith((".yml", ".yaml")) or agentpaths.is_test_path(rel):
         return []
+    # SEC11-1: fail closed on ANY YAML error, as weaken._yaml does. A file the strict reader cannot read
+    # (a self-referencing anchor, a tag, a syntax error) cannot be judged, and yaml.safe_load at runtime
+    # may still read it (and keep the last copy of a repeated key): never a pass.
     try:
         head = list(yaml.load_all(head_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001 - a SafeLoader subclass
     except yaml.constructor.ConstructorError as exc:
         if "written twice" in str(exc.problem or ""):
             return [("check_weakened", f"{rel}: {exc.problem} (the loader keeps the last copy, so the added "
                                        "line replaces the value above it)")]
-        return []
-    except yaml.YAMLError:
-        return []                         # unreadable: the weakening rules and the gate report it
+        return [("check_weakened", f"{rel}: not valid YAML for the strict reader ({_yaml_why(exc)}); an agent "
+                                   "change must read without a repeated key, a recursive anchor or a tag")]
+    except yaml.YAMLError as exc:
+        return [("check_weakened", f"{rel}: not valid YAML ({_yaml_why(exc)})")]
     if not add_only or base_t is None:
         return []
     try:
         base = list(yaml.load_all(base_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001
-    except yaml.YAMLError:
-        return []
+    except yaml.YAMLError as exc:
+        # The add-only rule cannot be judged against a base the strict reader cannot read: refused.
+        return [("outside_category", f"{rel}: the base file is not valid YAML for the strict reader "
+                                     f"({_yaml_why(exc)}), so an add-only change cannot be checked")]
     if len(head) < len(base) or not all(_kept(b, h) for b, h in zip(base, head)):
         return [("outside_category", f"{rel}: an add-only change keeps every key, value and list item of the "
                                      "file; a value the base sets is changed or removed (read as YAML, not as lines)")]
