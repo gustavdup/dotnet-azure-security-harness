@@ -164,6 +164,8 @@ class VerifyFloorTests(unittest.TestCase):
         live["rules"] = [r for r in live["rules"] if r["type"] != "required_status_checks"]
         live["rules"][0]["parameters"]["required_approving_review_count"] = 0
         routes["repos/o/r/rulesets/1"] = Response(200, live)
+        # 4.0.0-beta.5 (B5E): the approvals are in the review ruleset; weaken it too.
+        routes["repos/o/r/rulesets/4"].data["rules"][0]["parameters"]["required_approving_review_count"] = 0
         rows = V.run_verify(weak, "o", "r", FakeRunner(routes))[0]
         self.assertEqual(status(rows, "ruleset.branch.floor"), V.FAIL)
         self.assertIn("Final verdict", detail(rows, "ruleset.branch.floor"))
@@ -274,11 +276,13 @@ class PlanDiffTests(unittest.TestCase):
         self.assertNotIn("merge_queue", [r["type"] for r in body["rules"]])
 
     def test_weaker_changes_flagged(self):
-        live = self.desired()
+        # 4.0.0-beta.5 (B5E): the approvals live in the review ruleset.
+        desired = P.review_ruleset_payload(base_cfg(), ctx())
+        live = copy.deepcopy(desired)
         live["rules"][0]["parameters"]["required_approving_review_count"] = 2
         live["rules"].append({"type": "required_signatures"})
         live["bypass_actors"] = []
-        diff, weaker, unknown, _ = PL.ruleset_diff(self.desired(), live)
+        diff, weaker, unknown, _ = PL.ruleset_diff(desired, live)
         self.assertTrue(any("required_approving_review_count 2 -> 1" in w for w in weaker))
         self.assertTrue(any("removes rule required_signatures" in w for w in weaker))
         self.assertEqual(unknown, [])
@@ -385,7 +389,9 @@ class ApplyRefusalTests(unittest.TestCase):
         code, out, err = self.run_cli()
         self.assertEqual(code, 3)
         self.assertIn("weaker", err)
-        self.assertIn("diff: pull_request.required_approving_review_count 3 -> 1", out)
+        # 4.0.0-beta.5 (B5E): the approvals move to the review ruleset (1): weaker than the live 3.
+        self.assertIn("diff: pull_request.required_approving_review_count 3 -> 0", out)
+        self.assertIn("required_approving_review_count 3 -> 1 (now in R-review)", err)
         self.assertEqual(LiveGh.writes, [])
         code, _, err = self.run_cli("--allow-weaker")
         self.assertEqual(code, 0, err)
@@ -426,16 +432,16 @@ class VerifyConfigBelowFloorTests(unittest.TestCase):
 
 class InitFloorTests(unittest.TestCase):
     def test_code_owner_review_off_needs_test_repo(self):
-        base = {"dev_lead": "lead", "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"], "plan": "enterprise"}
+        base = {"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"], "plan": "enterprise"}
         with self.assertRaises(I.InitError) as cm:
             I.from_mapping({**base, "require_code_owner_review": False})
         self.assertIn("floor", str(cm.exception))
         I.from_mapping({**base, "require_code_owner_review": False, "test_repo": True})
 
     def test_test_repo_writes_the_escape(self):
-        a = I.Answers(dev_lead="@lead", security_owner="@lead", required_approvals=0,
+        a = I.validate(I.Answers(dev_lead="@lead", code_owners=["lead"], security_owner="@lead", required_approvals=0,
                       require_code_owner_review=False, require_last_push_approval=False,
-                      prod_reviewers=["@lead"], prevent_self_review=False, test_repo=True)
+                      prod_reviewers=["@lead"], prevent_self_review=False, test_repo=True))
         text = I.baseline_text(SHIPPED.read_text(), a, "public", ".harness")
         cfg = C.parse_config(tomllib.loads(text))
         self.assertTrue(cfg["branch_ruleset"]["single_maintainer"])

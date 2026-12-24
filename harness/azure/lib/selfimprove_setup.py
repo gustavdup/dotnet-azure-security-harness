@@ -327,6 +327,260 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
     return text, problems + [_soft(p) for p in found], counted
 
 
+# ------------------------------------------------------------------------------- identity floor (beta.5, B5E, S7)
+# The self-improvement App and the Copilot cloud agent are agents: never a code owner, never a ruleset bypass actor,
+# and the App holds neither the Workflows nor the Administration permission (Q12). Read only: nothing is written.
+
+ID_OK, ID_WARN, ID_FAIL, ID_ERROR = "OK", "WARN", "FAIL", "ERROR"
+FORBIDDEN_APP_PERMISSIONS = ("workflows", "administration")
+COPILOT_PREFIX = "copilot"               # copilot-swe-agent, Copilot: the Copilot cloud agent's logins
+KEY_FILE_ENV = "HARNESS_SI_APP_KEY_FILE"  # the owner's local copy of the App's private key (never read by the harness)
+_OWNER_TOKEN = re.compile(r"^@?([A-Za-z0-9][A-Za-z0-9._/-]*(?:\[bot\])?)$")
+
+
+def _login(x: str) -> str:
+    return str(x or "").strip().lstrip("@").lower()
+
+
+def codeowners_logins(text: str | None) -> set[str]:
+    """Every owner named in a CODEOWNERS text, lower case, `@` dropped (teams as org/team; emails left out)."""
+    out: set[str] = set()
+    for line in (text or "").splitlines():
+        body = line.split("#", 1)[0].split()
+        for tok in body[1:]:
+            m = _OWNER_TOKEN.match(tok)
+            if m and tok.startswith("@"):
+                out.add(_login(m.group(1)))
+    return out
+
+
+def recorded_owners(baseline_text: str | None) -> list[str] | None:
+    """[code_owners] owners of a baseline.toml text (lower case); None when the file or the key is absent or unreadable."""
+    if not baseline_text:
+        return None
+    import tomllib
+    try:
+        data = tomllib.loads(baseline_text)
+    except tomllib.TOMLDecodeError:
+        return None
+    owners = (data.get("code_owners") or {}).get("owners")
+    if not isinstance(owners, list):
+        return None
+    return [_login(x) for x in owners if str(x).strip()]
+
+
+def is_agent_login(login: str, agent_logins) -> bool:
+    """A bot, the App, the Copilot cloud agent or a configured agent login (with or without [bot])."""
+    x = _login(login)
+    bare = x[:-5] if x.endswith("[bot]") else x
+    agents = {_login(a) for a in agent_logins or () if str(a).strip()}
+    agents |= {a[:-5] for a in list(agents) if a.endswith("[bot]")}
+    return (x.endswith("[bot]") or bare.startswith(COPILOT_PREFIX) or bare == "github-actions"
+            or x in agents or bare in agents)
+
+
+def identity_floor(app: dict | None, codeowners_text: str | None, owners: list[str] | None,
+                   rulesets: list[dict] | None, agent_logins) -> list[tuple[str, str]]:
+    """The identity floor as (level, line). app: {"slug", "id", "permissions"} read from GitHub, or {"error": why}
+    when it could not be read, or None when no self-improvement App is configured. rulesets: each ruleset with its
+    bypass_actors, or None when they could not be read. Never OK when anything could not be read."""
+    out: list[tuple[str, str]] = []
+    co = codeowners_logins(codeowners_text)
+    named = co | set(owners or ())
+    copilot = sorted(x for x in named if x.startswith(COPILOT_PREFIX))
+    if copilot:
+        out.append((ID_FAIL, f"the Copilot cloud agent is a code owner ({', '.join(copilot)}): remove it from CODEOWNERS "
+                             "and [code_owners] (an agent never approves a change to the integrity paths)"))
+    if app is None:
+        out.append((ID_OK, "no self-improvement App configured (HARNESS_SI_APP_ID not set): App floor not applicable"))
+        return out
+    if app.get("error"):
+        out.append((ID_ERROR, f"the self-improvement App's permissions could not be read: {app['error']}. Set "
+                              f"{KEY_FILE_ENV} to your local copy of the App's private key, or read them in the App's "
+                              "settings (Permissions): Workflows and Administration must be absent"))
+        return out
+    perms = app.get("permissions")
+    slug = str(app.get("slug") or "")
+    bot = f"{slug}[bot]".lower() if slug else ""
+    if not isinstance(perms, dict):
+        out.append((ID_ERROR, "the self-improvement App's permissions were not returned"))
+    else:
+        for p in FORBIDDEN_APP_PERMISSIONS:
+            if p in perms:
+                out.append((ID_FAIL, f"the self-improvement App {bot or slug} has the {p.capitalize()} permission "
+                                     f"({perms[p]}): remove it in the App's settings (Permissions), then accept the change "
+                                     "on the installation"))
+        if not any(p in perms for p in FORBIDDEN_APP_PERMISSIONS):
+            out.append((ID_OK, f"the self-improvement App {bot or slug} has neither the Workflows nor the Administration permission"))
+    if bot:
+        if bot in named or slug.lower() in named:
+            out.append((ID_FAIL, f"the self-improvement App {bot} is a code owner: remove it from CODEOWNERS and [code_owners]"))
+        agents = {_login(a) for a in agent_logins or ()}
+        if bot not in agents:
+            out.append((ID_WARN, f"HARNESS_AGENT_LOGINS does not list {bot}: HX-BOTPR and the Integrity checks would not "
+                                 "judge its pull requests as an agent's (repo-baseline sets it)"))
+    if rulesets is None:
+        out.append((ID_ERROR, "the rulesets could not be read (gh needs a repo admin): cannot tell whether the App can bypass one"))
+    else:
+        app_id = app.get("id")
+        for rs in rulesets:
+            for a in rs.get("bypass_actors") or []:
+                if a.get("actor_type") == "Integration" and app_id is not None and str(a.get("actor_id")) == str(app_id):
+                    out.append((ID_FAIL, f"the self-improvement App is a bypass actor of ruleset '{rs.get('name')}': remove it"))
+    return out
+
+
+def identity_problems(found: list[tuple[str, str]]) -> list[str]:
+    """Doctor problem lines from identity_floor: FAIL and ERROR count, WARN is a warning."""
+    out = []
+    for level, line in found:
+        if level in (ID_FAIL, ID_ERROR):
+            out.append(f"identity floor {level}: {line}")
+        elif level == ID_WARN:
+            out.append(f"identity floor: {line} {WARNING}")
+    return out
+
+
+def _b64url(b: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def app_jwt(app_ref: str, key_file: str, now: int | None = None, openssl: str = "openssl") -> str:
+    """A GitHub App JWT (RS256, 9 minutes) signed with openssl from the owner's local key file. The key never
+    leaves openssl; the JWT is used for one read (GET repos/{repo}/installation) and is not stored."""
+    import subprocess
+    import time
+    t = int(time.time() if now is None else now)
+    head = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    body = _b64url(json.dumps({"iat": t - 60, "exp": t + 540, "iss": str(app_ref)}, separators=(",", ":")).encode())
+    msg = f"{head}.{body}".encode()
+    p = subprocess.run([openssl, "dgst", "-sha256", "-sign", key_file], input=msg, capture_output=True, timeout=30)
+    if p.returncode != 0 or not p.stdout:
+        raise RuntimeError("openssl could not sign with the key file")
+    return f"{head}.{body}.{_b64url(p.stdout)}"
+
+
+def _gh(args: list[str]) -> tuple[int, str]:
+    import subprocess
+    try:
+        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, str(exc)
+    return p.returncode, p.stdout if p.returncode == 0 else (p.stderr or p.stdout)
+
+
+def _gh_file(repo: str, path: str, gh=_gh) -> str | None:
+    rc, out = gh(["api", f"repos/{repo}/contents/{path}", "-H", "Accept: application/vnd.github.raw"])
+    return out if rc == 0 else None
+
+
+def _gh_var(repo: str, name: str, gh=_gh) -> str:
+    for extra in (["--env", names_env()], []):
+        rc, out = gh(["variable", "get", name, "--repo", repo, *extra])
+        if rc == 0 and out.strip():
+            return out.strip()
+    return ""
+
+
+def names_env() -> str:
+    _c, _h, names = _lib()
+    return names.ENVIRONMENT
+
+
+def read_app(repo: str, app_ref: str, owner_type: str, gh=_gh, env=None, fetch=None) -> dict:
+    """{"slug", "id", "permissions"} of the App's installation on repo, or {"error": why}. With the owner's key file
+    (HARNESS_SI_APP_KEY_FILE): GET repos/{repo}/installation with an App JWT. An organization's repo: the
+    organization's installations with the owner's gh token (organization admin). Otherwise unreadable: GitHub
+    answers GET /user/installations only to an App's user token, and GET /apps/{slug} 404s for a private App."""
+    env = os.environ if env is None else env
+    key = str(env.get(KEY_FILE_ENV) or "").strip()
+    if key:
+        try:
+            jwt = app_jwt(app_ref, key)
+            if fetch is None:
+                import urllib.request
+                req = urllib.request.Request(f"https://api.github.com/repos/{repo}/installation", headers={
+                    "Authorization": f"Bearer {jwt}", "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "harness-self-improve-doctor"})
+                with urllib.request.urlopen(req, timeout=30) as r:   # noqa: S310 - fixed https host
+                    d = json.loads(r.read().decode())
+            else:
+                d = fetch(repo, jwt)
+        except Exception as exc:  # noqa: BLE001 - reported as ERROR, never a pass
+            return {"error": f"the installation could not be read with the key file ({type(exc).__name__})"}
+        return {"slug": d.get("app_slug"), "id": d.get("app_id"), "permissions": d.get("permissions")}
+    if owner_type == "Organization":
+        org = repo.split("/", 1)[0]
+        rc, out = gh(["api", f"orgs/{org}/installations?per_page=100"])
+        if rc != 0:
+            return {"error": f"the organization's installations could not be listed ({out.strip()[:120]})"}
+        try:
+            inst = json.loads(out).get("installations") or []
+        except (ValueError, AttributeError):
+            return {"error": "the organization's installations were not readable"}
+        ref = str(app_ref).strip().lower()
+        for i in inst:
+            if ref in (str(i.get("app_id")), str(i.get("client_id") or "").lower(), str(i.get("app_slug") or "").lower()):
+                return {"slug": i.get("app_slug"), "id": i.get("app_id"), "permissions": i.get("permissions")}
+        return {"error": f"no installation of App {app_ref} on organization {org}"}
+    return {"error": f"{KEY_FILE_ENV} is not set (a personal account's App installations are readable only with the "
+                     "App's key)"}
+
+
+def read_rulesets(repo: str, gh=_gh) -> list[dict] | None:
+    rc, out = gh(["api", f"repos/{repo}/rulesets?includes_parents=true&per_page=100"])
+    if rc != 0:
+        return None
+    try:
+        listing = json.loads(out)
+    except ValueError:
+        return None
+    full = []
+    for x in listing if isinstance(listing, list) else []:
+        rc, d = gh(["api", f"repos/{repo}/rulesets/{x.get('id')}"])
+        try:
+            dd = json.loads(d) if rc == 0 else None
+        except ValueError:
+            dd = None
+        if not isinstance(dd, dict) or "bypass_actors" not in dd:
+            return None
+        full.append(dd)
+    return full
+
+
+def gather_identity(repo: str, gh=_gh, env=None, fetch=None) -> list[tuple[str, str]]:
+    """Read what identity_floor needs (read only) and judge it."""
+    _c, _h, names = _lib()
+    app_ref = _gh_var(repo, names.VAR_APP_ID, gh)
+    agents = [x.strip() for x in (_gh_var(repo, names.VAR_AGENT_LOGINS, gh) + "," +
+                                  _gh_var(repo, names.VAR_WRITER_LOGINS, gh)).split(",") if x.strip()]
+    co = None
+    for loc in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
+        co = _gh_file(repo, loc, gh)
+        if co is not None:
+            break
+    owners = recorded_owners(_gh_file(repo, ".harness/baseline.toml", gh))
+    app = None
+    rulesets: list[dict] | None = []
+    if app_ref:
+        rc, otype = gh(["api", f"repos/{repo}", "-q", ".owner.type"])
+        app = read_app(repo, app_ref, otype.strip() if rc == 0 else "", gh, env, fetch)
+        rulesets = read_rulesets(repo, gh)
+    return identity_floor(app, co, owners, rulesets, agents)
+
+
+def copilot_engine_refusal(owners: list[str] | None) -> str:
+    """Q17: the Copilot cloud-agent engine needs two code owners (one owner cannot approve the agent's pull requests
+    and the single-owner bypass would let them merge unreviewed). "" when allowed."""
+    if owners is None:
+        return ("the Copilot engine needs a second owner to approve its pull requests: no [code_owners] owners are "
+                "recorded in .harness/baseline.toml on the default branch (run repo-baseline init)")
+    if len(owners) < 2:
+        return "the Copilot engine needs a second owner to approve its pull requests"
+    return ""
+
+
 # FXR2 SETUPREL2-6: the subscription token's 30-day notice is a warning (the token still works), never a
 # problem that fails doctor; "expired" and "not a date" still count.
 _TOKEN_WARNING = re.compile(r"the Claude subscription token \(made [0-9-]+\) expires on [0-9-]+ \([0-9]+ days\)")
@@ -353,6 +607,23 @@ def cmd_report(a) -> int:
     return 1 if counted and real else 0
 
 
+def cmd_identity(a, gh=_gh, env=None, fetch=None) -> int:
+    """beta.5 (B5E, S7, Q17): the identity floor of one repo, read only. Exit 0 pass, 1 a FAIL, 2 an ERROR."""
+    found = gather_identity(a.repo, gh, env, fetch)
+    config, _h, names = _lib()
+    settings_text = _gh_file(a.repo, f".harness/{names.SETTINGS_FILE}", gh)
+    if settings_text and re.search(r"(?m)^\s*code_engine:\s*[\"']?cloud-agent\b", settings_text):
+        why = copilot_engine_refusal(recorded_owners(_gh_file(a.repo, ".harness/baseline.toml", gh)))
+        if why:
+            found.append((ID_FAIL, f"engine cloud-agent refused: {why}"))
+    print(f"  identity floor for {a.repo}:")
+    for level, line in found:
+        print(f"    {level}: {line}")
+    if any(lvl == ID_ERROR for lvl, _ in found):
+        return 2
+    return 1 if any(lvl == ID_FAIL for lvl, _ in found) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -366,8 +637,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", required=True)
     p.add_argument("--wanted-channel", default="")
     p.add_argument("--live", action="store_true", help="doctor --live: one tiny call per role (credentials from this shell)")
+    i = sub.add_parser("identity")
+    i.add_argument("--repo", required=True)
     a = ap.parse_args(argv)
-    return {"render": cmd_render, "gate": cmd_gate, "report": cmd_report}[a.cmd](a)
+    return {"render": cmd_render, "gate": cmd_gate, "report": cmd_report, "identity": cmd_identity}[a.cmd](a)
 
 
 if __name__ == "__main__":

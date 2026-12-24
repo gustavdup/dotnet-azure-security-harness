@@ -294,7 +294,49 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     # 2 and 3. Rulesets --------------------------------------------------------
     cap = caps["rulesets"]
     if cap.available:
-        steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg, ctx), ctx, existing))
+        # 4.0.0-beta.5 (B5E): two default-branch rulesets. R-review first, so when the old single ruleset is split
+        # the code-owner review exists before R-verdicts drops its approvals (never open in between).
+        review = P.review_ruleset_payload(cfg, ctx)
+        review_step = _ruleset_step("Default-branch review ruleset (R-review: code-owner review)", review, ctx, existing)
+        owner = C.review_bypass_owner(cfg)
+        if owner:
+            review_step.note = (review_step.note + " " if review_step.note else "") + (
+                f"WARNING: one code owner ({owner}). GitHub does not let an owner approve their own pull request, so "
+                f"{owner} may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode "
+                "pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The "
+                "required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). "
+                "At hand-over: add a second owner (repo-baseline init) and this bypass goes.")
+        steps.append(review_step)
+        verdicts = _ruleset_step("Default-branch ruleset (R-verdicts: required checks, no bypass)",
+                                 P.branch_ruleset_payload(cfg, ctx), ctx, existing)
+        # The approvals, code-owner review and last-push approval move to R-review (the step above): not weaker when
+        # R-review asks at least as much as the live R-verdicts did. Otherwise weaker, said against R-review.
+        live_v = (existing.ruleset_detail.get(cfg["branch_ruleset"]["name"]) if existing else None) or {}
+        live_pr = {r.get("type"): (r.get("parameters") or {}) for r in live_v.get("rules") or []}.get("pull_request") or {}
+        want = review["rules"][0]["parameters"]
+        kept = []
+        for w in verdicts.weaker:
+            key = next((k for k in P.REVIEW_PARAMS if w.startswith(f"pull_request.{k} ")), None)
+            if key is None:
+                kept.append(w)
+                continue
+            have = live_pr.get(key)
+            if key == "required_approving_review_count":
+                if isinstance(have, int) and want[key] < have:
+                    kept.append(f"pull_request.{key} {have} -> {want[key]} (now in R-review)")
+            elif have is True and want[key] is not True:
+                kept.append(f"pull_request.{key} true -> false (now in R-review)")
+        verdicts.weaker = kept
+        steps.append(verdicts)
+        pending = P.pending_integrity_checks(cfg, ctx)
+        if pending:
+            read = ctx.integrity_ready is not None
+            steps.append(Step("note", "Integrity required checks not added yet (MF1)", note="; ".join(
+                f"\"{c}\": add after the caller is on the default branch ({wf} "
+                + ("not there, or without that job" if read else "not read: run plan --resolve") + ")"
+                for c, wf in pending)))
+        if C.is_harness_repo(cfg) and P.PIN_CHECK_LOCK_NOTE:
+            steps.append(Step("note", f"\"{C.LOCK_CHECK}\" needs pull_request_target allowed", note=P.PIN_CHECK_LOCK_NOTE))
         # Creation first: when the old single tag ruleset (creation and an admin bypass) is split, the
         # creation ruleset exists before the protection ruleset loses its creation rule and bypass,
         # so tag creation is never open in between.

@@ -68,7 +68,8 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     elif r.status != 404:
         problems.append(f"cannot list rulesets (HTTP {r.status})")
     # The live rulesets this tool manages, so the plan is a diff and apply can refuse to drop rules.
-    for name in (cfg["branch_ruleset"]["name"], cfg["tag_ruleset"]["name"], cfg["tag_ruleset"]["creation_name"]):
+    for name in (cfg["branch_ruleset"]["name"], cfg["branch_ruleset"]["review_name"], cfg["tag_ruleset"]["name"],
+                 cfg["tag_ruleset"]["creation_name"]):
         if name not in ex.rulesets:
             continue
         d = runner.get(f"{base}/rulesets/{ex.rulesets[name]}")
@@ -76,6 +77,19 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
             ex.ruleset_detail[name] = d.data
         else:
             problems.append(f"cannot read ruleset '{name}' (HTTP {d.status}): the plan cannot be compared with it")
+    # 4.0.0-beta.5 (B5E): MF1, each integrity check is required only once its workflow is on the default branch;
+    # and the single owner's user id for the review ruleset's bypass.
+    ready, why = V.integrity_ready(runner, base, ctx.default_branch, cfg)
+    if ready is None:
+        problems.append(f"cannot read the integrity workflows on the default branch ({why}): no integrity check is added")
+    ctx.integrity_ready = ready
+    owner = C.review_bypass_owner(cfg)
+    if owner:
+        u = runner.get(f"users/{owner}")
+        if u.ok and isinstance(u.data, dict) and u.data.get("id") is not None:
+            ctx.user_ids[owner] = u.data["id"]
+        else:
+            problems.append(f"code owner '{owner}' not found (HTTP {u.status}): the review ruleset's bypass needs the user id")
     for name, env in C.plan_environments(cfg).items():
         for login in env["required_reviewers"]:
             u = runner.get(f"users/{login}")

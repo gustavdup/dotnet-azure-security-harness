@@ -292,7 +292,8 @@ def writers_check(runner, base: str, cfg: dict) -> tuple[str, str]:
     return "ok", ""
 
 
-def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[str, str] = ("ok", "")) -> list[Row]:
+def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[str, str] = ("ok", ""),
+               review: dict | None = None, review_bypass_ok: bool = False) -> list[Row]:
     """The baseline floor, checked on the live default-branch ruleset WITHOUT the config's ruleset
     values (I8): a weakened baseline.toml that matches a weakened ruleset still fails here. The only
     config value read is the single-maintainer escape, which can never make the approvals row PASS.
@@ -344,9 +345,34 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[st
     cor = (pr or {}).get("require_code_owner_review") is True
     lpa = (pr or {}).get("require_last_push_approval") is True
     floor = "the floor is 1 approval, code owner review and last push approval"
+    # 4.0.0-beta.5 (B5E): the review parameters live in R-review. GitHub applies every active ruleset on the
+    # branch, so the floor holds when either ruleset has them; R-review's count only while nobody can bypass it,
+    # or the one bypass is the single owner's (Q18): then NOT_CONFIGURED, never PASS, with each use listed.
+    rpr = None
+    if isinstance(review, dict) and review.get("enforcement") == "active":
+        rpr = {r.get("type"): (r.get("parameters") or {}) for r in review.get("rules") or []}.get("pull_request")
+    rn = (rpr or {}).get("required_approving_review_count", 0) or 0
+    rcor = (rpr or {}).get("require_code_owner_review") is True
+    rlpa = (rpr or {}).get("require_last_push_approval") is True
+    review_full = rpr is not None and rn >= 1 and rcor and rlpa
+    review_bypass = bool((review or {}).get("bypass_actors"))
     if pr is not None and n >= 1 and cor and lpa:
         rows.append(Row("ruleset.branch.floor.approvals", PASS, f"{n} approval(s), code owner review, last push approval"))
+    elif review_full and not review_bypass:
+        rows.append(Row("ruleset.branch.floor.approvals", PASS,
+                        f"{rn} approval(s), code owner review, last push approval (review ruleset, no bypass)"))
+    elif review_full and review_bypass_ok:
+        rows.append(Row("ruleset.branch.floor.approvals", NOT_CONFIGURED,
+                        f"single code owner {C.review_bypass_owner(cfg)} may bypass the review ruleset through a pull "
+                        f"request (Q18; each use: ruleset.review.bypass_uses); {rn} approval(s), code owner review and "
+                        "last push approval for everyone else. At hand-over: a second owner, then no bypass"))
+    elif review_full:
+        rows.append(Row("ruleset.branch.floor.approvals", FAIL,
+                        f"the review ruleset has bypass actor(s) {_actors(review.get('bypass_actors'))}: only the single "
+                        "recorded code owner, through a pull request, may bypass it (single_owner_fallback "
+                        f"{C.FALLBACK_BYPASS}); with two or more owners nobody"))
     else:
+        n, cor, lpa = max(n, rn), cor or rcor, lpa or rlpa
         detail = f"required_approving_review_count={n}, require_code_owner_review={cor}, require_last_push_approval={lpa}"
         br = cfg["branch_ruleset"]
         if writers[0] != "ok":
@@ -630,15 +656,43 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                     "branch_ruleset.rulesets_unavailable_reason to accept it)")
         rows.append(Row("ruleset.branch", st, why))
         rows.append(Row("ruleset.tag", st, why))
+        rows += code_owner_rows(runner, base, ctx.default_branch, cfg, admin)
     else:
         r = runner.get(f"{base}/rulesets?includes_parents=false&per_page=100")
         k, w = classify(r, admin)
         if k == "ok" and isinstance(r.data, list):
+            # 4.0.0-beta.5 (B5E): the integrity checks join R-verdicts once their workflow is on the default
+            # branch (MF1), and R-review's owner bypass needs the owner's user id.
+            ready, ready_why = integrity_ready(runner, base, ctx.default_branch, cfg)
+            ctx.integrity_ready = ready
+            bp_owner = C.review_bypass_owner(cfg)
+            uid_row = None
+            if bp_owner:
+                u = runner.get(f"users/{bp_owner}")
+                if u.ok and isinstance(u.data, dict) and u.data.get("id") is not None:
+                    ctx.user_ids[bp_owner] = u.data["id"]
+                else:
+                    uid_row = Row("ruleset.review.bypass", ERROR, f"cannot read user {bp_owner} (HTTP {u.status}): the "
+                                                                 "owner bypass cannot be compared")
+            branch_exp = P.branch_ruleset_payload(cfg, ctx)
+            review_exp = P.review_ruleset_payload(cfg, ctx)
             live: dict = {}
             rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin, live)
+            review_live: dict = {}
+            review_rows = _check_ruleset("ruleset.review", review_exp, r.data, runner, base, admin, review_live)
+            if uid_row is not None:
+                review_rows = [x for x in review_rows if x.id != "ruleset.review.bypass"] + [uid_row]
+            rows += review_rows
+            rv = review_live.get("ruleset")
+            bypass_ok = bool(bp_owner and uid_row is None and isinstance(rv, dict)
+                             and _actors(rv.get("bypass_actors")) == _actors(review_exp["bypass_actors"]))
             writers = writers_check(runner, base, cfg)
-            rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg, writers)
+            rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg, writers, rv, bypass_ok)
+            if bp_owner:
+                rows.append(bypass_uses_row(runner, base, ctx.default_branch, bp_owner))
+            rows.append(integrity_checks_row(cfg, ready, ready_why, live.get("ruleset")))
             rows.append(codeowners_floor_row(runner, base, ctx.default_branch, cfg, writers))
+            rows += code_owner_rows(runner, base, ctx.default_branch, cfg, admin)
             if not cs_wanted:
                 rows.append(Row("ruleset.branch.code_scanning", SKIPPED, f"not required: {cs_reason}"))
             tag_live: dict = {}
@@ -650,7 +704,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         else:
             reason = w or "unexpected response"
             rows += [Row("ruleset.branch", ERROR if k != "absent" else FAIL, f"rulesets list: {reason}"),
+                     Row("ruleset.review", ERROR if k != "absent" else FAIL, f"rulesets list: {reason}"),
                      Row("ruleset.tag", ERROR if k != "absent" else FAIL, f"rulesets list: {reason}")]
+            rows += code_owner_rows(runner, base, ctx.default_branch, cfg, admin)
 
     # Environments ------------------------------------------------------------
     cap = caps["environments"]
@@ -948,6 +1004,158 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict,
     return Row(rid, PASS, f"{where}: /.github/, {cfg_path or 'the baseline config'}, the settings files in "
                           f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES + SETTINGS_SCOPE_FILES)}) and the "
                           f"agent-locked paths ({', '.join(p for p, _ in SI.AGENT_LOCKED_PATTERNS)}) have code owners")
+
+
+# ---------------------------------------------------------------- code owners (4.0.0-beta.5, B5E)
+
+def read_text(runner, base: str, path: str, ref: str) -> tuple[str, str | None, str]:
+    """("ok", text, "") | ("absent", None, "") | ("error", None, why) for a file on ref."""
+    import base64
+    r = runner.get(f"{base}/contents/{path}?ref={ref}")
+    if r.ok and isinstance(r.data, dict) and r.data.get("type") == "file":
+        try:
+            return "ok", base64.b64decode(r.data.get("content") or "").decode("utf-8", "replace"), ""
+        except (ValueError, TypeError):
+            return "error", None, f"{path}: content not readable"
+    if r.status == 404:
+        return "absent", None, ""
+    _k, w = classify(r, True, f"{base}/contents/")
+    return "error", None, f"{path}: {w or 'unexpected response'}"
+
+
+def integrity_ready(runner, base: str, branch: str, cfg: dict) -> tuple[dict | None, str]:
+    """{check: its workflow is on the default branch} (MF1), or (None, why) when a file could not be read."""
+    out: dict = {}
+    for check, wf, needle in C.integrity_checks(cfg):
+        kind, text, why = read_text(runner, base, wf, branch)
+        if kind == "error":
+            return None, why
+        out[check] = kind == "ok" and needle in (text or "")
+    return out, ""
+
+
+def integrity_checks_row(cfg: dict, ready: dict | None, why: str, live: dict | None) -> Row:
+    """ruleset.branch.integrity_checks: each integrity check is required once its workflow is on the default
+    branch, and only then (MF1)."""
+    rid = "ruleset.branch.integrity_checks"
+    if ready is None:
+        return Row(rid, ERROR, f"cannot tell which integrity workflows are on the default branch: {why}")
+    rules = {x.get("type"): (x.get("parameters") or {}) for x in (live or {}).get("rules") or []}
+    have = {c.get("context") for c in rules.get("required_status_checks", {}).get("required_status_checks") or []}
+    missing, pending, ok = [], [], []
+    for check, wf, _n in C.integrity_checks(cfg):
+        if not ready.get(check):
+            pending.append(f"\"{check}\" (add after {wf} is on the default branch)")
+        elif check in have:
+            ok.append(check)
+        else:
+            missing.append(check)
+    if missing:
+        return Row(rid, FAIL, f"not required although the workflow is on the default branch: {', '.join(missing)} "
+                              "(repo-baseline plan --apply adds it)")
+    if pending:
+        return Row(rid, SKIPPED, "; ".join(pending) + (f"; required: {', '.join(ok)}" if ok else ""))
+    return Row(rid, PASS, f"required: {', '.join(ok)}")
+
+
+def bypass_uses_row(runner, base: str, branch: str, owner: str) -> Row:
+    """ruleset.review.bypass_uses (Q18): every bypass on the default branch in the last month, listed. Never PASS:
+    the single-owner bypass is an accepted gap, and this row is where each use shows."""
+    rid = "ruleset.review.bypass_uses"
+    path = f"{base}/rulesets/rule-suites?ref=refs/heads/{branch}&time_period=month&rule_suite_result=bypass&per_page=100"
+    r = runner.get(path)
+    if not r.ok or not isinstance(r.data, list):
+        _k, w = classify(r, True, path)
+        return Row(rid, ERROR, f"cannot list the bypasses: {w or 'unexpected response'}")
+    uses = [f"{x.get('actor_name')} {str(x.get('pushed_at') or '')[:10]} {str(x.get('after_sha') or '')[:7]}"
+            for x in r.data if isinstance(x, dict)]
+    if not uses:
+        return Row(rid, NOT_CONFIGURED, f"single code owner {owner} may bypass the review ruleset; no bypass in the last month")
+    others = sorted({str(x.get("actor_name")) for x in r.data if isinstance(x, dict)} - {owner})
+    head = f"{len(uses)}{'+' if len(uses) >= 100 else ''} bypass(es) in the last month: {'; '.join(uses[:20])}"
+    if others:
+        return Row(rid, FAIL, f"{head}; by someone other than the single owner: {', '.join(others)}")
+    return Row(rid, NOT_CONFIGURED, f"single code owner {owner}: {head}")
+
+
+def agent_logins(runner, base: str, cfg: dict) -> list[str]:
+    """The configured agent logins: HARNESS_AGENT_LOGINS and HARNESS_SI_WRITER_LOGINS (repo variables, and the
+    values in [harness_variables] self_improve)."""
+    out: list[str] = []
+    vals = [str(v) for k, v in (cfg["harness_variables"].get("self_improve") or {}).items()
+            if k in (SI.names.VAR_AGENT_LOGINS, SI.names.VAR_WRITER_LOGINS)]
+    for name in (SI.names.VAR_AGENT_LOGINS, SI.names.VAR_WRITER_LOGINS):
+        r = runner.get(f"{base}/actions/variables/{name}")
+        if r.ok and isinstance(r.data, dict):
+            vals.append(str(r.data.get("value") or ""))
+    for v in vals:
+        out += [x.strip() for x in v.split(",") if x.strip()]
+    return out
+
+
+def code_owner_rows(runner, base: str, branch: str, cfg: dict, admin: bool) -> list[Row]:
+    """code_owners.recorded, codeowners.integrity_block and codeowners.agents (B5E)."""
+    from . import owners as O
+    rows: list[Row] = []
+    recorded = C.code_owner_logins(cfg)
+    if not recorded or any(C.PLACEHOLDER.lower() in x for x in recorded):
+        rows.append(Row("code_owners.recorded", FAIL, "no code owners recorded in [code_owners] of baseline.toml: run "
+                                                      "repo-baseline init and answer the code-owner question"))
+    else:
+        fb = str(cfg["code_owners"].get("single_owner_fallback") or "")
+        rows.append(Row("code_owners.recorded", PASS, f"owners {', '.join(recorded)}" + (f"; one owner, fallback {fb}" if fb else "")))
+    text, where = None, ""
+    for loc in CODEOWNERS_LOCATIONS:
+        kind, t, why = read_text(runner, base, loc, branch)
+        if kind == "error":
+            return rows + [Row("codeowners.integrity_block", ERROR, why), Row("codeowners.agents", ERROR, why)]
+        if kind == "ok":
+            text, where = t, loc
+            break
+    agents = agent_logins(runner, base, cfg)
+    if text is None:
+        rows.append(Row("codeowners.integrity_block", FAIL, "no CODEOWNERS on the default branch: run repo-baseline init"))
+        rows.append(Row("codeowners.agents", PASS, "no CODEOWNERS"))
+        return rows
+    bad = [x for x in O.owners_in(text) if C.is_agent_login(x, agents)]
+    rows.append(Row("codeowners.agents", FAIL if bad else PASS,
+                    f"{where} names an agent or bot as a code owner: {', '.join(bad)}; remove it (an agent never approves "
+                    "a change to the integrity paths)" if bad else f"{where}: no agent or bot is a code owner"))
+    rid = "codeowners.integrity_block"
+    if not recorded:
+        rows.append(Row(rid, FAIL, "no recorded code owners to build the block from: run repo-baseline init"))
+        return rows
+    try:
+        want = O.integrity_block(cfg)
+    except O.OwnersError as exc:
+        rows.append(Row(rid, ERROR, str(exc)))
+        return rows
+    _pre, have, _post = O.split(text)
+    if have is None:
+        rows.append(Row(rid, FAIL, f"{where} has no '{O.BEGIN}' block: run repo-baseline init, then merge the CODEOWNERS "
+                                   "change by pull request"))
+        return rows
+    after = O.owner_lines_after(text)
+    if after:
+        rows.append(Row(rid, FAIL, f"{where}: {len(after)} owner line(s) after the integrity block override it (later "
+                                   f"lines win): {'; '.join(after[:5])}"))
+        return rows
+    if have.strip() != want.strip():
+        sets = O.block_owner_sets(have)
+        wanted = frozenset(C.integrity_block_owners(cfg))
+        if sets != {wanted}:
+            shown = sorted(", ".join(sorted(x)) for x in sets)
+            rows.append(Row(rid, FAIL, f"{where}: the block names {shown}, the recorded owners are "
+                                       f"{', '.join(sorted(wanted))}: run repo-baseline init"))
+        else:
+            hl, wl = set(have.splitlines()), set(want.splitlines())
+            diff = [f"-{x.split()[0]}" for x in sorted(wl - hl) if x.strip() and not x.startswith("#")]
+            diff += [f"+{x.split()[0]}" for x in sorted(hl - wl) if x.strip() and not x.startswith("#")]
+            rows.append(Row(rid, FAIL, f"{where}: the block differs from what init writes ({', '.join(diff[:8]) or 'comments'}): "
+                                       "run repo-baseline init"))
+        return rows
+    rows.append(Row(rid, PASS, f"{where}: the integrity block is last and names {', '.join(C.integrity_block_owners(cfg))}"))
+    return rows
 
 
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:
