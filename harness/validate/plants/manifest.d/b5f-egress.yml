@@ -9,3 +9,7 @@ suites:
       - si-egress-socket-mount
       - si-egress-runner-label-bad
       - si-egress-clean
+      - si-egress-git-mask
+      - si-egress-git-filter
+      - si-egress-gitattributes-patch
+      - si-egress-git-control

@@ -273,7 +273,7 @@ class Usage:
 # The runs-on expression of the AI jobs (si-switch validates HARNESS_AGENT_RUNNER) and the runner ids it can
 # give for the inventory. The harness-agent-* labels of the 4.1 self-hosted runners are not listed yet.
 AGENT_RUNNER_EXPR = "${{ needs.si-switch.outputs.agent_runner }}"
-AGENT_RUNNER_IDS = ("ubuntu-latest", "ubuntu-24.04")
+AGENT_RUNNER_IDS = ("ubuntu-latest", "ubuntu-26.04")
 
 
 def _runs_on(job: dict) -> list[str]:

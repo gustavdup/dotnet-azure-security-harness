@@ -112,7 +112,7 @@ def test_egress_yml_shape_is_checked(tmp_path):
 
 @pytest.mark.parametrize("value,event,want", [
     ("", "schedule", "ubuntu-latest"), ("  ", "workflow_dispatch", "ubuntu-latest"),
-    ("ubuntu-24.04", "issues", "ubuntu-24.04"), ("ubuntu-latest", "pull_request_target", "ubuntu-latest"),
+    ("ubuntu-26.04", "issues", "ubuntu-26.04"), ("ubuntu-latest", "pull_request_target", "ubuntu-latest"),
     ("harness-agent-x", "schedule", "harness-agent-x"), ("harness-agent-a-b-c", "issues", "harness-agent-a-b-c")])
 def test_agent_runner_accepted(value, event, want):
     assert egress.agent_runner(value, event) == want
@@ -121,7 +121,7 @@ def test_agent_runner_accepted(value, event, want):
 @pytest.mark.parametrize("value,event", [
     ("harness-agent-x", "pull_request_target"), ("harness-agent-x", "pull_request"), ("self-hosted", "schedule"),
     ("${{ github.event.issue.title }}", "issues"), ("ubuntu-22.04", "schedule"), ("harness-agent-a-b-c-d", "issues"),
-    ("Harness-Agent-X", "issues"), ("ubuntu-latest,self-hosted", "schedule")])
+    ("Harness-Agent-X", "issues"), ("ubuntu-latest,self-hosted", "schedule"), ("ubuntu-24.04", "schedule")])
 def test_agent_runner_refused(value, event):
     with pytest.raises(egress.EgressError, match="HARNESS_AGENT_RUNNER must be"):
         egress.agent_runner(value, event)
@@ -132,6 +132,14 @@ def test_agent_runner_refused(value, event):
 
 def test_agent_image_release_is_read_from_the_pin():
     assert egress.agent_ubuntu() == "26.04"   # 10.0-resolute: ubuntu-latest is 26.04
+    # The one pinned runner HARNESS_AGENT_RUNNER accepts is the agent image's release.
+    assert [r for r in egress.RUNNERS if r != "ubuntu-latest"] == [f"ubuntu-{egress.agent_ubuntu()}"]
+    assert V.AGENT_RUNNER_IDS == egress.RUNNERS
+
+
+def test_ubuntu_24_04_is_refused_with_the_reason():
+    with pytest.raises(egress.EgressError, match="ubuntu-24.04 is not the agent image's Ubuntu release"):
+        egress.agent_runner("ubuntu-24.04", "schedule")
 
 
 def test_ubuntu_release_mismatch_fails_closed():
@@ -667,7 +675,7 @@ def test_job_images_list_the_agent_images():
 
 
 def test_runs_on_expression_maps_to_listed_runners():
-    assert V._runs_on({"runs-on": V.AGENT_RUNNER_EXPR}) == ["ubuntu-latest", "ubuntu-24.04"]
+    assert V._runs_on({"runs-on": V.AGENT_RUNNER_EXPR}) == ["ubuntu-latest", "ubuntu-26.04"]
     assert V._runs_on({"runs-on": "${{ needs.other.outputs.agent_runner }}"}) == ["${{ needs.other.outputs.agent_runner }}"]
 
 
@@ -685,3 +693,126 @@ def test_updates_and_dependabot_cover_the_new_images():
     dep = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text())
     assert any(u.get("package-ecosystem") == "docker" and "/harness/images/*" in (u.get("directories") or [])
                for u in dep["updates"])
+
+
+# ---------------------------------------------------------------- review MF1: git metadata from the container
+
+
+def test_the_container_never_sees_the_checkout_git_folder(tmp_path):
+    work = tmp_path / "work"
+    (work / ".git").mkdir(parents=True)
+    cli = _cli_path(tmp_path)
+    argv, _ = egress.container_argv(_state(tmp_path, "code", bwrap=True), cli, ["-p"], str(work),
+                                    writable=True, env={})
+    i = argv.index(f"type=bind,src={work.resolve()},dst=/work")
+    assert argv[i + 2] == "type=tmpfs,dst=/work/.git,tmpfs-size=4096,tmpfs-mode=0555", "the mask comes after /work"
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: /elsewhere\n")
+    argv, _ = egress.container_argv(_state(tmp_path), cli, ["-p"], str(wt), writable=False, env={})
+    assert "type=bind,src=/dev/null,dst=/work/.git,readonly" in _opt(argv, "--mount")
+    (tmp_path / "ln").mkdir()
+    (tmp_path / "ln" / ".git").symlink_to(work / ".git")
+    with pytest.raises(egress.EgressError, match="symlink"):
+        egress.container_argv(_state(tmp_path), cli, ["-p"], str(tmp_path / "ln"), writable=False, env={})
+
+
+def _repo(tmp_path):
+    from harnesslib.selfimprove.engines import runner as R
+    w = tmp_path / "repo"
+    w.mkdir()
+    env = {**os.environ, **R._GIT_ENV}
+    for c in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(w), *c], check=True, env=env)
+    (w / "a.txt").write_text("a\n")
+    subprocess.run(["git", "-C", str(w), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(w), "commit", "-qm", "base"], check=True, env=env)
+    base = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True, env=env).stdout.strip()
+    return R, w, base
+
+
+def _tamper(w: Path, marker: Path, commondir: bool = True):
+    """The review's PoC: what code in the container could write if it saw .git (a filter driver)."""
+    (w / ".git" / "x").mkdir()
+    (w / ".git" / "x" / "config").write_text(f"[filter \"x\"]\n\tclean = \"sh -c 'id -un > {marker}; cat'\"\n"
+                                             f"[core]\n\trepositoryformatversion = 0\n")
+    (w / ".git" / "info").mkdir(exist_ok=True)
+    (w / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    if commondir:
+        (w / ".git" / "commondir").write_text("x\n")
+    (w / ".git" / "config").write_text((w / ".git" / "config").read_text() + "[filter \"x\"]\n\tclean = \"sh -c 'id -un > "
+                                       f"{marker}; cat'\"\n")
+
+
+def test_extract_patch_with_the_clean_git_copy_runs_no_filter(tmp_path):
+    R, w, base = _repo(tmp_path)
+    clean = R.clean_git_dir(w)
+    marker = tmp_path / "PWNED"
+    _tamper(w, marker)
+    (w / "a.txt").write_text("a\nb\n")
+    meta = R.extract_patch(w, base, tmp_path / "out.patch", git_dir=clean)
+    assert meta["files"] == ["a.txt"] and not marker.exists()
+
+
+def test_extract_patch_with_the_tampered_git_folder_would_run_it(tmp_path):
+    """The control: the PoC is real (before the fix, extract_patch used the checkout's own .git)."""
+    R, w, base = _repo(tmp_path)
+    marker = tmp_path / "PWNED"
+    _tamper(w, marker, commondir=False)
+    (w / "a.txt").write_text("a\nb\n")
+    try:
+        R.extract_patch(w, base, tmp_path / "out.patch")
+    except Exception:
+        pass
+    assert marker.exists()
+
+
+def test_a_nested_repository_in_the_tree_is_refused(tmp_path):
+    R, w, base = _repo(tmp_path)
+    clean = R.clean_git_dir(w)
+    (w / "sub" / ".git").mkdir(parents=True)
+    with pytest.raises(R.EngineError, match="another git repository"):
+        R.extract_patch(w, base, tmp_path / "out.patch", git_dir=clean)
+
+
+@pytest.mark.parametrize("path", [".gitattributes", "src/.gitattributes", ".gitmodules"])
+def test_a_patch_that_changes_git_attributes_or_submodules_is_refused(path):
+    from harnesslib.selfimprove.engines import runner as R
+    raw = (f"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/{path}\n"
+           "@@ -0,0 +1 @@\n+* filter=x\n").encode()
+    with pytest.raises(R.Refusal, match="filter or driver"):
+        R.parse_patch(raw)
+
+
+def test_new_contents_never_reads_through_a_symlink_out_of_the_checkout(tmp_path):
+    from harnesslib.selfimprove.engines import runner as R
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "b.txt").write_text("secret\n")
+    w = tmp_path / "w"
+    w.mkdir()
+    (w / "d").symlink_to(outside)
+    patch = tmp_path / "p.patch"
+    patch.write_text("diff --git a/d/b.txt b/d/b.txt\n--- a/d/b.txt\n+++ b/d/b.txt\n@@ -1 +1 @@\n-secret\n+x\n")
+    with pytest.raises(R.Refusal, match="outside the checkout"):
+        R.new_contents(w, patch, [R.PatchFile("d/b.txt", "modify")])
+
+
+# ---------------------------------------------------------------- review SF1: a malformed request is logged
+
+
+@pytest.mark.parametrize("head", ["CONNECT api.anthropic.com:² HTTP/1.1\r\n\r\n".encode(),
+                                  b"CONNECT api.anthropic.com:99999999999999999999 HTTP/1.1\r\n\r\n",
+                                  b"GET http://[::1/ HTTP/1.1\r\n\r\n"])
+def test_proxy_malformed_target_is_answered_and_logged(proxy, head):
+    port, log = proxy
+    status, _ = _ask(port, head)
+    import time
+    time.sleep(0.2)
+    rec = _records(log)[-1]
+    assert status.split()[1] in ("400", "403", "405") and rec["status"] == int(status.split()[1]) and not rec["allowed"]
+
+
+def test_down_counts_a_malformed_request_as_refused():
+    _table, bad = egress.summarize([{"host": "api.anthropic.com:?", "allowed": False, "status": 400}])
+    assert bad == ["api.anthropic.com:?"]

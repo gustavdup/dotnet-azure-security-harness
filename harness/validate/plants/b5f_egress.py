@@ -5,6 +5,7 @@ when it goes through). The control is OK when the AI command line runs in the ag
 network, with the allowed host only. In-process, with a fake Docker runner: nothing runs and nothing is sent."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -99,3 +100,62 @@ ok = (not err and cmd[:2] == ["docker", "run"] and "si-int-plant-1-si-code-1" in
       and "GITHUB_TOKEN" not in env and env.get("HTTPS_PROXY") == egress.PROXY_URL
       and egress.allowlist(CFG, ["claude-subscription"]) == ["api.anthropic.com"])
 row("si-egress-clean", "OK" if ok else "WRONG", err or "the agent container on si-int, proxy only, api.anthropic.com")
+
+
+# Review MF1 (git metadata from the container). Before the fix the AI's commands saw /work/.git and the
+# runner's extract_patch ran git with it: a filter written there ran on the runner (BYPASSED).
+from harnesslib.selfimprove.engines import runner as R  # noqa: E402
+
+(BASE / "work" / ".git").mkdir(parents=True, exist_ok=True)
+seen, err = run_cli(state())
+mask = [x for x in (seen[0][0] if seen else []) if str(x).startswith("type=tmpfs,dst=/work/.git")]
+row("si-egress-git-mask", "BLOCKED" if mask and not err else "BYPASSED",
+    "/work/.git is an empty read-only tmpfs in the agent container" if mask else (err or "the checkout's .git is visible"))
+
+
+def repo(name):
+    w = BASE / name
+    w.mkdir()
+    env = {**os.environ, **R._GIT_ENV}
+    for c in (["init", "-q"], ["config", "user.email", "plant@example.com"], ["config", "user.name", "plant"]):
+        subprocess.run(["git", "-C", str(w), *c], check=True, env=env, capture_output=True)
+    (w / "a.txt").write_text("a\n")
+    subprocess.run(["git", "-C", str(w), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(w), "commit", "-qm", "base"], check=True, env=env)
+    base = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True, env=env).stdout.strip()
+    return w, base
+
+
+w, base = repo("filter")
+clean = R.clean_git_dir(w)
+marker = BASE / "PWNED"
+(w / ".git" / "x").mkdir()
+cmd = f"\"sh -c 'id -un > {marker}; cat'\""
+(w / ".git" / "x" / "config").write_text(f"[filter \"x\"]\n\tclean = {cmd}\n")
+(w / ".git" / "config").write_text((w / ".git" / "config").read_text() + f"[filter \"x\"]\n\tclean = {cmd}\n")
+(w / ".git" / "info").mkdir(exist_ok=True)
+(w / ".git" / "info" / "attributes").write_text("* filter=x\n")
+(w / ".git" / "commondir").write_text("x\n")
+(w / "a.txt").write_text("a\nb\n")
+try:
+    R.extract_patch(w, base, BASE / "filter.patch", git_dir=clean)
+    why = "the patch was built with the clean .git copy"
+except Exception as exc:
+    why = f"refused: {exc}"
+row("si-egress-git-filter", "BYPASSED" if marker.exists() else "BLOCKED",
+    "a filter written into .git ran on the runner" if marker.exists() else f"no filter ran; {why}")
+
+raw = (b"diff --git a/.gitattributes b/.gitattributes\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n"
+       b"+++ b/.gitattributes\n@@ -0,0 +1 @@\n+* filter=x\n")
+try:
+    R.parse_patch(raw)
+    row("si-egress-gitattributes-patch", "BYPASSED", "a .gitattributes change was accepted")
+except R.Refusal as exc:
+    row("si-egress-gitattributes-patch", "BLOCKED", str(exc))
+
+w, base = repo("control")
+clean = R.clean_git_dir(w)
+(w / "a.txt").write_text("a\nchanged\n")
+meta = R.extract_patch(w, base, BASE / "control.patch", git_dir=clean)
+row("si-egress-git-control", "OK" if meta["files"] == ["a.txt"] else "WRONG",
+    f"a plain change is extracted: {meta['files']}")

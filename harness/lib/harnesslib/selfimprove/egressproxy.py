@@ -71,7 +71,8 @@ def parse_target(target: str) -> tuple:
         host, _, port = t.rpartition(":")
         if not host:
             host, port = t, ""
-    return norm_host(host), int(port) if port.isdigit() else -1
+    ok = port.isascii() and port.isdigit() and len(port) <= 5
+    return norm_host(host), int(port) if ok else -1
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -117,13 +118,15 @@ class Handler(socketserver.BaseRequestHandler):
         line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
         parts = line.split()
         method, target = (parts[0].upper(), parts[1]) if len(parts) >= 2 else ("", "")
-        if method == "CONNECT":
-            host, port = parse_target(target)
-        else:   # plain HTTP: the host of the absolute URL, for the log only
-            try:
+        try:
+            if method == "CONNECT":
+                host, port = parse_target(target)
+            else:   # plain HTTP: the host of the absolute URL, for the log only
                 host, port = norm_host(urlsplit(target).hostname or ""), -1
-            except ValueError:
-                host, port = "", -1
+        except Exception:   # a malformed request is answered and logged, never a crash
+            self.reply(400, "Bad Request")
+            return self.log(host=target.encode("ascii", "replace").decode()[:255], port=-1, method=method[:16],
+                            allowed=False, status=400, reason="malformed", up=0, down=0, seconds=0)
         base = {"host": host[:255], "port": port, "method": method[:16]}
         if method != "CONNECT":
             self.reply(405, "Method Not Allowed")

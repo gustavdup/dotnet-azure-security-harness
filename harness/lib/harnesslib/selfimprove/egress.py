@@ -56,11 +56,11 @@ HOME = "/home/agent"
 DEPS = "/deps"
 
 # The runner ids HARNESS_AGENT_RUNNER may hold, and the 4.1 self-hosted label shape.
-RUNNERS = ("ubuntu-latest", "ubuntu-24.04")
+RUNNERS = ("ubuntu-latest", "ubuntu-26.04")   # 26.04: the agent image's release (agent_ubuntu, a test pins it)
 DEFAULT_RUNNER = "ubuntu-latest"
 _AGENT_LABEL = re.compile(r"^harness-agent(-[a-z0-9]+){0,3}$")
 PR_EVENTS = ("pull_request", "pull_request_target")
-RUNNER_MESSAGE = "HARNESS_AGENT_RUNNER must be ubuntu-latest, ubuntu-24.04 or a harness-agent-* label"
+RUNNER_MESSAGE = "HARNESS_AGENT_RUNNER must be ubuntu-latest, ubuntu-26.04 or a harness-agent-* label"
 
 # Providers the switch refuses for the AI roles under the container in beta.5 (Fable choice 5).
 REFUSED = {"copilot": ("the Copilot CLI provider is refused for the AI roles in beta.5: the Copilot CLI needs "
@@ -217,6 +217,9 @@ def agent_runner(value: str, event: str) -> str:
         return DEFAULT_RUNNER
     if v in RUNNERS:
         return v
+    if re.fullmatch(r"ubuntu-\d\d\.\d\d", v):
+        raise EgressError(f"{RUNNER_MESSAGE}: {v} is not the agent image's Ubuntu release (harness/images/agent-base "
+                          "is 26.04, and the runner's release must match it)")
     if _AGENT_LABEL.match(v):
         if event in PR_EVENTS:
             raise EgressError(f"{RUNNER_MESSAGE}; a harness-agent-* runner never runs a {event} event")
@@ -382,6 +385,22 @@ def container_env(env: dict, state: dict, cli_bin: str) -> dict:
     return out
 
 
+def git_mask(work: Path) -> list:
+    """The checkout's git metadata is never visible in the agent container: an empty read-only tmpfs (root's,
+    mode 0555; the container's user is not root and has no capability) over /work/.git, or /dev/null over a
+    .git file. So nothing in the container can write a hook, a filter, a config or commondir that a harness
+    step on the runner would later run (review MF1). The runner computes the patch with a copy of .git taken
+    before the call (runner.extract_patch)."""
+    g = Path(work) / ".git"
+    if g.is_symlink():
+        raise EgressError(f"{g} is a symlink: refused")
+    if g.is_dir():
+        return ["--mount", f"type=tmpfs,dst={WORK}/.git,tmpfs-size=4096,tmpfs-mode=0555"]
+    if g.is_file():
+        return _bind("/dev/null", f"{WORK}/.git", ro=True)
+    return []
+
+
 def container_argv(state: dict, cli_path: str, args: list, cwd: str, writable: bool, env: dict,
                    n: str = "") -> tuple:
     """(argv, env for the docker command) of one AI call in the agent container. The values of the
@@ -414,7 +433,9 @@ def container_argv(state: dict, cli_path: str, args: list, cwd: str, writable: b
     if cenv.get("CLAUDE_CODE_USE_FOUNDRY") == "1":
         for p in state.get("azure_mounts") or ():
             a += _bind(p, p, ro=True)
-    a += _bind(str(Path(cwd).resolve()), WORK, ro=not writable)
+    work = Path(cwd).resolve()
+    a += _bind(str(work), WORK, ro=not writable)
+    a += git_mask(work)
     a += ["-w", WORK]
     for k in sorted(cenv):
         a += ["-e", k]
