@@ -70,8 +70,8 @@ def test_no_list_is_piped_into_grep_q_in_the_fixed_places():
 
 
 @pytest.mark.parametrize("payload,code", [
-    ("# " + "é" * 40000 + "\nrequests==1.0\n", 3),     # many non-ASCII bytes: passed before (SIGPIPE)
-    ("﻿requests==1.0\n", 3),                            # a BOM
+    ("# " + "\u00e9" * 40000 + "\nrequests==1.0\n", 3),     # many non-ASCII bytes: passed before (SIGPIPE)
+    ("\ufeffrequests==1.0\n", 3),                            # a BOM
     ("requests==1.0 --hash=sha256:" + "0" * 64 + "\n", 0),
 ])
 def test_req_check_refuses_a_file_with_many_non_ascii_bytes(tmp_path, payload, code):
