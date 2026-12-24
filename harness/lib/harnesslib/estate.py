@@ -59,6 +59,21 @@ def fetch_kev(url: str, http=None) -> dict:
 KEV_SCOPES = {"EST-01": "repo", "EST-01-ESTATE": "estate"}
 # The watch whose state each sweep reads, for the messages.
 KEV_WATCH = {"repo": "advisory watch", "estate": "estate advisory watch"}
+# The workflow that runs each watch and saves its state.
+KEV_WATCH_WORKFLOW = {"repo": "repo-watch.yml", "estate": "estate-watch.yml"}
+
+
+def _state_not_saved(scope: str) -> str:
+    """The usual cause of a missing or older state, and its fix (SI-off D5). The watch saves its state
+    only when notify delivered every alert ("seen" means delivered, 3.3.0 review I9), so with no alert
+    channel it never saves and this stays ERROR every night. Saving it anyway would mark KEV matches as
+    alerted that nobody saw, so the fix is a channel, not a saved state."""
+    wf = KEV_WATCH_WORKFLOW[scope]
+    return (f"{wf} saves it only once every alert is delivered. Usual cause: no alert channel delivers (no "
+            "TEAMS_WEBHOOK_URL secret and Azure off) or a delivery failed. Open the latest "
+            f"{wf} run ('save watch state false'), connect Teams or Azure (SETUP-GUIDE.md), then run it again.")
+
+
 # Dedup key prefixes a watch records an alert under: the repo watch's check id, and the estate watch's.
 # 4.0.0: the repo watch's is repo-watch (was advisory-watch; its state schema rose to 3, so an older
 # state reads as an older schema here until the watch re-seeds it).
@@ -127,12 +142,12 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     from advisory_watch.state import STATE_SCHEMA_VERSION
     if not aw_state or not isinstance(aw_state.get("feeds"), dict):
         return Outcome("ERROR", "advisory_watch_state_missing",
-                       detail=f"the nightly compares with the {KEV_WATCH[scope]}'s state; restore it from the cache")
+                       detail=f"no saved {KEV_WATCH[scope]} state to compare with. " + _state_not_saved(scope))
     if aw_state.get("schema_version") != STATE_SCHEMA_VERSION:
         # Before schema 2 "seen" also held matches a baseline absorbed without an alert (3.3.0 review I5).
         return Outcome("ERROR", "advisory_watch_state_missing",
-                       detail=f"the advisory watch's state has schema {aw_state.get('schema_version')!r}, not "
-                              f"{STATE_SCHEMA_VERSION}; the next advisory watch run re-seeds it")
+                       detail=f"the {KEV_WATCH[scope]}'s saved state has schema {aw_state.get('schema_version')!r}, not "
+                              f"{STATE_SCHEMA_VERSION}. " + _state_not_saved(scope))
     feed = (aw_state["feeds"].get("cisa_kev") or {})
     # Only alerted matches count as recorded; a match a baseline absorbed (seen_baseline) does not.
     seen = set(feed.get("seen") or {})
