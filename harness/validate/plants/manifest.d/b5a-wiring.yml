@@ -12,3 +12,4 @@ suites:
       - int-dependabot-pin-labeled
       - int-pin-integrity-dropped
       - int-caller-clean
+      - int-lock-wrong-shape

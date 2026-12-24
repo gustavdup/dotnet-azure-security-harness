@@ -661,6 +661,37 @@ this file only (Settings > Actions > Policies), or the required check never star
 `pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
 check required there; leave the merge queue off (the harness rulesets do not use one).
 
+#### `integrity.yml`
+
+The integrity checks (Group 2, 4.0.0-beta.5). Triggers: `workflow_call` only; the gate caller's job
+`integrity` runs it after the gate's `verdict` job passed, on `pull_request` only, at the same harness pin
+as `pr-gate.yml`. Input: `settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and
+`table` (the check table). It runs the harness code of the base commit on both commits of the pull
+request (the merge commit and its first parent) and never runs the pull request's code. The caller job
+`integrity-verdict` reads the result and is the second required check: "Integrity verdict" ("Branch
+integrity verdict" into another base branch, "Draft integrity verdict" on a draft). When the gate did not
+pass it fails with "not run: fix the gate first"; it is never skipped. What each check does, who it binds
+and how a change is accepted: [INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5
+on that does not run it at the same pin, with the template's two jobs (no label excuses this).
+
+#### `integrity-lock.yml`
+
+The Integrity lock (harness repo only; never copied to a product repo). Triggers: `pull_request_target`
+(opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review) and nothing else; it
+refuses any other event. Its check "Integrity files unchanged (base branch)" runs the base branch's code,
+reads the pull request through the API with a read-only token and never checks out its code. It fails
+when the pull request changes the integrity files (`lock_paths` in `harness/config/integrity.yml`) and
+the label `harness-integrity-change` was not added by a person with write access after the newest gate
+run for the head commit. A reserved check name, a job that can write checks or statuses, and a
+`pull_request_target` checkout of the pull request's code are never accepted. In a public repository
+allow `pull_request_target` for this file (Settings > Actions > Policies), or the check never starts.
+
+#### Commands: `integrity`
+
+`python -m harnesslib integrity light|lock|sentinel|unicode-report ...` runs one part of Group 2 (the
+same as `python -m harnesslib.integrity ...`). A part this release does not have exits 4 (NOT_BUILT),
+which the workflow reports as a failing row.
+
 #### `gate.yml`
 
 This repo's own caller of `pr-gate.yml`. Triggers: `pull_request` (any base branch, draft mode) and

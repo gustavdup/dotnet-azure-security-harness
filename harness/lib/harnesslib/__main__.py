@@ -699,6 +699,10 @@ def _agent_pr() -> bool:
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
+    # 4.0.0-beta.5: the class an earlier step judged with integrity/agentpr.classify (commit authors
+    # included) before any app code ran, when the workflow passes it. It can only make the rule stricter.
+    if os.environ.get("HARNESS_PR_CLASS", "").strip().lower() == "agent":
+        return True
     facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
                           author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
                           head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
@@ -2029,6 +2033,12 @@ def cmd_history(a):
 
 
 def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "integrity":
+        # 4.0.0-beta.5: `integrity light|lock|sentinel|unicode-report ...` (Group 2). Its own parser:
+        # harnesslib/integrity/__main__.py (exit 4 NOT_BUILT for a part this release does not have).
+        from .integrity import __main__ as integrity_main
+        return integrity_main.main(args[1:])
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)

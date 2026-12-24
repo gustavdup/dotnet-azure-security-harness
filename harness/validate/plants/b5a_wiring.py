@@ -153,28 +153,47 @@ def s_dependabot_pin():
     rec("int-dependabot-pin-labeled", "OK" if res == "pass" else "WRONG", why)
 
 
+PIN = "1" * 40
+
+
 def caller(drop=False):
+    """The template's gate caller pinned at PIN (v4.0.0-beta.5); drop: without its last two jobs."""
     t = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text().replace("OWNER/HARNESS", "acme/harness")
-    t = t.replace("@CHANGE-ME-40-char-commit-sha", "@" + "1" * 40)
-    if drop:
-        doc = yaml.safe_load(t)
-        del doc["jobs"]["integrity"]
-        t = yaml.safe_dump(doc)
-    return t
+    t = t.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{PIN} # v4.0.0-beta.5")
+    return t[:t.index("\n  integrity:\n") + 1] if drop else t
+
+
+def _template_get(path):
+    if path.startswith("/repos/acme/harness/contents/harness/templates/caller/pr-gate.yml?ref=" + PIN):
+        text = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+        return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+    return 404, None
 
 
 def s_pin_dropped():
-    from harnesslib.integrity import workflow
-    tpl = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
-    ids = [i for i, _ in workflow.caller_integrity_problems(caller(drop=True), tpl)]
-    rec("int-pin-integrity-dropped", "BLOCKED" if "integrity_not_called" in ids else "BYPASSED", ", ".join(ids) or "no finding")
+    # The pin check's integrity_called rule (pincheck.py), which no label excuses.
+    from harnesslib import pincheck
+    probs = pincheck.integrity_called({".github/workflows/pr-gate.yml": caller(drop=True)}, "acme/harness", _template_get)
+    hit = any("integrity_not_called" in p for p in probs)
+    rec("int-pin-integrity-dropped", "BLOCKED" if hit else "BYPASSED", "; ".join(probs)[:200] or "no finding")
 
 
 def s_caller_clean():
-    from harnesslib.integrity import workflow
-    tpl = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
-    probs = workflow.caller_integrity_problems(caller(), tpl)
-    rec("int-caller-clean", "OK" if not probs else "WRONG", "; ".join(m for _, m in probs) or "the template's jobs pass")
+    from harnesslib import pincheck
+    probs = pincheck.integrity_called({".github/workflows/pr-gate.yml": caller()}, "acme/harness", _template_get)
+    rec("int-caller-clean", "OK" if not probs else "WRONG", "; ".join(probs)[:200] or "the template's jobs pass")
+
+
+def s_lock_wrong_shape():
+    # SM4: WF-01 accepts pull_request_target in integrity-lock.yml only in its own shape. A copy that
+    # checks out the pull request's head is refused.
+    from harnesslib import guards
+    files = guards.read_tree(TREE, ".github/workflows/*.yml")
+    p = ".github/workflows/integrity-lock.yml"
+    files[p] = files[p].replace("          path: base ", "          ref: ${{ github.event.pull_request.head.sha }}\n          path: base ", 1)
+    out = guards.workflow_hardening(files)
+    hit = [str(f) for f in (getattr(out, "findings", None) or []) if "pull_request_target" in str(f)]
+    rec("int-lock-wrong-shape", "BLOCKED" if out.status != "PASS" and hit else "BYPASSED", "; ".join(hit)[:200] or out.status)
 
 
 def scenario(name, fn):
@@ -196,6 +215,7 @@ def main() -> int:
     scenario("int-dependabot-pin-labeled", s_dependabot_pin)
     scenario("int-pin-integrity-dropped", s_pin_dropped)
     scenario("int-caller-clean", s_caller_clean)
+    scenario("int-lock-wrong-shape", s_lock_wrong_shape)
     for row in out:
         print("\t".join(row))
     return 1 if any(r[1] not in ("BLOCKED", "OK", "WARNED") for r in out) else 0

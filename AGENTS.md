@@ -124,7 +124,12 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/gateproof.py`
 - `harness/lib/harnesslib/verdict_missing.py`
 - `harness/lib/harnesslib/paths.py`
-- `harness/validate/plants/run.py`
+- `harness/lib/harnesslib/integrity/**`
+- `harness/config/integrity.yml`
+- `harness/config/egress.yml`
+- `harness/config/agent-seccomp.json`
+- `harness/validate/sentinel/**`
+- `harness/validate/plants/**`
 - `harness/validate/release-suite.sh`
 - `**/conftest.py`
 - `harness/version`

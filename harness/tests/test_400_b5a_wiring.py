@@ -410,3 +410,67 @@ def test_result_rules_and_table():
     big = result.Result("full", "person", [Row("A", "FAIL", "x" * 100, [f"p{i}" for i in range(5000)])] * 30)
     t = result.table(big)
     assert len(t.encode()) <= result.TABLE_CAP and "@" not in result.table(result.Result("full", "person", [Row("A", "PASS", "@x")]))[:0]
+
+
+# ---------------------------------------------------------------- guards after #324 (WF-01)
+
+
+def _wf_files():
+    from harnesslib import guards
+    return guards.read_tree(ROOT, ".github/workflows/*.yml")
+
+
+def _wf01(files, source=""):
+    from harnesslib import guards
+    out = guards.workflow_hardening(files, harness_source=source)
+    return [str(f) for f in (getattr(out, "findings", None) or [])], out
+
+
+def test_wf01_accepts_this_repo_with_the_integrity_lock_and_verdicts():
+    findings, out = _wf01(_wf_files())
+    assert out.status == "PASS", findings
+
+
+@pytest.mark.parametrize("edit,why", [
+    (lambda t: t.replace("  pull_request_target:\n", "  pull_request_target:\n  push:\n", 1), "more than pull_request_target"),
+    (lambda t: t.replace("contents: read", "contents: write", 1), "more than read"),
+    (lambda t: t.replace("          path: base ", "          ref: ${{ github.event.pull_request.head.sha }}\n          path: base ", 1),
+     "pull request code"),
+])
+def test_wf01_refuses_the_integrity_lock_in_another_shape(edit, why):
+    from harnesslib import guards
+    files = _wf_files()
+    p = ".github/workflows/integrity-lock.yml"
+    new = edit(files[p])
+    assert new != files[p]
+    files[p] = new
+    findings, out = _wf01(files)
+    assert out.status != "PASS" and any("pull_request_target" in f for f in findings), findings
+    assert guards.integrity_lock_shape(guards.yaml.safe_load(new)), why
+
+
+def test_wf01_the_integrity_lock_shape_is_accepted_in_its_own_file_only():
+    files = _wf_files()
+    files[".github/workflows/other-lock.yml"] = files[".github/workflows/integrity-lock.yml"]
+    findings, out = _wf01(files)
+    assert out.status != "PASS" and any("other-lock.yml" in f and "pull_request_target" in f for f in findings), findings
+
+
+def test_wf01_a_reserved_name_outside_the_canonical_jobs_fails():
+    files = _wf_files()
+    files[".github/workflows/x.yml"] = ("name: x\non: pull_request\npermissions: {}\njobs:\n  a:\n    name: Integrity verdict\n"
+                                        "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: true\n")
+    findings, out = _wf01(files)
+    assert out.status != "PASS" and any("reserved check name" in f for f in findings), findings
+
+
+def test_wf01_product_caller_with_the_template_integrity_jobs_passes_and_an_edited_one_fails():
+    from harnesslib import guards
+    tpl = (ROOT / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+    sha = "1" * 40
+    good = tpl.replace("OWNER/HARNESS", "acme/harness").replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # v4.0.0-beta.5")
+    files = {".github/workflows/pr-gate.yml": good}
+    assert guards.integrity_caller_problems(files) == []
+    assert not [p for p in guards.reserved_name_problems(files, central=False)]
+    files[".github/workflows/pr-gate.yml"] = good.replace('[ "$RESULT" = "pass" ]', '[ "$RESULT" = "pass" ] || true;')
+    assert [p.rule for p in guards.integrity_caller_problems(files)] == ["wf-integrity-caller"]

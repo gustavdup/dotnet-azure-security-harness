@@ -153,7 +153,7 @@ def _on(doc: dict):
 
 
 HARNESS_WORKFLOWS = ("pr-gate.yml", "repo-nightly.yml", "repo-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
-                     "full-scan.yml", "self-improve.yml", "pin-check.yml")
+                     "full-scan.yml", "self-improve.yml", "pin-check.yml", "integrity.yml")
 HARNESS_INPUTS = ("settings-dir", "harness-image")
 
 
@@ -202,7 +202,17 @@ def _name_could_be_verdict(job: dict) -> bool:
     return any(re.fullmatch(pattern, n, re.I) is not None for n in RESERVED_NAMES)
 
 
+def _is_integrity_verdict(jname, job: dict) -> bool:
+    """The gate caller's `integrity-verdict` job with the exact name expression (4.0.0-beta.5): it renders
+    only the three integrity names (integrity/workflow.py INTEGRITY_VERDICT_NAME). Where it may stand is
+    the reserved-name rule's (wf-reserved-name)."""
+    from .integrity import workflow as iw
+    return str(jname) == iw.INTEGRITY_VERDICT_JOB and _norm_name(job.get("name", "")) == _norm_name(iw.INTEGRITY_VERDICT_NAME)
+
+
 def _expression_verdict_problem(path: str, jname, job: dict) -> list[str]:
+    if _is_integrity_verdict(jname, job):
+        return []
     if _name_could_be_verdict(job):
         return [_P("wf-verdict-name-expression", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an "
                    f"expression that could render as 'Final verdict' (the required check); give it a literal name")]
@@ -325,6 +335,37 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
                 out.append(_P("wf-verdict-template", path, f"{path}:{jname}: verdict differs from the template job "
                               f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job"))
     return out
+
+
+def reserved_name_problems(files: dict[str, str], central: bool) -> list[str]:
+    """WF-01 wf-reserved-name (4.0.0-beta.5): no job outside the canonical ones uses a reserved check
+    name (Final, Branch, Draft verdict; the three integrity verdicts; the lock's and the pin check's),
+    or a name containing one. The same rule as the Integrity lock and INT-WORKFLOW (integrity/workflow.py)."""
+    from .integrity import workflow as iw
+    out = []
+    for msg in iw.reserved_name_problems(files, central):
+        path = msg.split(":", 1)[0]
+        out.append(_P("wf-reserved-name", path, f"{msg} (reserved check name)"))
+    return out
+
+
+def integrity_caller_problems(files: dict[str, str]) -> list[str]:
+    """WF-01 wf-integrity-caller (4.0.0-beta.5, product repo): when the gate caller holds the
+    `integrity` or `integrity-verdict` job, both are the template's (the integrity.yml call at the same
+    release as pr-gate.yml). Required from a beta.5 pin on by the pin check (pincheck.integrity_called)."""
+    from . import paths
+    from .integrity import workflow as iw
+    path = f"{iw.WORKFLOWS_DIR}/{iw.PRODUCT_CALLER}"
+    text = files.get(path)
+    doc = iw.load(text) if text else None
+    if not doc or not ({iw.INTEGRITY_JOB, iw.INTEGRITY_VERDICT_JOB} & set(doc.get("jobs") or {})):
+        return []
+    try:
+        tpl = (paths.home() / "templates" / "caller" / iw.PRODUCT_CALLER).read_text(encoding="utf-8")
+    except OSError:
+        return [_P("wf-integrity-caller", path, f"{path}: the template caller cannot be read to compare the integrity jobs")]
+    return [_P("wf-integrity-caller", path, f"{path}: {msg} ({fid}); copy the integrity jobs from "
+               "harness/templates/caller/pr-gate.yml") for fid, msg in iw.caller_integrity_problems(text, tpl)]
 
 
 def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> list[str]:
@@ -679,6 +720,8 @@ def pin_check_caller_problems(files: dict[str, str], source: str, require: bool 
                 continue
             if verdict_name and " ".join(str(job.get("name", "")).split()) == verdict_name:
                 continue        # the template's verdict name renders only Draft, Branch or Final verdict
+            if _is_integrity_verdict(jname, job):
+                continue        # renders only the three integrity names (4.0.0-beta.5)
             if _name_could_be(job, PIN_CHECK_NAMES):
                 out.append(_P("wf-pin-check-caller", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} "
                               "could report the pin check's required check; only the pin check caller may use it"))
@@ -741,7 +784,43 @@ def _prt_accepted(path: str, doc: dict, harness_source: str) -> bool:
     self-improve.yml (default-branch checkout only, no event text in run:)."""
     if harness_source:
         return _self_improve_caller(doc, harness_source) or _self_improve_caller(doc, harness_source, PIN_CHECK)
-    return path.rsplit("/", 1)[-1] == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
+    name = path.rsplit("/", 1)[-1]
+    if name == INTEGRITY_LOCK:
+        return integrity_lock_shape(doc) == []
+    return name == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
+
+
+# 4.0.0-beta.5 (SM4): the harness repo's Integrity lock runs on pull_request_target. WF-01 accepts it
+# in that file only, in this shape: pull_request_target alone, top-level permissions {}, every job
+# read-only, no secret, no checkout or fetch of pull request code (integrity/workflow.py).
+INTEGRITY_LOCK = "integrity-lock.yml"
+
+
+def integrity_lock_shape(doc: dict) -> list[str]:
+    """What keeps integrity-lock.yml from the accepted shape ([] when it has it)."""
+    from .integrity import workflow as iw
+    why = []
+    if _event_names(doc) != {"pull_request_target"}:
+        why.append("it runs on more than pull_request_target")
+    if doc.get("permissions", None) != {}:
+        why.append("top-level permissions are not {}")
+    jobs = doc.get("jobs") or {}
+    if not isinstance(jobs, dict) or not jobs:
+        why.append("it has no jobs")
+        jobs = {}
+    for jname, job in jobs.items():
+        if not isinstance(job, dict) or "uses" in job:
+            why.append(f"job {jname} is not a plain job")
+            continue
+        perms = job.get("permissions")
+        if not isinstance(perms, dict) or any(str(v).strip().lower() != "read" for v in perms.values()):
+            why.append(f"job {jname} holds more than read permissions")
+    text = yaml.safe_dump(doc)
+    if "secrets." in text:
+        why.append("it uses a secret")
+    if iw.prt_checkout_problems({INTEGRITY_LOCK: yaml.safe_dump(doc)}):
+        why.append("it checks out or fetches pull request code")
+    return why
 
 
 SI_SWITCH_JOB = "si-switch"
@@ -1027,6 +1106,9 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
     else:
         # The harness repo itself: its gate caller (gate.yml) holds the one `verdict` job.
         problems = other_verdict_jobs(files, {("gate.yml", "verdict")})
+    problems += reserved_name_problems(files, central=not harness_source)
+    if harness_source:
+        problems += integrity_caller_problems(files)
     for path, text in sorted(files.items()):
         try:
             doc = yaml.safe_load(text)
@@ -1038,10 +1120,12 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         on = _on(doc)
         events = set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
         if "pull_request_target" in events and not _prt_accepted(path, doc, harness_source):
+            lock_why = integrity_lock_shape(doc) if not harness_source and path.rsplit("/", 1)[-1] == INTEGRITY_LOCK else []
             problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"
                                + (f"; only the self-improvement caller and the pin check caller may (every job a pinned call of "
                                   f"{harness_source}'s self-improve.yml, or of its pin-check.yml, no steps of its own)" if harness_source else
-                                  f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, may")))
+                                  f"; the Integrity lock may only in its own shape ({'; '.join(lock_why)})" if lock_why else
+                                  f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, and {INTEGRITY_LOCK} may")))
         elif "pull_request_target" in events and events - {"pull_request_target"}:
             problems.append(_P("wf-si-prt-split", path, f"{path}: pull_request_target shares a workflow with other "
                                f"triggers ({', '.join(sorted(events - {'pull_request_target'}))}): GitHub blocks "
@@ -1144,6 +1228,9 @@ WF_RULES = (
     ("wf-harness-downgrade", "older than the base"),
     ("wf-pin-check-caller", "the pin check caller"),
     ("wf-pin-check-caller", "could report the pin check's required check"),
+    # 4.0.0-beta.5: reserved check names, the integrity jobs of a product caller.
+    ("wf-reserved-name", "reserved check name"),
+    ("wf-integrity-caller", "copy the integrity jobs"),
     ("wf-si-switch", "the self-improvement switch"),
     ("wf-si-untrusted", "pull request code or event text"),
     ("wf-si-ai-credential", "an AI job holds"),

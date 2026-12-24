@@ -57,6 +57,7 @@ class FakeGitHub:
         self.pr = pr if pr is not None else {"merge_commit_sha": MERGE, "mergeable": True}
         self.parents = parents or {MERGE: [BASE, HEAD]}
         self.paths = []
+        self.templates, self.no_template = {}, set()
 
     def __call__(self, path: str):
         self.paths.append(path)
@@ -69,6 +70,12 @@ class FakeGitHub:
             return (200, {"tag_name": t, "draft": False, "prerelease": "-beta." in t}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {"full_name": SRC}
+        if p == f"/repos/{SRC}/contents/harness/templates/caller/pr-gate.yml":   # 4.0.0-beta.5 integrity_called
+            ref = dict(x.split("=") for x in query.split("&") if "=" in x).get("ref", "")
+            if ref not in TAGS.values() or ref in self.no_template:
+                return 404, None
+            text = self.templates.get(ref, (ROOT / "harness/templates/caller/pr-gate.yml").read_text())
+            return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
         r = f"/repos/{REPO}"
         if p.startswith(f"{r}/git/commits/"):
             sha = p.rsplit("/", 1)[-1]
@@ -147,7 +154,7 @@ def test_poc_gate_caller_back_at_beta4_is_refused_by_the_pin_check():
 def test_the_same_head_passes_old_wf01_alone_but_not_the_new_rule():
     head, base = downgraded(), callers(B5, "4.0.0-beta.5")
     assert G.release_pin_problems(head, SRC, FakeGitHub({})) == []
-    assert [p.rule for p in G.pin_downgrade_problems(head, base, SRC)] == ["wf-harness-downgrade"]
+    assert {p.rule for p in G.pin_downgrade_problems(head, base, SRC)} == {"wf-harness-downgrade"}   # pr-gate and integrity calls
 
 
 def test_a_renamed_caller_is_matched_by_the_workflow_it_calls():
@@ -552,3 +559,62 @@ def test_the_pin_check_code_is_agent_locked():
     for path in ("harness/lib/harnesslib/pincheck.py", ".github/workflows/pin-check.yml",
                  "harness/templates/caller/pin-check.yml"):
         assert agentpaths.locked_by(path, harness_repo=True), path
+
+
+# ---------------------------------------------------------------- 4.0.0-beta.5: integrity_called
+
+
+def test_integrity_called_a_beta5_caller_without_the_integrity_job_fails_and_no_label_excuses_it():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate[:gate.index("\n  integrity:\n") + 1]   # the last two jobs
+    code, lines = run(head)
+    assert code == 1 and "integrity_not_called" in text(lines), lines
+    code, lines = run(head, ev=event(labels=[G.PIN_ROLLBACK_LABEL]), **ROLLBACK)
+    assert code == 1 and "integrity_not_called" in text(lines), lines
+
+
+def test_integrity_called_another_sha_for_integrity_yml_fails():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate.replace(f"integrity.yml@{B5}", f"integrity.yml@{B10}")
+    assert head[".github/workflows/pr-gate.yml"] != gate
+    code, lines = run(head)
+    assert code == 1 and "integrity_pin_differs" in text(lines), lines
+
+
+def test_integrity_called_an_edited_integrity_verdict_job_fails():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate.replace('[ "$RESULT" = "pass" ]', '[ "$RESULT" = "pass" ] || true;')
+    assert head[".github/workflows/pr-gate.yml"] != gate
+    code, lines = run(head)
+    assert code == 1 and "integrity_shape" in text(lines), lines
+
+
+def test_integrity_called_is_not_judged_before_beta5():
+    head = callers(B4, "4.0.0-beta.4")
+    doc = yaml.safe_load(head[".github/workflows/pr-gate.yml"])
+    doc["jobs"].pop("integrity", None)
+    doc["jobs"].pop("integrity-verdict", None)
+    head[".github/workflows/pr-gate.yml"] = yaml.safe_dump(doc, sort_keys=False)
+    assert PC.integrity_called(head, SRC, gh_for(head)) == []
+
+
+def test_integrity_called_compares_with_the_template_of_the_pinned_release():
+    head = callers(B5, "4.0.0-beta.5")
+    gh = gh_for(head)
+    assert PC.integrity_called(head, SRC, gh) == []
+    tpl = (ROOT / "harness/templates/caller/pr-gate.yml").read_text()
+    doc = yaml.safe_load(tpl)
+    doc["jobs"]["integrity-verdict"]["timeout-minutes"] = 99      # the release at B5 had another job
+    gh.templates[B5] = yaml.safe_dump(doc, sort_keys=False)
+    assert [p for p in PC.integrity_called(head, SRC, gh) if "integrity_shape" in p]
+
+
+def test_integrity_called_template_unreadable_is_exit_3():
+    head = callers(B5, "4.0.0-beta.5")
+    gh = gh_for(head)
+    gh.no_template.add(B5)
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 3 and "could not check" in text(lines), lines
