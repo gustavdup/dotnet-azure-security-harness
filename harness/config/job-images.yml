@@ -1,0 +1,6 @@
+# The scanner images of a job that versions.JOB_IMAGES does not list (the declared extension point for a
+# new job: a new-gate task adds its job here and never changes versions.py). One entry per new job, each
+# image a folder of harness/images. Read by versions.job_images; a job JOB_IMAGES already lists, or an
+# image with no folder, is refused. Add a job as one line under jobs:, such as `  newscan: [semgrep]`.
+version: 1
+jobs:

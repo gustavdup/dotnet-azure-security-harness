@@ -219,7 +219,7 @@ Risk is fixed in code; settings cannot change it.
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only, judged on the parsed YAML; a scope key the base leaves at its default is compared with that default); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | additions under `harness/`, the fixture app, tests, plants, docs (an existing YAML file keeps every key, value and list item, judged on the parsed data); each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
+| `new-gate` | high | the harness repo, then a harness release | new files under `harness/` (a new module, run as `python -m harnesslib.<module>`; a person wires it into a workflow), the fixture app, tests, plants, docs; new entries in the extension points, data files with a fixed shape (`harness/config/checks.yml`, `harness/config/job-images.yml`, `harness/config/agent-added.yml`, `harness/config/tool-capabilities.yml`, `harness/config/fix-hints.yml`, rule files; an existing entry stays exactly as it is, judged on the parsed data, and a new entry has a new id); each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | any change to an existing harness file other than a new extension point entry (code: not even an added line or function; an existing entry: not even a new key), a new Python file outside `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a rule or scan it adds needs its new `agent-added.yml` entry (D14) | the agent-locked paths, an existing `agent-added.yml` entry, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
@@ -710,7 +710,18 @@ quarantined test only.
   or wider permissions in a workflow, a Dependabot entry removed, a scan scope narrowed, a Gitleaks
   or Semgrep allowlist or exclude grown, a `skip_allowlist` entry added, a scanner rule removed, a
   settings file with a key written twice (any YAML file an agent changes, outside test folders;
-  the settings loader and the release config refuse it too), a Python function or class defined twice, an
+  the settings loader and the release config refuse it too), a Python function or class defined twice,
+  a test switched off with no skip word (`test_alias_added`: a using alias, global alias,
+  assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if`,
+  `#define` or `#undef` in a test source; `test_attribute_changed`: a test attribute of another
+  namespace; `test_build_changed`: a project, `Directory.Build.*`, `.slnf` or test run settings change
+  that defines symbols, removes sources, filters tests or adds build logic; `tests_fewer`: fewer tests
+  discovered by a scan of the changed test files, read as the compiler reads them, so a test commented
+  out, or its class made non-public, abstract, static or generic, is one fewer), a `new-gate` change to
+  an existing harness file other than a new entry in an extension point (a key added to an existing
+  checks.yml entry, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/` and the
+  Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
+  it imports or reaches `setattr` and the like, a Checkov check file of another shape, an
   `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
   entry changed or removed (`window_changed`)) or `no_task`. A check, rule or code scanning job added
   without its own new `agent-added.yml` entry, or with another date, is `outside_category`
@@ -795,6 +806,45 @@ request brings into that run can therefore rewrite the result files before the r
   start-up hook (`atexit`, `signal`, `os._exit`, `sys.excepthook`, `weakref.finalize`, `__del__`,
   `sitecustomize`, `.pth`, ...), and a test file may not gain a name of the result files (`junit`,
   `RUNNER_TEMP`, `GITHUB_*`, `harness-out`). The rule is a word list and cannot be complete.
+
+**Unit tests: the run is the judge** (review of #325). The test rules above are early refusals, and
+like every word list they cannot be complete. For an agent's pull request in a product repo, PR-06
+applies PR-06-SEC's rule to the unit tests: every test (`Class.Method`) of the base commit must still
+be in the source and must have run, and a skip is not a pass; otherwise PR-06 fails `tests_fewer` and
+names the tests. The run is matched as `Class.Method`, the class taken from the TRX `TestMethod
+className`; a test declared in a class that is abstract on the base counts when any derived class ran
+it. A base test inside an `#if` block is left out (a `#if DEBUG` test never runs in the gate's Release
+build, on the base either). A test the base itself never runs for another reason (a filter the repo
+already has) fails the same way: a person adds it to suppressions.yml. In the harness repo HX-SELFTEST does the same with the base commit's collection
+(`tests_not_run`, `tests_skipped`). The step reads the pull request's author, its type and head branch
+from the event, plus `HARNESS_AGENT_LOGINS`; a person's pull request that carries agent commits is
+judged by HX-BOTPR, not by this rule. What no count sees: a test body emptied or replaced by `pass`.
+
+**These rules are early warnings, not the defence.** HX-BOTPR's and the weakening detector's rules
+read syntax: they refuse the forms found so far, early and with a clear reason, and like every word
+list they cannot be complete. The backstop for a harness change is the run (PR-06, HX-SELFTEST), and
+the locked sentinel gate planned for 4.0.0-beta.5 (run from the base branch, testing the base and head
+harness against each other and against known attacks), then the AI review and the person who merges.
+
+**What new-gate's add-only rule proves, and what it does not.** It proves that no existing harness
+file changed other than the extension points, and that each extension point file only gained new
+entries: every existing entry is the same on the parsed data (no key added, changed or removed), only
+the sections that hold entries grew, and each new entry has an id no entry of the file has.
+That closes every way a line or function added to an existing module could rebind, shadow or reach
+an existing check (an inserted line, a second definition, an alias, an unbound method, a module that
+imports itself). It does not prove that a new module is harmless: the rule that a new module does not
+store into or mutate what it imports follows names, not aliases or values, and it cannot be complete.
+A new module in `harness/lib/harnesslib/` runs only when something imports or runs it, and no agent
+can change an existing module to import it; a person wires it into a workflow. Python also runs some
+files by itself: the site module imports `sitecustomize` and `usercustomize` and reads `*.pth` files
+from every folder on its path (PYTHONPATH included), a package runs its `__init__.py`, a compiled or
+native module is imported in place of the source, a module named after one of the standard library
+replaces it, and pytest runs `conftest.py`. An agent never adds or changes those files (any category),
+and a new-gate Python file goes only in `harness/lib/harnesslib/` or the Checkov custom-checks folder.
+Checkov imports every file in that folder, so a check file has a fixed shape (imports of the check
+base classes and enums, one class whose `__init__` is one `super().__init__(...)` of plain values, and
+`check = X()`). The backstop is the run (PR-06, HX-SELFTEST), the AI review and
+the person who reviews and merges the pull request, who reads every new module.
 
 Residual risk, stated plainly: for a pull request that changes harness code or existing tests (a
 `harness-fix` or `new-gate` task, which always has a person's go-ahead), a green HX-SELFTEST is not
