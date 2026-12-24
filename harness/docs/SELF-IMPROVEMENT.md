@@ -877,9 +877,11 @@ judged by HX-BOTPR, not by this rule. What no count sees: a test body emptied or
 
 **These rules are early warnings, not the defence.** HX-BOTPR's and the weakening detector's rules
 read syntax: they refuse the forms found so far, early and with a clear reason, and like every word
-list they cannot be complete. The backstop for a harness change is the run (PR-06, HX-SELFTEST), and
-the locked sentinel gate planned for 4.0.0-beta.5 (run from the base branch, testing the base and head
-harness against each other and against known attacks), then the AI review and the person who merges.
+list they cannot be complete. HX-BOTPR and the weakening rules stay blocking as early warnings; the
+integrity checks and the sentinel are the main defence (DECISIONS-4.0 E5). The backstop for a harness
+change is the run (PR-06, HX-SELFTEST) and, from 4.0.0-beta.5, the sentinel (INT-SENTINEL). The
+sentinel runs the base branch's code and tests the base and head harness against each other and against
+known attacks. After that come the AI review and the person who merges.
 
 **What new-gate's add-only rule proves, and what it does not.** It proves that no existing harness
 file changed other than the extension points, and that each extension point file only gained new

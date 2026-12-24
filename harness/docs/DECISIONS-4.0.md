@@ -95,6 +95,7 @@ confirm** every one.
 | Files the agent reads with its own tools are not secret-scanned | The scan covers the prompt and the answer only. With `claude` and `foundry` the known secret files and `never_send` globs are Read and Grep deny rules; with `copilot` (no path-scoped read denial) only the plan role's throwaway checkout has them deleted; a build or test command can read any file | [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), section 7; keep real secrets out of the repository |
 | Undocumented Copilot cloud agent behaviour | Run approval by API, `@copilot` comments by a token user, accepted model ids, the author login of agent pull requests | Live checks in [TO-TEST.md](TO-TEST.md); `runner` does not depend on them |
 | The coverage detector does not evaluate job and step `if:` conditions, product Semgrep rules passed through a variable, the harness area (a check with no test or plant) or changed-line coverage | A gap can be missed (a job switched off by a variable still counts) or shown when a product rule covers it | [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), "Later" |
+| The sentinel's scanner rule comparison uses one fixed corpus | A change to a scanner rule file that no corpus file exercises shows no difference, so the sentinel does not block it. A WARN row (`INT-SENTINEL/scanner-rule-files`) names the changed rule files, so the reviewer sees them | Open 4.0.0 item: varied corpus paths and a structural diff of the rule files |
 
 ## 5. Decisions for 4.0.0-beta.5 (24 Dec 2026)
 

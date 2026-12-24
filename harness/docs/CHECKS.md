@@ -596,6 +596,7 @@ They run from the base branch's code; their list, mode and who they bind are in
 | INT-WORKFLOW | every repo, every push | everyone | Is the integrity wiring of the workflows intact (the verdict jobs, the reserved check names, the companion call)? |
 | INT-SETTINGS | every repo, ready pull requests | agents block; a person gets a notice; Dependabot never changes settings | Are the harness settings, CODEOWNERS and `baseline.toml` no weaker than the base? |
 | INT-BASETESTS | every repo, ready pull requests | agents | Is every base test still there, discoverable and not skipped (read from the source, never run)? |
+| INT-SENTINEL | harness repo, ready pull requests | all | Do the base branch's quick plant suites, and the pinned scanners over a fixed corpus, find everything with the pull request's harness that they find with the base's? Runs with no network and no secrets; docs-only pull requests skip it; the label `harness-integrity-loosen` accepts an intentional loosening. |
 
 In the harness repo the Integrity lock ("Integrity files unchanged (base checked)") also runs, on its
 own, from the default branch's code (`pull_request_target`): it fails on a change to an integrity file

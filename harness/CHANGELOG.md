@@ -106,6 +106,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
 - **INT-BASETESTS** (ready pull requests) blocks an agent pull request that deletes, skips, hides or
   reduces a base test. It is a source check; running the tests stays PR-06's job.
+- **The sentinel (INT-SENTINEL)** runs on the harness repo, on ready pull requests only. It runs the base
+  branch's quick plant suites twice: once against the pull request's harness and once against the base.
+  It runs with no network and no secrets, and it blocks when a planted attack that the base stops gets
+  through on the pull request. It also runs the pinned Gitleaks, Semgrep and Checkov images twice over a
+  fixed corpus, once with the base's rule files and once with the pull request's. It blocks when a finding
+  disappears. A person can accept an intentional loosening with the label `harness-integrity-loosen`.
+  Docs-only pull requests (paths on a fixed list) skip the sentinel runs.
+- **Release suite tier T8**: three canary weakenings that the sentinel must report. It runs only where
+  the Integrity add-on is installed.
+- **`run.py --rows-out FILE`** writes one row per scenario as TSV (`-`: to standard output, each line
+  prefixed `ROW<TAB>`).
 - **CodeQL analyses JavaScript and TypeScript** (`javascript-typescript`, build-mode none) when the repo
   holds any `.js`, `.ts` or `.vue` file that CodeQL reads (not in `node_modules` or
   `bower_components`, not minified). Repos without one skip the job. Script blocks inside `.cshtml` views
@@ -259,8 +270,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   reach `setattr`, `exec` and the like through `getattr`, `builtins`, `operator` or `functools`. A
   Checkov custom check file (Checkov imports every file in the folder) has a fixed shape: imports of
   the check base classes and enums, one class of plain methods whose `__init__` is one
-  `super().__init__(...)` of plain values, and `check = X()`. These syntax rules are early warnings; the locked
-  sentinel gate (planned for this release) is the backstop, as SELF-IMPROVEMENT.md says. A file with a `#!`
+  `super().__init__(...)` of plain values, and `check = X()`. These syntax rules are early warnings; the
+  sentinel (INT-SENTINEL, from this release) is the backstop, as SELF-IMPROVEMENT.md says. A file with a `#!`
   first line counts as code (`harness/bin/install-callers` is Python with no extension).
 - **PR-06 matches an agent's base unit tests as `Class.Method`** (recheck of #325). It matched the
   method name only, so a class that left the run passed whenever another class had a method of the same
