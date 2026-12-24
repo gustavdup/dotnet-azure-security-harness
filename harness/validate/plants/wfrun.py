@@ -229,8 +229,18 @@ def main():
     overall = 0
     for jname in a.jobs:
         job = wf["jobs"][jname]
-        # A fresh checkout per job, as on GitHub: planted changes must be committed.
+        # A fresh checkout per job, as on GitHub: planted changes must be committed. scan-prep's
+        # neutral .git/info/attributes (4.0.0-beta.5) belongs to the job that wrote it: removed, and
+        # every tracked file written again, so the next job sees the attributes a fresh checkout has.
         subprocess.run(["git", "-C", str(repo), "clean", "-fdxq"], check=True)
+        info_attrs = Path(subprocess.run(["git", "-C", str(repo), "rev-parse", "--absolute-git-dir"], capture_output=True,
+                                         text=True, check=True).stdout.strip()) / "info" / "attributes"
+        if info_attrs.exists():
+            info_attrs.unlink()
+            for f in subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True,
+                                    check=True).stdout.decode("utf-8", "surrogateescape").split("\0"):
+                if f and (repo / f).is_file() and not (repo / f).is_symlink():
+                    (repo / f).unlink()
         subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--", "."], check=True)
         rt = work / f"rt-{jname}"
         if rt.exists():

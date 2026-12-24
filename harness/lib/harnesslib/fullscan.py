@@ -35,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-from . import mdsafe, paths, result
+from . import mdsafe, paths, result, scanprep
 
 SEVERITIES = ("critical", "high", "medium", "low")
 # The checks the scan jobs record, by area (the same checks as the pull request gate, whole tree).
@@ -213,13 +213,21 @@ def group_secrets(history: list[dict], head: list[dict], repo: Path | None = Non
 def cmd_secrets(a) -> int:
     repo = Path(a.repo)
     baseline = load_baseline(Path(a.baseline) if a.baseline else None)
+    not_scannable: list[str] = []
     try:
+        # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required. The "encoded" report is the dir scan
+        # of the UTF-8 copies of every UTF-16/32 blob in history (git mode reads them as binary).
+        manifest = scanprep.load_manifest(getattr(a, "prep", None))
+        not_scannable = [str(p) for p in manifest.get("blocking_unreadable") or []]
         history = _load_gitleaks(Path(a.history))
+        if getattr(a, "encoded", None):
+            history += scanprep.map_encoded(_load_gitleaks(Path(a.encoded)), manifest)
         head = _load_gitleaks(Path(a.head)) if a.head else []
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         data = {"error": f"Gitleaks report unreadable: {str(exc)[:200]}"}
     else:
         data = group_secrets(history, head, repo, baseline)
+        data["not_scannable"] = not_scannable
         data.update({
             "commits_scanned": _git_count(repo, "rev-list", "--all", "--count"),
             "branches": _git_count(repo, "for-each-ref", "--format=%(refname)", "refs/remotes"),
@@ -233,6 +241,9 @@ def cmd_secrets(a) -> int:
     if "error" in data:
         print(f"::error title=full scan::{data['error']}")
         return 3
+    # The names come from the scan-prep manifest (paths only), never from a Gitleaks finding.
+    for p in not_scannable:
+        print(f"::error title=file not scannable::{scanprep.safe_name(p)}: {scanprep.UNREADABLE_ADVICE}")
     n = len(data["groups"])
     print(f"secrets in history: {n} ({sum(g['in_head'] for g in data['groups'])} still in current code), "
           f"{data['hidden_by_baseline']} hidden by the baseline; {data['history_findings']} history findings")
@@ -487,6 +498,8 @@ def headline(secrets: dict | None, rows: list[dict], failed: list[str]) -> str:
                          + (" (urgent)" if in_head else ""))
         else:
             parts.append("no secrets in history")
+        if secrets.get("not_scannable"):
+            parts.append(f"{len(secrets['not_scannable'])} file(s) no scanner can read (not UTF-8, UTF-16 or UTF-32 text)")
     if rows:
         c = Counter(r["severity"] for r in rows)
         parts.append(f"{len(rows)} code finding{'s' if len(rows) != 1 else ''}: "
@@ -735,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--head", help="gitleaks dir JSON report of the current tree, unredacted")
     s.add_argument("--repo", default=".")
     s.add_argument("--baseline", help="history-secrets.baseline.json (reviewed findings to hide)")
+    s.add_argument("--prep", help="the scan-prep manifest (required: without it the secrets part is not scanned)")
+    s.add_argument("--encoded", help="gitleaks dir JSON report of scan-prep's UTF-8 copies of UTF-16/32 blobs in history")
     s.add_argument("--out", required=True)
     s.set_defaults(fn=cmd_secrets)
     s = sub.add_parser("history-baseline", help="write the history baseline from a run's secrets.json")

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
+from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, scanprep, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -293,7 +293,7 @@ def _finish(check_id: str, o: scanners.Outcome) -> int:
     found = [_locate(f) for f in o.findings]
     result.write_findings(FINDINGS, check_id, found)
     r = result.finish(RESULTS, check_id, **o.finish_kwargs())
-    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {r.detail[:200]}")
+    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {scanprep.safe_name(r.detail[:200])}")
     return 0
 
 
@@ -846,7 +846,8 @@ def cmd_parse_junit(a):
 
 def cmd_parse_gitleaks(a):
     reports = dict(x.split("=", 1) for x in a.report)
-    return _finish("PR-04", scanners.parse_gitleaks(reports))
+    # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required; without it PR-04 is ERROR.
+    return _finish("PR-04", scanners.parse_gitleaks(reports, a.prep, require_prep=True))
 
 
 def cmd_keyfiles(a):
@@ -902,7 +903,8 @@ def cmd_parse_semgrep(a):
     suppressed = policy.fingerprint_suppressions(active)
     windows = agentadded.load_central(CENTRAL).rule_windows(scanners.SEMGREP_CHECKS, today)   # D14
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
-                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows)
+                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows,
+                                  prep=a.prep, require_prep=True)
     for cid, o in outs.items():
         _finish(cid, o)
     if not a.diff_aware and Path(a.report).is_file():
@@ -2001,10 +2003,23 @@ def main(argv=None) -> int:
     s.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request")); s.add_argument("--job")
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--findings")
     s.add_argument("--max-annotations", type=int, default=50); s.set_defaults(fn=cmd_job_status)
-    s = sub.add_parser("parse-gitleaks"); s.add_argument("--report", action="append", required=True, help="mode=path"); s.set_defaults(fn=cmd_parse_gitleaks)
+    s = sub.add_parser("parse-gitleaks"); s.add_argument("--report", action="append", required=True, help="mode=path")
+    s.add_argument("--prep", help="the scan-prep manifest (required: without it PR-04 is ERROR)"); s.set_defaults(fn=cmd_parse_gitleaks)
+    s = sub.add_parser("scan-prep", help="prepare the checkout for Gitleaks and Semgrep: neutral git attributes, UTF-16/32 "
+                                         "files as UTF-8, UTF-8 copies of the range's UTF-16/32 blobs; writes a manifest")
+    s.add_argument("--dir", default="."); s.add_argument("--manifest", required=True)
+    s.add_argument("--range", help="the commits of the scan (Gitleaks --log-opts); a file no scanner can read blocks only "
+                                   "when the range changes it")
+    s.add_argument("--all-refs", action="store_true", help="the range is every commit of every branch and tag (git log --all)")
+    s.add_argument("--encoded-out", help="folder for the UTF-8 copies of the range's UTF-16/32 blobs (outside the checkout)")
+    s.add_argument("--scope-all", action="store_true", help="a file no scanner can read blocks wherever it is (full scan)")
+    s.add_argument("--copies-out", help="change nothing in --dir: write the UTF-8 copies here (run-local.sh mounts them)")
+    s.add_argument("--attributes-out", help="with --copies-out: where to write the neutral attributes file")
+    s.set_defaults(fn=scanprep.cmd_scan_prep)
     s = sub.add_parser("keyfiles"); s.set_defaults(fn=cmd_keyfiles)
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
-    s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
+    s.add_argument("--baseline"); s.add_argument("--prep", help="the scan-prep manifest (required: without it ERROR)")
+    s.set_defaults(fn=cmd_parse_semgrep)
     s = sub.add_parser("semgrep-baseline", help="write a dated-baseline fingerprint file from a full-scan Semgrep JSON report")
     s.add_argument("--report", required=True); s.add_argument("--out", required=True)
     s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
