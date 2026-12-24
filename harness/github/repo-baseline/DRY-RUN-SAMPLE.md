@@ -201,7 +201,7 @@ JSON
 ```
 
 ### [NOTE] Integrity required checks not added yet (MF1)
-"Integrity verdict (base checked)": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
+"Integrity verdict (base checked)": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Harness pin check / Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
 
 ### [09] Release-tag creation ruleset
 needs: repo admin
@@ -1215,7 +1215,7 @@ JSON
 ```
 
 ### [NOTE] Integrity required checks not added yet (MF1)
-"Integrity verdict (base checked)": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
+"Integrity verdict (base checked)": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Harness pin check / Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
 
 ### [11] Release-tag creation ruleset
 needs: repo admin

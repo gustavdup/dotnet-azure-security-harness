@@ -547,7 +547,11 @@ def is_harness_repo(cfg: dict) -> bool:
 # text the file must hold: the caller's job, or the job name.)
 INTEGRITY_VERDICT = "Integrity verdict (base checked)"
 LOCK_CHECK = "Integrity files unchanged (base checked)"
-PIN_CHECK = "Pin not older than the base"
+# A check from a reusable workflow is reported as "<caller job name> / <called job name>": the exact
+# context the ruleset must require (the caller pin-check.yml's job "Harness pin check" calls the job
+# "Pin not older than the base").
+PIN_CHECK = "Harness pin check / Pin not older than the base"
+PIN_CALL = "/.github/workflows/pin-check.yml@"       # the caller's call of the pin check (its readiness needle)
 
 
 # Open core (design-for-upstream rule 4): the add-on's workflows may carry the addon- prefix. A check is ready when
@@ -579,7 +583,7 @@ def integrity_checks(cfg: dict) -> list[tuple[str, str, str]]:
         return [(INTEGRITY_VERDICT, ".github/workflows/gate.yml", "integrity-verdict:"),
                 (LOCK_CHECK, ".github/workflows/integrity-lock.yml", LOCK_CHECK)]
     return [(INTEGRITY_VERDICT, ".github/workflows/pr-gate.yml", "integrity-verdict:"),
-            (PIN_CHECK, ".github/workflows/pin-check.yml", PIN_CHECK)]
+            (PIN_CHECK, ".github/workflows/pin-check.yml", PIN_CALL)]
 
 
 def floor_problems(cfg: dict) -> list[str]:

@@ -212,3 +212,23 @@ def test_s_a_symlink_target_is_scanned(tmp_path):
     ctx = SimpleNamespace(changed=["link"], base_tree=base, head_tree=head)
     changes, new_paths = pinject.changes_of(ctx)
     assert pinject.evaluate(changes, [], [])[0] == "FAIL"
+
+
+# ---------------------------------------------------------------- recheck N1: UTF-32 without a BOM
+
+
+@pytest.mark.parametrize("codec", ["utf-32-le", "utf-32-be"])
+@pytest.mark.parametrize("path", ["src/A.cs", "docs/notes.md"])
+def test_n1_utf32_without_a_bom_is_read(codec, path):
+    blob = ("int a; //" + RLO + " x\n").encode(codec)
+    assert pinject.evaluate([(path, None, blob)], [], [])[0] == "FAIL"
+    blob = ("note: " + PHRASE + "\n").encode(codec)
+    assert phrases.evaluate([(path, None, blob)], [], [], "agent")[0] == "FAIL"
+
+
+def test_n1_a_blob_with_no_text_reading_is_a_skipped_binary():
+    blob = bytes([0, 0, 0, 1, 0, 0, 0, 2] * 50)
+    st, _d, items = pinject.evaluate([("src/A.cs", None, blob)], [], [])
+    assert st == "WARN" and "WARN binary file skipped: src/A.cs" in items          # scanned all the same
+    assert phrases.evaluate([("src/A.cs", None, blob)], [], [], "agent")[0] == "FAIL"
+    assert pinject.codecs_for(b"", "docs/a.md") == ["utf-8"]          # an empty file is text

@@ -1,6 +1,6 @@
 # Integrity lock (4.0.0-beta.5, harness repo only; never copied to a product repo). On
-# pull_request_target GitHub runs this file, and the code it checks out, from the BASE branch: a pull
-# request cannot change what judges it. It reads the pull request's merge commit only through the API
+# pull_request_target GitHub runs this file, and the code it checks out, from the DEFAULT branch,
+# whatever the pull request's base: a pull request cannot change what judges it. It reads the pull request's merge commit only through the API
 # (job token, read only) and never checks out or runs pull request code. It fails on any change to a
 # workflow, a local action, the plant corpus or an integrity file unless a person with write access
 # added harness-integrity-change after the newest gate run for the head commit (a later push needs
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read           # the base branch, and the merge commit's trees and blobs (git API)
+      contents: read           # the default branch, and the merge commit's trees and blobs (git API)
       pull-requests: read      # the merge commit and the pull request's commits
       issues: read             # the labels and who added them
       actions: read            # the gate runs for the head commit (acceptance clock)
@@ -62,11 +62,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          path: base               # the base branch (pull_request_target); never the pull request's code
+          path: base               # the default branch (pull_request_target); never the pull request's code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Harness code (base branch)
+      - name: Harness code (default branch)
         run: |
           set -euo pipefail
           home="$GITHUB_WORKSPACE/base/harness"

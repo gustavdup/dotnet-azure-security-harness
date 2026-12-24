@@ -97,7 +97,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
 | `ruleset.branch.floor.approvals` | NOT_CONFIGURED | single code owner dev-lead may bypass the review ruleset through a pull request (Q18; each use: ruleset.review.bypass_uses); 1 approval(s), code owner review and last push approval for everyone else. At hand-over: a second owner, then no bypass |
 | `ruleset.review.bypass_uses` | NOT_CONFIGURED | single code owner dev-lead: 1 bypass(es) in the last month: dev-lead 2026-12-10 3f2a9c1 |
-| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict (base checked), Pin not older than the base |
+| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict (base checked), Harness pin check / Pin not older than the base |
 | `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml, the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml, self-improve.yml, self-improve-ignores.yml, flaky-tests.yml, app.yml, guard.yml, owners.yml, updates.yml, estate.yml, stack-manifest.yml, baselines/checkov.baseline.json, baselines/semgrep.baseline.json) and the agent-locked paths (AGENTS.md, CLAUDE.md, **/.claude/, .gitattributes, .gitmodules, action.yml, action.yaml, .gitleaksignore, .semgrepignore, .trivyignore) have code owners |
 | `code_owners.recorded` | PASS | owners dev-lead; one owner, fallback owner_bypass_review_ruleset |
 | `codeowners.agents` | PASS | .github/CODEOWNERS: no agent or bot is a code owner |
@@ -225,7 +225,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
 | `ruleset.branch.floor.approvals` | FAIL | the review ruleset has bypass actor(s) [('RepositoryRole', 5, 'always'), ('User', 1001, 'pull_request')]: only the single recorded code owner, through a pull request, may bypass it (single_owner_fallback owner_bypass_review_ruleset); with two or more owners nobody |
 | `ruleset.review.bypass_uses` | NOT_CONFIGURED | single code owner dev-lead: 1 bypass(es) in the last month: dev-lead 2026-12-10 3f2a9c1 |
-| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict (base checked), Pin not older than the base |
+| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict (base checked), Harness pin check / Pin not older than the base |
 | `codeowners.floor` | FAIL | .github/CODEOWNERS: GitHub reports 1 error(s) and ignores those owners (line 3: Unknown owner '/.github/ @example-owner/former-team') |
 | `code_owners.recorded` | PASS | owners dev-lead; one owner, fallback owner_bypass_review_ruleset |
 | `codeowners.agents` | PASS | .github/CODEOWNERS: no agent or bot is a code owner |
