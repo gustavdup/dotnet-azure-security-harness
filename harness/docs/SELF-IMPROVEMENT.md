@@ -386,7 +386,9 @@ patch also changes, or the checkout did not match; not a guard reason, so no SI-
 Dependabot pull request turned green), `provider_error` (an AI call failed or gave no usable answer),
 `no_plan` (before the start: the issue has no plan and no AI budget left for the text roles; it clears
 by itself once the issue has a plan),
-`data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
+`data_not_approved`, `injection_suspected` (outside content the harness would give an AI holds hidden
+characters or text that addresses an AI; a person reads it and takes the task over; a go-ahead does not
+lift it), `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request

@@ -91,6 +91,16 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   named in `HARNESS_INTEGRITY_BASES`. First checks:
   INT-LOCKS (an agent pull request changes no agent-locked file) and INT-WORKFLOW (the integrity wiring
   of the workflows is intact).
+- **INT-UNICODE** blocks hidden bidi controls and tag characters everywhere. It also blocks zero-width
+  and other invisible characters in code and agent-read files, and warns on them elsewhere. Zero-width
+  joiners and direction marks inside Arabic, Hebrew or Persian text, and inside emoji, only warn. Only
+  characters the change adds count.
+- **INT-PHRASES** checks added text, new paths, commit messages and the pull request title and body for
+  text that addresses an AI. It blocks agent pull requests and warns on a person's.
+- **Self-improvement stops a task for a person** (stop record `injection_suspected`) when outside
+  content it would give an AI holds hidden characters or AI-addressing text.
+- **`python -m harnesslib.integrity unicode-report --tree DIR`** lists what INT-UNICODE would flag in a
+  whole tree (upgrade step 17).
 - **INT-SETTINGS** (ready pull requests) compares the repo's harness settings, CODEOWNERS and
   `baseline.toml` with the base. An agent pull request that makes any of them weaker is blocked, and so
   is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
@@ -568,6 +578,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   on` and `self-improve identity`): its pull requests need a second owner to approve them.
 - **`repo-baseline init` no longer rebuilds an existing `baseline.toml`**: it refuses and points to
   `repo-baseline code-owners`; `--rebuild` starts again from the template on purpose.
+- **Hidden characters in code block from the bump on**: with the Integrity add-on, a zero-width or
+  direction character that a pull request adds to code or an agent-read file, outside RTL text or
+  emoji, fails INT-UNICODE (upgrade step 17).
 - **Self-improvement tasks cannot add plant rows or plant scripts**: `harness/validate/plants/**` is
   agent-locked and under the Integrity lock. A person adds the plant row for an agent's new check.
 - **Dependabot pull requests that touch `.github/workflows/` are no longer auto-merged**: a person
@@ -635,7 +648,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - The self-improvement AI jobs reach only the AI provider (the agent container and its proxy).
   Sentinel cases: none.
 - The Integrity verdict and, in the harness repo, the Integrity lock; the pin check holds the gate caller
-  to the release's shape. Sentinel cases: none.
+  to the release's shape; INT-UNICODE, INT-PHRASES and the stop on injected outside content. Sentinel
+  cases: none.
 
 ### Loosened
 
@@ -760,11 +774,16 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    self-improve identity` (read only; for an App on a personal account, first set
    `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
    `copilot*` login is a code owner.
-17. With the Integrity add-on, after the pull request of step 13 is merged: run `repo-baseline plan`, then
+17. With the Integrity add-on, before you make the Integrity verdict required: from `harness/lib` of a
+   harness clone at the new tag, run `~/.venvs/harness/bin/python -m harnesslib.integrity unicode-report
+   --tree ../../../APP` (read only; it lists what INT-UNICODE would flag in the whole tree). Fix or
+   accept each line it lists as blocking: from the bump on, a zero-width or direction character that a
+   pull request adds to code outside RTL text or emoji blocks.
+18. With the Integrity add-on, after the pull request of step 13 is merged: run `repo-baseline plan`, then
    `plan --apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
    the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
    that never reports would hold every pull request. Without the add-on there is nothing to do.
-18. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+19. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
    `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
    package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
    `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
