@@ -445,6 +445,31 @@ live read that fails stops every write and the job is red, never "off and green"
 cancel call): `off` prints where to stop it, and the controller ignores what it pushes afterwards.
 Draft pull requests stay as they are for a person to close.
 
+### Switching off
+
+`setup.sh self-improve off` (or setting `HARNESS_SELF_IMPROVE` to anything but `on`) stops new work at
+the next run. What was in flight stays as it was, and nothing moves it while off:
+
+1. **Tasks labelled `harness-working`.** No stop is written while off. When the switch is back on, the
+   next decision on the issue writes the `switched_off` stop and hands the task to a person. If nobody
+   will do the task, close the issue as not planned.
+2. **Open task issues** (label `harness-si`). They never close by themselves while off: the weekly scan
+   that closes a solved one is part of self-improvement. Close the ones nobody will do, or leave them
+   for when it is back on.
+3. **A go-ahead does nothing while off.** The run a `harness-go-ahead` label starts is skipped, and no
+   comment says so. Give the go-ahead again once the switch is on.
+4. **Leftover agent pull requests** (`harness-si/` or `copilot/` branches). Merge one by hand after
+   review, or close it. Stop a cloud agent session that is still running in the agent's own page (the
+   switch cannot stop it). A person's own commits or pull requests that fix a task issue are never
+   reported as activity while off.
+5. **The callers can stay.** With the switch off every job is skipped. Each event still adds a skipped
+   run to the Actions list; remove `self-improve.yml` and `self-improve-pr.yml` from the repo to stop
+   that.
+
+While off, `python -m harnesslib self-improve status` and the HX-SELFIMPROVE detail count the open task
+issues and the tasks still labelled `harness-working`. `self-improve doctor` exits 0 while off and not
+enabled in the settings: what it lists is what to fix before switching on.
+
 **Finding issues and the backlog report have their own switch**, `HARNESS_FINDING_ISSUES` (off
 unless exactly `on`), because they use no AI. The repo nightly's `finding-issues` job then opens one
 issue per nightly finding (label `harness-finding`, owner from `owners.yml`, due date by severity:
@@ -773,11 +798,19 @@ quarantined test only.
   limit, or wait for an egress-limited runner (later).
 - **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
   self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
-  merged a harness pull request). While off it fails on `activity_while_off`: since the switch went
-  off (at most the last 26 hours), a task issue opened or worked by the harness, an agent pull
-  request opened or pushed to, or a self-improvement label added by a harness or agent identity (a
-  person's labels, finding issues and a team's own Copilot pull requests are not activity); with
-  nothing found it shows as not running (`self_improve_off`), never as a pass. While on it also fails
+  merged a harness pull request in the last 8 days; an older merge is not reported again every
+  night). While off it fails on `activity_while_off`: since the switch went off (at most the last 26
+  hours), a task issue opened or worked by the harness, an agent pull request opened or pushed to by
+  the harness or the agent, or a self-improvement label added by a harness or agent identity. Not
+  activity: a person's labels, finding issues, a team's own Copilot pull requests, a person's own pull
+  request that names a task issue (`Fixes #12`, fixing it by hand), and a person's own commit on a
+  leftover agent pull request. When the switch went off: the nightly's job token cannot read the
+  variables API (403), so the check takes the end of the newest run of `self-improve.yml` or
+  `self-improve-pr.yml` that saw the switch on (a run with the switch off is skipped, and every
+  harness write happens inside a run that saw it on); a token that can read the variable gives its
+  time instead. So the first nightly after a switch-off does not report the work done while it was
+  still on. With nothing found it shows as not running (`self_improve_off`), never as a pass, and
+  its detail lists what is left open (see [Switching off](#switching-off)). While on it also fails
   on `agent_instructions_stale`. Missing credentials (`credentials_missing`) are reported by
   `setup.sh self-improve doctor`, not the nightly. The self-improvement run's own health job
   (`task: health`, and the weekly scan) is a log-only preview without the environment
