@@ -693,15 +693,14 @@ def _allowed_removals(check: str) -> set[str]:
 def _agent_pr() -> bool:
     """True when this pull request is an agent's, by the same rule as HX-BOTPR (botpr.applies), from the
     event values the workflow step passes in its own env: block (HARNESS_PR_AUTHOR, HARNESS_PR_AUTHOR_TYPE,
-    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS). Commit authors are not read here (no API call in the test
-    job); a person's pull request with agent commits is judged by HX-BOTPR."""
+    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS), and HARNESS_PR_CLASS when the step passes it."""
     from . import botpr
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
-    # 4.0.0-beta.5 (PR325b-S4): integrity/agentpr.classify, commit authors and committers included, when
-    # the step has the event and a read token (GH_TOKEN). It can only make the rule stricter: a failed
-    # read is an agent's pull request (classify fails closed).
+    # 4.0.0-beta.5 (PR325b-S4, review A4): the class prclass.classify gave (commit authors and
+    # committers included), read with a token in an earlier step before any app code ran (`pr-class`).
+    # It can only make the rule stricter.
     if _classified_agent():
         return True
     facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
@@ -711,23 +710,39 @@ def _agent_pr() -> bool:
 
 
 def _classified_agent() -> bool:
-    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
-    if not event_path or not token:
+    """HARNESS_PR_CLASS, when the step passes it: anything but person or dependabot (empty: the class
+    step did not finish) is an agent's pull request. Not passed: no class (the env rule alone)."""
+    if "HARNESS_PR_CLASS" not in os.environ:
         return False
-    from .integrity import agentpr
+    return os.environ["HARNESS_PR_CLASS"].strip() not in ("person", "dependabot")
+
+
+def _pr_class() -> str:
+    """prclass.classify for this run's pull_request event, read with GH_TOKEN (read only); "agent" when
+    anything is missing or fails (fail closed); "" when the event is not a pull request."""
+    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
+    from . import prclass
     try:
         event = json.loads(Path(event_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return True
+        return prclass.AGENT
     if not isinstance(event, dict) or "pull_request" not in event:
-        return False
+        return ""
+    if not token:
+        return prclass.AGENT
     from .selfimprove import gh as ghmod
     try:
         gh = ghmod.client(token_env="GH_TOKEN", read_only=True)
     except ghmod.GitHubError:
-        return True
-    cls, _ = agentpr.classify(event, gh)
-    return cls == agentpr.AGENT
+        return prclass.AGENT
+    cls, _ = prclass.classify(event, gh)
+    return cls
+
+
+def cmd_pr_class(a):
+    """Print this pull request's class (agent, person, dependabot) for a later step (PR-06)."""
+    print(_pr_class() or "none")
+    return 0
 
 
 def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
@@ -2054,15 +2069,11 @@ def cmd_history(a):
 
 
 def main(argv=None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "integrity":
-        # 4.0.0-beta.5: `integrity light|lock|sentinel|unicode-report ...` (Group 2). Its own parser:
-        # harnesslib/integrity/__main__.py (exit 4 NOT_BUILT for a part this release does not have).
-        from .integrity import __main__ as integrity_main
-        return integrity_main.main(args[1:])
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)
+    s = sub.add_parser("pr-class", help="PR-06: the pull request's class (prclass), read before any app code runs")
+    s.set_defaults(fn=cmd_pr_class)
     s = sub.add_parser("finish"); s.add_argument("check"); s.add_argument("status"); s.add_argument("reason")
     for k in ("passed", "total", "new", "backlog"):
         s.add_argument(f"--{k}", type=int, default=0)

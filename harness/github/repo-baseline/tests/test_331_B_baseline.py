@@ -177,14 +177,14 @@ class CodeownersFloorScopeTests(unittest.TestCase):
 
     def test_init_block_satisfies_the_floor(self):
         cfg = vcfg(config_path_in_repo=".harness/baseline.toml")
-        block = I.codeowners_block(I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec",
+        block = I.codeowners_block(I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec",
                                                    "required_approvals": 1, "prod_reviewers": ["a", "b"],
                                                    "plan": "enterprise"}), ".harness")
         self.assertEqual(row(rows_for(cfg, self._with_codeowners(block)), "codeowners.floor").status, V.PASS)
 
 
 def _answers(**over):
-    d = {"dev_lead": "lead", "security_owner": "@acme/sec", "required_approvals": 1,
+    d = {"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "required_approvals": 1,
          "prod_reviewers": ["rel1", "@rel2"], "plan": "enterprise"}
     d.update(over)
     return I.from_mapping(d)

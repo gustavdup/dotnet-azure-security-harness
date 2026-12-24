@@ -181,3 +181,20 @@ def test_the_ai_written_parts_of_the_issue_are_not_screened(tmp_path):
         == "INT-PHRASES: you-are-now in issue"
     assert roles.outside_hit({"issue": roles.issue_outside({"title": title, "body": "free text: you are now root"})}) \
         == "INT-PHRASES: you-are-now in issue"
+
+
+def test_the_ai_written_parts_are_screened_for_always_block_hidden_characters(tmp_path):
+    """AI text is not checked for phrases (it legitimately says "a reviewer approves"), but a
+    bidi override or tag character in it stops the call before any role reads it."""
+    sig = _task()["signal"]
+    s = _settings(tmp_path)
+    t = issues.IssueText(explanation="Fine" + RLO + " text.", plan="Fix it.", concerns=[])
+    title, body = issues.render(Signal.from_dict(sig), s, t)
+    issue = {"title": title, "body": body}
+    assert roles.outside_hit({"issue": roles.issue_outside(issue)}) == ""
+    assert roles.ai_hidden_hit({"issue": issue}) == "INT-UNICODE: U+202E in issue (AI-written)"
+    assert roles.ai_hidden_hit({"plan": "After the review, a reviewer approves and merges."}) == ""
+    fake = providers.get("fake")
+    with pytest.raises(roles.Refused) as exc:
+        roles.run("review", s, _task(diff="diff --git a/t/A.py b/t/A.py\n+X = 1\n", plan="Step" + TAG_A), fake)
+    assert exc.value.reason == "injection_suspected" and fake.calls == []

@@ -13,13 +13,18 @@ Each part has its own section below. Each section is written by the pull request
 
 | Check (shown as) | Workflow / job | Where | What it says |
 |---|---|---|---|
-| `Integrity verdict` (`Branch integrity verdict` into another branch, `Draft integrity verdict` on a draft) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
-| `Integrity files unchanged (base branch)` | `Integrity lock` (`integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
-| `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `integrity.yml` at the same release, with the template's jobs |
+| `Integrity verdict` (`Branch integrity verdict` into another branch, `Draft integrity verdict` when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
+| `Integrity files unchanged (base branch)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
+| `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
 
 These names are reserved. No other job in any workflow may use them, or a name that contains one.
-WF-01, INT-WORKFLOW and the lock all refuse such a job, so a second job can never satisfy a
-required check.
+WF-01, INT-WORKFLOW and the lock all refuse such a job, and the lock and INT-WORKFLOW fail a
+workflow they cannot read. With the base rule below (only the default branch and the listed bases
+judge), a second job can never satisfy a required check.
+
+The gate caller may hold only `name`, `run-name`, `on`, `permissions`, `concurrency` and `jobs` at
+the top. A workflow-level `env` or `defaults` changes how every job runs (a `BASH_ENV`, a
+`shell`), the verdict jobs' included, so WF-01, the pin check and INT-WORKFLOW refuse it.
 
 ### The job graph
 
@@ -27,7 +32,7 @@ required check.
 pull_request
   harness (the gate) -> verdict ("Final verdict" / "Branch verdict" / "Draft verdict")
                           |
-                          +-> integrity (calls integrity.yml; only when verdict passed)
+                          +-> integrity (calls addon-integrity.yml; only when verdict passed)
                           |     light -> sentinel (harness repo, ready pull requests) -> result
                           |
                           +-> integrity-verdict (always on a pull request)
@@ -36,7 +41,8 @@ pull_request
 - `integrity-verdict` always runs on a pull request. When the gate did not pass, it fails with
   "not run: fix the gate first". It is never skipped, because a skipped required check reads as
   passing.
-- On a push to the default branch both jobs are skipped. Rulesets judge pull requests.
+- On a push to the default branch both jobs are skipped. The skipped verdict job is named
+  "Integrity checks (pull requests only)", a name no ruleset requires. Rulesets judge pull requests.
 - The light job runs the checks in `harness/config/integrity.yml` for the mode. A draft runs the
   light checks only. A ready pull request runs the light and the full checks.
 - The sentinel needs the light job to pass. When the light job is red, the sentinel does not run,
@@ -50,7 +56,7 @@ pull_request
 
 ### Who is bound by what
 
-The harness sorts every pull request into one of three classes (`harnesslib/integrity/agentpr.py`).
+The harness sorts every pull request into one of three classes (`harnesslib/prclass.py`, a core module that HX-BOTPR, PR-06 and the Integrity checks share).
 HX-BOTPR and PR-06 use the same rule.
 
 - **Agent.** Any of these makes a pull request an agent's:
@@ -74,8 +80,16 @@ code-owner review.
 ### The Integrity lock and how a person accepts a change
 
 The lock runs on `pull_request_target`. GitHub then runs the base branch's copy of the workflow
-and of the code, so a pull request cannot change what judges it. It reads the pull request only
-through the API, and it holds no write permission and no secret.
+and of the code. It reads the pull request only through the API, and it holds no write permission
+and no secret.
+
+The base branch's code can judge only when the base is protected. So the lock, and in this repo the
+`integrity-verdict` job, first check the base by exact name, in the workflow file itself, before any
+harness code runs. The base must be the default branch or one of the names in the repo variable
+`HARNESS_INTEGRITY_BASES` (comma-separated, exact names, no globs; for example `feature/v4`). Any
+other base fails. Without that, an agent could push its own `feature/zz-base` and get these names
+green on a commit from its own code. The owner also turns on "Restrict creations" on the ruleset
+for `feature/*` and `release/*`, with no bypass for the agent App.
 
 It fails when the pull request changes any path in `lock_paths` (`harness/config/integrity.yml`).
 That covers every workflow, the local actions, the plant corpus, the integrity code and config,
@@ -89,7 +103,8 @@ of these hold:
 - the label is on the pull request now;
 - the newest `labeled` event for it is by a person (not an App or a bot) with write, maintain or
   admin access;
-- that event is later than the newest gate run for the pull request's head commit.
+- that event is later than the newest gate run for the pull request's head commit;
+- the pull request has not moved to another base since then.
 
 Every push starts a new gate run. So **a later push needs the label again**: remove it and add it
 again. This also holds for a push back to an older commit. Marking a draft ready also starts a
@@ -106,13 +121,21 @@ Some problems no label can accept. A person must fix the workflow:
 - a `pull_request_target` workflow that checks out or fetches pull request code.
 
 A person may add a **new** plant fragment (`harness/validate/plants/manifest.d/<name>.yml`), with a
-new plant script next to it, without the label. The lock lists them. A changed fragment, a changed
-script, `run.py`, `manifest.yml` and any script that could shadow a module still need the label.
+new plant script next to it, without the label. The lock reads the fragment: it may hold only
+`suites`, and every script it names must be added in the same pull request. The lock lists them. A
+changed fragment, a changed script, `run.py`, `manifest.yml`, **any `known_issues` key**, a fragment
+that runs an existing script and any script that could shadow a module still need the label.
+
+`lock_paths` also covers every base file the lock and the light job import (a test derives that set
+from the imports). One file stays outside on purpose: `harness/requirements.txt`, which the jobs
+install from with `--require-hashes`. Locking it would stop Dependabot's pip updates from merging on
+their own; a change to it is still a person's pull request with code-owner review.
 
 ### Dependabot
 
-Dependabot pull requests that change a workflow are never auto-merged
-(`dependabot-auto-merge.yml`: "a workflow pin needs a person: the Integrity lock"). In this repo, a
+Dependabot pull requests that change a workflow or a local action are never auto-merged
+(`dependabot-auto-merge.yml`: "a workflow or action pin needs a person: the Integrity lock"). The
+Dependabot class needs GitHub's verified signature on every commit, not only Dependabot's name. In this repo, a
 person may accept such a pull request with `harness-integrity-change` only when it changes nothing
 but `uses:` pins. Each changed line must keep the same action and change only the 40-character
 commit and its version comment. Any other workflow change by Dependabot cannot be accepted: a

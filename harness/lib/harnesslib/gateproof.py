@@ -19,6 +19,12 @@ nightly's job token has all three), never the check list, so a posted check prov
   or one created before the pull request's last base change (issue event base_ref_changed), is left
   out, because a pull_request run takes its workflow file from the base branch and another branch
   is not protected. Only such runs is FAIL final_verdict_not_from_gate too.
+  4.0.0-beta.5 (TODO 41, 42): only runs on the pull request's own head branch and head repository
+  count. The run's pull_requests field leaves a run out only when it names the merged pull request
+  itself with another base (a hotfix head with an open pull request into develop keeps its real
+  run). The run that decides PASS must also be older than every other pull request from the same
+  head into a branch other than the default (pulls?head=, see _sibling_before); otherwise FAIL
+  final_verdict_not_from_gate, naming that pull request.
 - Every update of the default branch in the window (the repository activity list: push, force
   push, pull request merge, merge queue merge; its `after` commit) must have a pr-gate push run on
   that branch, any conclusion (a red one is the main-verdict-failed alert's business). None is FAIL
@@ -56,7 +62,7 @@ from .scanners import Outcome
 CHECK_ID = "GH-GATEPROOF"
 WINDOW_DAYS = 2            # two nights, so one missed night loses nothing (as the collector)
 SETTLE_MINUTES = 15        # updates this new may not have their run listed yet: next night
-MAX_ITEMS = 150            # merged pull requests, and default-branch updates, per night (3 calls a pull request)
+MAX_ITEMS = 150            # merged pull requests, and default-branch updates, per night (4 or more calls a pull request)
 MAX_PAGES = 10
 UPDATE_TYPES = ("push", "force_push", "pr_merge", "merge_queue_merge")
 JOB_TOKEN_ACTOR = "github-actions[bot]"
@@ -100,10 +106,59 @@ def _gate_runs(get_page, repo: str, sha: str, event: str) -> list[dict]:
 
 def _for_other_base(run: dict, branch: str, number) -> bool:
     """The run says it was made for a pull request into another branch (3.3.1 F-03). GitHub fills
-    pull_requests while a pull request is open (it may be empty after the merge)."""
+    pull_requests with the pull requests open now from the run's head (empty after the merge), not
+    the one the run was made for. So only an entry naming the merged pull request itself counts: an
+    entry for another open pull request from the same head (a hotfix head with a pull request into
+    develop, TODO 42) says nothing about this run (_sibling_before judges that pull request)."""
     prs = [p for p in (run.get("pull_requests") or []) if isinstance(p, dict)]
-    mine = [p for p in prs if number is None or p.get("number") == number] or prs
+    mine = [p for p in prs if number is None or p.get("number") == number]
     return bool(mine) and not any(str((p.get("base") or {}).get("ref") or "") == branch for p in mine)
+
+
+def _head_of(pr: dict) -> tuple[str, str, str]:
+    """(head ref, head repository, head label) of a pull request; Unreadable when GitHub left one out
+    (a head repository deleted after the merge included: its runs cannot be matched)."""
+    head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+    ref = str(head.get("ref") or "")
+    full = str((head.get("repo") or {}).get("full_name") or "") if isinstance(head.get("repo"), dict) else ""
+    label = str(head.get("label") or "") or (f"{full.split('/')[0]}:{ref}" if full and ref else "")
+    if not ref or not full or ":" not in label:
+        raise Unreadable(f"#{pr.get('number')}: no head branch or head repository")
+    return ref, full, label
+
+
+def _on_head(run: dict, ref: str, full: str) -> bool:
+    """The run was made on the pull request's own head branch in its own head repository (TODO 41)."""
+    repo = run.get("head_repository")
+    return (run.get("head_branch") == ref and isinstance(repo, dict)
+            and str(repo.get("full_name") or "").lower() == full.lower())
+
+
+CLOSE_MARGIN = timedelta(minutes=10)   # a run started by an event just before a close may be created just after it
+
+
+def _sibling_before(get_page, repo: str, label: str, number, branch: str, sha: str, run: dict) -> dict | None:
+    """The first other pull request from the same head (any state) whose runs could be the deciding
+    run, or None. It counts when:
+    - it is, or ever was (base_ref_changed), into a branch other than `branch`;
+    - it was created at or before the run;
+    - it is open, or its head at close was `sha`, or it closed less than CLOSE_MARGIN before the run.
+    A missing time or head counts: never a pass on a guess. Events are read only for pull requests
+    that pass the time tests."""
+    at = _ts(run.get("created_at"))
+    q = urllib.parse.urlencode({"state": "all", "head": label, "per_page": 100})
+    for p in _pages(get_page, f"/repos/{repo}/pulls?{q}"):
+        if p.get("number") == number or str((p.get("head") or {}).get("label") or label) != label:
+            continue
+        opened, closed = _ts(p.get("created_at")), _ts(p.get("closed_at"))
+        if at is not None and opened is not None and opened > at:
+            continue
+        frozen = str((p.get("head") or {}).get("sha") or "")
+        if (at is not None and closed is not None and frozen and frozen != sha and at > closed + CLOSE_MARGIN):
+            continue
+        if str((p.get("base") or {}).get("ref") or "") != branch or _last_retarget(get_page, repo, p.get("number")) is not None:
+            return p
+    return None
 
 
 def _last_retarget(get_page, repo: str, number) -> datetime | None:
@@ -118,7 +173,8 @@ def _last_retarget(get_page, repo: str, number) -> datetime | None:
     return last
 
 
-def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, number=None) -> str:
+def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, number=None, pr: dict | None = None,
+                 why: list[str] | None = None) -> str:
     """The real "Final verdict" of a pull request head, from the Actions jobs of its newest gate run:
     PASS, or what it was instead (NONE no gate run, OTHER_BASE only runs for another base branch,
     RUNNING, DRAFT, MISSING no outer job we know, FAIL, CANCELLED, ...).
@@ -128,12 +184,21 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
     branch, and a branch other than the default branch is not protected, so a run made while the
     pull request targeted another branch (then retargeted to the default branch, which starts no run)
     proves nothing. Such a run is left out when its pull_requests field names another base, or when
-    it was created before the pull request's last base change."""
+    it was created before the pull request's last base change.
+
+    With pr as well (the nightly, 4.0.0-beta.5 TODO 41 and 42): only runs on the pull request's own
+    head branch and repository count, and a PASS needs its deciding run older than every other pull
+    request from that head into another branch (SIBLING; `why` gets that pull request)."""
     runs = _gate_runs(get_page, repo, sha, "pull_request")
     if not runs:
         return "NONE"
+    head = _head_of(pr) if (branch is not None and pr is not None) else None
     if branch is not None:
         found = len(runs)
+        if head is not None:
+            runs = [r for r in runs if _on_head(r, head[0], head[1])]
+            if not runs:
+                return "OTHER_HEAD"
         runs = [r for r in runs if not _for_other_base(r, branch, number)]
         if number is not None and runs:
             moved = _last_retarget(get_page, repo, number)
@@ -153,6 +218,12 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
         if first is None:
             first = verdict
         if verdict not in NOT_FINAL:
+            if verdict == "PASS" and head is not None:
+                other = _sibling_before(get_page, repo, head[2], number, branch, sha, run)
+                if other is not None:
+                    if why is not None:
+                        why.append(f"#{other.get('number')} into {(other.get('base') or {}).get('ref')}")
+                    return "SIBLING"
             return verdict
     return first
 
@@ -202,6 +273,10 @@ def push_run_shas(get_page, repo: str, branch: str, since: datetime) -> tuple[se
 
 WHY = {"NONE": "no gate run",
        "OTHER_BASE": "its only gate runs were made for another base branch (the pull request was retargeted after them)",
+       "OTHER_HEAD": "its only gate runs on that commit were made on another branch or repository",
+       "SIBLING": ("its deciding gate run was made after another pull request from the same head into a branch "
+                   "other than the default was opened, so the run may be that pull request's (open such a pull "
+                   "request after the merge)"),
        "RUNNING": "gate still running", "DRAFT": "a draft run only, never the full gate",
        "MISSING": f"no '{FINAL}' job in the gate run", "FAIL": f"the gate's '{FINAL}' failed",
        "CANCELLED": "the gate run was cancelled", "SKIPPED": f"the gate's '{FINAL}' was skipped"}
@@ -279,8 +354,9 @@ def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS, source: s
         if not sha:
             infra.append(f"pull request #{num}: no head commit")
             continue
+        why: list[str] = []
         try:
-            v = head_verdict(get_page, repo, sha, branch, num)
+            v = head_verdict(get_page, repo, sha, branch, num, p, why)
         except Unreadable as exc:
             infra.append(f"pull request #{num}: {exc}")
             continue
@@ -292,7 +368,8 @@ def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS, source: s
         if v == "RUNNING":
             notes.append(f"#{num} merged while its gate run was still running; checked again next night")
             continue
-        not_from_gate.append(f"#{num} head {sha[:12]} merged {str(p.get('merged_at'))[:16]}: {WHY.get(v, v.lower())}")
+        not_from_gate.append(f"#{num} head {sha[:12]} merged {str(p.get('merged_at'))[:16]}: {WHY.get(v, v.lower())}"
+                             + (f" ({why[0]})" if why else ""))
     try:
         with_run, complete = push_run_shas(get_page, repo, branch, cutoff - timedelta(days=1)) if updates else (set(), True)
     except Unreadable as exc:

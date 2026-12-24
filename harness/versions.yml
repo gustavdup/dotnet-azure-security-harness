@@ -83,6 +83,12 @@ components:
       updated_by: docker-scanners, latest_from: { github_release: anchore/syft },
       advisories: { ecosystem: go, package: github.com/anchore/syft },
       reason: "Run by the release workflow only: the CycloneDX SBOM of the harness image (harness/README.md#releasing-the-harness)" }
+  - { id: agent-base, name: Self-improvement agent container (.NET SDK on Ubuntu 26.04), type: scanner-image,
+      pinned_in: harness/images/agent-base/Dockerfile, updated_by: docker-scanners, latest_from: none,
+      reason: "The image the AI command line runs in (si-roles, si-code, si-review; egress.py). A floating tag (10.0-resolute, Ubuntu 26.04, the release of ubuntu-latest): Dependabot's docker job moves its digest. Its Ubuntu release must match the runner's (egress.py checks)" }
+  - { id: egress-proxy, name: Self-improvement egress proxy (Python), type: scanner-image,
+      pinned_in: harness/images/egress-proxy/Dockerfile, updated_by: docker-scanners, latest_from: none,
+      reason: "Runs harness/lib/harnesslib/selfimprove/egressproxy.py (standard library only), the agent container's one way out. Dependabot's docker job moves its digest" }
 
   # ---------------------------------------------------------------- Python
   - { id: harness-requirements, name: Harness engine (harness/requirements.txt), type: python-requirements,
@@ -100,6 +106,12 @@ components:
       latest_from: dotnet, reason: "Dependabot does not update global.json; EST-02 and PR-09 check it too" }
   - { id: ubuntu-24.04, name: Runner image, type: runner, pinned: ubuntu-24.04, updated_by: manual, latest_from: none,
       reason: "A label, not a version. GitHub updates the image weekly. Move to the next LTS label by hand" }
+  - { id: ubuntu-26.04, name: Runner image of the AI jobs (HARNESS_AGENT_RUNNER pinned), type: runner, pinned: ubuntu-26.04,
+      updated_by: manual, latest_from: none,
+      reason: "The release of the agent image (harness/images/agent-base); HARNESS_AGENT_RUNNER accepts it besides ubuntu-latest. Move both together by hand" }
+  - { id: ubuntu-latest, name: Runner image of the AI jobs (HARNESS_AGENT_RUNNER default), type: runner, pinned: ubuntu-latest,
+      updated_by: manual, latest_from: none,
+      reason: "si-roles, si-code and si-review run on the repo variable HARNESS_AGENT_RUNNER (default ubuntu-latest). When the label moves to a new Ubuntu release, the jobs stop until a person moves harness/images/agent-base to it (egress.py)" }
   - { id: bicep-cli, name: Bicep CLI, type: tool, pinned: v0.49.2, updated_by: manual,
       latest_from: { github_release: Azure/bicep },
       reason: "Installed by the operator (az bicep install --version, SETUP-GUIDE 0.4); no Dependabot support" }

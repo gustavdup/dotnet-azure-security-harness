@@ -172,6 +172,10 @@ jobs:
       text_providers: ${{ steps.providers.outputs.text }}
       code_provider: ${{ steps.providers.outputs.code }}
       code_engine: ${{ steps.providers.outputs.engine }}
+      # 4.0.0-beta.5: the runner of the AI jobs (HARNESS_AGENT_RUNNER, validated) and the hosts their agent
+      # container may reach (harness/config/egress.yml; never a GitHub host).
+      agent_runner: ${{ steps.switch.outputs.agent_runner }}
+      egress_hosts: ${{ steps.switch.outputs.egress_hosts }}
     steps:
       - # The settings are read from the default branch only (plan 3.3): never a pull request's.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,6 +223,8 @@ jobs:
         id: switch
         env:
           GH_API_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_RUNNER: ${{ vars.HARNESS_AGENT_RUNNER }}
+          HARNESS_SI_FOUNDRY_RESOURCE: ${{ vars.HARNESS_SI_FOUNDRY_RESOURCE }}
         run: python -m harnesslib self-improve switch --github-output
       - # What this run does, from the event's facts only (names, numbers, branch prefixes), passed
         # through env: a title, a body or a branch name never reaches the shell as code.
@@ -651,7 +657,9 @@ jobs:
   si-roles:
     needs: [si-switch, si-triage]
     if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-triage.outputs.issues != ''
-    runs-on: ubuntu-24.04
+    # 4.0.0-beta.5: the AI jobs run on HARNESS_AGENT_RUNNER as si-switch validated it (default ubuntu-latest;
+    # a harness-agent-* label is for the 4.1 self-hosted runners).
+    runs-on: ${{ needs.si-switch.outputs.agent_runner }}
     timeout-minutes: 100   # three role calls of up to 30 minutes each (providers.base.RoleCall.timeout_s), plus setup
     environment: harness-self-improve
     strategy:
@@ -670,6 +678,9 @@ jobs:
       HARNESS_SI_COPILOT_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && secrets.HARNESS_SI_COPILOT_TOKEN || '' }}
       HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
       GITHUB_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && github.token || '' }}
+      # The AI command line runs only in the agent container (harness/lib/harnesslib/selfimprove/egress.py).
+      HARNESS_SI_EGRESS: container
+      SI_EGRESS_LEG: ${{ matrix.issue }}
     steps:
       - # The settings are read from the default branch only (plan 3.3): never a pull request's.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -791,6 +802,17 @@ jobs:
           ref: ${{ github.event.repository.default_branch || github.ref_name }}
           path: si-read
           persist-credentials: false
+      - # The agent container's only way out: an internal Docker network and the allowlist proxy (the AI
+        # provider's hosts only, never GitHub). Startup checks prove it before any AI call (exit 3 otherwise).
+        name: "Egress: networks and proxy"
+        if: steps.live.outputs.enabled == 'on'
+        env:
+          PROVIDERS: ${{ needs.si-switch.outputs.text_providers }}
+          HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
+        run: |
+          set -euo pipefail
+          echo "agent image: $AGENT_BASE_IMAGE; proxy image: $EGRESS_PROXY_IMAGE"
+          python -m harnesslib.selfimprove.egress up --state "$RUNNER_TEMP/egress" --role text --providers "$PROVIDERS"
       - name: create_issue, review_issue, plan
         id: roles
         if: steps.live.outputs.enabled == 'on'
@@ -815,6 +837,11 @@ jobs:
             case "$rc" in 0|1) ;; *) worst=$rc ;; esac
           done
           echo "rc=$worst" >> "$GITHUB_OUTPUT"
+      - # Always: the containers and networks of this job are removed by name (never a prune: the daemon is
+        # shared), the job summary lists the outbound connections, and a refused host fails the job (exit 2).
+        name: "Egress: teardown and log"
+        if: always()
+        run: python -m harnesslib.selfimprove.egress down --state "$RUNNER_TEMP/egress"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1083,7 +1110,9 @@ jobs:
     if: >-
       always() && needs.si-switch.outputs.enabled == 'on' && needs.si-switch.outputs.code_engine == 'runner'
       && (needs.si-triage.outputs.issues || needs.si-switch.outputs.issues || needs.si-judge.outputs.fix_issues || needs.si-publish.outputs.fix_issues || '') != ''
-    runs-on: ubuntu-24.04
+    # 4.0.0-beta.5: the AI jobs run on HARNESS_AGENT_RUNNER as si-switch validated it (default ubuntu-latest;
+    # a harness-agent-* label is for the 4.1 self-hosted runners).
+    runs-on: ${{ needs.si-switch.outputs.agent_runner }}
     timeout-minutes: 90
     environment: harness-self-improve
     strategy:
@@ -1106,6 +1135,9 @@ jobs:
       # Only provider copilot gets the job token (read-only here); the runner refuses any other
       # GitHub credential in this job (the App key, the agent token, GH_TOKEN).
       GITHUB_TOKEN: ${{ needs.si-switch.outputs.code_provider == 'copilot' && github.token || '' }}
+      # The AI command line, and every command it runs, run only in the agent container (egress.py).
+      HARNESS_SI_EGRESS: container
+      SI_EGRESS_LEG: ${{ matrix.issue }}
     steps:
       - # SI-4: a leg for an issue where nothing started in this run (decide said start=no) does
         # nothing, quietly: the si-start artifact is looked up first, never downloaded when missing.
@@ -1204,19 +1236,19 @@ jobs:
           case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
       - # The code call sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, and Claude Code then needs bubblewrap to
-        # isolate the commands it runs. Ubuntu 24.04 limits unprivileged user namespaces, which bubblewrap
+        # isolate the commands it runs. Ubuntu (24.04 and later) limits unprivileged user namespaces, which bubblewrap
         # uses; this throwaway runner allows them. A sandbox that still does not start stops the job here.
         name: Command sandbox for the code call (bubblewrap)
         if: contains(needs.si-switch.outputs.code_provider, 'claude') || contains(needs.si-switch.outputs.code_provider, 'foundry')
         run: |
           set -euo pipefail
-          inst() { sudo apt-get install -y -qq --no-install-recommends bubblewrap >/dev/null; }
+          inst() { sudo apt-get install -y -qq --no-install-recommends bubblewrap socat >/dev/null; }
           inst || { sudo apt-get update -qq >/dev/null && inst; }
           probe() { bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all --die-with-parent true; }
-          if ! probe 2>/dev/null; then
-            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 && echo "user namespaces allowed for bubblewrap"
-            probe || { echo "::error title=sandbox::bubblewrap cannot start on this runner; the code call needs it"; exit 3; }
-          fi
+          # The agent container (AppArmor unconfined, egress.py) starts bubblewrap from inside: user
+          # namespaces must be allowed for unconfined processes on this throwaway runner too.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 && echo "user namespaces allowed for bubblewrap"
+          probe || { echo "::error title=sandbox::bubblewrap cannot start on this runner; the code call needs it"; exit 3; }
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
         if: contains(needs.si-switch.outputs.code_provider, 'foundry')
@@ -1262,6 +1294,33 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: ${{ steps.sdk.outputs.file }}
+      - # Prefetch (before any AI call): the packages the parent commit uses. NuGet restores in a container
+        # with no credential (the parent may hold an earlier attempt's code), npm with --ignore-scripts, the
+        # harness repo's Python wheels hash-pinned. The agent container mounts them read-only.
+        name: Prefetch
+        if: steps.parent.outputs.sha != '' && steps.live.outputs.enabled == 'on'
+        run: |
+          set -euo pipefail
+          sln=""
+          if app=$(python -P -m harnesslib app-env 2>/dev/null); then
+            root=$(sed -n 's/^APP_ROOT=//p' <<< "$app"); sol=$(sed -n 's/^APP_SOLUTION=//p' <<< "$app")
+            if [ -n "$sol" ]; then sln="${root:+$root/}$sol"; fi
+          fi
+          args=(--work "$GITHUB_WORKSPACE/si-work" --out "$RUNNER_TEMP/si-deps" --solution "$sln")
+          if [ "$HARNESS_CENTRAL" = 1 ]; then args+=(--python); fi
+          echo "agent image: $AGENT_BASE_IMAGE"
+          python -m harnesslib.selfimprove.egress prefetch "${args[@]}"
+      - # The agent container's only way out: an internal Docker network and the allowlist proxy (the AI
+        # provider's hosts only, never GitHub). Startup checks prove it before any AI call (exit 3 otherwise).
+        name: "Egress: networks and proxy"
+        if: steps.parent.outputs.sha != '' && steps.live.outputs.enabled == 'on'
+        env:
+          PROVIDERS: ${{ needs.si-switch.outputs.code_provider }}
+          HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.code_provider, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
+        run: |
+          set -euo pipefail
+          echo "agent image: $AGENT_BASE_IMAGE; proxy image: $EGRESS_PROXY_IMAGE"
+          python -m harnesslib.selfimprove.egress up --state "$RUNNER_TEMP/egress" --role code --providers "$PROVIDERS" --deps "$RUNNER_TEMP/si-deps" --systempaths-unconfined
       - name: Code (AI; the only output is a patch file)
         id: code
         if: steps.parent.outputs.sha != '' && steps.live.outputs.enabled == 'on'
@@ -1284,6 +1343,11 @@ jobs:
           rc=$?
           cp "$s/parent" "$RUNNER_TEMP/patch/parent"
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
+      - # Always: the containers and networks of this job are removed by name (never a prune: the daemon is
+        # shared), the job summary lists the outbound connections, and a refused host fails the job (exit 2).
+        name: "Egress: teardown and log"
+        if: always()
+        run: python -m harnesslib.selfimprove.egress down --state "$RUNNER_TEMP/egress"
       - # A started task whose code step failed or never ran (the command line, the parent commit, a
         # crash) still hands over: this facts file tells the push job (no AI, the App's token) to stop
         # the task with the reason. The code command writes its own when it could say more.
@@ -1866,7 +1930,9 @@ jobs:
   si-review:
     needs: [si-switch, si-judge]
     if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-judge.outputs.review_issues != ''
-    runs-on: ubuntu-24.04
+    # 4.0.0-beta.5: the AI jobs run on HARNESS_AGENT_RUNNER as si-switch validated it (default ubuntu-latest;
+    # a harness-agent-* label is for the 4.1 self-hosted runners).
+    runs-on: ${{ needs.si-switch.outputs.agent_runner }}
     timeout-minutes: 45
     environment: harness-self-improve
     permissions:
@@ -1880,6 +1946,8 @@ jobs:
       HARNESS_SI_COPILOT_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && secrets.HARNESS_SI_COPILOT_TOKEN || '' }}
       HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
       GITHUB_TOKEN: ${{ contains(needs.si-switch.outputs.text_providers, 'copilot') && github.token || '' }}
+      # The AI command line runs only in the agent container (egress.py).
+      HARNESS_SI_EGRESS: container
     steps:
       - # The settings are read from the default branch only (plan 3.3): never a pull request's.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1957,6 +2025,17 @@ jobs:
         with:
           name: si-review-task
           path: ${{ runner.temp }}/review
+      - # The agent container's only way out: an internal Docker network and the allowlist proxy (the AI
+        # provider's hosts only, never GitHub). Startup checks prove it before any AI call (exit 3 otherwise).
+        name: "Egress: networks and proxy"
+        if: steps.live.outputs.enabled == 'on'
+        env:
+          PROVIDERS: ${{ needs.si-switch.outputs.text_providers }}
+          HARNESS_SI_FOUNDRY_RESOURCE: ${{ contains(needs.si-switch.outputs.text_providers, 'foundry') && vars.HARNESS_SI_FOUNDRY_RESOURCE || '' }}
+        run: |
+          set -euo pipefail
+          echo "agent image: $AGENT_BASE_IMAGE; proxy image: $EGRESS_PROXY_IMAGE"
+          python -m harnesslib.selfimprove.egress up --state "$RUNNER_TEMP/egress" --role text --providers "$PROVIDERS"
       - name: Review (AI; reads the diff, writes nothing)
         id: review
         if: steps.live.outputs.enabled == 'on'
@@ -1968,6 +2047,11 @@ jobs:
           bash "$HARNESS_HOME/bin/ai-role.sh" review "$d/task-local.json" "$RUNNER_TEMP/out/review.json"
           rc=$?
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac
+      - # Always: the containers and networks of this job are removed by name (never a prune: the daemon is
+        # shared), the job summary lists the outbound connections, and a refused host fails the job (exit 2).
+        name: "Egress: teardown and log"
+        if: always()
+        run: python -m harnesslib.selfimprove.egress down --state "$RUNNER_TEMP/egress"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

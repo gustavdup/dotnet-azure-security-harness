@@ -316,11 +316,12 @@ def changes_of(ctx) -> tuple[list, list]:
 def events_of(ctx) -> tuple[list, str]:
     """([(label, text)], error): the title, the body and every commit message of the pull request.
     error is set (and the messages are missing) when the commit list cannot be read."""
-    from . import ApiError, agentpr
+    from .. import prclass
+    from ..ghread import ApiError
     pr = ctx.pr
     events = [("the pull request title", str(pr.get("title") or "")), ("the pull request body", str(pr.get("body") or ""))]
     try:
-        listed = agentpr.commits(ctx.gh, ctx.repo_name, ctx.number)
+        listed = prclass.commits(ctx.gh, ctx.repo_name, ctx.number)
     except ApiError as exc:
         return events, f"the commit messages could not be read ({exc})"
     for c in listed:

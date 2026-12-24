@@ -103,7 +103,11 @@ def export(repo, rev: str, dest) -> list:
         if mode == "120000":
             link = data[sha].decode("utf-8", "surrogateescape")
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), link))
-            if link.startswith("/") or resolved == ".." or resolved.startswith("../"):
+            parts = [x for x in link.split("/") if x not in ("", ".")]
+            named = next((i for i, x in enumerate(parts) if x != ".."), len(parts))
+            # A `..` after a named part can climb out through another symlink (a/b/up -> ../.., then
+            # a/b/up/../..): the text says inside, the file system says outside (review of #330, S5).
+            if link.startswith("/") or resolved == ".." or resolved.startswith("../") or ".." in parts[named:]:
                 findings.append(Finding(path, "symlink_outside", f"points to {link[:200]}"))
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +115,8 @@ def export(repo, rev: str, dest) -> list:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data[sha])
-        os.chmod(target, 0o755 if mode == "100755" else 0o644)
+        # Owner only (the export is read by this process alone); the executable bit follows git.
+        os.chmod(target, 0o700 if mode == "100755" else 0o600)
     return findings
 
 

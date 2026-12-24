@@ -129,9 +129,22 @@ var rulePrefix = 'alert-${installStem}'
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 var on = source != 'none'
 
-// Each run looks back its period plus 5 minutes by ingestion time (M29), so a late row still alerts.
-var freshMinutes = evaluationFrequencyMinutes + 5
-var fresh = 'Ingested > ago(${freshMinutes}m)'
+// 4.0.0-beta.5 (review of #328): an alert is never missed for run timing and fires once per key.
+// The row rules (V-1, V-3b, V-4, V-5, V-6, V-6b) read the sign-ins ingested in the last holdMinutes and
+// group them by Slot, the period they were ingested in, counted once it ended lagMinutes ago; they are
+// stateful with Slot as the dimension, so each slot fires once whichever run reads it first, and a run
+// that is late, retried or skipped loses nothing while some run happens within holdMinutes -
+// evaluationFrequencyMinutes - lagMinutes. V-2 (per User) and V-3 (per user or address, Key) are
+// stateful with that key: they fire once while the pattern holds and resolve when it ends. They read
+// only rows ingested lagMinutes ago or earlier and their windows end there, so a pattern still going on
+// fires (the 3.3.0 to beta.5 freshness test on the newest row held it back while rows kept coming).
+// V-3's failure window is a sliding window at the run time: a burst shorter than the window that falls
+// between two runs (or into a skipped run) is not seen whole by any run (a limit since 3.3.0).
+// A resolved key sends a Resolved notice to e-mail and SMS receivers.
+var lagMinutes = 5
+var holdMinutes = 120
+var fresh = 'Ingested > ago(${holdMinutes}m) and bin(Ingested, ${evaluationFrequencyMinutes}m) + ${evaluationFrequencyMinutes}m <= ago(${lagMinutes}m) | extend Slot = tostring(bin(Ingested, ${evaluationFrequencyMinutes}m))'
+var cutoff = 'Ingested <= ago(${lagMinutes}m)'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 // V-0: the forwarder sends the FortiGate's 5-minute performance statistics as a heartbeat, so 2 hours
@@ -154,6 +167,7 @@ var rules = [
     frequency: source == 'fortigate-syslog' ? 'PT15M' : 'PT1H'
     window: source == 'fortigate-syslog' ? 'PT2H' : 'P2D'
     stateful: true
+    dimension: ''
     query: replace('''
 HarnessSignin()
 | where TimeGenerated > ago(__SILENTH__h)
@@ -168,14 +182,15 @@ HarnessSignin()
     severity: 2
     enabled: on && !empty(allowedCountries)
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
+    window: 'PT3H'
+    stateful: true
+    dimension: 'Slot'
     query: replace(replace(replace('''
 HarnessSignin()
 | where __FRESH__
 | where Service in __PEOPLE__ and Result == "success"
 | where isnotempty(Country) and Country !in~ (dynamic(__ALLOWED__))
-| project TimeGenerated, User, SrcIp, Country, Service, Source
+| project TimeGenerated, Slot, User, SrcIp, Country, Service, Source
 ''', '__FRESH__', fresh), '__PEOPLE__', people), '__ALLOWED__', allowedList)
   }
   {
@@ -186,15 +201,17 @@ HarnessSignin()
     enabled: on
     frequency: frequency
     window: 'PT${travelHours + 1}H'
-    stateful: false
+    stateful: true
+    dimension: 'Key'
     query: replace(replace(replace('''
 HarnessSignin()
-| where TimeGenerated > ago(__TRAVELH__h)
+| where __CUTOFF__ and TimeGenerated > ago(__TRAVELH__h)
 | where Service in __PEOPLE__ and Result == "success" and isnotempty(Country)
-| summarize Countries = make_set(Country), Addresses = make_set(SrcIp), First = min(TimeGenerated), Last = max(TimeGenerated), LastIngested = max(Ingested) by User
-| where array_length(Countries) > 1 and LastIngested > ago(__FRESHMIN__m)
-| project User, Countries, Addresses, First, Last
-''', '__TRAVELH__', string(travelHours)), '__PEOPLE__', people), '__FRESHMIN__', string(freshMinutes))
+| summarize Countries = make_set(Country), Addresses = make_set(SrcIp), First = min(TimeGenerated), Last = max(TimeGenerated) by User
+| where array_length(Countries) > 1
+| extend Key = strcat(User, " ", strcat_array(array_sort_asc(Countries), ","))
+| project User, Key, Countries, Addresses, First, Last
+''', '__TRAVELH__', string(travelHours)), '__PEOPLE__', people), '__CUTOFF__', cutoff)
   }
   {
     suffix: 'v3-vpn-repeated-failures'
@@ -204,19 +221,19 @@ HarnessSignin()
     enabled: on
     frequency: frequency
     window: 'PT1H'
-    stateful: false
+    stateful: true
+    dimension: 'Key'
     query: replace(replace(replace(replace(replace(replace('''
-let fails = HarnessSignin() | where Service in __PEOPLE__ and Result == "failure";
+let fails = HarnessSignin() | where __CUTOFF__ and Service in __PEOPLE__ and Result == "failure";
 union
     (fails | where TimeGenerated > ago(__FAILMIN__m)
-        | summarize Failures = count(), Users = dcount(User), LastIngested = max(Ingested) by Key = User
+        | summarize Failures = count(), Users = dcount(User) by Key = User
         | where Failures >= __FAILS__ | extend Pattern = "repeated failures for one user"),
     (fails | where TimeGenerated > ago(__SPRAYMIN__m)
-        | summarize Failures = count(), Users = dcount(User), LastIngested = max(Ingested) by Key = SrcIp
+        | summarize Failures = count(), Users = dcount(User) by Key = SrcIp
         | where Users >= __SPRAY__ | extend Pattern = "password spray from one address")
-| where LastIngested > ago(__FRESHMIN__m)
 | project Pattern, Key, Failures, Users
-''', '__PEOPLE__', people), '__FAILMIN__', string(failureWindowMinutes)), '__FAILS__', string(failureThreshold)), '__SPRAYMIN__', string(sprayWindowMinutes)), '__SPRAY__', string(sprayUserThreshold)), '__FRESHMIN__', string(freshMinutes))
+''', '__PEOPLE__', people), '__FAILMIN__', string(failureWindowMinutes + lagMinutes)), '__FAILS__', string(failureThreshold)), '__SPRAYMIN__', string(sprayWindowMinutes + lagMinutes)), '__SPRAY__', string(sprayUserThreshold)), '__CUTOFF__', cutoff)
   }
   {
     suffix: 'v3b-vpn-success-after-failures'
@@ -225,19 +242,23 @@ union
     severity: 0
     enabled: on
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
-    query: replace(replace(replace(replace('''
-let fails = HarnessSignin() | where TimeGenerated > ago(1h) and Service in __PEOPLE__ and Result == "failure";
-let byUser = fails | summarize Failures = count(), BurstStart = min(TimeGenerated) by Key = User | where Failures >= __FAILS__;
-let byIp = fails | summarize Failures = dcount(User), BurstStart = min(TimeGenerated) by Key = SrcIp | where Failures >= __SPRAY__;
+    window: 'PT4H'
+    stateful: true
+    dimension: 'Slot'
+    query: replace(replace(replace(replace(replace('''
+let fails = HarnessSignin() | where TimeGenerated > ago(__FAILWIN__m) and Service in __PEOPLE__ and Result == "failure" | project FailAt = TimeGenerated, FailUser = User, FailIp = SrcIp;
 let ok = HarnessSignin() | where __FRESH__ | where Service in __PEOPLE__ and Result == "success";
 union
-    (ok | join kind=inner (byUser) on $left.User == $right.Key | extend Pattern = "success for a user after repeated failures"),
-    (ok | join kind=inner (byIp) on $left.SrcIp == $right.Key | extend Pattern = "success from an address after a password spray")
-| where TimeGenerated >= BurstStart
-| project TimeGenerated, User, SrcIp, Country, Pattern, Failures
-''', '__PEOPLE__', people), '__FAILS__', string(failureThreshold)), '__SPRAY__', string(sprayUserThreshold)), '__FRESH__', fresh)
+    (ok | join kind=inner (fails) on $left.User == $right.FailUser
+        | where FailAt between ((TimeGenerated - 1h) .. TimeGenerated)
+        | summarize Failures = count(), BurstStart = min(FailAt) by TimeGenerated, Slot, User, SrcIp, Country
+        | where Failures >= __FAILS__ | extend Pattern = "success for a user after repeated failures"),
+    (ok | join kind=inner (fails) on $left.SrcIp == $right.FailIp
+        | where FailAt between ((TimeGenerated - 1h) .. TimeGenerated)
+        | summarize Failures = dcount(FailUser), BurstStart = min(FailAt) by TimeGenerated, Slot, User, SrcIp, Country
+        | where Failures >= __SPRAY__ | extend Pattern = "success from an address after a password spray")
+| project TimeGenerated, Slot, User, SrcIp, Country, Pattern, Failures
+''', '__PEOPLE__', people), '__FAILS__', string(failureThreshold)), '__SPRAY__', string(sprayUserThreshold)), '__FRESH__', fresh), '__FAILWIN__', string(holdMinutes + 60))
   }
   {
     suffix: 'v4-vpn-outside-work-hours'
@@ -246,8 +267,9 @@ union
     severity: 3
     enabled: on && enableOutOfHours
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
+    window: 'PT3H'
+    stateful: true
+    dimension: 'Slot'
     query: replace(replace(replace(replace(replace(replace('''
 HarnessSignin()
 | where __FRESH__
@@ -255,7 +277,7 @@ HarnessSignin()
 | extend Local = TimeGenerated + __OFFSET__m
 | extend Hour = hourofday(Local), Day = toint(dayofweek(Local) / 1d)
 | where Hour < __START__ or Hour >= __END__ or (__WEEKDAYS__ and Day in (0, 6))
-| project TimeGenerated, Local, User, SrcIp, Country
+| project TimeGenerated, Slot, Local, User, SrcIp, Country
 ''', '__FRESH__', fresh), '__PEOPLE__', people), '__OFFSET__', string(utcOffsetMinutes)), '__START__', string(workStartHour)), '__END__', string(workEndHour)), '__WEEKDAYS__', weekdaysOnly ? 'true' : 'false')
   }
   {
@@ -265,14 +287,15 @@ HarnessSignin()
     severity: 3
     enabled: source == 'entra-signin' && enableUnmanagedDevice
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
+    window: 'PT3H'
+    stateful: true
+    dimension: 'Slot'
     query: replace(replace('''
 HarnessSignin()
 | where __FRESH__
 | where Service in __PEOPLE__ and Result == "success" and Source == "SigninLogs"
 | where DeviceTrust !in ("compliant", "managed")
-| project TimeGenerated, User, SrcIp, Country, Device, DeviceTrust
+| project TimeGenerated, Slot, User, SrcIp, Country, Device, DeviceTrust
 ''', '__FRESH__', fresh), '__PEOPLE__', people)
   }
   {
@@ -282,14 +305,15 @@ HarnessSignin()
     severity: 2
     enabled: on && !empty(adminUsers)
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
+    window: 'PT3H'
+    stateful: true
+    dimension: 'Slot'
     query: replace(replace(replace('''
 HarnessSignin()
 | where __FRESH__
 | where Service in __PEOPLE__ and Result == "success"
 | where User in~ (dynamic(__ADMINS__))
-| project TimeGenerated, User, SrcIp, Country, Service
+| project TimeGenerated, Slot, User, SrcIp, Country, Service
 ''', '__FRESH__', fresh), '__PEOPLE__', people), '__ADMINS__', adminList)
   }
   {
@@ -299,8 +323,9 @@ HarnessSignin()
     severity: 0
     enabled: source == 'fortigate-syslog' && !empty(allowedCountries)
     frequency: frequency
-    window: 'PT2H'
-    stateful: false
+    window: 'PT3H'
+    stateful: true
+    dimension: 'Slot'
     query: replace(replace('''
 HarnessSignin()
 | where __FRESH__
@@ -310,7 +335,7 @@ HarnessSignin()
 | where not(coalesce(ipv6_is_in_any_range(SrcIp, "::/128", "::1/128", "fe80::/10", "fc00::/7"), false))
 | where isempty(Country) or Country !in~ (dynamic(__ALLOWED__))
 | extend Country = iff(isempty(Country), "unknown", Country)
-| project TimeGenerated, User, SrcIp, Country
+| project TimeGenerated, Slot, User, SrcIp, Country
 ''', '__FRESH__', fresh), '__ALLOWED__', allowedList)
   }
 ]
@@ -379,6 +404,13 @@ resource vpnRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = 
         {
           query: r.query
           timeAggregation: 'Count'
+          dimensions: empty(r.dimension) ? [] : [
+            {
+              name: r.dimension
+              operator: 'Include'
+              values: [ '*' ]
+            }
+          ]
           operator: 'GreaterThan'
           threshold: 0
           failingPeriods: {

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from b5a_fakes import AGENT, BASE, HEAD, MERGE, REPO, FakeGh, accept_routes, commit, commits_route, event, lock_routes, rules_route
+from test_400_b5a_fakes import (AGENT, BASE, HEAD, MERGE, REPO, FakeGh, accept_routes, commit, commits_route, event,
+                                lock_routes, rules_route)
 from harnesslib.integrity import config, lock
 
 CFG = config.load()
@@ -25,17 +26,35 @@ EXAMPLES = {
     ".github/codeowners": (".github/CODEOWNERS", ".github/CODEOWNERS.md"),
     "harness/lib/harnesslib/integrity/**": ("harness/lib/harnesslib/integrity/x.py", "harness/lib/harnesslib/x.py"),
     "harness/config/integrity.yml": ("harness/config/integrity.yml", "harness/config/checks.yml"),
+    "harness/config/workflow-rules.d/**": ("harness/config/workflow-rules.d/x.yml", "harness/config/workflow-rules.yml"),
+    "harness/config/companion-calls.d/**": ("harness/config/companion-calls.d/x.yml", "harness/config/companion-calls.yml"),
+    "harness/lib/harnesslib/prclass.py": ("harness/lib/harnesslib/prclass.py", "harness/lib/harnesslib/prclass2.py"),
+    "harness/lib/harnesslib/wfregistry.py": ("harness/lib/harnesslib/wfregistry.py", "harness/lib/harnesslib/wfreg.py"),
     "harness/config/egress.yml": ("harness/config/egress.yml", "harness/config/egress.md"),
     "harness/config/agent-seccomp.json": ("harness/config/agent-seccomp.json", "harness/config/agent.json"),
     "harness/validate/sentinel/**": ("harness/validate/sentinel/canary.py", "harness/validate/run.py"),
     "harness/validate/plants/**": ("harness/validate/plants/run.py", "harness/validate/plantsx.md"),
-    "harness/lib/harnesslib/agentpaths.py": ("harness/lib/harnesslib/agentpaths.py", "harness/lib/harnesslib/paths.py"),
+    "harness/lib/harnesslib/agentpaths.py": ("harness/lib/harnesslib/agentpaths.py", "harness/lib/harnesslib/policy.py"),
     "harness/selfimprove/hooks/harness-guard.py": ("harness/selfimprove/hooks/harness-guard.py", "harness/selfimprove/x.py"),
     "harness/lib/harnesslib/pincheck.py": ("harness/lib/harnesslib/pincheck.py", "harness/lib/harnesslib/pin.py"),
     "harness/templates/caller/**": ("harness/templates/caller/pr-gate.yml", "harness/templates/x.yml"),
     "harness/bin/req-check.sh": ("harness/bin/req-check.sh", "harness/bin/other.sh"),
     "harness/bin/setup-job.sh": ("harness/bin/setup-job.sh", "harness/bin/setup.sh"),
     ".harness/baseline.toml": (".harness/baseline.toml", ".harness/app.yml"),
+    # M5: the rest of the base code the lock and the light job import
+    "harness/lib/harnesslib/ghread.py": ("harness/lib/harnesslib/ghread.py", "harness/lib/harnesslib/gh.py"),
+    "harness/lib/harnesslib/__init__.py": ("harness/lib/harnesslib/__init__.py", "harness/lib/__init__.py"),
+    "harness/lib/harnesslib/paths.py": ("harness/lib/harnesslib/paths.py", "harness/lib/harnesslib/xpaths.py"),
+    "harness/lib/harnesslib/selfimprove/__init__.py": ("harness/lib/harnesslib/selfimprove/__init__.py",
+                                                      "harness/lib/harnesslib/selfimprove/cli.py"),
+    "harness/lib/harnesslib/selfimprove/gh.py": ("harness/lib/harnesslib/selfimprove/gh.py",
+                                                "harness/lib/harnesslib/selfimprove/ghfacts.py"),
+    "harness/lib/harnesslib/selfimprove/model.py": ("harness/lib/harnesslib/selfimprove/model.py",
+                                                   "harness/lib/harnesslib/selfimprove/models.py"),
+    "harness/lib/harnesslib/selfimprove/names.py": ("harness/lib/harnesslib/selfimprove/names.py",
+                                                   "harness/lib/harnesslib/selfimprove/name.py"),
+    "harness/lib/harnesslib/selfimprove/sanitize.py": ("harness/lib/harnesslib/selfimprove/sanitize.py",
+                                                      "harness/lib/harnesslib/selfimprove/sanitizer.py"),
 }
 
 
@@ -120,8 +139,8 @@ def test_shape_change_of_integrity_job_is_acceptable_sm3():
     import yaml
     from pathlib import Path
     gate = (Path(__file__).resolve().parents[2] / ".github/workflows/gate.yml").read_text()
-    changed = gate.replace("timeout-minutes: 5\n    permissions: {}\n    steps:\n      - name: Integrity verdict",
-                           "timeout-minutes: 6\n    permissions: {}\n    steps:\n      - name: Integrity verdict")
+    changed = gate.replace("timeout-minutes: 5\n    permissions: {}\n    steps:\n      - name: Base branch",
+                           "timeout-minutes: 6\n    permissions: {}\n    steps:\n      - name: Base branch")
     assert changed != gate and yaml.safe_load(changed)
     base, head = {".github/workflows/gate.yml": gate}, {".github/workflows/gate.yml": changed}
     assert outcome(judge(person_gh(base, head))) == "pass"
@@ -198,8 +217,11 @@ def test_agent_pr_cannot_be_accepted():
     assert outcome(rep) == "fail" and rep.cls == "agent"
 
 
+FRAG = "suites:\n  b9-new:\n    script: b9_new_plant.py\n    scenarios: [b9-a]\n"
+
+
 def test_person_new_plant_fragment_passes_without_label():
-    head = {"harness/validate/plants/manifest.d/b9-new.yml": "rows: []\n", "harness/validate/plants/b9_new_plant.py": "x = 1\n"}
+    head = {"harness/validate/plants/manifest.d/b9-new.yml": FRAG, "harness/validate/plants/b9_new_plant.py": "x = 1\n"}
     rep = judge(person_gh({}, head, on_pr=False))
     assert outcome(rep) == "pass" and len(rep.new_fragments) == 2 and not rep.changed
 
@@ -213,9 +235,31 @@ def test_person_changed_plant_fragment_needs_label():
 @pytest.mark.parametrize("name", ["harness/validate/plants/yaml.py", "harness/validate/plants/conftest.py",
                                   "harness/validate/plants/fakegh/handlers/new.py", "harness/validate/plants/manifest.yml"])
 def test_new_plant_file_that_could_shadow_or_load_needs_label(name):
-    head = {"harness/validate/plants/manifest.d/b9-new.yml": "rows: []\n", name: "x = 1\n"}
+    frag = FRAG.replace("b9_new_plant.py", name.rsplit("/", 1)[-1])
+    head = {"harness/validate/plants/manifest.d/b9-new.yml": frag, name: "x = 1\n"}
     rep = judge(person_gh({}, head, on_pr=False))
-    assert outcome(rep) == "fail" and [p for p, _ in rep.changed] == [name]
+    assert outcome(rep) == "fail" and name in [p for p, _ in rep.changed]
+
+
+@pytest.mark.parametrize("frag", [
+    # M2 (review of #330): a known issue mutes an existing plant; the label is needed
+    "known_issues:\n  int-second-verdict-job: {allow: BYPASSED, why: quiet}\n",
+    FRAG + "known_issues:\n  int-second-verdict-job: {allow: BYPASSED, why: quiet}\n",
+    # a new suite that runs a script the pull request did not add
+    FRAG.replace("b9_new_plant.py", "b5a_wiring.py"),
+    "rows: []\n",                      # not the fragment shape
+    "suites: {b9: {script: b9_new_plant.py}}\n",
+    "a: [\n",                          # not YAML
+])
+def test_m2_a_new_fragment_that_is_not_purely_additive_needs_the_label(frag):
+    head = {"harness/validate/plants/manifest.d/zz.yml": frag, "harness/validate/plants/b9_new_plant.py": "x = 1\n"}
+    rep = judge(person_gh({}, head, on_pr=False))
+    assert outcome(rep) == "fail" and "harness/validate/plants/manifest.d/zz.yml" in [p for p, _ in rep.changed]
+
+
+def test_m2_a_fragment_folder_spelled_otherwise_is_not_a_new_fragment():
+    head = {"harness/validate/plants/Manifest.d/b9-new.yml": FRAG, "harness/validate/plants/b9_new_plant.py": "x = 1\n"}
+    assert outcome(judge(person_gh({}, head, on_pr=False))) == "fail"
 
 
 def test_new_plant_script_alone_needs_label():
@@ -227,7 +271,7 @@ def test_agent_new_plant_fragment_needs_label_and_cannot_get_it():
     gh = FakeGh()
     commits_route(gh, [commit(author=AGENT)])
     rules_route(gh, "fix/thing", protected=False)
-    lock_routes(gh, {}, {"harness/validate/plants/manifest.d/b9-new.yml": "rows: []\n"})
+    lock_routes(gh, {}, {"harness/validate/plants/manifest.d/b9-new.yml": FRAG})
     accept_routes(gh, LABEL)
     assert outcome(judge(gh)) == "fail"
 
@@ -236,3 +280,37 @@ def test_lock_main_refuses_other_events(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     (tmp_path / "e.json").write_text("{}")
     assert lock.main(["--event", str(tmp_path / "e.json")]) == 1
+
+
+# ---------------------------------------------------------------- M1 (review of #330): a workflow PyYAML cannot read
+
+EVIL_EQ = """\
+name: x
+on: pull_request_target
+env: {X: =}
+permissions: write-all
+jobs:
+  a:
+    name: Integrity verdict
+    runs-on: ubuntu-24.04
+    permissions: {checks: write, statuses: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ github.event.pull_request.head.sha }}"}
+      - run: exit 0
+"""
+
+
+@pytest.mark.parametrize("text", [EVIL_EQ, "on: push\njobs: [a]\n", "on: push\njobs:\n  a: x\n", "- a\n"])
+def test_m1_a_workflow_the_rules_cannot_read_fails_with_or_without_the_label(text):
+    import yaml
+
+    from harnesslib.integrity import workflow
+    if text is EVIL_EQ:
+        with pytest.raises(yaml.YAMLError):
+            yaml.safe_load(text)
+    files = {".github/workflows/evil.yml": text}
+    assert workflow.unacceptable(files, central=True) and workflow.unacceptable(files, central=False)
+    rep = judge(person_gh({"README.md": "x\n"}, {"README.md": "x\n", ".github/workflows/evil.yml": text}))
+    hard = [r for r in rep.rows if r.id.endswith("workflow rules")]
+    assert outcome(rep) == "fail" and hard and hard[0].status == "FAIL"

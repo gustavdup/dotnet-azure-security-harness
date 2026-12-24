@@ -36,6 +36,29 @@ jobs:
       group: integrity-lock-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
+      - name: Base branch (exact names only)
+        # Review of #330, M6: "the base branch's code" is trustworthy only on a protected base. Written
+        # here, run before any harness code: the base must be the default branch or one of the exact
+        # names in the repo variable HARNESS_INTEGRITY_BASES (comma-separated, no globs). Any other
+        # base (an agent's feature/zz-base) fails, so its own code can never report this check green.
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          BASES: ${{ vars.HARNESS_INTEGRITY_BASES }}
+        run: |
+          ok=""
+          [ -n "$BASE" ] && [ "$BASE" = "$DEFAULT" ] && ok=1
+          IFS=, read -r -a list <<< "$BASES"
+          for b in "${list[@]}"; do
+            b="${b#"${b%%[![:space:]]*}"}"; b="${b%"${b##*[![:space:]]}"}"
+            if [ -n "$b" ] && [ "$b" = "$BASE" ]; then ok=1; fi
+          done
+          if [ -z "$ok" ]; then
+            echo "::error title=Base branch::the base ${BASE:-(none)} is not the default branch or named in HARNESS_INTEGRITY_BASES: its code cannot judge this pull request"
+            exit 1
+          fi
+          echo "base: $BASE"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -56,4 +79,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
           HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
-        run: '"$INT_PY" -P -m harnesslib integrity lock --event "$GITHUB_EVENT_PATH"'
+        run: '"$INT_PY" -P -m harnesslib.integrity lock --event "$GITHUB_EVENT_PATH"'

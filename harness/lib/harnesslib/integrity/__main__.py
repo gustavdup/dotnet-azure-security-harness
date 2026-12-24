@@ -1,4 +1,4 @@
-"""python -m harnesslib integrity <command> (beta.5). Also `python -m harnesslib.integrity <command>`.
+"""python -m harnesslib.integrity <command> (beta.5; the add-on's own entry point, never the core CLI).
 
   light           the light integrity job (light.py)
   lock            the Integrity lock, harness repo, pull_request_target (lock.py)

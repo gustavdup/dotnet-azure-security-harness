@@ -166,18 +166,22 @@ def test_team_managed_component_is_unchanged(tmp_path, components, rules, fake):
 
 
 def _tracked(tmp_path, *items):
+    """items: (advisory, component, kev) or (advisory, component, kev, customer_action). A 3-tuple is an
+    item from before 3.3.1, with no customer_action key."""
     doc = {"schema": TRACKED_SCHEMA, "items": {}}
-    for adv, comp, kev in items:
+    for adv, comp, kev, *action in items:
         doc["items"][f"repo-watch:fake:{adv}:{comp}"] = {
             "check_id": "repo-watch", "feed": "fake", "advisory_id": adv, "component_id": comp, "severity": "critical",
             "title": adv, "kev": kev, "url": None, "rule": "critical-internet-facing",
-            "first_seen": "2026-12-10T12:00:00Z", "due": "2026-12-11T12:00:00Z"}
+            "first_seen": "2026-12-10T12:00:00Z", "due": "2026-12-11T12:00:00Z",
+            **({"customer_action": action[0]} if action else {})}
     (tmp_path / "tracked.json").write_text(json.dumps(doc))
 
 
 def test_open_items_this_repo_no_longer_tracks_are_resolved_once(tmp_path, components, rules, fake):
     comps = [c for c in components if c.id != "fortigate-vpn"]   # FortiGate removed from the manifest
-    _tracked(tmp_path, ("CVE-2026-109489", "entra-id", False), ("CVE-2026-109484", "app-service", False),
+    # The vendor items say "No" (SI-off D3: an unknown answer keeps an item open, test_400_sioff_watch.py).
+    _tracked(tmp_path, ("CVE-2026-109489", "entra-id", False, False), ("CVE-2026-109484", "app-service", False, False),
              ("FG-IR-26-267", "fortigate-vpn", False), ("CVE-2026-5", "entra-id", True),
              ("GHSA-x", "dotnet-runtime", False))
     _, summary, _, items = _go(tmp_path, comps, rules, [], fake)

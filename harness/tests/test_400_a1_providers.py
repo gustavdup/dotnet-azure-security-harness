@@ -241,7 +241,8 @@ def test_copilot_code_tools_and_doctor():
     deny = [code[i + 1] for i, a in enumerate(code) if a == "--deny-tool"]
     assert "write" in allow and "shell(dotnet:*)" in allow
     assert "url" in deny and "shell(git push:*)" in deny and "shell" not in deny
-    assert "HARNESS_SI_COPILOT_TOKEN" in p.doctor(RoleSpec("plan", "copilot"), {})[0]
+    # beta.5 (B5F): the refusal comes first; the missing token is still reported.
+    assert any("HARNESS_SI_COPILOT_TOKEN" in x for x in p.doctor(RoleSpec("plan", "copilot"), {}))
     assert not p.withholds_paths
 
 

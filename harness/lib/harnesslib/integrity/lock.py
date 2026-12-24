@@ -1,6 +1,6 @@
-"""The Integrity lock (beta.5, PR A): `python -P -m harnesslib integrity lock --event FILE`.
+"""The Integrity lock (beta.5, PR A): `python -P -m harnesslib.integrity lock --event FILE`.
 
-Runs in the harness repo only, from integrity-lock.yml on pull_request_target: the code is the base
+Runs in the harness repo only, from addon-integrity-lock.yml on pull_request_target: the code is the base
 branch's, and it reads the pull request only through the API (job token, read only). It never checks
 out or runs head code.
 
@@ -31,7 +31,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import ApiError, accept, agentpr, config, get, result, workflow
+from .. import prclass as agentpr
+from . import ApiError, accept, config, get, result, workflow
 from .result import ERROR, FAIL, PASS, Row
 
 CHECK_ID = "INT-LOCK"
@@ -133,25 +134,64 @@ def pin_only(base_text: str, head_text: str) -> bool:
     return True
 
 
-def _new_fragment(path: str, cfg: config.Config, added: set) -> bool:
-    """A person's newly added plant fragment or script (S-b): added (not changed), directly in a
-    new_fragment_paths folder, a plain name that shadows no module; a script only with a new fragment."""
-    p = path.lower()
-    pat = config.matches(p, cfg.new_fragment_paths)
-    if not pat or path not in added or p.count("/") != pat.count("/"):
+PLANTS_DIR = "harness/validate/plants/"
+
+
+def _new_place(path: str, cfg: config.Config, added: set) -> bool:
+    """Added (not changed), directly in a new_fragment_paths folder, spelled exactly (a `Manifest.d/` is a
+    folder run.py never loads; review of #330, M2)."""
+    import fnmatch
+    return path in added and any(fnmatch.fnmatchcase(path, pat) and path.count("/") == pat.count("/")
+                                 for pat in cfg.new_fragment_paths)
+
+
+def _fragment_scripts(text: str):
+    """The scripts a purely additive plant fragment names, or None when it is not one. Choice 3 exempts
+    new suites only: a `known_issues` key (it can mute an existing plant) or anything else needs the label."""
+    import yaml
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"suites"} or not isinstance(data["suites"], dict) or not data["suites"]:
+        return None
+    scripts = set()
+    for body in data["suites"].values():
+        if not isinstance(body, dict) or set(body) != {"script", "scenarios"} or not isinstance(body["script"], str):
+            return None
+        scripts.add(body["script"])
+    return scripts
+
+
+def _safe_new_script(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    stem = name[:-3]
+    if not _SAFE_SCRIPT.match(name) or stem in _NEVER_NEW or stem in sys.stdlib_module_names:
         return False
-    if p.endswith(".py"):
-        name = p.rsplit("/", 1)[-1]
-        stem = name[:-3]
-        if not _SAFE_SCRIPT.match(name) or stem in _NEVER_NEW or stem in sys.stdlib_module_names:
-            return False
+    try:
+        return importlib.util.find_spec(stem) is None
+    except (ImportError, ValueError):
+        return False
+
+
+def new_fragments(gh, repo: str, locked: list, cfg: config.Config, added: set) -> list:
+    """A person's newly added plant fragments and their scripts that need no label (S-b, Choice 3): a
+    fragment that holds new suites only, each naming a script added in the same pull request; a script
+    only when such a fragment names it. Anything else (known_issues, a changed row, a fragment that runs
+    an existing script) needs the label. A fragment that cannot be read needs it too."""
+    frags = [(p, s) for p, s in locked if p.endswith(".yml") and _new_place(p, cfg, added)]
+    scripts = {p for p, _ in locked if p.endswith(".py") and _new_place(p, cfg, added) and _safe_new_script(p)}
+    ok, named = [], set()
+    for p, s in frags:
         try:
-            if importlib.util.find_spec(stem) is not None:
-                return False
-        except (ImportError, ValueError):
-            return False
-        return any(a.lower().startswith("harness/validate/plants/manifest.d/") for a in added)
-    return True
+            names = _fragment_scripts(blob(gh, repo, s))
+        except ApiError:
+            names = None
+        if names is None or not all(PLANTS_DIR + n in scripts for n in names):
+            continue
+        ok.append((p, s))
+        named |= {PLANTS_DIR + n for n in names}
+    return ok + [(p, s) for p, s in locked if p in named]
 
 
 def judge(gh, event: dict, cfg: config.Config, sleep=time.sleep) -> LockReport:
@@ -175,7 +215,10 @@ def judge(gh, event: dict, cfg: config.Config, sleep=time.sleep) -> LockReport:
     added = {p for p, _ in diff if p not in base}
     locked = [(p, s) for p, s in diff if config.matches(p, cfg.lock_paths)]
     if rep.cls == agentpr.PERSON:
-        rep.new_fragments = [(p, s) for p, s in locked if _new_fragment(p, cfg, added)]
+        try:
+            rep.new_fragments = new_fragments(gh, repo, locked, cfg, added)
+        except ApiError:
+            rep.new_fragments = []
     rep.changed = [x for x in locked if x not in rep.new_fragments]
     rep.digest = digest(rep.changed)
     if rep.new_fragments:
@@ -215,7 +258,7 @@ def summary(rep: LockReport) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harnesslib integrity lock")
+    ap = argparse.ArgumentParser(prog="harnesslib.integrity lock")
     ap.add_argument("--event", required=True)
     ap.add_argument("--config", default=None)
     ap.add_argument("--out", default=None)

@@ -82,13 +82,14 @@ def _table_rows(doc, at):
 def test_overdue_rule_escalates_an_undecided_item_once():
     """Hourly watch runs send the item with the same due; the hourly overdue rule fires once, in
     the hour after due passes."""
-    table, fired = [], []
+    from test_vuln_alert_rows import stateful_fired
+    table, runs = [], []
     for h in range(48):
         at = T0 + timedelta(hours=h)
         table += _table_rows(_doc(), at)
         now = at + timedelta(minutes=10)
-        if ("o/r", KEY) in _overdue_base(table, now):
-            fired.append(now)
+        runs.append((now, ("o/r", KEY) in _overdue_base(table, now)))
+    fired = stateful_fired(runs)          # 4.0.0-beta.5: stateful by item, returned for the 4-hour hold
     assert len(fired) == 1 and T0 + timedelta(hours=24) < fired[0] <= T0 + timedelta(hours=25, minutes=10)
 
 

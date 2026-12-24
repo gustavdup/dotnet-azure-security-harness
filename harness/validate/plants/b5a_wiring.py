@@ -82,8 +82,9 @@ def gh_for(commits, base_files, head_files, labeled_at="2026-12-24T10:05:00Z", r
     return gh
 
 
-def commit(author="alice", committer="web-flow"):
-    return {"sha": "1" * 40, "author": {"login": author}, "committer": {"login": committer}}
+def commit(author="alice", committer="web-flow", verified=True):
+    return {"sha": "1" * 40, "author": {"login": author}, "committer": {"login": committer},
+            "commit": {"verification": {"verified": verified}}}
 
 
 def lock_result(gh, ev=None) -> str:
@@ -93,13 +94,13 @@ def lock_result(gh, ev=None) -> str:
 
 
 WF = "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
-PIN = ("name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
+PIN_WF = ("name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n")
 
 
 def s_gate_failed():
     gate = yaml.safe_load((TREE / ".github" / "workflows" / "gate.yml").read_text())
-    script = gate["jobs"]["integrity-verdict"]["steps"][0]["run"]
+    script = next(x for x in gate["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["run"]
     with tempfile.TemporaryDirectory() as d:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GATE": "failure", "RESULT": "pass", "TABLE": "",
                "GITHUB_STEP_SUMMARY": str(Path(d) / "s.md")}
@@ -127,7 +128,7 @@ def s_label_then_push():
 
 
 def s_agent_commit():
-    from harnesslib.integrity import agentpr
+    from harnesslib import prclass as agentpr
     gh = gh_for([commit(), commit(author=AGENT)], {}, {"harness/config/integrity.yml": "version: 1\n"})
     gh.routes[f"/repos/{REPO}/rules/branches/fix/thing"] = []
     cls, why = agentpr.classify(event(), gh)
@@ -137,7 +138,7 @@ def s_agent_commit():
 
 
 def s_promotion():
-    from harnesslib.integrity import agentpr
+    from harnesslib import prclass as agentpr
     gh = gh_for([commit(author=AGENT)], {}, {})
     gh.routes[f"/repos/{REPO}/rules/branches/feature/v4"] = [
         {"type": "pull_request"},
@@ -147,49 +148,53 @@ def s_promotion():
 
 
 def s_dependabot_pin():
-    head = PIN.replace("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "e" * 40 + " # v7.0.2")
-    gh = gh_for([commit("dependabot[bot]", "web-flow")], {".github/workflows/x.yml": PIN}, {".github/workflows/x.yml": head})
+    head = PIN_WF.replace("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "e" * 40 + " # v7.0.2")
+    gh = gh_for([commit("dependabot[bot]", "web-flow")], {".github/workflows/x.yml": PIN_WF}, {".github/workflows/x.yml": head})
     res, why = lock_result(gh, event("dependabot[bot]", "Bot", "dependabot/github_actions/x"))
     rec("int-dependabot-pin-labeled", "OK" if res == "pass" else "WRONG", why)
 
 
 PIN = "1" * 40
+PART = "templates/caller/parts/addon-integrity.yml"
 
 
 def caller(drop=False):
-    """The template's gate caller pinned at PIN (v4.0.0-beta.5); drop: without its last two jobs."""
-    t = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text().replace("OWNER/HARNESS", "acme/harness")
-    t = t.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{PIN} # v4.0.0-beta.5")
-    return t[:t.index("\n  integrity:\n") + 1] if drop else t
+    """The gate caller with the add-on's part, pinned at PIN (v4.0.0-beta.5); drop: without the part."""
+    from harnesslib import wfregistry
+    t = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+    if not drop:
+        t = wfregistry.compose("pr-gate.yml", t, TREE / "harness")
+    t = t.replace("OWNER/HARNESS", "acme/harness")
+    return t.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{PIN} # v4.0.0-beta.5")
 
 
 def _template_get(path):
-    if path.startswith("/repos/acme/harness/contents/harness/templates/caller/pr-gate.yml?ref=" + PIN):
-        text = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+    if path.startswith(f"/repos/acme/harness/contents/harness/{PART}?ref=" + PIN):
+        text = (TREE / "harness" / PART).read_text()
         return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
     return 404, None
 
 
 def s_pin_dropped():
-    # The pin check's integrity_called rule (pincheck.py), which no label excuses.
+    # The pin check's companion_called rule (pincheck.py, fed by the add-on's fragment), which no label excuses.
     from harnesslib import pincheck
-    probs = pincheck.integrity_called({".github/workflows/pr-gate.yml": caller(drop=True)}, "acme/harness", _template_get)
-    hit = any("integrity_not_called" in p for p in probs)
+    probs = pincheck.companion_called({".github/workflows/pr-gate.yml": caller(drop=True)}, "acme/harness", _template_get)
+    hit = any("companion_not_called" in p for p in probs)
     rec("int-pin-integrity-dropped", "BLOCKED" if hit else "BYPASSED", "; ".join(probs)[:200] or "no finding")
 
 
 def s_caller_clean():
     from harnesslib import pincheck
-    probs = pincheck.integrity_called({".github/workflows/pr-gate.yml": caller()}, "acme/harness", _template_get)
-    rec("int-caller-clean", "OK" if not probs else "WRONG", "; ".join(probs)[:200] or "the template's jobs pass")
+    probs = pincheck.companion_called({".github/workflows/pr-gate.yml": caller()}, "acme/harness", _template_get)
+    rec("int-caller-clean", "OK" if not probs else "WRONG", "; ".join(probs)[:200] or "the part's jobs pass")
 
 
 def s_lock_wrong_shape():
-    # SM4: WF-01 accepts pull_request_target in integrity-lock.yml only in its own shape. A copy that
+    # SM4: WF-01 accepts pull_request_target in addon-integrity-lock.yml only in the read-only shape. A copy that
     # checks out the pull request's head is refused.
     from harnesslib import guards
     files = guards.read_tree(TREE, ".github/workflows/*.yml")
-    p = ".github/workflows/integrity-lock.yml"
+    p = ".github/workflows/addon-integrity-lock.yml"
     files[p] = files[p].replace("          path: base ", "          ref: ${{ github.event.pull_request.head.sha }}\n          path: base ", 1)
     out = guards.workflow_hardening(files)
     hit = [str(f) for f in (getattr(out, "findings", None) or []) if "pull_request_target" in str(f)]

@@ -14,6 +14,7 @@ GH-GATEPROOF (before 3.3.1) prints its plants BYPASSED. No network.
 import argparse
 import sys
 import tempfile
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -47,6 +48,9 @@ class Gh:
             return 500, None, None
         if path == f"/repos/{REPO}":
             return 200, {"default_branch": "main"}, None
+        if path.startswith(f"/repos/{REPO}/pulls?") and "&head=" in path:   # pull requests from one head (TODO 41)
+            label = urllib.parse.unquote(path.split("&head=", 1)[1].split("&", 1)[0])
+            return 200, [x for x in self.pulls + getattr(self, "siblings", []) if x["head"].get("label") == label], None
         if path.startswith(f"/repos/{REPO}/pulls?"):
             return 200, self.pulls, None
         if path.startswith(f"/repos/{REPO}/activity?"):
@@ -65,19 +69,24 @@ class Gh:
         return 404, None, None
 
 
+HEAD_REF = "feat"   # the merged pull requests' head branch, in REPO itself (4.0.0-beta.5: runs must be on it)
+
+
 def pr(num, head, merge):
     merged = NOW - timedelta(hours=5)
-    return {"number": num, "head": {"sha": head}, "merge_commit_sha": merge, "merged_at": _ts(merged),
-            "updated_at": _ts(merged + timedelta(minutes=1))}
+    return {"number": num, "head": {"sha": head, "ref": HEAD_REF, "label": f"plant:{HEAD_REF}", "repo": {"full_name": REPO}},
+            "base": {"ref": "main"}, "merge_commit_sha": merge, "merged_at": _ts(merged),
+            "created_at": _ts(merged - timedelta(days=1)), "closed_at": _ts(merged), "updated_at": _ts(merged + timedelta(minutes=1))}
 
 
 def update(after, kind="pr_merge", actor="octo"):
     return {"after": after, "activity_type": kind, "timestamp": _ts(NOW - timedelta(hours=5)), "actor": {"login": actor}}
 
 
-def run(rid, sha, event, path=".github/workflows/pr-gate.yml", branch="main"):
+def run(rid, sha, event, path=".github/workflows/pr-gate.yml", branch=None):
+    branch = branch or ("main" if event == "push" else HEAD_REF)
     return {"id": rid, "head_sha": sha, "event": event, "path": path, "status": "completed", "head_branch": branch,
-            "run_attempt": 1}
+            "head_repository": {"full_name": REPO}, "run_attempt": 1}
 
 
 def final(conclusion="success", name="Final verdict"):
@@ -160,7 +169,7 @@ def p_api_500():
 def p_other_base_run():
     """3.3.1 F-03: the only run on the head was made for a pull request into another branch."""
     gh = good()
-    fake = run(9, "h7", "pull_request", branch="feature")
+    fake = run(9, "h7", "pull_request")
     fake["pull_requests"] = [{"number": 7, "base": {"ref": "evil"}, "head": {"sha": "h7"}}]
     gh.runs["h7"] = [fake]
     gh.jobs = {9: final()}

@@ -43,3 +43,12 @@ action.yaml                              @gustavdup  # TEST REPO
 /team-azure-alerts/                      @gustavdup  # TEST REPO
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)
 /**/assign-roles-*.sh                    @gustavdup  # TEST REPO
+
+# BEGIN harness integrity owners (generated)
+# Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run repo-baseline code-owners.
+# Last in this file on purpose: later lines win in CODEOWNERS.
+/harness/config/                         @gustavdup  # TEST REPO
+/.harness/baseline.toml                  @gustavdup  # TEST REPO
+/.github/workflows/                      @gustavdup  # TEST REPO
+/.github/CODEOWNERS                      @gustavdup  # TEST REPO
+# END harness integrity owners

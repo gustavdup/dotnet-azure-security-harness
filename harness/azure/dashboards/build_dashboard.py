@@ -2285,17 +2285,54 @@ union distinct count mv-expand parse serialize make-series sample sample-distinc
 # queries): these fail as a bare reference (`project out = W`, `where W == "a"`, `d.W`, `$left.W`,
 # `n-W`) and parse only quoted, ['W'] or d['W']. Words that always parsed (xtitle, legend, series and
 # the other render properties; source, type, id, stage, state) are not listed.
+# 4.0.0-beta.5: checked against the Kusto parser's keyword table (Kusto.Language SyntaxFacts.cs):
+# every word here is a keyword the parser does not take as an identifier by default. Other keywords of
+# that table (earliest, latest, date, ...) are not added: the parser has further sets that accept some
+# keywords as identifiers in some positions (KustoFacts), not read here, and no probe proved them; the
+# operator and syntax words (where, by, in, has, to, ...) are used bare as syntax, so a word check
+# cannot tell them from a column. The SI-4 alert rule shipped `extend last = ` (SYN0002 at 'last'):
+# the lint reads every alert rule query too now (test_400_alerts_fix.py).
 RESERVED_WORDS = frozenset("title accumulate time first last flags set sample".split())
 # `kind` parses as a bare reference (`where kind == "a"`, `d.kind`) but not as an assigned name
 # (`project kind = ...`, `datatable(kind: string)`); as the parameter of these operators it is fine.
 _KIND_OPERATORS = ("join", "lookup", "union", "make-series", "mv-expand", "parse", "parse-where", "parse-kv")
 
 
+def _scan(q: str):
+    """One pass over the query: (kind, start, end) for each string literal ('s', end None when it is
+    not closed) and // comment ('c'), in order. A quote inside a comment and // inside a string
+    (https://...) are text, so neither is mistaken for the other."""
+    i, n = 0, len(q)
+    while i < n:
+        c = q[i]
+        if c in "\"'":
+            j, verbatim = i + 1, i > 0 and q[i - 1] == "@"
+            while j < n and q[j] != c:
+                j += 1 if verbatim or q[j] != "\\" else 2
+            if j >= n:
+                yield "s", i, None
+                return
+            yield "s", i, j + 1
+            i = j + 1
+        elif q.startswith("//", i):
+            j = q.find("\n", i)
+            j = n if j < 0 else j
+            yield "c", i, j
+            i = j
+        else:
+            i += 1
+
+
 def _kql_code(q: str) -> str:
     """The query with string literals emptied and // comments removed."""
-    s = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)
-    s = re.sub(r"@?'(?:[^'\\]|\\.)*'", "''", s)
-    return re.sub(r"//[^\n]*", "", s)
+    out, last = [], 0
+    for kind, a, b in _scan(q):
+        out.append(q[last:a])
+        if kind == "s":
+            out.append(q[a] * 2)
+        last = len(q) if b is None else b
+    out.append(q[last:])
+    return "".join(out)
 
 
 def _operator_parameter(before: str) -> bool:
@@ -2308,7 +2345,8 @@ def _operator_parameter(before: str) -> bool:
 
 def reserved_refs(q: str) -> list[str]:
     """Reserved words used as an identifier, outside strings and ['quoted'] names and not a function
-    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name."""
+    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name; `title` is
+    accepted as an assigned name and `time` as a column type (both parse live)."""
     s = _kql_code(q)
     out = []
     for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\b(?!\s*\()", s):
@@ -2328,6 +2366,11 @@ def reserved_refs(q: str) -> list[str]:
             continue                                       # order by x desc nulls last
         if w == "flags" and assigned and _operator_parameter(before):
             continue                                       # parse kind=regex flags=i
+        if w == "title" and assigned:
+            continue                                       # project title = "a", datatable(title: string),
+                                                           # render ... with (title="x"): parse live (PR 314 R4)
+        if w == "time" and re.search(r"(?<!:):\s*$", before) and re.match(r"\s*[,)]", after):
+            continue                                       # a column type: datatable(d: time)
         out.append(w)
     return out
 
@@ -2338,17 +2381,14 @@ def lint(q: str) -> list[str]:
     word used bare as a column (RESERVED_WORDS)."""
     errs, stack, i, n = [], [], 0, len(q)
     pairs = {")": "(", "]": "[", "}": "{"}
+    skip = {a: b for _, a, b in _scan(q)}       # strings and // comments (a quote in a comment is text)
     while i < n:
         c = q[i]
-        if c in "\"'":
-            j = i + 1
-            verbatim = i > 0 and q[i - 1] == "@"
-            while j < n and q[j] != c:
-                j += 1 if verbatim or q[j] != "\\" else 2
-            if j >= n:
+        if i in skip:
+            if skip[i] is None:
                 errs.append(f"string not closed at {i}")
                 break
-            i = j + 1
+            i = skip[i]
             continue
         if c in "([{":
             stack.append(c)
@@ -2365,7 +2405,7 @@ def lint(q: str) -> list[str]:
     for m in re.finditer(r"(^|;)\s*let\s+(\w+)\s*=", q):
         if ";" not in q[m.end():]:
             errs.append(f"let {m.group(2)} has no ;")
-    if re.search(r"\$[A-Za-z_]", q):
+    if re.search(r"\$(?!left\b|right\b)[A-Za-z_]", q):     # $left/$right of a join are KQL
         errs.append("a Grafana macro or variable is left")
     for w in sorted(set(reserved_refs(q))):
         errs.append(f"reserved word {w!r} used as a column: quote it ['{w}'] or rename the column")

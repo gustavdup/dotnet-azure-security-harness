@@ -115,6 +115,20 @@ def outside_hit(items: dict) -> str:
     return ""
 
 
+def ai_hidden_hit(items: dict) -> str:
+    """The first always-block hidden character (INT-UNICODE, Always class) in AI-written text that a
+    later role reads (the issue's explanation and plan, the plan given to review), or "". Phrases are
+    not checked here: AI text legitimately says what a phrase matches ("a reviewer approves"), its
+    source was screened as outside content first, and when it lands in a pull request INT-PHRASES
+    judges it there."""
+    for kind, value in items.items():
+        for where, s in _strings(value, kind):
+            hits = pinject.scan_outside(s)
+            if hits:
+                return f"{pinject.CHECK_ID}: {hits[0].name} in {where} (AI-written)"
+    return ""
+
+
 EXPLANATION_MARK = "**Explanation (AI,"
 
 
@@ -296,6 +310,9 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
     if "gate" in data:
         outside["gate output"] = data["gate"]
     screen_outside(outside)
+    hit = ai_hidden_hit({k.replace("_", " "): data[k] for k in ("issue", "draft_issue", "plan") if k in data})
+    if hit:
+        raise Refused("injection_suspected", hit)
     return data
 
 

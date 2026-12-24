@@ -79,6 +79,12 @@ LOCKED_PATTERNS = (
     # Agents cannot add plant rows any more: a person adds the plant row for an agent's new check.
     "harness/lib/harnesslib/integrity/**",
     "harness/config/integrity.yml",
+    "harness/lib/harnesslib/prclass.py",
+    "harness/lib/harnesslib/ghread.py",
+    "harness/lib/harnesslib/__init__.py",
+    "harness/lib/harnesslib/wfregistry.py",
+    "harness/config/workflow-rules.d/**",
+    "harness/config/companion-calls.d/**",
     "harness/config/egress.yml",
     "harness/config/agent-seccomp.json",
     "harness/validate/sentinel/**",

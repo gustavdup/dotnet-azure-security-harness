@@ -70,7 +70,7 @@ MAIN = "main"
 BRANCH_CHECK = "Branch verdict"   # the gate's name for a full run on a pull request into another base
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
-MIN_PINNED = 8          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve, pin-check, integrity (beta.5)
+MIN_PINNED = 8          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve, pin-check, addon-integrity (beta.5, the add-on)
 MIN_PINNED_40B = 6      # 4.0.0-beta.1 to -beta.4 had no pin-check workflow (FR12-3, beta.5)
 MIN_PINNED_3X = 5       # releases before 4.0.0 had no self-improve workflow (HX-RELEASE still checks them)
 
