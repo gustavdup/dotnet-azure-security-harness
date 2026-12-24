@@ -547,6 +547,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   setup or a team's own CodeQL, and any alert created before that date, keep their normal deadlines. A
   `/language:` category in `harness/config/scan-holds.yml` is a configuration error. New alerts in
   changed code are held at once by GitHub's code scanning merge protection.
+- **HX-BOTPR no longer fails a person's pull request with more than 250 commits.** GitHub lists only
+  250, so the rest are read through the compare API, and an agent's commit past the 250th is still
+  found. A list that still falls short is a clear ERROR, never a judgement on part of it (GATE-9, SI-off
+  G3).
 - **INT-UNICODE also reads UTF-32 text without a BOM.** A code or text file that reads as no text
   also counts as binary, and blocks an agent's pull request.
 - **INT-BASETESTS reads more test-run settings**: a `pytest_plugins` assignment added or changed in any
