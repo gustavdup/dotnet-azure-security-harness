@@ -107,6 +107,11 @@ Which checks run on a pull request, and which verdict it reports:
 | **light gate** | A draft pull request (the caller passes `draft-quick-checks: true`), or a pull request into a branch that is not the default branch and is not listed in `HARNESS_GATE_BRANCHES`; never an agent pull request | The quick checks only: secrets and key files (PR-04, PR-04-KEYS), Semgrep (PR-02, PR-02-HX, PR-05), the workflow and policy guards (PR-09, WF-01, WF-02, HX-SUPPRESS, HX-BOTPR, HX-POLICY, HX-RESULTS). Other rows read "not run: draft" or "not run: light" | **Draft verdict** (green or red), never a pass |
 | **full gate** | A pull request that is not a draft, into the default branch or a branch in `HARNESS_GATE_BRANCHES`; every push to the default branch; every agent pull request (author of type Bot, or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_FULL_DRAFT_AUTHORS`), draft or not, whatever its base | Every check of the pull request gate | **Final verdict** (into the default branch, or a push); **Branch verdict** (into another listed branch: same checks and report, but it can never satisfy the default branch's ruleset) |
 
+After the gate, the caller's `integrity-verdict` job reports the second required check: **Integrity
+verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a draft). It
+fails with "not run: fix the gate first" when the gate did not pass
+([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
+
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
 any branch gets at least the secret check. The mode comes from GitHub's event payload (the author's
@@ -624,7 +629,87 @@ reads an agent pull request's task issue; without the grant GitHub refuses the w
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
 (with the SBOM artefact), HX-BOTPR in the policy job and the unit test results kept as the artefact
 `harness-trx-build-test`. It reads the variables `HARNESS_AGENT_LOGINS` and
-`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate).
+`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate). Since 4.0.0-beta.5 a step of the
+unit test job reads the pull request's commits with the job's read-only token (`pull-requests: read`,
+inside the caller's grant) before any app code runs, and PR-06 gets its answer, so a person's pull
+request of an agent's commits gets the agent rule too. The caller may hold only `name`, `run-name`,
+`on`, `permissions`, `concurrency` and `jobs` at the top (a workflow-level `env` or `defaults` fails
+WF-01 and the pin check), and the `verdict` step names `shell: bash`: re-run `install-callers`.
+
+#### `pin-check.yml`
+
+The harness pin check (4.0.0-beta.5). Triggers: `workflow_call` only; the product caller
+(`harness/templates/caller/pin-check.yml`, added by `install-callers`) runs it on
+`pull_request_target` (opened, synchronize, reopened, edited, labeled, unlabeled) and nothing else; the
+check refuses any other event. Secrets: `HARNESS_RELEASE_TOKEN`, only for a private harness repo (it also
+reaches runs for pull requests from forks; it is used only to read the harness releases). For
+`pull_request_target` GitHub takes the caller and its harness pin from the default branch, which the pull
+request cannot change (the gate's caller comes from the pull request itself, so an older release's gate
+would judge a pull request that pins one). It judges the pull request's merge commit, the commit its gate
+runs on, reads the workflow files through the git database API with a read-only job token, and never
+checks out its code. It fails when a harness pin there is not a published release or is no release
+commit, when the pull request no longer calls the harness `pr-gate.yml` on `pull_request`, when another
+job's name could report this check's name, and (unless the rollback is intentional) when a pin is older,
+in release order, than the default branch's pin of the same harness workflow (WF-01's
+`wf-harness-downgrade` is the same rule inside the gate) or when the pin check caller is removed or
+changed (`wf-pin-check-caller`). A tree GitHub cannot list in full, a symlink or submodule where a
+workflow file is, or a merge commit GitHub has not made yet is an error: re-run the check. A branch that
+did change a pin back: pin the default branch's release, or rebase onto the default branch. Its check
+"Harness pin check / Pin not older than the base" belongs in the default branch ruleset beside "Final
+verdict", once the caller is on the default branch
+([SETUP-GUIDE 1.8](SETUP-GUIDE.md#18-make-final-verdict-the-required-check)). The ruleset binds a
+required check by name and app (GitHub Actions, 15368), and every workflow job is that app, so a job in a
+pull request with the same name could report it: the pin check and WF-01 refuse such a job, and an
+organisation ruleset that requires the workflow is the full answer. An intentional rollback of the
+harness passes it: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). The approver is a person, as the author is (not a bot or a login in `HARNESS_AGENT_LOGINS` or
+`HARNESS_FULL_DRAFT_AUTHORS`). An approval does not start the check: a person must then re-run the failed
+check. Right after an upgrade on the default branch the check can fail by mistake (GitHub updates the
+merge commit later): re-run it once. The label is created
+by `repo-baseline plan --apply`. A rollback to a release before 4.0.0-beta.5 also removes
+`pin-check.yml`, which the older gate refuses. In a public repository allow `pull_request_target` for
+this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:
+`pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
+check required there; leave the merge queue off (the harness rulesets do not use one).
+
+#### `addon-integrity.yml`
+
+The integrity checks (Group 2, 4.0.0-beta.5; part of the Integrity add-on, which a later release moves
+to its own repo). Triggers: `workflow_call` only. The gate caller's job `integrity` runs it after the
+gate's `verdict` job passed, on `pull_request` only, at the same harness pin as `pr-gate.yml`. Those two
+jobs come from the add-on's caller part (`harness/templates/caller/parts/addon-integrity.yml`), which
+`install-callers` adds to `pr-gate.yml` when the add-on is installed; no core job needs them. Input:
+`settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and `table` (the check
+table). It runs the harness code of the base commit on both commits of the pull request (the merge commit
+and its first parent) and never runs the pull request's code. The caller job `integrity-verdict` reads
+the result and is the second required check: "Integrity verdict" ("Branch integrity verdict" into another
+base branch, "Draft integrity verdict" on a draft). When the gate did not pass it fails with "not run: fix
+the gate first"; it is never skipped. What each check does, who it binds and how a change is accepted:
+[INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5 on that does not run it at
+the same pin with the part's jobs (no label excuses this). The add-on registers this through two
+fragments the core reads: `harness/config/companion-calls.d/addon-integrity.yml` (the companion call)
+and `harness/config/workflow-rules.d/addon-integrity.yml` (its reserved check names, canonical jobs and
+its `pull_request_target` workflow). The parts run as `python -m harnesslib.integrity
+light|lock|sentinel|unicode-report ...` (the add-on's own entry point, not the core CLI); a part this
+release does not have exits 4 (NOT_BUILT), which the workflow reports as a failing row.
+
+#### Settings: `harness/config/integrity.yml`
+
+The Integrity add-on's settings (harness-owned): `version`, `checks` (each with `runs_in`, `mode`,
+`module` and `binds`), `budget_s` (time limits), `lock_paths` (what the Integrity lock guards),
+`new_fragment_paths` (a person's new plant fragment and script), `docs_only` and `docs_never` (which
+changes count as docs only), `phrases_exempt` and `labels` (the `change` and `loosen` label names).
+
+#### `addon-integrity-lock.yml`
+
+The Integrity lock (harness repo only; never copied to a product repo). Triggers: `pull_request_target`
+(opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review) and nothing else; it
+refuses any other event. Its check "Integrity files unchanged (base branch)" runs the base branch's code,
+reads the pull request through the API with a read-only token and never checks out its code. It fails
+when the pull request changes the integrity files (`lock_paths` in `harness/config/integrity.yml`) and
+the label `harness-integrity-change` was not added by a person with write access after the newest gate
+run for the head commit. A reserved check name, a job that can write checks or statuses, and a
+`pull_request_target` checkout of the pull request's code are never accepted. In a public repository
+allow `pull_request_target` for this file (Settings > Actions > Policies), or the check never starts.
 
 #### `gate.yml`
 
@@ -1047,6 +1132,7 @@ most of them; do not set the tier variables by hand.
 | `AZURE_ESTATE_CLIENT_ID` | Client id of the read-only `id-<stem>-estate-reader` (environment `harness-estate`, harness repo only) | none | `setup.sh core-reader` | Never by hand |
 | `HARNESS_AGENT_LOGINS` | Logins of coding agents and machine users (comma or space separated): their pull requests always get the full gate and HX-BOTPR; they can never give a go-ahead, snooze or dismiss | none | `[harness_variables] self_improve` in `baseline.toml` | When an agent identity is added; also add the harness App's `<slug>[bot]` login |
 | `HARNESS_FULL_DRAFT_AUTHORS` | Logins whose draft pull requests get the full gate anyway | none | `[harness_variables] self_improve` | When a person or tool opens drafts that must be fully checked |
+| `HARNESS_INTEGRITY_BASES` | Harness repo only: the bases besides the default branch whose own code may judge the Integrity lock and the integrity verdict (exact branch names, comma separated, no globs; any other base fails them, harness/docs/INTEGRITY.md) | none | set by the owner | When pull requests go into a protected long-lived branch such as `feature/v4` |
 | `HARNESS_FINDING_ISSUES` | `on`: the nightly opens one issue per finding and keeps the weekly backlog report | off | `[harness_variables] self_improve` in `baseline.toml`, or by hand | When the team wants findings as issues ([Finding issues](#finding-issues-and-the-weekly-backlog-report)) |
 | `HARNESS_SELF_IMPROVE` | The self-improvement master switch: exactly `on` runs it | off | `setup.sh self-improve on` / `off` only | [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps) |
 | `HARNESS_SI_APP_ID` | The harness GitHub App's id (engine `runner` pushes with it) | none | `[harness_variables] self_improve` | When the App is created |
@@ -1055,6 +1141,7 @@ most of them; do not set the tier variables by hand.
 | `HARNESS_SI_FOUNDRY_RESOURCE` | The Microsoft Foundry resource name for provider `foundry` | none | `[harness_variables] self_improve` | With provider `foundry` |
 | `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Reserved for key-less sign-in to the Anthropic API (provider `claude`); not built in 4.0.0 | none | `[harness_variables] self_improve` | Never in 4.0.0: the doctor reports them as a problem |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` | The day (YYYY-MM-DD) the Claude subscription token was made; `doctor`, `status` and HX-SELFIMPROVE warn 30 days before its one-year end | none (a note asks for it) | `[harness_variables] self_improve` | With provider `claude-subscription`, each time the token is renewed |
+| `HARNESS_AGENT_RUNNER` | The runner of the self-improvement AI jobs (si-roles, si-code, si-review): `ubuntu-latest`, `ubuntu-26.04` (the agent image's Ubuntu release; any other `ubuntu-*` is refused), or a `harness-agent-*` label (kept for the 4.1 self-hosted runners; never on a pull request event). The AI command line runs there in a container whose only way out is the AI provider. When `ubuntu-latest` moves to a new release, the jobs stop before any AI call until a person moves the agent image | `ubuntu-latest` | By hand | To pin the runner (`ubuntu-26.04`), or for the 4.1 self-hosted runners |
 | `HARNESS_DRILL_REPOS` | Harness repo only: the disposable test repos the scheduled drills run on (`OWNER/REPO`, space separated) | none | By hand | [SETUP-GUIDE 5.9](SETUP-GUIDE.md#59-scheduled-drills-harness-repo-only) |
 
 `HARNESS_GATE_BRANCHES` takes commas or spaces between patterns; a `!` pattern is ignored with a
@@ -1235,6 +1322,17 @@ is new, alert e-mails, on-call SMS, GitHub repo) plus "Does the team run a Forti
 has a recommended default (`RECOMMENDED`), and `--advanced` asks all of them. The local page asks the same
 questions with the same checks.
 
+`repo-baseline init` (each repo's GitHub settings) asks its own questions. Since 4.0.0-beta.5 it also asks the
+questions below. In a repo that already has a `baseline.toml`, init refuses to rebuild it from the template (that
+would drop the team's edits; `--rebuild` does it on purpose). There, `repo-baseline code-owners --owners
+LOGIN[,LOGIN] [--fallback LOGIN] [--repo OWNER/REPO]` adds or updates only `[code_owners]` and the generated
+CODEOWNERS block, and keeps every other line:
+
+| Question | Recorded in | Notes |
+| --- | --- | --- |
+| Code owners (GitHub logins, at least 1) | `[code_owners] owners` in the repo's `baseline.toml` | People only: a bot, the self-improvement App, the Copilot cloud agent or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_SI_WRITER_LOGINS` is refused, and each owner needs write access. They own the integrity and settings paths, in a generated block at the end of `.github/CODEOWNERS` |
+| Fallback (only with one owner) | `[code_owners] single_owner_fallback` | `bypass` (default): the owner may bypass the review ruleset only, never the required checks, and `repo-baseline verify` lists each use. Or a second reviewer's login, named on the integrity paths too. At hand-over, add a second owner with `repo-baseline code-owners` |
+
 ### setup.sh commands and flags
 
 Run from the root of the harness repo, signed in with `az login` and `gh auth login`. `plan` and the
@@ -1260,8 +1358,9 @@ read-only commands change nothing.
 | `harness/azure/setup.sh doctor` | Tools, sign-in, subscription, providers, rights per step |
 | `harness/azure/setup.sh access snapshot` / `access check` | Your role assignments before and after setup |
 | `harness/azure/setup.sh self-improve settings` | 4.0.0, GitHub only: asks the self-improvement answers and writes each repo's `.harness/self-improve.yml` (and, with engine `cloud-agent`, the two Copilot files) into `self-improve-staged/OWNER/REPO/` next to `setup.env`, for a person to merge by pull request |
-| `harness/azure/setup.sh self-improve on` / `off` | Sets the master switch `HARNESS_SELF_IMPROVE`. `on` is refused unless the default-branch `.harness/self-improve.yml` is valid, says `enabled: true` and has the data approval; `off` is never refused |
+| `harness/azure/setup.sh self-improve on` / `off` | Sets the master switch `HARNESS_SELF_IMPROVE`. `on` is refused unless the default-branch `.harness/self-improve.yml` is valid, says `enabled: true` and has the data approval (and, for engine `cloud-agent`, `baseline.toml` records two code owners); `off` is never refused |
 | `harness/azure/setup.sh self-improve status` / `doctor` | Per repo: switch, provider, engine, start policy, roles, credentials (names only), limits, startup smoke, harness channel; `doctor` adds the problems and exits 1 when a repo that is on has one |
+| `harness/azure/setup.sh self-improve identity` | 4.0.0-beta.5, read only: the agent identity floor per repo. FAIL when the self-improvement App has the Workflows or Administration permission, is a code owner or is a ruleset bypass actor, or when the Copilot engine is chosen with one code owner. A permission it cannot read is ERROR: on a personal account, set `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's private key |
 | `harness/azure/setup.sh self-improve-foundry` | Optional, plan only: the what-if of the Microsoft Foundry resource and model deployment for provider `foundry` (deploys nothing; the owner approves the cost and deploys) |
 
 | Flag | Meaning |
@@ -1506,7 +1605,8 @@ and `settings_path_in_repo` (where this file and `.harness/` live, for CODEOWNER
 (`GH-BASELINE`). Tables: `[repo]`, `[harness_variables]` (`gate_branches`, the source of
 `HARNESS_GATE_BRANCHES`), `[security]`, `[branch_ruleset]`, `[tag_ruleset]`, `[environments]` (one
 table per environment, such as `[environments.prod]`), `[actions]`, `[access]`, `[oidc]`, `[codeowners]`,
-`[labels]` (since 4.0.0 `self_improve = true` creates the self-improvement labels). 4.0.0 also adds
+`[code_owners]` (4.0.0-beta.5: the code owners of the integrity and settings paths and, with one owner, the
+fallback; `repo-baseline init` writes it), `[labels]` (since 4.0.0 `self_improve = true` creates the self-improvement labels). 4.0.0 also adds
 `[harness_variables] self_improve` (values for `HARNESS_AGENT_LOGINS`, `HARNESS_FULL_DRAFT_AUTHORS`,
 `HARNESS_SI_WRITER_LOGINS`, `HARNESS_FINDING_ISSUES` and the `HARNESS_SI_*` ids; never a secret and never
 the master switch), the environment `harness-self-improve` (default branch only; a config that widens it
@@ -1854,7 +1954,18 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first.
+   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
+   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
+   then `plan --apply`, or add the label by hand.
+12. After the pull request of step 11 is merged, make the pin check required: add
+   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
+   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
+   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
+   never reports and a required check would hold every pull request. In a public repo first allow
+   `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
+   `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
+   caller does.
 
 ### Beta releases (opt in)
 
@@ -2473,9 +2584,37 @@ Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 | `roles.review.copilot_code_review` | `off` (default), `lite`, `balanced`, `max` | Also ask Copilot code review on the pull request |
 
 `setup.sh self-improve status` shows, per role, the model and effort asked for and whether the provider
-honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. A remaining risk
-of engine `runner`: a hosted runner has no outbound network limit, so an injected agent could send repo
-source out; for a private repo with sensitive code use `cloud-agent` (its firewall) instead.
+honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. In beta.5 the
+Copilot CLI provider (`copilot` with engine `runner`) is refused for the AI roles: it needs
+`api.github.com`, which the agent container never reaches (see below). Use `claude`,
+`claude-subscription` or `foundry`; `copilot` with engine `cloud-agent` is not affected.
+
+### Outbound limit of the AI jobs (`egress.yml`)
+
+The AI command line of the jobs si-roles, si-code and si-review runs in an agent container on an
+internal Docker network. Its only way out is an allowlist proxy that reaches the configured provider's
+hosts on port 443, and never a GitHub host. Every GitHub step (checkout, push, comments) runs outside the
+container, and the packages the code role needs are fetched before the AI call and mounted read-only.
+The container has no extra capability and no Docker socket, and never sees the checkout's `.git` (an empty
+read-only folder covers it); the runner builds the patch with a copy of `.git` taken before the call, with
+no filter, hook or driver, and a patch that changes `.gitattributes` or `.gitmodules` is refused. For the code role, Claude Code's command
+sandbox (bubblewrap and socat from the runner) runs inside it with the harness's seccomp profile
+`agent-seccomp.json` (Docker's default plus the namespace calls bubblewrap needs). Each job's summary
+lists every outbound connection; a refused host is a warning, and nothing left the runner. The proxy
+checks the host the AI asks for (`CONNECT`), not the name inside the encrypted connection: a provider
+front end that also serves other names could be reached under the allowed name.
+
+`harness/config/egress.yml` is harness-owned; a team does not edit it.
+
+| Key | What it holds |
+| --- | --- |
+| `providers` | The hosts each provider needs (`foundry`: `{resource}` is `HARNESS_SI_FOUNDRY_RESOURCE`) |
+| `never` | Hosts never allowed, also as a suffix (GitHub's); they are removed from any list |
+| `container_env` | Variables set in the agent container (telemetry and update checks off) |
+
+A team that restores packages from its own mirror lists it in `.harness/self-improve.yml` as
+`egress: {package_mirrors: [nuget.example.com]}` (plain host names; a GitHub host is refused). The
+variable `HARNESS_AGENT_RUNNER` picks the runner of the AI jobs (`ubuntu-latest` by default).
 
 ### The go-ahead: when work may start without a person
 

@@ -25,6 +25,11 @@ class Context:
     owner_is_org: bool | None = None   # None = unknown (offline dry-run)
     resolved: bool = False             # True when read from the real repo
     admin: bool | None = None          # token has admin on the repo (None = unknown)
+    # 4.0.0-beta.5 (B5E). integrity_ready: check name -> its workflow is on the default branch (MF1), read by
+    # --resolve, --apply and verify; None = not read (offline), so no integrity check is added. user_ids: login ->
+    # numeric GitHub user id (the review ruleset's owner bypass); a placeholder when not read.
+    integrity_ready: dict | None = None
+    user_ids: dict = field(default_factory=dict)
 
     @property
     def full_name(self) -> str:
@@ -185,11 +190,19 @@ def code_scanning_rule() -> dict:
     }]}}
 
 
-def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
+# The pull_request parameters R-review holds. R-verdicts keeps a pull_request rule with none of them ("a pull
+# request is required", 0 approvals), so the review ruleset's bypass can never skip the pull request itself.
+REVIEW_PARAMS = ("required_approving_review_count", "require_code_owner_review", "require_last_push_approval")
+
+
+def _merge_methods(br: dict) -> list[str]:
+    return ["squash", "rebase"] if br["require_linear_history"] else ["merge", "squash", "rebase"]
+
+
+def review_pull_request_rule(cfg: dict) -> dict:
+    """R-review's only rule: the approvals, code-owner review and last-push approval of [branch_ruleset]."""
     br = cfg["branch_ruleset"]
-    rules: list[dict] = []
-    merge_methods = ["squash", "rebase"] if br["require_linear_history"] else ["merge", "squash", "rebase"]
-    rules.append({
+    return {
         "type": "pull_request",
         "parameters": {
             "required_approving_review_count": br["required_approvals"],
@@ -197,7 +210,50 @@ def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
             "require_code_owner_review": br["require_code_owner_review"],
             "require_last_push_approval": br["require_last_push_approval"],
             "required_review_thread_resolution": br["require_conversation_resolution"],
-            "allowed_merge_methods": merge_methods,  # VERIFY: newer parameter
+            "allowed_merge_methods": _merge_methods(br),  # VERIFY: newer parameter
+        },
+    }
+
+
+def required_checks(cfg: dict, ctx: Context | None = None) -> list[str]:
+    """The required checks of R-verdicts: the config's, plus each integrity check whose workflow is already on the
+    default branch (MF1: never before, or every pull request would wait forever)."""
+    out = list(cfg["branch_ruleset"]["required_status_checks"])
+    ready = (ctx.integrity_ready if ctx is not None else None) or {}
+    for check, _wf, _needle in C.integrity_checks(cfg):
+        if ready.get(check) is True and check not in out:
+            out.append(check)
+    return out
+
+
+# SM4: on a public repo GitHub blocks pull_request_target workflows until the owner allows them, and a blocked
+# Integrity lock never reports its check.
+PIN_CHECK_LOCK_NOTE = ("The Integrity lock runs on pull_request_target. Allow it first (Settings > Actions > General: "
+                       "allow pull_request_target for integrity-lock.yml, with pin-check.yml), or the required check "
+                       "never reports and every pull request waits.")
+
+
+def pending_integrity_checks(cfg: dict, ctx: Context | None) -> list[tuple[str, str]]:
+    """(check, workflow) of the integrity checks not added: their workflow is not on the default branch, or the
+    plan did not read it (offline)."""
+    ready = (ctx.integrity_ready if ctx is not None else None)
+    return [(c, wf) for c, wf, _n in C.integrity_checks(cfg) if not (ready or {}).get(c)]
+
+
+def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
+    """R-verdicts: required checks, a pull request required, force push and deletion blocked, and the optional
+    rules. Never a bypass actor (the floor). The review parameters live in R-review (review_ruleset_payload)."""
+    br = cfg["branch_ruleset"]
+    rules: list[dict] = []
+    rules.append({
+        "type": "pull_request",
+        "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": br["dismiss_stale_reviews"],
+            "require_code_owner_review": False,
+            "require_last_push_approval": False,
+            "required_review_thread_resolution": br["require_conversation_resolution"],
+            "allowed_merge_methods": _merge_methods(br),  # VERIFY: newer parameter
         },
     })
     # Never empty: the floor (config.floor_problems) requires "Final verdict".
@@ -210,7 +266,7 @@ def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
             # satisfy the rule. A check run or commit status posted with a workflow job's own token
             # does (it belongs to this app); see config.GITHUB_ACTIONS_APP_ID for what stops that.
             "required_status_checks": [{"context": c, "integration_id": br["status_checks_integration_id"]}
-                                       for c in br["required_status_checks"]],
+                                       for c in required_checks(cfg, ctx)],
         },
     })
     if br["block_force_push"]:
@@ -234,6 +290,29 @@ def branch_ruleset_payload(cfg: dict, ctx: Context | None = None) -> dict:
         "bypass_actors": [],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
         "rules": branch_ruleset_rules(cfg, ctx),
+    }
+
+
+def review_bypass_actors(cfg: dict, ctx: Context | None = None) -> list[dict]:
+    """The single owner's bypass of R-review (single_owner_fallback = owner_bypass_review_ruleset): that user only,
+    and only through a pull request (bypass_mode pull_request), so each use is a merged pull request that GitHub
+    records as a bypass (verify lists them). [] with two or more owners or a second reviewer."""
+    owner = C.review_bypass_owner(cfg)
+    if not owner:
+        return []
+    uid = ((ctx.user_ids if ctx is not None else None) or {}).get(owner, f"<id of user {owner}>")
+    return [{"actor_id": uid, "actor_type": "User", "bypass_mode": "pull_request"}]
+
+
+def review_ruleset_payload(cfg: dict, ctx: Context | None = None) -> dict:
+    """R-review: the code-owner review on the default branch, and the single owner's bypass (if chosen) here only."""
+    return {
+        "name": cfg["branch_ruleset"]["review_name"],
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": review_bypass_actors(cfg, ctx),
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [review_pull_request_rule(cfg)],
     }
 
 

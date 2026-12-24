@@ -24,9 +24,16 @@ AZURE_ENV = ("AZURE_CONFIG_DIR", "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SU
              "AZURE_FEDERATED_TOKEN_FILE", "AZURE_AUTHORITY_HOST", "IDENTITY_ENDPOINT", "IDENTITY_HEADER")
 
 
+# The hosts Claude Code needs for this provider in the agent container (harness/config/egress.yml lists the
+# same; a test keeps them equal): the resource's endpoint, and Microsoft sign-in for the Azure token. In the
+# container the Azure CLI (/opt/az) and its sign-in folder are mounted from the runner (egress.py).
+ENDPOINTS = ("{resource}.services.ai.azure.com", "login.microsoftonline.com")
+
+
 class Foundry(ClaudeCode):
     name = "foundry"
     credentials = (names.VAR_AZURE_CLIENT_ID, names.VAR_FOUNDRY_RESOURCE)
+    endpoints = ENDPOINTS
 
     def child_env(self) -> dict:
         env = self.env if self.env is not None else os.environ

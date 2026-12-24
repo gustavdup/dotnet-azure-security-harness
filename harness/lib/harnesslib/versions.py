@@ -107,8 +107,11 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     # 4.0.0 (F0): pr-gate js-audit (PR-01-JS) and startup-smoke (PR-10; repo-nightly EST-10 too), and the
     # jobs of self-improve.yml (naming-400 section 2). None runs a scanner image.
     "js-audit": (), "startup-smoke": (),
-    "si-switch": (), "si-detect": (), "si-triage": (), "si-roles": (), "si-publish": (), "si-decide": (),
-    "si-code": (), "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (), "si-review": (),
+    "si-switch": (), "si-detect": (), "si-triage": (), "si-publish": (), "si-decide": (),
+    "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (),
+    # 4.0.0-beta.5 (PR F): the AI jobs run the AI command line in the agent container behind the egress proxy.
+    "si-roles": ("agent-base", "egress-proxy"), "si-code": ("agent-base", "egress-proxy"),
+    "si-review": ("agent-base", "egress-proxy"),
     "si-outcome": (), "si-rollback": (), "si-ignore": (), "si-report": (), "si-health": (), "si-send": (),
     # 4.0.0-beta.4: the missed-secret detector's input runs the gate's Gitleaks command over the alerts' commits.
     "si-secret-alerts": ("gitleaks",),
@@ -267,8 +270,16 @@ class Usage:
     images_defined_in_workflows: dict[str, str] = field(default_factory=dict)
 
 
+# The runs-on expression of the AI jobs (si-switch validates HARNESS_AGENT_RUNNER) and the runner ids it can
+# give for the inventory. The harness-agent-* labels of the 4.1 self-hosted runners are not listed yet.
+AGENT_RUNNER_EXPR = "${{ needs.si-switch.outputs.agent_runner }}"
+AGENT_RUNNER_IDS = ("ubuntu-latest", "ubuntu-26.04")
+
+
 def _runs_on(job: dict) -> list[str]:
     r = job.get("runs-on")
+    if isinstance(r, str) and r.strip() == AGENT_RUNNER_EXPR:
+        return list(AGENT_RUNNER_IDS)
     if isinstance(r, str):
         return [r]
     if isinstance(r, list):

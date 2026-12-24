@@ -157,7 +157,7 @@ class CodeownersTests(unittest.TestCase):
     """M22."""
 
     def answers(self, **over):
-        d = {"dev_lead": "lead", "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"], "plan": "enterprise"}
+        d = {"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"], "plan": "enterprise"}
         d.update(over)
         return I.from_mapping(d)
 
@@ -191,7 +191,7 @@ class AnonymousAllowlistTests(unittest.TestCase):
     """M33 (bucket H request): the allowlist named in app.yml is a security-owner row."""
 
     def answers(self):
-        return I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"],
+        return I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"],
                                "plan": "enterprise"})
 
     def write_app(self, root, line):

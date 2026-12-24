@@ -1,0 +1,76 @@
+# pin-check (4.0.0-beta.5, FR12-3): a pull request may not move a harness pin back to an older release.
+# A product repo calls this from .github/workflows/pin-check.yml (harness/templates/caller/pin-check.yml)
+# on pull_request_target only. For that event GitHub takes the caller file, and so this harness release,
+# from the BASE branch: the pull request cannot change which release runs this check, as it can for the
+# gate (a pull_request run takes the head's caller, so an older release's gate would judge it).
+# It judges the pull request's merge commit, reading its workflow files as data through the git database
+# API with the job token (read only);
+# it never checks out or runs pull request code, and it holds no secret but the optional read-only
+# HARNESS_RELEASE_TOKEN for a private harness repo. Fails when a head harness pin is not a published
+# release, or is older (release order) than the default branch's pin of the same harness workflow, or the
+# pin check caller is changed, unless the rollback is intentional: a person's pull request with the label
+# harness-pin-rollback whose latest commit someone else with write access approved (harnesslib/pincheck.py). The check this job reports,
+# "Harness pin check / Pin not older than the base", must be a required status check of the default
+# branch ruleset (harness/README.md "Installing in a product repo").
+name: Harness pin check
+run-name: "Harness pin check (${{ github.event_name }})"
+
+on:
+  workflow_call:
+    secrets:
+      HARNESS_RELEASE_TOKEN:
+        description: Only for a private harness repo. A read-only token (Contents read) for the harness repo, for the release lookup only.
+        required: false
+
+permissions: {}
+
+env:
+  # The harness image, pinned by digest by the release (harness/bin/pin-image.sh). Empty here: this
+  # check is for product repos, which call a release; the harness repo calls its workflows locally.
+  HARNESS_IMAGE: '' # harness-image
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+jobs:
+  pin-check:
+    name: Pin not older than the base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read           # the workflow files of the default branch and the merge commit (git API)
+      issues: read             # who added the rollback label (issue events)
+      pull-requests: read
+      packages: read           # pull the harness image when its package is private
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness (pinned image)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HARNESS_IMAGE" ]; then
+            echo "::error title=Harness pin check::this harness commit has no pinned image: call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+            (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+             echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+             docker pull -q "$HARNESS_IMAGE" >/dev/null)
+          fi
+          cid=$(docker create "$HARNESS_IMAGE")
+          docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+          docker rm "$cid" >/dev/null
+          home="$RUNNER_TEMP/harness"
+          test -f "$home/VERSION" || { echo "::error title=Harness pin check::no harness tree in the image"; exit 3; }
+          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
+          python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; } >> "$GITHUB_ENV"
+      - name: No harness pin older than the default branch's
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}   # never a rollback author or approver
+          # Read by the check: anything but pull_request_target is refused (GITHUB_EVENT_NAME, set by the runner).
+        run: python -P -m harnesslib pin-check

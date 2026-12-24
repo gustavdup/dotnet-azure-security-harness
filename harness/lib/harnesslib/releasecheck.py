@@ -70,14 +70,21 @@ MAIN = "main"
 BRANCH_CHECK = "Branch verdict"   # the gate's name for a full run on a pull request into another base
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
-MIN_PINNED = 6          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve (4.0.0)
+MIN_PINNED = 8          # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve, pin-check, addon-integrity (beta.5, the add-on)
+MIN_PINNED_40B = 6      # 4.0.0-beta.1 to -beta.4 had no pin-check workflow (FR12-3, beta.5)
 MIN_PINNED_3X = 5       # releases before 4.0.0 had no self-improve workflow (HX-RELEASE still checks them)
 
 
 def min_pinned(version: str) -> int:
-    """The pinned-workflow floor for a release: 6 from 4.0.0 (its betas too), 5 before."""
-    m = re.match(r"^v?([0-9]+)\.", str(version or ""))
-    return MIN_PINNED if (int(m.group(1)) if m else 4) >= 4 else MIN_PINNED_3X
+    """The pinned-workflow floor for a release: 8 from 4.0.0-beta.5 (pin-check and integrity, SM6), 6 for the 4.0.0 betas before it, 5 before 4.0.0."""
+    from . import versions
+    v = versions.parse_harness_version(str(version or ""))
+    if v is None:
+        m = re.match(r"^v?([0-9]+)\.", str(version or ""))
+        return MIN_PINNED if (int(m.group(1)) if m else 4) >= 4 else MIN_PINNED_3X
+    if v < versions.parse_harness_version("4.0.0-beta.1"):
+        return MIN_PINNED_3X
+    return MIN_PINNED_40B if v < versions.parse_harness_version("4.0.0-beta.5") else MIN_PINNED
 REQUIRED_CHECK = "Final verdict"
 ACTIONS_APP_ID = 15368  # GitHub Actions: the app that reports the gate's "Final verdict"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"

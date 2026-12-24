@@ -501,7 +501,11 @@ def test_every_wf_rule_is_classified():
             "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker",
             # 4.0.0 (W1): the pin's channel and release, and the self-improvement workflow's rules.
             "wf-harness-channel", "wf-harness-release", "wf-si-switch", "wf-si-untrusted", "wf-si-ai-credential",
-            "wf-si-write-secret", "wf-si-write-scope", "wf-si-prt-split"} == G.WF_INTEGRITY_RULES
+            "wf-si-write-secret", "wf-si-write-scope", "wf-si-prt-split",
+            # 4.0.0-beta.5 (FR12-3): a harness pin older than the base commit's.
+            "wf-harness-downgrade", "wf-pin-check-caller",
+            # 4.0.0-beta.5: reserved check names, the integrity jobs of a product caller.
+            "wf-reserved-name", "wf-companion-caller", "wf-registry"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy

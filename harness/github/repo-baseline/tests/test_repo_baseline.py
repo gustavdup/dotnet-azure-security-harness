@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from repobaseline import config as C  # noqa: E402
 from repobaseline import generate as G  # noqa: E402
+from repobaseline import owners as O  # noqa: E402
 from repobaseline import payloads as P  # noqa: E402
 from repobaseline import planner as PL  # noqa: E402
 from repobaseline import selfimprove as SI  # noqa: E402
@@ -35,6 +36,8 @@ def base_cfg(**over) -> dict:
         },
         "actions": {"patterns_allowed": ["azure/login@*"]},
         "codeowners": {"owners": ["@org/sec"], "paths": ["/.github/", "/infra/", "/harness/"]},
+        # 4.0.0-beta.5 (B5E): two recorded code owners, so no bypass on the review ruleset.
+        "code_owners": {"owners": ["lead", "sec"]},
     }
     raw.update(over)
     return C.parse_config(raw)
@@ -118,11 +121,17 @@ class PayloadTests(unittest.TestCase):
         types = [r["type"] for r in body["rules"]]
         self.assertEqual(types, ["pull_request", "required_status_checks", "non_fast_forward",
                                  "deletion", "required_linear_history"])
+        # 4.0.0-beta.5 (B5E): R-verdicts requires a pull request; the approvals live in R-review.
         pr = body["rules"][0]["parameters"]
-        self.assertEqual(pr["required_approving_review_count"], 1)
+        self.assertEqual(pr["required_approving_review_count"], 0)
         self.assertTrue(pr["dismiss_stale_reviews_on_push"])
-        self.assertTrue(pr["require_last_push_approval"])
+        self.assertFalse(pr["require_last_push_approval"] or pr["require_code_owner_review"])
         self.assertEqual(pr["allowed_merge_methods"], ["squash", "rebase"])
+        review = P.review_ruleset_payload(base_cfg())
+        self.assertEqual((review["bypass_actors"], [r["type"] for r in review["rules"]]), ([], ["pull_request"]))
+        rp = review["rules"][0]["parameters"]
+        self.assertEqual(rp["required_approving_review_count"], 1)
+        self.assertTrue(rp["require_last_push_approval"] and rp["require_code_owner_review"])
         checks = body["rules"][1]["parameters"]["required_status_checks"]
         self.assertEqual(checks, [{"context": "Final verdict", "integration_id": 15368}])
 
@@ -343,7 +352,8 @@ class LabelTests(unittest.TestCase):
                                          "label": [{"name": "nuget", "color": "#004880", "description": "NuGet"},
                                                    {"name": "security", "color": "b60205"}]}}, DEPENDABOT)
         req = {x["name"]: x for x in cfg["labels"]["required"]}
-        self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images"})
+        self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images",
+                                         "harness-pin-rollback"})   # FR12-3: the harness's own label
         self.assertEqual(req["nuget"]["color"], "004880")
         self.assertEqual(req["npm"]["color"], "ededed")
 
@@ -366,9 +376,9 @@ class LabelTests(unittest.TestCase):
         ex = PL.Existing(labels={"dependencies", "nuget"})
         steps = PL.build_plan(cfg, ctx(), ex)
         posts = [s.body["name"] for s in steps if s.kind == "write" and s.path.endswith("/labels")]
-        self.assertEqual(posts, ["npm", "scanner-images"])
+        self.assertEqual(posts, ["harness-pin-rollback", "npm", "scanner-images"])
         offline = [s for s in PL.build_plan(cfg, ctx()) if s.kind == "write" and s.path.endswith("/labels")]
-        self.assertEqual(len(offline), 4)
+        self.assertEqual(len(offline), 5)
 
     def test_verify_fails_on_missing_label(self):
         cfg = base_cfg(tier="ghas", plan="enterprise")
@@ -413,8 +423,10 @@ class PlannerTests(unittest.TestCase):
         ex = PL.Existing(rulesets={"baseline-default-branch": 42})
         steps = PL.build_plan(base_cfg(), ctx(), ex)
         rs = [s for s in steps if s.kind == "write" and "rulesets" in s.path]
-        self.assertEqual((rs[0].method, rs[0].path), ("PUT", "repos/o/r/rulesets/42"))
-        self.assertEqual((rs[1].method, rs[1].path), ("POST", "repos/o/r/rulesets"))
+        # R-review first (new: POST), then R-verdicts (exists: PUT), then the tag rulesets.
+        self.assertEqual((rs[0].method, rs[0].path), ("POST", "repos/o/r/rulesets"))
+        self.assertEqual((rs[1].method, rs[1].path), ("PUT", "repos/o/r/rulesets/42"))
+        self.assertEqual((rs[2].method, rs[2].path), ("POST", "repos/o/r/rulesets"))
 
     def test_idempotent_existing_branch_policy_not_reposted(self):
         ex = PL.Existing(branch_policies={"prod": {("main", "branch"), ("v*", "tag")},
@@ -485,7 +497,13 @@ class GraphqlFakeRunner(FakeRunner):
 def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, Response]:
     b = "repos/o/r"
     c = ctx(visibility=visibility, plan=cfg["plan"], tier=cfg["tier"])
+    # 4.0.0-beta.5 (B5E): the integrity callers are on the default branch, so their checks are required.
+    c.integrity_ready = {check: True for check, _wf, _n in C.integrity_checks(cfg)}
+    owner = C.review_bypass_owner(cfg)
+    if owner:
+        c.user_ids[owner] = 4242
     branch = P.branch_ruleset_payload(cfg, c)
+    review = P.review_ruleset_payload(cfg, c)
     tag = P.tag_ruleset_payload(cfg)
     creation = P.tag_creation_ruleset_payload(cfg)
     prod = cfg["environments"].get("prod") or {"required_reviewers": []}
@@ -504,7 +522,9 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
         f"{b}/rulesets?includes_parents=false&per_page=100": Response(200, [
             {"id": 1, "name": branch["name"], "source_type": "Repository"},
             {"id": 2, "name": tag["name"], "source_type": "Repository"}]
-            + ([{"id": 3, "name": creation["name"], "source_type": "Repository"}] if creation else [])),
+            + ([{"id": 3, "name": creation["name"], "source_type": "Repository"}] if creation else [])
+            + [{"id": 4, "name": review["name"], "source_type": "Repository"}]),
+        f"{b}/rulesets/4": Response(200, copy.deepcopy(review)),
         f"{b}/rulesets/1": Response(200, copy.deepcopy(branch)),
         f"{b}/rulesets/2": Response(200, copy.deepcopy(tag)),
         f"{b}/rulesets/3": Response(200, copy.deepcopy(creation)) if creation else Response(404, {}),
@@ -540,7 +560,16 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     for name, value in P.harness_variables(cfg, c).items():
         r[f"{b}/actions/variables/{name}"] = Response(200, {"name": name, "value": value})
     # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
-    r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
+    r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(O.merge(G.codeowners(cfg), O.integrity_block(cfg)))
+    for check, wf, needle in C.integrity_checks(cfg):
+        r[f"{b}/contents/{wf}?ref=main"] = codeowners_response(f"jobs:\n  {needle}\n    name: {check}\n")
+    frag = C.addon_fragment_on_branch(cfg)
+    if frag:
+        r[f"{b}/contents/{frag}?ref=main"] = codeowners_response("reserved: []\n")
+    if owner:
+        r[f"users/{owner}"] = Response(200, {"login": owner, "id": 4242, "type": "User"})
+        r[f"{b}/rulesets/rule-suites?ref=refs/heads/main&time_period=month&rule_suite_result=bypass&per_page=100"] = \
+            Response(200, [])
     r[f"{b}/contents/?ref=main"] = Response(200, [{"name": "README.md", "type": "file"}])
     r[f"{b}/contents/.githooks/pre-commit?ref=main"] = Response(200, {"name": "pre-commit", "type": "file"})
     # GitHub's own reading of it (3.3.0 final round, R2-I5) and who can write (R2-I7).

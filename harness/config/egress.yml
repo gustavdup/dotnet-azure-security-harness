@@ -1,0 +1,28 @@
+# The outbound limit of the self-improvement AI jobs (si-roles, si-code, si-review; 4.0.0-beta.5 PR F).
+# The AI command line, and every command it runs, runs in an agent container on a Docker network made
+# with --internal (no route out). Its only way out is the egress proxy container, which allows
+# `CONNECT host:443` to the hosts below and nothing else. Every GitHub step (checkout, artifacts,
+# issues, push, comments) stays outside the container, with the job token. People only: this file is
+# agent-locked and under the Integrity lock. harnesslib.selfimprove.egress reads it.
+version: 1
+# Hosts the agent container may reach, per AI provider. Port 443, CONNECT only. People only.
+providers:
+  claude:              [api.anthropic.com]
+  claude-subscription: [api.anthropic.com]     # CLAUDE_CODE_OAUTH_TOKEN is used against this host
+  foundry:             ["{resource}.services.ai.azure.com", login.microsoftonline.com]
+  copilot:             [api.githubcopilot.com, api.individual.githubcopilot.com, api.business.githubcopilot.com]
+never:                 # refused even if listed (exact host or suffix)
+  - github.com
+  - .github.com
+  - api.github.com
+  - .githubusercontent.com
+  - ghcr.io
+  - .ghcr.io
+  - .actions.githubusercontent.com
+  - pkg.github.com
+container_env:         # set in the agent container
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  DISABLE_TELEMETRY: "1"
+  DISABLE_ERROR_REPORTING: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  NUGET_XMLDOC_MODE: skip

@@ -693,16 +693,56 @@ def _allowed_removals(check: str) -> set[str]:
 def _agent_pr() -> bool:
     """True when this pull request is an agent's, by the same rule as HX-BOTPR (botpr.applies), from the
     event values the workflow step passes in its own env: block (HARNESS_PR_AUTHOR, HARNESS_PR_AUTHOR_TYPE,
-    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS). Commit authors are not read here (no API call in the test
-    job); a person's pull request with agent commits is judged by HX-BOTPR."""
+    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS), and HARNESS_PR_CLASS when the step passes it."""
     from . import botpr
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
+    # 4.0.0-beta.5 (PR325b-S4, review A4): the class prclass.classify gave (commit authors and
+    # committers included), read with a token in an earlier step before any app code ran (`pr-class`).
+    # It can only make the rule stricter.
+    if _classified_agent():
+        return True
     facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
                           author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
                           head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
     return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
+def _classified_agent() -> bool:
+    """HARNESS_PR_CLASS, when the step passes it: anything but person or dependabot (empty: the class
+    step did not finish) is an agent's pull request. Not passed: no class (the env rule alone)."""
+    if "HARNESS_PR_CLASS" not in os.environ:
+        return False
+    return os.environ["HARNESS_PR_CLASS"].strip() not in ("person", "dependabot")
+
+
+def _pr_class() -> str:
+    """prclass.classify for this run's pull_request event, read with GH_TOKEN (read only); "agent" when
+    anything is missing or fails (fail closed); "" when the event is not a pull request."""
+    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
+    from . import prclass
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return prclass.AGENT
+    if not isinstance(event, dict) or "pull_request" not in event:
+        return ""
+    if not token:
+        return prclass.AGENT
+    from .selfimprove import gh as ghmod
+    try:
+        gh = ghmod.client(token_env="GH_TOKEN", read_only=True)
+    except ghmod.GitHubError:
+        return prclass.AGENT
+    cls, _ = prclass.classify(event, gh)
+    return cls
+
+
+def cmd_pr_class(a):
+    """Print this pull request's class (agent, person, dependabot) for a later step (PR-06)."""
+    print(_pr_class() or "none")
+    return 0
 
 
 def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
@@ -1077,6 +1117,14 @@ def cmd_wf_guard(a):
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
                 guards.gate_settings_dirs(base_files), used))
+            # FR12-3: no harness pin older than the base commit's (an intentional rollback: a person's pull
+            # request with the rollback label, added by someone with write access).
+            if source and not source.startswith("unknown"):
+                down = guards.pin_downgrade_problems(files, base_files, source)
+                if down and getattr(a, "event_path", None):
+                    ok, _why = _pin_rollback(a.event_path)
+                    down = [] if ok else down
+                both = guards.with_problems(both, down)
         event_path = getattr(a, "event_path", None)
         if event_path is not None and not event_path.strip():
             # The workflow passes --event-path only on a pull request: empty means the payload is missing (K4).
@@ -1094,6 +1142,24 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
     return 0
+
+
+def cmd_pin_check(a):
+    from . import pincheck
+    return pincheck.main()
+
+
+def _pin_rollback(event_path: str) -> tuple[str, str]:
+    """guards.pin_rollback_allowed for this pull request's event (a read that fails: not allowed)."""
+    from . import botpr
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return "", f"the pull request event could not be read ({type(exc).__name__})"
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or str(((event or {}).get("repository") or {}).get("full_name") or "")
+    head_sha = str((((event or {}).get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    return guards.pin_rollback_allowed(event, guards._release_lookup(harness=False), repo,
+                                       botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "") + " " + os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")), head_sha)
 
 
 def _pr_skip_ci_problems(event_path: str, base: str) -> list:
@@ -2006,6 +2072,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)
+    s = sub.add_parser("pr-class", help="PR-06: the pull request's class (prclass), read before any app code runs")
+    s.set_defaults(fn=cmd_pr_class)
     s = sub.add_parser("finish"); s.add_argument("check"); s.add_argument("status"); s.add_argument("reason")
     for k in ("passed", "total", "new", "backlog"):
         s.add_argument(f"--{k}", type=int, default=0)
@@ -2075,6 +2143,8 @@ def main(argv=None) -> int:
     s.add_argument("--event-path", default=None, help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
                                                     "checks its title, body and commits for skip-CI markers")
     s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("pin-check", help="the harness pin check (pin-check.yml, pull_request_target): no harness pin older than the base branch's")
+    s.set_defaults(fn=cmd_pin_check)
     s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")
     s.add_argument("--base-ref", default=""); s.set_defaults(fn=cmd_scope_changes)
     s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")

@@ -86,18 +86,18 @@ def test_advisory_item_rows_carry_alert_title_and_kev():
 def _rule_hits(kev_rule: bool, doc) -> list[datetime]:
     """overdueBase plus each rule's own filter: overdue-kev `kev == true`, overdue
     `isnull(kev) or kev == false`."""
-    from test_vuln_alert_rows import _overdue_base
-    table, fired = [], []
+    from test_vuln_alert_rows import _overdue_base, stateful_fired
+    table, runs = [], []
     for h in range(48):
         at = T0 + timedelta(hours=h)
         table += _wire(doc, at)
         now = at + timedelta(minutes=10)
+        hit = False
         if ("o/r", KEY) in _overdue_base(table, now):
             latest = max((r for r in table if r["dedup_key"] == KEY), key=lambda r: r["TimeGenerated"])
-            kev = latest.get("kev")
-            if (kev is True) == kev_rule:
-                fired.append(now)
-    return fired
+            hit = (latest.get("kev") is True) == kev_rule
+        runs.append((now, hit))
+    return stateful_fired(runs)            # 4.0.0-beta.5: stateful by item, returned for the 4-hour hold
 
 
 def test_a_kev_item_reaches_overdue_kev_and_not_overdue():
@@ -114,8 +114,8 @@ def test_the_rule_filters_are_the_ones_this_test_models():
         import pytest
         pytest.skip("github/alerts.bicep arrives with the github-alerts step")
     text = rules.read_text(encoding="utf-8")
-    assert "query: '${overdueBase} | where kev == true'" in text
-    assert "query: '${overdueBase} | where isnull(kev) or kev == false'" in text
+    assert "query: '${overdueBase} | where kev == true ${capKeysHourly}'" in text
+    assert "query: '${overdueBase} | where isnull(kev) or kev == false ${capKeysHourly}'" in text
     assert re.search(r"summarize arg_max\(TimeGenerated, state, due, kev,", text)
 
 

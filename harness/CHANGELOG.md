@@ -56,6 +56,72 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **Alert rules no longer page twice for one row, and a late or skipped run no longer loses one**: W-4
+  paged twice after `setup.sh core` (and the escalation then paged the backup) because its query looked
+  back 20 minutes on a 15-minute schedule (3.3.0 M29), and the same overlap was only 5 minutes of
+  tolerance for a run that starts late. Every event rule is now stateful with a key: each run reads the
+  last 120 minutes of ingestion time (240 for the hourly rules) and Azure fires each key once. Keys:
+  `Slot`, the ingestion period of a row, for the row rules (github part: W-6, verdict failed on main,
+  finding opened, SI-1, SI-2, SI-3, SI-5; estate starter rules W-1, W-2, W-3, N-4, N-5, N-6, N-8, which at
+  the default 5-minute period alerted twice for every row; VPN V-1, V-3b, V-4, V-5, V-6, V-6b; the team
+  rule example); the change for W-4 (CorrelationId, operation, caller and, for a delete, the resource or,
+  for a write, the resource type: every delete pages, a deploy of many rules of one type pages once,
+  and a later change under the same CorrelationId still pages; the alert lists each resource with its
+  row count); the alert for
+  page-not-acknowledged (one backup page per page); the item for the overdue and KEV overdue rules and
+  the run for main-verdict-missing. A run that is late, retried or skipped loses nothing while some run
+  happens within about 1.5 hours (3 hours for the hourly rules). A key resolves by itself about 2 to 3
+  periods after the hold, and e-mail and SMS receivers then get a Resolved notice (the Teams and
+  escalation Logic Apps skip it); the hold is longer than the escalation wait, so a page never resolves
+  before its backup page. Past 250 keys in one run, the newer keys share one overflow key per period
+  of their first row (Azure evaluates at most 300 alerts per run of a stateful rule), so a new item
+  still alerts within a period. A run of `setup.sh core` now pages W-4 once per resource type it writes
+  (the data collection rule and the results table: two pages). VPN V-2 and V-3 read every row
+  ingested 5 minutes ago or earlier, so a spray or two-country sign-ins still going on alert, once per
+  address or user while the pattern lasts; V-2 alerts again when the user signs in from another
+  country (its key is the user and the set of countries). Run `harness/azure/setup.sh upgrade` (github-alerts
+  and notify), then `estate-alerts` and `estate-vpn` where installed; their revisions rose.
+- **SI-4 (weekly run missed) parses**: the rule shipped `extend last = ...`, which Kusto refuses
+  (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
+  (not only the dashboards), so CI fails on a reserved word such as `last` used as a column; it reads
+  `//` comments and strings in one pass (an apostrophe in a comment is no longer an unclosed string)
+  and accepts `$left`/`$right` of a join. It no longer refuses valid KQL it read as a reserved word:
+  `title` as an assigned name (`project title = "a"`, `datatable(title: string)`,
+  `render ... with (title="x")`) and `time` as a column type (`datatable(d: time)`), each parsed live
+  (review of PR 314, R4). `nulls last`, `where kind =~` and `let u = union kind=` were already accepted.
+- **A pull request can no longer pin the harness back to an older release** (FR12-3). The gate of a
+  pull request runs from the pull request's own caller, so a pull request that changed only the
+  `uses:` line of `pr-gate.yml` back to an older release (for example `# v4.0.0-beta.4`) was judged by
+  that release's whole gate, WF-01 included: every hole fixed since was open again for it (a GitHub
+  token in `logo.svg` passed beta.4's PR-04). Two parts:
+  - **The pin check** (new caller `pin-check.yml`, reusable workflow `pin-check.yml`): it runs on
+    `pull_request_target` only (it refuses any other event), so GitHub takes its caller and pin from the
+    default branch, which the pull request cannot change. It judges the pull request's merge commit (what
+    its gate runs on, so a branch that only lags behind an upgrade passes) and reads the workflow files as
+    data through the git database API (never a checkout; no listing cap: a tree GitHub cannot list in full,
+    or a symlink or submodule where a workflow file is, is an error, never a pass). It fails when a
+    harness pin there is not a published release or calls the harness by a tag, branch or short commit;
+    when the pull request no longer calls the harness `pr-gate.yml` on `pull_request`; when another job
+    has a name that could report the pin check's own required check; and, unless the rollback is
+    intentional, when a pin is older in release order (4.0.0-beta.10 after -beta.9, a beta before its
+    final) than the default branch's pin of the same harness workflow (matched by the workflow it calls,
+    not the caller's file name), or when the pin check caller is removed, moved off
+    `pull_request_target`, made conditional or renamed (`wf-pin-check-caller`, also in WF-01). Its check
+    "Harness pin check / Pin not older than the base" must be required in the default branch ruleset
+    (upgrade step 12).
+  - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
+    this release on (an older release's gate cannot know the rule, which is why the pin check exists).
+  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). The approver is a person too (not a bot or an agent
+    login). An approval does not start the check: a person must then re-run the failed pin check (a new
+    push needs a new approval). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
+    older gate refuses its `pull_request_target`). A pin that is no release is never excused.
+    `repo-baseline` now creates that label in every repo (the harness's own labels, besides the
+    self-improvement ones).
+  - GH-GATEPROOF names, as a warning in its detail (no status change), a harness pin on the default
+    branch older than before the night's window. A repo that uses a merge queue cannot keep the pin
+    check required (`pull_request_target` does not run on `merge_group`): leave the merge queue off.
+  - The pin check's code (`pincheck.py`) is agent-locked, as `guards.py` is (the agent instructions
+    block and the agent guard hooks list it).
 - **Harness repo only: its own empty Semgrep and Checkov baselines now expire 15 Mar 2027** (owner decision; was Jan 2027). Both baseline files are empty; only the two `expires` dates in `harness/config/rollout.yml` changed.
 - **An agent's pull request may not switch unit tests off, in any form** (FR12-1, review of #325): an
   agent pull request that starts with no person (missing-test, dependency-fix) could add one file with
@@ -357,6 +423,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Breaking changes
 
+- **A harness pin older than the base commit's is refused** (FR12-3): WF-01 `wf-harness-downgrade`, and
+  the new required check "Harness pin check / Pin not older than the base". A planned rollback needs a
+  person's pull request with the label `harness-pin-rollback` and an approval of its latest commit by
+  someone else with write access. A
+  product repo adds the caller `pin-check.yml` (`install-callers` does) and makes its check required
+  (upgrade step 12). In a public repo GitHub blocks `pull_request_target` by default: allow it for
+  `pin-check.yml` only (Settings > Actions > Policies), or the required check never starts and no pull
+  request can merge.
 - **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
   key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
   scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
@@ -494,7 +568,18 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first.
+   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
+   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
+   then `plan --apply`, or add the label by hand.
+12. After the pull request of step 11 is merged, make the pin check required: add
+   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
+   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
+   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
+   never reports and a required check would hold every pull request. In a public repo first allow
+   `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
+   `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
+   caller does.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

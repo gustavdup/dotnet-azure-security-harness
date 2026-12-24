@@ -154,7 +154,9 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     n = pr["number"]
     for lbl in pr_labels:
         r["issues"][str(n)]["labels"].append(lbl)
-    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"}}
+    # GitHub's verified signature (web-flow commits are signed): the Dependabot class needs it (#330 M3).
+    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"},
+                                      "commit": {"verification": {"verified": True, "reason": "valid"}}}
                                      for a in (commit_authors or [author])]
     f.path = state_path
     f.save()
@@ -333,7 +335,8 @@ SCENARIOS = {
         "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("[Fact] public void B", '[Fact(Skip = "x")] public void B')}))),
     "botpr-rollout-lowered": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
         ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: warn }\n"})),
-    "botpr-plant-removed": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True,
+    # 4.0.0-beta.5: harness/validate/plants/** is agent-locked, so the path rule refuses it first.
+    "botpr-plant-removed": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True,
                                                            may_change=("harness/validate/plants/*.yml",), edits={
         "harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n"})),
     "botpr-lock-set-shrunk": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
