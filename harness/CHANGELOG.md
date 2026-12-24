@@ -55,9 +55,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   plans its registry entry, or says that the registry is outside the scope.
 
 ### Fixed
-<<<<<<< HEAD
 
-=======
+- **Harness repo only: its own empty Semgrep and Checkov baselines now expire 15 Mar 2027** (owner decision; was Jan 2027). Both baseline files are empty; only the two `expires` dates in `harness/config/rollout.yml` changed.
 - **An agent's pull request may not switch unit tests off, in any form** (FR12-1, review of #325): an
   agent pull request that starts with no person (missing-test, dependency-fix) could add one file with
   `global using FactAttribute = System.ObsoleteAttribute;` (every `[Fact]` of the project stopped being a
@@ -134,7 +133,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   in a backslash with the next one before it reads options, so `--hash=sha256:... \` followed by
   `  x -r evil.txt` hid an include from `req-check.sh`. Both now join continuation lines first (then drop
   comments, in pip's order), and `req-check.sh` also refuses any option after a requirement other than
->>>>>>> origin/feature/v4
+  `--hash=sha256:<64 hex>`.
 
 - **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
   dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
