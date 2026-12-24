@@ -148,3 +148,11 @@ def test_print_mode_still_shows_the_deployed_queries():
     """--print shows the queries as deployed (HarnessSignin()), not the plant form."""
     for suffix, q in T.rules.items():
         assert "HarnessSignin()" in q and V.PLANT_FN not in q, suffix
+
+
+def test_the_saved_name_check_catches_the_old_shadow_form():
+    """The check above flags the pre-fix plant form (`let HarnessSignin = ...` before the rule)."""
+    rows = [V.sign("a@example.com", "203.0.113.10", "Elsewhere", 3)]
+    old = f"let HarnessSignin = () {{ {V.datatable(V.COLUMNS, rows)} }};\n" + T.rules["v1-vpn-country-not-allowed"]
+    assert set(_let_names(old)) & _saved_function_names() == {"HarnessSignin"}
+    assert "HarnessSignin" in _code(old)
