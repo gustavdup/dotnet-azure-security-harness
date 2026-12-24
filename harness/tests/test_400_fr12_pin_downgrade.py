@@ -109,8 +109,8 @@ def event(labels=(), user="dev1", utype="User", number=7):
                              "labels": [{"name": x} for x in labels], "head": {"sha": HEAD}, "base": {"sha": BASE}}}
 
 
-def approved(by, commit=HEAD, state="APPROVED"):
-    return {"user": {"login": by}, "state": state, "commit_id": commit}
+def approved(by, commit=HEAD, state="APPROVED", utype="User"):
+    return {"user": {"login": by, "type": utype}, "state": state, "commit_id": commit}
 
 
 ROLLBACK = dict(labels=[G.PIN_ROLLBACK_LABEL], reviews=[approved("lead1")], roles={"lead1": "write"})
@@ -378,6 +378,27 @@ def test_rollback_on_a_bot_or_agent_pull_request_is_refused():
     for user, utype in (("dependabot[bot]", "Bot"), ("harness-si[bot]", "Bot"), ("copilot-swe-agent", "User")):
         code, lines = run(downgraded(), ev=event(user=user, utype=utype), **ROLLBACK)
         assert code == 1 and "not a person" in text(lines), (user, lines)
+
+
+def test_r1_a_bot_or_agent_with_write_access_approves_nothing(monkeypatch, tmp_path):
+    # Recheck of #324 R1 (PoC recheck_88a6682): helper[bot] and an agent login with write made it pass.
+    for who, utype, agents in (("helper[bot]", "Bot", []), ("helper", "Bot", []), ("copilot", "User", []),
+                               ("claude", "User", ["claude"]),
+                               ("ci-agent", "User", ["ci-agent"])):
+        gh = gh_for(downgraded(), labels=[G.PIN_ROLLBACK_LABEL], reviews=[approved(who, utype=utype)], roles={who: "write"})
+        code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, agents, sleep=lambda s: None)
+        assert code == 1 and "not a bot or agent" in text(lines), (who, lines)
+    # HARNESS_FULL_DRAFT_AUTHORS counts as agents too, through main().
+    _main_env(monkeypatch, tmp_path, downgraded(), event(), labels=[G.PIN_ROLLBACK_LABEL],
+              reviews=[approved("drafter")], roles={"drafter": "write"})
+    assert PC.main() == 0
+    monkeypatch.setenv("HARNESS_FULL_DRAFT_AUTHORS", "drafter")
+    assert PC.main() == 1
+
+
+def test_r2_r3_the_failure_says_a_person_re_runs_it_and_why_it_may_fail_after_an_upgrade():
+    code, lines = run(downgraded())
+    assert code == 1 and "a person re-runs this failed check" in text(lines) and "re-run it once" in text(lines)
 
 
 def test_more_than_1000_reviews_fail_closed():

@@ -1099,6 +1099,7 @@ jobs:
           # WF-01 wf-harness-downgrade (FR12-3): an intentional rollback is allowed only on a person's pull
           # request; these logins count as agents, never as a person.
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
         # On a pull request WF-01 also reads the event payload (GITHUB_EVENT_PATH, a file: the title
         # and body are never put into the shell) for skip-CI markers in the title, body and commits.
         run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE" --event-path "$GITHUB_EVENT_PATH"}

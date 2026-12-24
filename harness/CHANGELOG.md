@@ -78,8 +78,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
     (upgrade step 12).
   - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
     this release on (an older release's gate cannot know the rule, which is why the pin check exists).
-  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). Approve, then re-run the failed pin check (a new push
-    needs a new approval). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
+  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). The approver is a person too (not a bot or an agent
+    login). An approval does not start the check: a person must then re-run the failed pin check (a new
+    push needs a new approval). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
     older gate refuses its `pull_request_target`). A pin that is no release is never excused.
     `repo-baseline` now creates that label in every repo (the harness's own labels, besides the
     self-improvement ones).

@@ -651,7 +651,10 @@ verdict", once the caller is on the default branch
 required check by name and app (GitHub Actions, 15368), and every workflow job is that app, so a job in a
 pull request with the same name could report it: the pin check and WF-01 refuse such a job, and an
 organisation ruleset that requires the workflow is the full answer. An intentional rollback of the
-harness passes it: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). Approve, then re-run the check (a review starts no run). The label is created
+harness passes it: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). The approver is a person, as the author is (not a bot or a login in `HARNESS_AGENT_LOGINS` or
+`HARNESS_FULL_DRAFT_AUTHORS`). An approval does not start the check: a person must then re-run the failed
+check. Right after an upgrade on the default branch the check can fail by mistake (GitHub updates the
+merge commit later): re-run it once. The label is created
 by `repo-baseline plan --apply`. A rollback to a release before 4.0.0-beta.5 also removes
 `pin-check.yml`, which the older gate refuses. In a public repository allow `pull_request_target` for
 this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:

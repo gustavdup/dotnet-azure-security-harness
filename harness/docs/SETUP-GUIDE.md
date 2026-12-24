@@ -659,7 +659,8 @@ repo-baseline (1.3) does this. To check or do it by hand:
    pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first
    (Settings > Actions > Policies, as for `self-improve-pr.yml` in 1.1). An intentional rollback of the
    harness: open the pull request yourself, add the label `harness-pin-rollback` (repo-baseline creates
-   it) and have someone else with write access approve its latest commit, then re-run the check.
+   it) and have someone else with write access (a person, not a bot or agent) approve its latest
+   commit. An approval does not start the check: a person must then re-run the failed check.
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
 passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its

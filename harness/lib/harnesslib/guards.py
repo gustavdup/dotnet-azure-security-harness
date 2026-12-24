@@ -567,7 +567,7 @@ def pin_rollback_allowed(event: dict, gh_get, repo: str, agent_logins: list | No
     """(why allowed, '') or ('', why not) for an intentional harness rollback on this pull request:
     - the pull request is opened by a person (a User account, not a bot, not an agent login);
     - it carries the label PIN_ROLLBACK_LABEL now (read from the API, not the event: a re-run sees it);
-    - someone other than the author with write, maintain or admin access approved the head commit
+    - a person (as for the author) other than the author with write, maintain or admin access approved the head commit
       itself (their latest review is APPROVED with commit_id == head_sha), so a push after the approval
       needs a new one (review of #324, S2; the label alone is no approval, Triage can add labels).
     Anything that cannot be read counts as not allowed."""
@@ -575,8 +575,15 @@ def pin_rollback_allowed(event: dict, gh_get, repo: str, agent_logins: list | No
     pr = (event or {}).get("pull_request") or {}
     user = pr.get("user") or {}
     login = str(user.get("login") or "").strip()
-    agents = {x.lower() for x in (agent_logins or [])} | set(botpr.KNOWN_AGENT_LOGINS)
-    if str(user.get("type")) != "User" or login.lower().endswith("[bot]") or login.lower() in agents:
+    agents = {x.lower() for x in (agent_logins or [])} | {x.lower() for x in botpr.KNOWN_AGENT_LOGINS}
+
+    def person(account: dict) -> bool:
+        # The author and the approver alike (review of #324 R1): a User account, no [bot] login, not an
+        # agent login (KNOWN_AGENT_LOGINS, HARNESS_AGENT_LOGINS, HARNESS_FULL_DRAFT_AUTHORS).
+        who = str((account or {}).get("login") or "").strip().lower()
+        return bool(who) and str((account or {}).get("type")) == "User" and not who.endswith("[bot]") and who not in agents
+
+    if not person(user):
         return "", f"the pull request is opened by {login or 'an unknown account'}, not a person"
     number = pr.get("number")
     head_sha = head_sha or str((pr.get("head") or {}).get("sha") or "")
@@ -601,6 +608,8 @@ def pin_rollback_allowed(event: dict, gh_get, repo: str, agent_logins: list | No
     for who, rv in latest.items():
         if who.lower() == login.lower() or rv.get("state") != "APPROVED" or str(rv.get("commit_id")) != head_sha:
             continue
+        if not person(rv.get("user") or {}):
+            continue                # a bot or an agent with write access approves nothing here
         code, perm = gh_get(f"/repos/{repo}/collaborators/{who}/permission")
         if code != 200 or not isinstance(perm, dict):
             continue
@@ -608,8 +617,9 @@ def pin_rollback_allowed(event: dict, gh_get, repo: str, agent_logins: list | No
         if role in ("admin", "maintain", "write"):
             return (f"rollback opened by {login}, label {PIN_ROLLBACK_LABEL}, head {head_sha[:12]} approved by "
                     f"{who} ({role})"), ""
-    return "", (f"no approval of the head commit {head_sha[:12]} by someone other than the author with write access "
-                "(approve the pull request after its last push, then re-run this check)")
+    return "", (f"no approval of the head commit {head_sha[:12]} by a person other than the author with write access "
+                "(not a bot or agent). A person approves the pull request after its last push, then a person re-runs "
+                "this failed check: an approval does not start it")
 
 
 # The pin check's own caller (FR12-3, review of #324 M2 and S1): it must stay on pull_request_target

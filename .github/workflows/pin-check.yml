@@ -71,5 +71,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}   # never a rollback author or approver
           # Read by the check: anything but pull_request_target is refused (GITHUB_EVENT_NAME, set by the runner).
         run: python -P -m harnesslib pin-check

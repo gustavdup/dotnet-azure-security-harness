@@ -204,7 +204,9 @@ def check(event: dict, repo: str, base_sha: str, source: str, repo_get, harness_
         "branch's release or newer; if this branch did not change a pin, update it from the default branch "
         "(rebase or merge). An intentional rollback: a person's pull request with the label "
         f"{guards.PIN_ROLLBACK_LABEL} and an approval of its latest commit by someone else with write access, then "
-        "re-run this check (harness/README.md \"Installing in a product repo\")."]
+        "re-run this check (harness/README.md \"Installing in a product repo\"). After an approval a person re-runs "
+        "this failed check (an approval does not start it). Right after an upgrade on the default branch this can "
+        "fail by mistake (GitHub updates the merge commit later): re-run it once."]
 
 
 def _has_pin_check(files: dict[str, str], source: str) -> bool:
@@ -237,7 +239,7 @@ def main() -> int:
     source = "" if paths.is_central() else paths.source()
     code, lines = check(event, repo, os.environ.get("GITHUB_SHA", "").strip(), source,
                         guards._release_lookup(harness=False), guards._release_lookup(),
-                        botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+                        botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "") + " " + os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")))
     level = {0: "notice", 1: "error", 3: "error"}[code]
     # File names and version comments come from the pull request: one line each, no workflow command.
     lines = [ln.replace("%", "%25").replace("\r", " ").replace("\n", " ") for ln in lines]

@@ -100,7 +100,7 @@ def fake(head, extra=(), approver=None, approved_commit=HEAD, role="write", labe
             text = trees.get(sha, {}).get(".github/workflows/" + name)
             return (200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}) if text else (404, None)
         if p.endswith("/reviews"):
-            return 200, ([{"user": {"login": approver}, "state": "APPROVED", "commit_id": approved_commit}]
+            return 200, ([{"user": {"login": approver, "type": "User"}, "state": "APPROVED", "commit_id": approved_commit}]
                          if approver and "page=1" in q else [])
         if p.startswith(f"{r}/pulls/"):
             return 200, {"merge_commit_sha": MERGE, "mergeable": True}
