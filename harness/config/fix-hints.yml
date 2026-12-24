@@ -19,7 +19,8 @@
 version: 1
 
 rules:
-  # Gitleaks (PR-04): the harness rules in harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml, then the defaults.
+  # Gitleaks (PR-04): the harness rules in harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml, then the defaults
+  # (default/gitleaks.toml next to it).
   abp-jwt-security-key: "Rotate the JWT signing key. Leave Authentication:JwtBearer:SecurityKey empty in committed files; set it from Key Vault or an app setting."
   abp-default-pass-phrase: "Rotate the pass phrase. Read DefaultPassPhrase from configuration (Key Vault), not a constant in code."
   abp-template-admin-password: "Remove the template admin password from the seed code; read it from configuration, and change it on every environment that used it."

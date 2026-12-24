@@ -750,7 +750,7 @@ The pull request gate stays the enforcement: the light check runs Gitleaks on ev
    ```
 2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
    `Directory.Build.targets` with the other onboarding files.
-3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
+3. Tell the team to install Gitleaks 8.25 or later (`brew install gitleaks`, `winget install --id
    Gitleaks.Gitleaks`). Their next local build turns the hook on.
 4. After each harness upgrade, run step 1 again (init, or `install-hooks.sh`) so the copied rules
    match the gate.

@@ -74,7 +74,7 @@ def _using_list() -> list[str]:
 
 def test_the_beta5_upgrade_list_is_the_same_in_the_changelog_and_using():
     cl, us = _changelog_list(), _using_list()
-    assert len(cl) == 10 and cl == us
+    assert len(cl) == 11 and cl == us
 
 
 def test_the_beta5_upgrade_list_says_what_the_round11_review_found():

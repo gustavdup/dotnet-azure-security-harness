@@ -342,7 +342,7 @@ positive goes to the harness owner (the rules are PR-04's). It **never blocks yo
   in one clone; `-p:HarnessGitHooks=false` stops a build from turning it on;
 - a clone with its own hook or `core.hooksPath` is left alone.
 
-The pull request gate is still the enforcement. Each developer installs Gitleaks 8.19 or later
+The pull request gate is still the enforcement. Each developer installs Gitleaks 8.25 or later
 (`brew install gitleaks`, `winget install --id Gitleaks.Gitleaks`, or a release binary). The first
 local build turns the hook on through `Directory.Build.targets`; without that import run
 `git config core.hooksPath .githooks` once. Install or refresh it with `harness/bin/install-hooks.sh`
@@ -1825,8 +1825,8 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
    did at the pull request. The hook is a copy in the product repo's `.githooks/`: re-run
    `harness/bin/install-hooks.sh --target APP` from the harness clone at the new tag and commit the
-   changed `.githooks/` files, or developers keep the beta.4 hook. To pass it, remove the file from the
-   commit, or keep it out of the repo.
+   changed `.githooks/` files (step 10 says what else this brings), or developers keep the beta.4 hook.
+   To pass it, remove the file from the commit, or keep it out of the repo.
 6. A settings file in your settings folder that writes a key twice no longer loads: remove the
    repeated key (beta.4 reads the file the same way without it, so this can come first too).
 7. Redeploy the GitHub dashboards from a clone of the release: `setup.sh upgrade`, or `setup.sh
@@ -1844,7 +1844,12 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    entry), and the re-plan applies it. Without it the new plan keeps the old scope.
 9. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
    plan may be.
-10. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
+10. The `install-hooks.sh` re-run of step 5 also makes `.githooks/gitleaks.toml` one merged file (the old
+   copy extends the default rules with their path skips); commit `.githooks/`. Developers update
+   Gitleaks to 8.25 or later. Then check the first pull request for PR-04 findings in files that were
+   skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
+   a real secret out; a false positive in a library or lock file goes to the harness owner.
+11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
    safe on beta.4, so they can come first.
 
 ### Beta releases (opt in)
@@ -2103,7 +2108,7 @@ check them for your region.
 1. Clone the harness repo and open `harness/setup-guide/index.html` (or read `harness/docs/USING.md` on
    GitHub at your release). Read [section 2](#2-day-to-day-developer-workflow) and
    [section 5](#5-response-cards) (ten minutes).
-2. Install Gitleaks 8.19 or later; build the solution once so the pre-commit hook turns on.
+2. Install Gitleaks 8.25 or later; build the solution once so the pre-commit hook turns on.
 3. Open pull requests as drafts; mark them ready when done.
 4. Know where the response cards are ([section 5](#5-response-cards)) and who to ask
    ([section 7](#7-who-to-ask)).

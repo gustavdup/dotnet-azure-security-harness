@@ -349,7 +349,7 @@
    ],
    "do": [
     {
-     "label": "Install Gitleaks 8.19 or later, then build once in the app clone (the build turns the hook on)",
+     "label": "Install Gitleaks 8.25 or later, then build once in the app clone (the build turns the hook on)",
      "cmd": "brew install gitleaks        # or: winget install --id Gitleaks.Gitleaks\ndotnet build"
     },
     {
