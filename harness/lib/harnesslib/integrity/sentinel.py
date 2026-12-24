@@ -92,20 +92,28 @@ def pair_problem(repo: Path, event: dict) -> str:
 
 
 def make_venv(venv: Path, tree: Path, checker: Path, *, check: bool) -> str:
-    """A venv with tree's two requirement files. check: base's req-check.sh accepts each file first and
-    pip takes wheels only. '' or why it was refused (a refusal is head_requirements_refused)."""
+    """A venv with tree's two requirement files: pip takes hashed wheels only (`--require-hashes
+    --only-binary :all:`, as the Group 2 installs, round 13 I4), so no sdist's setup code runs at install
+    time. check: base's req-check.sh accepts each file first. '' or why: "req-check: ..." for a refusal
+    (head_requirements_refused), "venv: ..." or "pip: ..." for an install that failed."""
     files = [tree / f for f in REQ_FILES if (tree / f).is_file()]
     if check:
         for f in files:
             p = subprocess.run(["bash", str(checker), str(f)], capture_output=True, text=True, timeout=120)
             if p.returncode != 0:
-                return f"{f.relative_to(tree)}: {' '.join((p.stdout + p.stderr).split())[:300]}"
-    subprocess.run([sys.executable, "-P", "-m", "venv", str(venv)], check=True, capture_output=True, timeout=300)
+                return f"req-check: {f.relative_to(tree)}: {' '.join((p.stdout + p.stderr).split())[:300]}"
+    try:
+        subprocess.run([sys.executable, "-P", "-m", "venv", str(venv)], check=True, capture_output=True, timeout=300)
+    except (subprocess.SubprocessError, OSError) as exc:
+        return f"venv: {type(exc).__name__}: {str(exc)[:200]}"
     cmd = [str(venv / "bin/python"), "-P", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps",
-           "--require-hashes"] + (["--only-binary=:all:"] if check else [])
+           "--require-hashes", "--only-binary", ":all:"]
     for f in files:
         cmd += ["-r", str(f)]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return "pip: timed out after 900 s"
     if p.returncode != 0:
         return f"pip: {' '.join(p.stderr.split())[-300:]}"
     return ""
@@ -158,8 +166,10 @@ def cmd_prepare(a) -> int:
         else:
             _save(work, head_venv="venv-head", head_requirements_changed=changed_req)
             why = make_venv(work / "venv-head", work / "head", checker, check=True)
-            if why:
-                _save(work, head_requirements_refused=why)
+            if why.startswith("req-check: "):
+                _save(work, head_requirements_refused=why[len("req-check: "):])
+            elif why:                                    # never skipped: the head side cannot run without it
+                _save(work, head_venv_failed=why)
     _save(work, errors=errors, stage="prepared")
     for e in errors:
         print(f"::error title=Integrity sentinel::{e}")
@@ -258,7 +268,8 @@ def rule_file_changes(base_rules: Path, head_rules: Path) -> list[str]:
 def cmd_runs(a) -> int:
     work, code = Path(a.work), Path(a.code)
     st = _load(work)
-    if st.get("stage") != "prepared" or st.get("errors") or st.get("head_requirements_refused") or st.get("pair_error"):
+    if st.get("stage") != "prepared" or st.get("errors") or st.get("head_requirements_refused") or st.get("pair_error") \
+            or st.get("head_venv_failed"):
         print("sentinel: nothing to run (see the prepare step)")
         return 0
     if any(k in os.environ for k in ("GH_TOKEN", "GITHUB_TOKEN")):
@@ -337,6 +348,9 @@ def judge(st: dict) -> tuple[list, list, str]:
         rows.append(Row(f"{CHECK}/head_requirements_refused", FAIL,
                         "the base branch's req-check refuses the pull request's requirements; a person fixes the file "
                         "(no label accepts it): " + st["head_requirements_refused"]))
+    if st.get("head_venv_failed"):
+        rows.append(Row(f"{CHECK}/head-venv", ERROR, "the pull request's requirements did not install as hashed wheels "
+                        "(nothing ran; fix the pins, then re-run): " + st["head_venv_failed"]))
     if st.get("sandbox_unavailable"):
         rows.append(Row(f"{CHECK}/sandbox_unavailable", FAIL, "bubblewrap cannot start: " + st["sandbox_unavailable"]))
     bad = {k: v for k, v in (st.get("selfcheck") or {}).items() if v != "ok"}

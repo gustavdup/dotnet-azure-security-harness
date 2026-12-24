@@ -310,6 +310,8 @@ accepted.
 **Things no label lifts**
 - `head_requirements_refused`: the base's `req-check.sh` refuses the pull request's requirements
   files. A person fixes the file.
+- `head-venv`: the pull request's requirements do not install as hashed wheels (both venvs use
+  `--require-hashes --only-binary :all:`). A person fixes the pins.
 - A stale merge commit: GitHub had not updated the test merge yet. Re-run the jobs.
 - A sandbox that is unsafe or unavailable.
 

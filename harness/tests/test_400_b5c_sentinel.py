@@ -549,3 +549,51 @@ def test_the_baseline_plant_writes_nothing_into_the_tree():
     src = (HARNESS / "validate/plants/baseline.py").read_text()
     body = src[src.index("def run(tree"):src.index("def verify(")]
     assert 'tree / ".harness"' not in body and "write_text" in body and 't / "repo"' in body
+
+
+# ------------------------------------------------------------------ round 13 I4: wheels only, and a head venv that fails
+
+
+def _fake_pip(monkeypatch, pip_rc=0, checker_rc=0):
+    seen = []
+
+    class P:
+        def __init__(self, rc):
+            self.returncode, self.stdout, self.stderr = rc, "", "ERROR: no matching distribution"
+
+    def run(cmd, **kw):
+        seen.append([str(c) for c in cmd])
+        if cmd[0] == "bash":
+            return P(checker_rc)
+        return P(pip_rc if "pip" in cmd else 0)
+    monkeypatch.setattr(S.subprocess, "run", run)
+    return seen
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_both_venvs_install_hashed_wheels_only(tmp_path, monkeypatch, check):
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/requirements.txt").write_text("x==1 --hash=sha256:00\n")
+    seen = _fake_pip(monkeypatch)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "req-check.sh", check=check) == ""
+    pip = next(c for c in seen if "pip" in c)
+    assert "--require-hashes" in pip and pip[pip.index("--only-binary") + 1] == ":all:" and "--no-deps" in pip
+
+
+def test_a_refusal_and_a_failed_install_are_told_apart(tmp_path, monkeypatch):
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/requirements.txt").write_text("x==1\n")
+    _fake_pip(monkeypatch, checker_rc=1)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "c.sh", check=True).startswith("req-check: ")
+    _fake_pip(monkeypatch, pip_rc=1)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "c.sh", check=True).startswith("pip: ")
+
+
+def test_a_head_venv_that_failed_is_error_and_nothing_runs(tmp_path, monkeypatch):
+    import argparse
+    rows, _, _ = S.judge(state(head_venv_failed="pip: ERROR: no matching distribution"))
+    r = next(x for x in rows if x.id == "INT-SENTINEL/head-venv")
+    assert r.status == ERROR and S.result.outcome(rows) == "fail"
+    S._save(tmp_path, stage="prepared", errors=[], head_venv_failed="pip: x")
+    monkeypatch.setattr(S.sandbox, "probe", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    assert S.cmd_runs(argparse.Namespace(work=str(tmp_path), code=str(ROOT), images="", timeout=1)) == 0
