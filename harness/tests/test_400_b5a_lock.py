@@ -29,6 +29,7 @@ EXAMPLES = {
     "harness/config/workflow-rules.d/**": ("harness/config/workflow-rules.d/x.yml", "harness/config/workflow-rules.yml"),
     "harness/config/companion-calls.d/**": ("harness/config/companion-calls.d/x.yml", "harness/config/companion-calls.yml"),
     "harness/lib/harnesslib/prclass.py": ("harness/lib/harnesslib/prclass.py", "harness/lib/harnesslib/prclass2.py"),
+    "harness/lib/harnesslib/unicodeclass.py": ("harness/lib/harnesslib/unicodeclass.py", "harness/lib/harnesslib/unicodeclass2.py"),
     "harness/lib/harnesslib/wfregistry.py": ("harness/lib/harnesslib/wfregistry.py", "harness/lib/harnesslib/wfreg.py"),
     "harness/config/egress.yml": ("harness/config/egress.yml", "harness/config/egress.md"),
     "harness/config/agent-seccomp.json": ("harness/config/agent-seccomp.json", "harness/config/agent.json"),

@@ -55,6 +55,7 @@ action.yaml                              @gustavdup  # TEST REPO
 /harness/config/workflow-rules.d/        @gustavdup  # TEST REPO
 /harness/config/companion-calls.d/       @gustavdup  # TEST REPO
 /harness/lib/harnesslib/prclass.py       @gustavdup  # TEST REPO
+/harness/lib/harnesslib/unicodeclass.py  @gustavdup  # TEST REPO
 /harness/lib/harnesslib/wfregistry.py    @gustavdup  # TEST REPO
 /harness/lib/harnesslib/ghread.py        @gustavdup  # TEST REPO
 /harness/lib/harnesslib/__init__.py      @gustavdup  # TEST REPO
