@@ -55,6 +55,7 @@ EXAMPLES = {
                                                    "harness/lib/harnesslib/selfimprove/name.py"),
     "harness/lib/harnesslib/selfimprove/sanitize.py": ("harness/lib/harnesslib/selfimprove/sanitize.py",
                                                       "harness/lib/harnesslib/selfimprove/sanitizer.py"),
+    "harness/lib/harnesslib/weaken.py": ("harness/lib/harnesslib/weaken.py", "harness/lib/harnesslib/weakened.py"),
 }
 
 
