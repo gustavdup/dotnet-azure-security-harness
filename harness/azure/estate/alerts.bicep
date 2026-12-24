@@ -148,22 +148,29 @@ var levelGroup = {
 }
 
 // ============================================================================ alert rules
-// Each query keeps only rows ingested in one period that ends lagMinutes ago (__FRESH__, below),
-// over a 2-hour window, so a late AuditLogs or AzureActivity row (ingestion delay) is still caught.
-// Stateless: every new row alerts, once (the windows of two runs never overlap).
+// Each query reads the rows ingested in the last holdMinutes (__FRESH__, below) over a 3-hour window,
+// so a late AuditLogs or AzureActivity row (ingestion delay) is still caught, and groups them by
+// ingestion slot (Slot). Stateful with Slot as the dimension: each slot with rows alerts once.
 //
 // Entra export: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
 // operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
 // activity reference lists no activity for it either. The nightly estate check EST-08 (Part B)
 // reads both exports and is the real check; W-4b (on request) only sees the effect, no AuditLogs.
 
-// 4.0.0-beta.5: each run reads exactly one period of ingestion time, ending lagMinutes ago: rows
-// ingested in (now - period - lag, now - lag]. The windows of two runs meet and never overlap, so a
-// row alerts once. 3.3.0 (M29) looked back the period plus 5 minutes, and at the default 5-minute
-// period every row was in two runs and paged twice. The lag covers a row that is not queryable the
-// second it is ingested. An alert arrives up to evaluationFrequencyMinutes + lagMinutes after its row.
+// 4.0.0-beta.5 (review of #328): an alert is never missed for run timing and fires once per slot.
+// Every run reads the last holdMinutes of ingestion time (an overlap of many runs), so a run that is
+// late, retried, skipped or re-anchored by a redeploy loses nothing while some run happens within
+// holdMinutes - evaluationFrequencyMinutes - lagMinutes. Rows are grouped by Slot, the period they were
+// ingested in, counted once it ended lagMinutes ago (all its rows queryable); the rules are stateful
+// (autoMitigate) with Slot as the dimension, so Azure fires each slot once and resolves it by itself 2
+// to 3 periods after it leaves the hold (e-mail and SMS receivers get a Resolved notice). holdMinutes
+// 120 is longer than the escalation wait plus a period, so a page never resolves before the backup
+// page. A slot key keeps the alerts per run bounded (at most holdMinutes / period, 24) far under the
+// 300 Azure evaluates per run of a stateful rule. 3.3.0 (M29) looked back the period plus 5 minutes,
+// stateless: at the default 5-minute period every row alerted twice, and a late run lost rows.
 var lagMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + lagMinutes}m) and ingestion_time() <= ago(${lagMinutes}m)'
+var holdMinutes = 120
+var fresh = 'ingestion_time() > ago(${holdMinutes}m) and bin(ingestion_time(), ${evaluationFrequencyMinutes}m) + ${evaluationFrequencyMinutes}m <= ago(${lagMinutes}m) | extend Slot = tostring(bin(ingestion_time(), ${evaluationFrequencyMinutes}m))'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 var roleList = string(privilegedRoles)
@@ -192,7 +199,7 @@ AuditLogs
 | extend Role = trim(@'"', tostring(Prop.newValue))
 | where Role in (dynamic(__ROLES__))
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
-| project TimeGenerated, OperationName, Role, Actor, CorrelationId
+| project TimeGenerated, Slot, OperationName, Role, Actor, CorrelationId
 | union (
     // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles. VERIFY the
     // property name Group.DisplayName in a test tenant: it matches every community example and the
@@ -207,7 +214,7 @@ AuditLogs
     | extend Role = strcat("group: ", trim(@'"', tostring(Prop.newValue)))
     | where substring(Role, 7) in (dynamic(__GROUPS__))
     | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
-    | project TimeGenerated, OperationName, Role, Actor, CorrelationId)
+    | project TimeGenerated, Slot, OperationName, Role, Actor, CorrelationId)
 ''', '__ROLES__', roleList), '__GROUPS__', groupList), '__FRESH__', fresh)
   }
   {
@@ -231,7 +238,7 @@ AuditLogs
     // monitoring-changed rule (github part, github/alerts.bicep) has it.
     or (OperationName startswith "Update application" and tostring(TargetResources) has "FederatedIdentityCredentials")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
-| project TimeGenerated, OperationName, Target, Actor, CorrelationId
+| project TimeGenerated, Slot, OperationName, Target, Actor, CorrelationId
 ''', '__FRESH__', fresh)
   }
   {
@@ -258,7 +265,7 @@ AzureActivity
     "MICROSOFT.WEB/SITES/HOST/SYSTEMKEYS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/HOST/SYSTEMKEYS/WRITE",
     "MICROSOFT.WEB/SITES/FUNCTIONS/WRITE", "MICROSOFT.WEB/SITES/FUNCTIONS/KEYS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/FUNCTIONS/KEYS/WRITE")
 | where isempty(Caller) or Caller !in~ (dynamic(__PIPELINE__))
-| project TimeGenerated, OperationNameValue, ResourceGroup, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
+| project TimeGenerated, Slot, OperationNameValue, ResourceGroup, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
 ''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
   }
   {
@@ -272,7 +279,7 @@ AuditLogs
 | where __FRESH__
 | where Result == "success" and OperationName in ("Add user", "Invite external user")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].userPrincipalName)
-| project TimeGenerated, OperationName, Target, Actor
+| project TimeGenerated, Slot, OperationName, Target, Actor
 ''', '__FRESH__', fresh)
   }
   {
@@ -287,7 +294,7 @@ AuditLogs
 | where Result == "success"
 | where OperationName in ("Add application", "Consent to application", "Add delegated permission grant", "Add app role assignment to service principal")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
-| project TimeGenerated, OperationName, Target, Actor
+| project TimeGenerated, Slot, OperationName, Target, Actor
 ''', '__FRESH__', fresh)
   }
   {
@@ -304,7 +311,7 @@ AzureActivity
 | extend Scope = tostring(parse_json(Properties).entity)
 | where Scope !contains "/providers/Microsoft.KeyVault/"
 | extend Level = iff(Scope matches regex @"(?i)^/subscriptions/[^/]+/providers/Microsoft.Authorization/", "subscription", "resource group or below")
-| project TimeGenerated, OperationNameValue, Level, Scope, Caller, CallerIpAddress
+| project TimeGenerated, Slot, OperationNameValue, Level, Scope, Caller, CallerIpAddress
 ''', '__FRESH__', fresh)
   }
   {
@@ -320,7 +327,7 @@ AzureActivity
 | where OperationNameValue in~ ("MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE", "MICROSOFT.KEYVAULT/VAULTS/WRITE")
     or (OperationNameValue in~ ("MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE")
         and tostring(parse_json(Properties).entity) contains "/providers/Microsoft.KeyVault/")
-| project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress
+| project TimeGenerated, Slot, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress
 ''', '__FRESH__', fresh)
   }
 ]
@@ -336,12 +343,19 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
     enabled: true
     scopes: [ ws ]
     evaluationFrequency: frequency
-    windowSize: 'PT2H'
+    windowSize: 'PT3H'
     criteria: {
       allOf: [
         {
           query: r.query
           timeAggregation: 'Count'
+          dimensions: [
+            {
+              name: 'Slot'
+              operator: 'Include'
+              values: [ '*' ]
+            }
+          ]
           operator: 'GreaterThan'
           threshold: 0
           failingPeriods: {
@@ -351,7 +365,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
         }
       ]
     }
-    autoMitigate: false
+    autoMitigate: true
     actions: {
       actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]
     }

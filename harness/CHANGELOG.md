@@ -56,19 +56,27 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
-- **W-4 pages once per change, and stateless alert rules no longer read a row in two runs**: W-4 paged twice after
-  `setup.sh core` (and the escalation then paged the backup) because its query looked back 20 minutes on
-  a 15-minute schedule (3.3.0 M29). Every stateless scheduled rule now reads exactly one period of
-  ingestion time that ended 5 minutes ago, so the windows of two evenly spaced runs meet and do not
-  overlap (Azure's own drift between runs is the only remaining sliver): github part (W-6,
-  W-4, verdict failed on main, finding opened, SI-1, SI-2, SI-3, SI-5, and the hourly overdue, KEV
-  overdue and main-verdict-missing rules), core (page-not-acknowledged), estate starter rules (W-1,
-  W-2, W-3, N-4, N-5, N-6, N-8, which at the default 5-minute period alerted twice for every row), the
-  VPN rules V-1 to V-6b and the team rule example. W-4 pages once per change (CorrelationId) even when
-  its rows are ingested in two windows; page-not-acknowledged pages the backup once per alert. Alerts
-  arrive up to 5 minutes later than before. Run `harness/azure/setup.sh upgrade` (github-alerts and
-  notify), then `estate-alerts` and `estate-vpn` where installed; the revisions of notify, github-alerts,
-  estate-alerts and estate-vpn rose.
+- **Alert rules no longer page twice for one row, and a late or skipped run no longer loses one**: W-4
+  paged twice after `setup.sh core` (and the escalation then paged the backup) because its query looked
+  back 20 minutes on a 15-minute schedule (3.3.0 M29), and the same overlap was only 5 minutes of
+  tolerance for a run that starts late. Every event rule is now stateful with a key: each run reads the
+  last 120 minutes of ingestion time (240 for the hourly rules) and Azure fires each key once. Keys:
+  `Slot`, the ingestion period of a row, for the row rules (github part: W-6, verdict failed on main,
+  finding opened, SI-1, SI-2, SI-3, SI-5; estate starter rules W-1, W-2, W-3, N-4, N-5, N-6, N-8, which at
+  the default 5-minute period alerted twice for every row; VPN V-1, V-3b, V-4, V-5, V-6, V-6b; the team
+  rule example); the change for W-4 (CorrelationId, operation and caller, so a later change under the
+  same CorrelationId still pages, and the alert lists every resource of the change); the alert for
+  page-not-acknowledged (one backup page per page); the item for the overdue and KEV overdue rules and
+  the run for main-verdict-missing. A run that is late, retried or skipped loses nothing while some run
+  happens within about 1.5 hours (3 hours for the hourly rules). A key resolves by itself about 2 to 3
+  periods after the hold, and e-mail and SMS receivers then get a Resolved notice (the Teams and
+  escalation Logic Apps skip it); the hold is longer than the escalation wait, so a page never resolves
+  before its backup page. More than 250 keys in one run share one overflow key (Azure evaluates at most
+  300 alerts per run of a stateful rule). A run of `setup.sh core` now pages W-4 once per kind of
+  change it writes (the data collection rule and the results table: two pages). VPN V-2 and V-3 read
+  every row ingested 5 minutes ago or earlier, so a spray or two-country sign-ins still going on alert,
+  once per user or address while the pattern lasts. Run `harness/azure/setup.sh upgrade` (github-alerts
+  and notify), then `estate-alerts` and `estate-vpn` where installed; their revisions rose.
 - **SI-4 (weekly run missed) parses**: the rule shipped `extend last = ...`, which Kusto refuses
   (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
   (not only the dashboards), so CI fails on a reserved word such as `last` used as a column; it reads

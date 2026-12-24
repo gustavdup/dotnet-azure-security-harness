@@ -3,8 +3,10 @@
 (3.4.0), run read-only on a Log Analytics workspace (ported from the bucket E plants and their KQL
 fixtures). The source table is shadowed by a datatable of planted rows (`let <table> = datatable(...)`),
 so nothing is written and the workspace's own rows are not read. ingestion_time() becomes
-TimeGenerated (a datatable has no ingestion time). The event rules read only rows ingested in one
-period that ended lagMinutes ago (4.0.0-beta.5), so their planted rows are FRESH_AGE_MIN minutes old.
+TimeGenerated (a datatable has no ingestion time). The event rules (4.0.0-beta.5) count a row once its
+ingestion slot ended lagMinutes ago and keep it for holdMinutes, so their planted rows are
+FRESH_AGE_MIN minutes old. What each run returns is a set of keys (Slot or Key): Azure's stateful
+alerts fire each key once; the plants check the keys a run returns.
 
 Rule files (the part each belongs to, setup-questions.json `rules`):
   github/alerts.bicep   rules.github: the harness rules on HarnessResults_CL and W-4 (AzureActivity)
@@ -40,9 +42,12 @@ EXPECTED = ["o/a", "o/b"]
 ESTATE_REPO = "o/harness"
 
 
-# The age in minutes of a planted event row: inside the window of the run now for every event rule
-# these plants run (lagMinutes 5 < 8 <= evaluationFrequencyMinutes 15 + 5).
-FRESH_AGE_MIN = 8
+# The age in minutes of a planted event row: its ingestion slot has ended lagMinutes ago for every
+# event rule these plants run (30 >= evaluationFrequencyMinutes 15 + lagMinutes 5) and it is inside
+# the hold (30 < holdMinutes 120).
+FRESH_AGE_MIN = 30
+# Older than the hold (120 minutes) and inside the 3-hour window: a key first seen then is not returned.
+HELD_OUT_MIN = 150
 
 
 def ago(**kw):
@@ -174,7 +179,7 @@ class Tree:
 
 ACTIVITY_COLS = [("TimeGenerated", "datetime"), ("ActivityStatusValue", "string"), ("OperationNameValue", "string"),
                  ("Authorization", "string"), ("_ResourceId", "string"), ("Caller", "string"),
-                 ("CallerIpAddress", "string"), ("CorrelationId", "string")]
+                 ("CallerIpAddress", "string"), ("CorrelationId", "string"), ("_ItemId", "string")]
 
 
 def si_event(age_min=FRESH_AGE_MIN, **kw):
@@ -304,30 +309,37 @@ def plants(t):
 
     # 3.4.0 (group V): W-4 pages on a write that can blind the alerts, never on a Tags API write
     # (which also logs the resource's own write, with Authorization.action tags/write).
-    def act(op, action, minutes=FRESH_AGE_MIN, change="c1"):
+    def act(op, action, minutes=FRESH_AGE_MIN, change="c1", caller="someone"):
         return dict(TimeGenerated=ago(minutes=minutes), ActivityStatusValue="Success", OperationNameValue=op,
                     Authorization=json.dumps({"action": action, "scope": "/subscriptions/x"}),
-                    _ResourceId="/subscriptions/x/resourcegroups/rg/providers/x/y/z", Caller="someone",
-                    CallerIpAddress="192.0.2.1", CorrelationId=change)
+                    _ResourceId="/subscriptions/x/resourcegroups/rg/providers/x/y/z", Caller=caller,
+                    CallerIpAddress="192.0.2.1", CorrelationId=change, _ItemId=f"i-{op}-{minutes}")
     rule_w = "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE"
     if "w4-monitoring-changed" in t.rules:
         judge_rows("P-W4 W-4: a scheduled query rule written, and a diagnostic setting deleted", "w4-monitoring-changed", [],
-                   [(rule_w,), ("Microsoft.Insights/diagnosticSettings/delete",)], key=("OperationNameValue",),
+                   [(rule_w,), ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",)], key=("Operation",),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
                        act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c1"),
                        act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
                            change="c2")]))
-        # 4.0.0-beta.5: one page per change. A change whose first row was read by the previous run
-        # (30 minutes ago) does not page again for a later row of it; a row ingested in the last
-        # lagMinutes waits for the next run.
-        judge_rows("C-W4 control: a later row of a change already paged, and a row ingested 2 minutes ago", "w4-monitoring-changed",
-                   [], [], key=("OperationNameValue",),
+        # 4.0.0-beta.5 (review of #328): a key is a CorrelationId, an operation and a caller. Another
+        # operation by another caller under a CorrelationId already paged pages on its own.
+        judge_rows("P-W4b W-4: a diagnostic setting deleted under the CorrelationId of a change paged 150 minutes ago",
+                   "w4-monitoring-changed", [], [("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",)], key=("Operation",),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
-                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=30, change="c1"),
-                       act("MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/WRITE", "Microsoft.Insights/dataCollectionRules/write", change="c1"),
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=HELD_OUT_MIN, change="c1"),
+                       act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
+                           change="c1", caller="other")]))
+        # A key first seen before the hold is not returned again for a later row of it; a row ingested
+        # in the last lagMinutes waits for a later run.
+        judge_rows("C-W4 control: a later row of a key first seen before the hold, and a row ingested 2 minutes ago",
+                   "w4-monitoring-changed", [], [], key=("Operation",),
+                   prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=HELD_OUT_MIN, change="c1"),
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c1"),
                        act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=2, change="c3")]))
         judge_rows("C-W4 control: a tag-only write (Tags API) on a rule, no page", "w4-monitoring-changed", [], [],
-                   key=("OperationNameValue",),
+                   key=("Operation",),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
                        act(rule_w, "Microsoft.Resources/tags/write"),
                        act("MICROSOFT.RESOURCES/TAGS/WRITE", "Microsoft.Resources/tags/write")]))
@@ -341,8 +353,8 @@ def plants(t):
                    [delivery("sent")], [("W-6",)], key=("check_id",))
         judge_rows("C-N1 control: escalation cancelled (acknowledged or resolved), no backup page", "page-not-acknowledged",
                    [delivery("cancelled")], [], key=("check_id",))
-        judge_rows("C-N1 control: the backup was paged for this alert by the previous run, no second page", "page-not-acknowledged",
-                   [delivery("sent", minutes=30), delivery("sent")], [], key=("check_id",))
+        judge_rows("C-N1 control: the backup page of this alert was first sent before the hold, no second page",
+                   "page-not-acknowledged", [delivery("sent", minutes=HELD_OUT_MIN), delivery("sent")], [], key=("check_id",))
 
     # 4.0.0 (group Z1): the self-improvement rules SI-1 to SI-5 on the rows of harnesslib/collect.py
     # SI_COLUMNS (the status row's switch is stored as switch_state).

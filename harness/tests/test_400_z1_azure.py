@@ -101,7 +101,7 @@ def test_si5_reads_only_the_drills_workflows_not_blocked_rows():
     """R1's contract: one notify row per drill, source drill, check_id DRILL-<id>; only not_blocked is FAIL
     with severity high. Every column SI-5 reads or shows is a HarnessResults_CL column after notify's renames."""
     r = _rule(DRILL_RULE)
-    assert "item: 'SI-5'" in r and "deploy: true" in r and "stateful: false" in r and "${fresh}" in r
+    assert "item: 'SI-5'" in r and "deploy: true" in r and "dimension: 'Slot'" in r and "${fresh}" in r
     q = re.search(r"query: '(.*)'\n", r).group(1)
     assert 'RecordType == "alert" and source == "drill" and status == "FAIL" and severity == "high"' in q
     used = set(re.findall(r"\b([a-z_]+)\b", q.split("| project", 1)[1].replace(",", " ")))
@@ -222,11 +222,12 @@ def test_each_si_rule_reads_only_self_improvement_rows(suffix, item):
         assert types and types <= set(SI_TYPES), types
     for untrusted in ("pr_run", "pr_check", "route", "due"):
         assert untrusted not in q, (suffix, untrusted)
-    if "stateful: true" in r:          # the status-row rules: one alert per repo, resolved by itself, hourly
+    if "dimension: 'repo'" in r:       # the status-row rules: one alert per repo, resolved by itself, hourly
         assert "dimension: 'repo'" in r and "frequency: 'PT1H'" in r and "window: 'P2D'" in r
         assert 'RecordType == "self_improve_status"' in q and q.endswith("| extend TimeGenerated = now()")
-    else:                              # the event rules: each new row, once
-        assert "${fresh}" in q and "window: 'PT2H'" in r and "frequency: freq" in r
+    else:                              # the event rules: each ingestion slot with rows, once (4.0.0-beta.5)
+        assert "${fresh}" in q and "window: 'PT3H'" in r and "frequency: freq" in r
+        assert "stateful: true" in r and "dimension: 'Slot'" in r and "Slot" in q.split("| project", 1)[1]
 
 
 def test_every_si_rule_is_listed_for_setup_and_status():
@@ -258,7 +259,7 @@ def test_rules_kql_substitutes_the_si_rules_and_plants_use_real_columns():
     for suffix in SI_RULES:
         assert t.origin[suffix] == "github/alerts.bicep"
         assert "${" not in t.rules[suffix]
-    assert "now() - 8d" in t.rules["si4-weekly-run-missed"] and "TimeGenerated > ago(20m) and TimeGenerated <= ago(5m)" in t.rules["si1-guard-violation"]
+    assert "now() - 8d" in t.rules["si4-weekly-run-missed"] and "TimeGenerated > ago(120m) and bin(TimeGenerated, 15m) + 15m <= ago(5m)" in t.rules["si1-guard-violation"]
     cols = dict(t.cols)
     shim = t.shim([{"RecordType": C.SI_EVENT, "spend_usd": 0.5, "effort_honoured": False, "stage": "stop"}])
     assert "spend_usd:real" in shim and "real(0.5)" in shim and "effort_honoured:bool" in shim

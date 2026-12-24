@@ -1,10 +1,13 @@
-"""4.0.0-beta.5: alert rules fire once per row, and the KQL lint reads the alert rule queries.
+"""4.0.0-beta.5: an alert is never missed for run timing, fires once per key, and the KQL lint reads
+the alert rule queries.
 
 1. W-4 paged twice after `setup.sh core` (live, 24 Dec; the same pairs on 21 and 22 Dec): its query
-   looked back 20 minutes on a 15-minute schedule (3.3.0 M29), so a row ingested in the 5-minute
-   overlap was read by two runs. Every stateless scheduled rule now reads exactly one period of
-   ingestion time that ends lagMinutes ago; the windows of two runs meet and never overlap. W-4 and
-   page-not-acknowledged also keep one row per change (CorrelationId) or per alert (dedup_key).
+   looked back 20 minutes on a 15-minute schedule (3.3.0 M29), so a row in the overlap was read by two
+   stateless runs, and a run more than 5 minutes late lost rows. Every event rule now reads the last
+   holdMinutes of ingestion time on every run (a large overlap) and is stateful (autoMitigate) with a
+   key dimension, so Azure fires each key once: Slot (the ingestion period of a row rule) or the item
+   of a keyed rule (W-4 change, backup page alert, overdue item, main run). The review of #328 asked
+   for this: a page is never missed, and a duplicate only when deduped.
 2. The SI-4 rule shipped `extend last = ...`, which Kusto refuses (SYN0002 at 'last'). The lint in
    build_dashboard.py knew `last` but only read dashboard queries; it now reads every rule query.
 """
@@ -15,6 +18,8 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 AZ = ROOT / "harness" / "azure"
@@ -33,22 +38,27 @@ def _load(name: str, path: Path):
 K = _load("rules_kql_fix", LIVE / "rules_kql.py")
 V = _load("vpn_kql_fix", LIVE / "vpn_kql.py")
 
-# Rules that are exempt from the one-period window because they dedupe by state: stateful
-# (autoMitigate) rules fire once per dimension value (repo, job) or once while a table is silent, and
-# stay fired until the condition clears. A new stateful rule must be added here on purpose.
-STATEFUL = {
-    "repo-watch-missed", "repo-nightly-missed", "collector-missed", "estate-jobs-missed",
-    "si3-stops-this-week", "si4-weekly-run-missed",
-    "w4b-entra-audit-log-silent", "w4c-activity-log-silent", "v0-vpn-source-silent",
+# Rules that are not event rules, each stateful with its own reason:
+ABSENCE = {"w4b-entra-audit-log-silent", "w4c-activity-log-silent", "v0-vpn-source-silent"}   # one alert while silent
+CONDITION = {                                         # one alert per key while the condition holds
+    "repo-watch-missed": "repo", "repo-nightly-missed": "repo", "collector-missed": "repo",
+    "estate-jobs-missed": "workflow", "si3-stops-this-week": "repo", "si4-weekly-run-missed": "repo",
+    "v2-vpn-impossible-travel": "User", "v3-vpn-repeated-failures": "Key",
 }
+# Every other rule is an event rule: Slot (row rules) or Key (keyed rules).
+KEYED = {"w4-monitoring-changed", "page-not-acknowledged", "item-overdue", "exploited-vulnerability-overdue",
+         "main-verdict-missing"}
 
-# A window on an ingestion time (or a first-seen time derived from it): `X > ago(Am) and X <= ago(Bm)`.
-WINDOW = re.compile(r"(\w+(?:\(\))?) > ago\((\d+)m\) and \1 <= ago\((\d+)m\)")
+SLOT = re.compile(r"(\w+(?:\(\))?) > ago\((\d+)m\) and bin\(\1, (\d+)m\) \+ \3m <= ago\((\d+)m\) "
+                  r"\| extend Slot = tostring\(bin\(\1, \3m\)\)")
+HELD = re.compile(r"first_seen > ago\((\d+)m\) and first_seen <= ago\((\d+)m\)")
 
 
 def _minutes(iso: str) -> int:
-    m = re.fullmatch(r"PT(\d+)([MH])", iso)
-    return int(m.group(1)) * (60 if m.group(2) == "H" else 1)
+    m = re.fullmatch(r"P(\d+)D|PT(\d+)([MH])", iso)
+    if m.group(1):
+        return int(m.group(1)) * 1440
+    return int(m.group(2)) * (60 if m.group(3) == "H" else 1)
 
 
 def _default_minutes(src: str) -> int:
@@ -60,153 +70,257 @@ def _blocks(src: str):
         yield m.group(1), m.start(), m.group(2)
 
 
+def _field(body: str, name: str) -> str:
+    return re.search(rf"\n\s*{name}: ([^\n]+)", body).group(1).strip()
+
+
 def scheduled_rules():
-    """(file, rule, frequency in minutes, stateful, query) for every scheduled query rule the harness
-    ships, with the template defaults substituted and ingestion_time() kept."""
+    """(file, rule, frequency minutes, stateful, dimension, window minutes, query) for every scheduled
+    query rule the harness ships, template defaults substituted, ingestion_time() kept."""
     out = []
     over = {"expectedRepos": ["o/a"], "dailyWatchRepos": [], "estateRepo": "o/harness"}
-    # github part: every entry of `rules` has its frequency and stateful flag.
     src = (AZ / "github/alerts.bicep").read_text()
     qs = K.Template(str(AZ / "github/alerts.bicep"), over).rules()
     for name, _pos, body in _blocks(src):
-        f = re.search(r"\n\s*frequency: (\S+)", body).group(1)
+        f = _field(body, "frequency")
         freq = _default_minutes(src) if f == "freq" else _minutes(f.strip("'"))
-        out.append(("github/alerts.bicep", name, freq, "stateful: true" in body, qs[name]))
-    # core part: page-not-acknowledged runs at `frequency`, stateless.
+        out.append(("github/alerts.bicep", name, freq, "stateful: true" in body, _field(body, "dimension").strip("'"),
+                    _minutes(_field(body, "window").strip("'")), qs[name]))
     src = (AZ / "notify/notify.bicep").read_text()
+    esc = src[src.index("resource escalateRule"):]
+    esc = esc[:esc.index("\n}\n")]
     for name, q in K.Template(str(AZ / "notify/notify.bicep"), over).rules().items():
-        out.append(("notify/notify.bicep", name, _default_minutes(src), False, q))
-    # estate part: `rules` run at `frequency` with autoMitigate false; `silentRules` hourly, stateful.
+        dim = re.search(r"dimensions: \[\s*\{\s*name: '(\w+)'", esc).group(1)
+        out.append(("notify/notify.bicep", name, _default_minutes(src), "autoMitigate: true" in esc, dim,
+                    _minutes(re.search(r"windowSize: '(\w+)'", esc).group(1)), q))
     src = (AZ / "estate/alerts.bicep").read_text()
     qs = K.Template(str(AZ / "estate/alerts.bicep"), over).rules()
     silent_at = src.index("var silentRules")
-    assert "evaluationFrequency: frequency" in src and "evaluationFrequency: 'PT1H'" in src
-    for name, pos, _body in _blocks(src):
+    res = src[src.index("resource alertRules"):]
+    res = res[:res.index("\n}]")]
+    for name, pos, body in _blocks(src):
         if name not in qs:
             continue                                        # W-4c export changed: an Activity Log alert
-        silent = pos > silent_at
-        out.append(("estate/alerts.bicep", name, 60 if silent else _default_minutes(src), silent, qs[name]))
-    # VPN rules (estate-vpn): each entry has its frequency and stateful flag.
+        if pos > silent_at:
+            out.append(("estate/alerts.bicep", name, 60, True, "", _minutes(_field(body, "window").strip("'")), qs[name]))
+        else:
+            out.append(("estate/alerts.bicep", name, _default_minutes(src), "autoMitigate: true" in res,
+                        re.search(r"dimensions: \[\s*\{\s*name: '(\w+)'", res).group(1),
+                        _minutes(re.search(r"windowSize: '(\w+)'", res).group(1)), qs[name]))
     src = (AZ / "estate/vpn.bicep").read_text()
     vq = V.Tree(str(ROOT)).rules
     for name, _pos, body in _blocks(src.split("var rules = [")[1]):
-        f = re.search(r"\n\s*frequency: ([^\n]+)", body).group(1).strip()
-        freq = _default_minutes(src) if f == "frequency" else None    # V-0 is conditional and stateful
-        out.append(("estate/vpn.bicep", name, freq, "stateful: true" in body, vq[name]))
-    # The team rule example (estate/team-rule.example.bicep): one rule a team copies.
+        f = _field(body, "frequency")
+        freq = _default_minutes(src) if f == "frequency" else None    # V-0 is conditional
+        w = _field(body, "window")
+        window = 180 if "travelHours" in w else (None if "?" in w else _minutes(w.strip("'")))
+        out.append(("estate/vpn.bicep", name, freq, "stateful: true" in body, _field(body, "dimension").strip("'"), window,
+                    vq[name]))
     src = (AZ / "estate/team-rule.example.bicep").read_text()
     period = _default_minutes(src)
-    fresh = re.search(r"^var fresh = '(.*)'$", src, re.M).group(1).replace("${evaluationFrequencyMinutes + 5}", str(period + 5))
+    fresh = re.search(r"^var fresh = '(.*)'$", src, re.M).group(1).replace("${evaluationFrequencyMinutes}", str(period))
     query = re.search(r"^var query = '''\n(.*?)'''", src, re.S | re.M).group(1).replace("__FRESH__", fresh)
-    assert "evaluationFrequency: 'PT${evaluationFrequencyMinutes}M'" in src and "autoMitigate: false" in src
-    out.append(("estate/team-rule.example.bicep", "team-rule", period, False, query))
+    assert "evaluationFrequency: 'PT${evaluationFrequencyMinutes}M'" in src
+    out.append(("estate/team-rule.example.bicep", "team-rule", period, "autoMitigate: true" in src,
+                re.search(r"dimensions: \[\s*\{\s*name: '(\w+)'", src).group(1),
+                _minutes(re.search(r"windowSize: '(\w+)'", src).group(1)), query))
     return out
 
 
 RULES = scheduled_rules()
+EVENT = [r for r in RULES if r[1] not in ABSENCE and r[1] not in CONDITION]
 
 
 def test_the_rule_list_is_complete():
     names = {r[1] for r in RULES}
-    for must in ("w4-monitoring-changed", "page-not-acknowledged", "w1-privileged-role-added", "si4-weekly-run-missed",
-                 "item-overdue", "exploited-vulnerability-overdue", "main-verdict-missing", "v1-vpn-country-not-allowed",
-                 "v2-vpn-impossible-travel", "v3-vpn-repeated-failures", "team-rule"):
-        assert must in names
-    # every rule the live runners know (github, core, estate parts; VPN), plus the team example
+    assert len(names) == len(RULES)
     assert len(RULES) == len(K.Tree(str(ROOT), "ws", "sub", ["o/a"], []).rules) + len(V.Tree(str(ROOT)).rules) + 1
+    assert ABSENCE | set(CONDITION) | KEYED <= names
+    # every scheduledQueryRules resource of each template is read above (a new one must be added here)
+    count = {"github/alerts.bicep": 1, "notify/notify.bicep": 1, "estate/alerts.bicep": 2, "estate/vpn.bicep": 1,
+             "estate/team-rule.example.bicep": 1}
+    for f, n in count.items():
+        assert (AZ / f).read_text().count("'Microsoft.Insights/scheduledQueryRules@") == n, f
 
 
-def test_every_scheduled_rule_reads_one_period_unless_it_dedupes_by_state():
-    """The lookback of a stateless rule equals its frequency: its query keeps rows whose ingestion
-    time (or first-seen time) is in (now - frequency - lag, now - lag]. Longer looks at a row twice
-    (the W-4 double page), shorter misses rows. Stateful rules are the explicit STATEFUL list."""
-    stateful = {name for _f, name, _p, st, _q in RULES if st}
-    assert stateful == STATEFUL
-    for f, name, period, st, q in RULES:
-        if st:
-            continue
-        windows = WINDOW.findall(q)
-        assert windows, f"{f} {name}: no one-period ingestion window in {q[:300]}"
-        for col, since, until in windows:
-            assert int(since) - int(until) == period, f"{f} {name}: {col} window {since}m..{until}m on a {period}-minute schedule"
-            assert 2 <= int(until) <= 10, f"{f} {name}: lag {until}m"
-        # no open-ended freshness filter on an ingestion time next to the window
-        for col in ("ingestion_time()", "Ingested", "LastIngested", "first_seen", "first_overdue"):
-            for m in re.finditer(r"(?<!\w)" + re.escape(col) + r" > ago\((\d+)m\)(?! and " + re.escape(col) + r" <= )", q):
-                raise AssertionError(f"{f} {name}: open-ended {m.group(0)}")
+def test_every_rule_is_stateful():
+    """No stateless scheduled rule is left: a stateless rule that overlaps its runs alerts twice, and one
+    that does not loses rows when a run is late (review of #328)."""
+    for f, name, _p, stateful, dim, _w, _q in RULES:
+        assert stateful, (f, name)
+        if name in ABSENCE:
+            assert dim == "", name
+        elif name in CONDITION:
+            assert dim == CONDITION[name], (name, dim)
+        else:
+            assert dim == ("Key" if name in KEYED else "Slot"), (name, dim)
 
 
-def test_consecutive_runs_read_every_ingestion_time_exactly_once():
-    """Runs every period P read (t - P - lag, t - lag]: every ingestion time between the first and
-    the last run is read by exactly one run, whatever the phase of the runs."""
-    t0 = datetime(2026, 12, 24, 9, 1, 43, tzinfo=timezone.utc)
-    for period in sorted({p for _f, _n, p, st, _q in RULES if not st}):
-        lag = 5
-        runs = [t0 + timedelta(minutes=period * k) for k in range(12)]
-        for s in range(0, period * 8 * 60, 37):
-            x = runs[1] + timedelta(seconds=s)
-            hits = [t for t in runs if t - timedelta(minutes=period + lag) < x <= t - timedelta(minutes=lag)]
-            assert len(hits) == 1, (period, x, hits)
+@pytest.mark.parametrize("rule", EVENT, ids=lambda r: r[1])
+def test_event_rule_holds_its_rows_and_keys_them(rule):
+    """An event rule reads the last holdMinutes of ingestion time (>= 120 minutes, >= 3 periods), which
+    is longer than the escalation wait plus a period so a page never resolves before its backup page,
+    and its window (TimeGenerated) covers the hold plus a period of ingestion delay."""
+    f, name, period, _st, dim, window, q = rule
+    if dim == "Slot":
+        m = SLOT.findall(q)
+        assert m, f"{f} {name}: no slot window in {q[:300]}"
+        for _col, hold, slot, lag in m:
+            assert int(slot) == period, (name, slot, period)
+            assert int(hold) >= max(120, 3 * period) and 2 <= int(lag) <= 10, (name, hold, lag)
+            assert window >= int(hold) + 60, (name, window, hold)
+        assert re.search(r"\| project TimeGenerated, Slot\b", q) or "*) by run_id, Slot" in q or "| project" not in q, name
+    else:
+        m = HELD.findall(q)
+        assert len(m) == 1, f"{f} {name}: {m}"
+        hold, lag = map(int, m[0])
+        assert hold >= max(120, 3 * period) and 2 <= lag <= 10, (name, hold, lag)
+        assert window >= hold + 60, (name, window, hold)
+        assert "| extend n = row_number() | extend Key = iff(n <= 250," in q, name       # under Azure's 300 per run
+    for col in ("ingestion_time()", "Ingested", "LastIngested"):
+        assert not re.search(r"(?<!\w)" + re.escape(col) + r" > ago\((\d+)m\)(?! and bin\()", q), (name, col)
 
 
-def test_run_drift_leaves_only_a_sliver_as_wide_as_the_drift():
-    """Azure does not start runs exactly one period apart. One run 60 s off its slot reads 60 s twice
-    on one side and leaves 60 s unread on the other: the residual is as wide as the drift, not the
-    5 minutes of every period the old overlap read twice (known trade-off, stated in the PR)."""
-    period, lag = 15, 5
-    t0 = datetime(2026, 12, 24, 9, 1, 43, tzinfo=timezone.utc)
-    for drift in (-60, 60):
-        runs = [t0, t0 + timedelta(minutes=period, seconds=drift), t0 + timedelta(minutes=2 * period)]
-        counts = {}
-        for s in range(0, period * 60 * 3):     # the three windows, first start to last end
-            x = t0 - timedelta(minutes=period + lag) + timedelta(seconds=s, milliseconds=500)
-            n = sum(1 for t in runs if t - timedelta(minutes=period + lag) < x <= t - timedelta(minutes=lag))
-            counts[n] = counts.get(n, 0) + 1
-        assert counts.get(2, 0) == abs(drift) and counts.get(0, 0) == abs(drift), (drift, counts)
+def test_w4_key_is_change_operation_and_caller():
+    q = next(r[6] for r in RULES if r[1] == "w4-monitoring-changed")
+    assert "Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)" in q
+    assert "by Change, Operation, Caller" in q and 'Key = strcat(Operation, " by ", Caller, " (", Change, ")")' in q
+    assert "Resources = make_set(_ResourceId, 20), Rows = count()" in q       # every resource of the change is shown
+    q = next(r[6] for r in RULES if r[1] == "page-not-acknowledged")
+    assert "by dedup_key" in q and "iff(n <= 250, dedup_key," in q
 
 
-def test_w4_pages_once_per_change_and_the_backup_once_per_alert():
-    """W-4 keeps the first row of each change (CorrelationId) over its whole 2-hour window and pages
-    only when that first row is in this run's window; page-not-acknowledged does the same per alert."""
-    q = next(r[4] for r in RULES if r[1] == "w4-monitoring-changed")
-    assert "| summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated," in q and "by CorrelationId" in q
-    assert q.index("by CorrelationId") < q.index("first_seen > ago(20m) and first_seen <= ago(5m)")
-    assert "ingestion_time() >" not in q                    # no filter before the first row is found
-    q = next(r[4] for r in RULES if r[1] == "page-not-acknowledged")
-    assert "summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, check_id) by dedup_key" in q
-    assert "first_seen > ago(20m) and first_seen <= ago(5m)" in q
+def test_vpn_v2_and_v3_read_rows_still_coming_in():
+    """Review of #328 (M1): V-2 and V-3 read every row ingested lagMinutes ago or earlier, and their
+    failure windows start there; no freshness test on the newest row holds an ongoing pattern back."""
+    v = {r[1]: r[6] for r in RULES}
+    for name in ("v2-vpn-impossible-travel", "v3-vpn-repeated-failures"):
+        assert "Ingested <= ago(5m)" in v[name] and "LastIngested" not in v[name]
+    assert "TimeGenerated > ago(20m)" in v["v3-vpn-repeated-failures"]          # failure window 15 + lag
+    assert "TimeGenerated > ago(35m)" in v["v3-vpn-repeated-failures"]          # spray window 30 + lag
+    q = v["v3b-vpn-success-after-failures"]
+    assert "FailAt between ((TimeGenerated - 1h) .. TimeGenerated)" in q and "ago(180m)" in q
 
 
-def _w4_runs(rows, runs, lag=5, period=15, window_h=2):
-    """Python copy of the W-4 query: rows are (correlation id, ingestion time)."""
-    fired = []
+# ----------------------------------------------------------------------------------- the model
+
+def _slot(x: datetime, period: int) -> datetime:
+    epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return epoch + timedelta(minutes=period) * ((x - epoch) // timedelta(minutes=period))
+
+
+def returned(kind, rows, t, period, hold, lag):
+    """The keys one run at time t returns. rows: (key, ingestion time); a row is queryable once ingested."""
+    seen = [(k, x) for k, x in rows if x <= t]
+    if kind == "slot":
+        return {_slot(x, period) for _k, x in seen
+                if x > t - timedelta(minutes=hold) and _slot(x, period) + timedelta(minutes=period) <= t - timedelta(minutes=lag)}
+    first = {}
+    for k, x in seen:
+        first[k] = min(first.get(k, x), x)
+    return {k for k, f in first.items() if t - timedelta(minutes=hold) < f <= t - timedelta(minutes=lag)}
+
+
+def azure_stateful(runs, keys_at, resolve_after):
+    """Azure's stateful alert, modelled: a key fires when a run returns it and it is not fired; it
+    resolves after resolve_after runs in a row without it. Returns {key: number of Fired}."""
+    state, absent, fired = {}, {}, {}
     for t in runs:
-        first = {}
-        for cid, ing in rows:
-            if t - timedelta(hours=window_h) < ing <= t:
-                first[cid] = min(first.get(cid, ing), ing)
-        hit = sorted(c for c, f in first.items() if t - timedelta(minutes=period + lag) < f <= t - timedelta(minutes=lag))
-        if hit:
-            fired.append((t, hit))
+        got = keys_at(t)
+        for k in got:
+            if not state.get(k):
+                fired[k] = fired.get(k, 0) + 1
+                state[k] = True
+            absent[k] = 0
+        for k in list(state):
+            if state[k] and k not in got:
+                absent[k] = absent.get(k, 0) + 1
+                if absent[k] >= resolve_after:
+                    state[k] = False
     return fired
 
 
-def test_w4_model_setup_core_rows_spread_over_two_windows_page_once():
-    """24 Dec: setup core wrote the data collection rule and the results table; the rows were
-    ingested minutes apart. Runs at 09:01:43 + 15k. One change (one CorrelationId) pages once; a
-    second, separate change pages once more."""
-    t0 = datetime(2026, 12, 24, 9, 1, 43, tzinfo=timezone.utc)
-    runs = [t0 + timedelta(minutes=15 * k) for k in range(10)]
-    core = [("c1", datetime(2026, 12, 24, 9, 9, 0, tzinfo=timezone.utc)),
-            ("c1", datetime(2026, 12, 24, 9, 13, 30, tzinfo=timezone.utc)),
-            ("c1", datetime(2026, 12, 24, 9, 24, 0, tzinfo=timezone.utc))]
-    assert len(_w4_runs(core, runs)) == 1
-    other = core + [("c2", datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc))]
-    fired = _w4_runs(other, runs)
-    assert [h for _t, h in fired] == [["c1"], ["c2"]]
+T0 = datetime(2026, 12, 24, 9, 1, 43, tzinfo=timezone.utc)
+
+
+def _runs(period, scenario):
+    """Run times over 30 hours for a scenario of Azure's run timing."""
+    runs = [T0 + timedelta(minutes=period * k) for k in range(30 * 60 // period)]
+    if scenario == "drift":
+        runs = [t + timedelta(seconds=(60 if k % 2 else -60)) for k, t in enumerate(runs)]
+    elif scenario == "late":
+        runs[5] += timedelta(minutes=10)
+    elif scenario == "skip1":
+        del runs[5]
+    elif scenario == "skip-up-to-tolerance":           # no run for the longest gap the hold covers
+        n = 1
+        while (n + 1) * period + period + 5 < (240 if period == 60 else 120):
+            n += 1
+        del runs[5:5 + n]
+    elif scenario == "retry":
+        runs = sorted(runs + [runs[5] + timedelta(seconds=30), runs[9] + timedelta(seconds=30)])
+    elif scenario == "redeploy":                      # the schedule re-anchored at a redeploy
+        runs = runs[:6] + [runs[5] + timedelta(minutes=period - 1, seconds=7) + timedelta(minutes=period * k) for k in range(len(runs) - 6)]
+    return runs
+
+
+def _rows(period):
+    """Rows over the first 6 hours: one key every 7 minutes, its rows spread over 30 minutes, and rows
+    ingested just before and after each slot cut-off."""
+    rows = []
+    for k in range(50):
+        start = T0 + timedelta(minutes=7 * k, seconds=13)
+        rows += [(f"k{k}", start + timedelta(minutes=m)) for m in (0, 11, 30)]
+    for k in range(20):
+        edge = _slot(T0, period) + timedelta(minutes=period * (k + 2))
+        rows += [(f"e{k}a", edge - timedelta(seconds=1)), (f"e{k}b", edge)]
+    return rows
+
+
+SCENARIOS = ["even", "drift", "late", "skip1", "skip-up-to-tolerance", "retry", "redeploy"]
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("period,hold", [(5, 120), (15, 120), (60, 240)])
+@pytest.mark.parametrize("resolve_after", [2, 3])
+def test_model_no_key_missed_and_none_fired_twice(scenario, period, hold, resolve_after):
+    lag = 5
+    rows = _rows(period)
+    runs = _runs(period, scenario)
+    keyed = azure_stateful(runs, lambda t: returned("key", rows, t, period, hold, lag), resolve_after)
+    assert set(keyed) == {k for k, _x in rows} and set(keyed.values()) == {1}, (scenario, keyed)
+    slots = azure_stateful(runs, lambda t: returned("slot", rows, t, period, hold, lag), resolve_after)
+    want = {_slot(x, period) for _k, x in rows}
+    assert set(slots) == want and set(slots.values()) == {1}, scenario
+
+
+def test_model_tolerance_is_the_hold_minus_a_period_and_the_lag():
+    """No run for longer than holdMinutes - period - lagMinutes: the keys of that gap are missed. This is
+    the tolerance the bicep comments state (about 1.5 hours at 15 minutes)."""
+    period, hold, lag = 15, 120, 5
+    rows = [("x", T0 + timedelta(minutes=31))]
+    gap_ok = [T0, T0 + timedelta(minutes=31 + hold - 1)]
+    assert azure_stateful(gap_ok, lambda t: returned("key", rows, t, period, hold, lag), 2) == {"x": 1}
+    gap_bad = [T0, T0 + timedelta(minutes=31 + hold + 1)]
+    assert azure_stateful(gap_bad, lambda t: returned("key", rows, t, period, hold, lag), 2) == {}
+    srows = [("y", _slot(T0, period) + timedelta(minutes=60))]
+    s = _slot(T0, period) + timedelta(minutes=60)
+    ok = [T0, s + timedelta(minutes=hold - 1)]
+    assert azure_stateful(ok, lambda t: returned("slot", srows, t, period, hold, lag), 2) == {s: 1}
+
+
+def test_model_the_hold_outlasts_the_escalation_wait():
+    """The escalation Logic App cancels the backup page when the page resolves. A key stays returned
+    for the hold, so it cannot resolve within the 15-minute wait plus a period."""
+    period, hold, lag = 15, 120, 5
+    rows = [("p", T0 + timedelta(minutes=3))]
+    runs = _runs(period, "even")
+    present = [t for t in runs if "p" in returned("key", rows, t, period, hold, lag)]
+    assert present and present[-1] - present[0] >= timedelta(minutes=15 + period + 30)
 
 
 # ----------------------------------------------------------------------------------- KQL lint
+
 
 OLD_SI4 = ('HarnessResults_CL | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" | summarize '
            'arg_max(TimeGenerated, switch_state, last_run) by repo | where switch_state == "on" | extend last = '
@@ -220,9 +334,9 @@ def test_lint_catches_the_shipped_si4_query():
 def test_every_alert_rule_query_passes_the_lint():
     """CI fails on a rule query Kusto would refuse to parse in the classes the lint knows (reserved
     word as a column, unclosed string, unknown operator, unbalanced brackets)."""
-    for f, name, _p, _st, q in RULES:
+    for f, name, _p, _st, _d, _w, q in RULES:
         assert B.lint(q) == [], (f, name, B.lint(q))
-    si4 = next(r[4] for r in RULES if r[1] == "si4-weekly-run-missed")
+    si4 = next(r[6] for r in RULES if r[1] == "si4-weekly-run-missed")
     assert B.reserved_refs(si4) == []
 
 
@@ -253,13 +367,17 @@ def test_reserved_list_is_parser_keywords_only():
 
 # ----------------------------------------------------------------------------------- live plants
 
-def test_live_plants_sit_inside_the_window():
-    """The live runners shadow ingestion_time() with TimeGenerated: a planted event row must be older
-    than the lag and younger than period + lag, or the rule cannot see it."""
-    lag = int(re.search(r"^var lagMinutes = (\d+)$", (AZ / "github/alerts.bicep").read_text(), re.M).group(1))
-    assert lag < K.FRESH_AGE_MIN <= 15 + lag
-    assert lag < V.FRESH_AGE_MIN <= V.SETTINGS["evaluationFrequencyMinutes"] + lag
+# ----------------------------------------------------------------------------------- live plants
+
+def test_live_plants_sit_inside_the_hold():
+    """The live runners shadow ingestion_time() with TimeGenerated: a planted event row must be in a slot
+    that ended lagMinutes ago and inside the hold, or the rule cannot see it."""
+    assert 15 + 5 <= K.FRESH_AGE_MIN < 120 and 120 < K.HELD_OUT_MIN < 180
+    assert 15 + 5 <= V.FRESH_AGE_MIN < 120
     text = (LIVE / "rules_kql.py").read_text()
-    assert 'change="c1"' in text and 'change="c2"' in text and "C-W4 control: a later row of a change already paged" in text
-    assert "C-N1 control: the backup was paged for this alert by the previous run" in text
-    assert "minutes=3)" not in text
+    for plant in ("P-W4b W-4", "C-W4 control: a later row of a key first seen before the hold",
+                  "C-N1 control: the backup page of this alert was first sent before the hold"):
+        assert plant in text
+    vtext = (LIVE / "vpn_kql.py").read_text()
+    for plant in ("P-V3-ongoing", "P-V3-burst", "P-V2-ongoing"):
+        assert plant in vtext

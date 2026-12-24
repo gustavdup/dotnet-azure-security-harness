@@ -156,7 +156,7 @@ def test_rules_kql_substitutes_every_rule_from_its_template_file():
     assert 'dynamic(["o/a", "o/b"])' in t.rules["collector-missed"]
     assert 'tolower(repo) == "o/harness"' in t.rules["estate-jobs-missed"]
     assert '!~ "Microsoft.Resources/tags/write"' in t.rules["w4-monitoring-changed"]      # group V
-    assert "first_seen > ago(20m) and first_seen <= ago(5m)" in t.rules["w4-monitoring-changed"]   # one period, 5 minutes late
+    assert "first_seen > ago(120m) and first_seen <= ago(5m)" in t.rules["w4-monitoring-changed"]   # the hold, 5 minutes late
     assert '["Global Administrator"' in t.rules["w1-privileged-role-added"]
     # The plants are wired in plants().
     text = (ROOT / "harness" / "validate" / "live" / "rules_kql.py").read_text()
