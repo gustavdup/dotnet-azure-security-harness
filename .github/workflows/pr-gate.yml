@@ -965,7 +965,7 @@ jobs:
           overwrite: true
       - name: Job status (the verdict's rules for PR-07, PR-07-BASICAUTH)
         if: always()
-        run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
+        run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH, PR-07-DOCKER" --check PR-07 --check PR-07-BASICAUTH --check PR-07-DOCKER
 
   # ------------------------------------------------------------------ PR-09, WF-01, WF-02, HX-SUPPRESS, HX-BOTPR
   policy:

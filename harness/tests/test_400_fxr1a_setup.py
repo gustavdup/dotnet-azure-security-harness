@@ -160,7 +160,7 @@ def test_report_never_gives_the_token_date_the_value_1(tmp_path):
 
 def test_settings_for_runner_after_cloud_agent_removes_the_staged_copilot_files(tmp_path):
     import selfimprove_setup as SIS
-    box = Z.Box(tmp_path, {"SI_CODE_ENGINE": "cloud-agent"})
+    box = Z.Box(tmp_path, {"SI_PROVIDER": "copilot", "SI_CODE_ENGINE": "cloud-agent"})
     assert box.run(["self-improve", "settings"]).returncode == 0
     staged = [box.staged() / dst for dst in SIS.COPILOT_FILES.values()]
     assert all(f.is_file() for f in staged)

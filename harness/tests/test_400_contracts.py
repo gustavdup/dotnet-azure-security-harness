@@ -143,7 +143,7 @@ def test_defaults_are_off_runner_low_risk_and_the_d4_limits(tmp_path):
                         "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30,
                         "plan_max_age_days": 14}
     assert s.agent_editable_workflows == ("code-scanning", "additive") and not s.data_approved
-    assert s.role("code") == model.RoleSpec("code", "copilot", "auto", "high", engine="runner")
+    assert s.role("code") == model.RoleSpec("code", "claude-subscription", "auto", "high", engine="runner")
     assert s.role("review").copilot_code_review == "off" and s.role("plan").engine == ""
 
 

@@ -233,7 +233,7 @@ def test_render_is_valid_and_takes_only_this_repos_approval(tmp_path):
 
 
 def test_settings_stages_one_file_per_repo_and_writes_nothing_to_github(tmp_path):
-    box = Box(tmp_path, {"SI_REPOS": f"{REPO},{REPO2}", "SI_CODE_ENGINE": "cloud-agent",
+    box = Box(tmp_path, {"SI_REPOS": f"{REPO},{REPO2}", "SI_PROVIDER": "copilot", "SI_CODE_ENGINE": "cloud-agent",
                          "SI_DATA_APPROVALS": f"{REPO}=alice@2027-01-04"})
     p = box.run(["self-improve", "settings"])
     assert p.returncode == 0, p.stdout + p.stderr
