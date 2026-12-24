@@ -183,6 +183,7 @@ The check reads these files from the **base** branch. A pull request cannot move
 For each changed file in that list:
 - **A weakening rule reads the file:** every weakening it finds is a hit. Examples: a suppression added, a gate's rollout mode lowered, the ruleset floor in `baseline.toml` lowered, a CODEOWNERS line or owner removed.
 - **No rule reads the file** (for example `estate.yml`): the change "needs a person".
+- **The file is deleted:** that is always a hit, because the harness then reads its own default, which the base did not choose.
 
 | Pull request | A weakening | "Needs a person" |
 |---|---|---|
@@ -191,17 +192,20 @@ For each changed file in that list:
 | Dependabot | FAIL: Dependabot never changes settings (any change to these files) | FAIL |
 
 Two weakening rules are new in beta.5:
-- `ruleset_floor_lowered` (`baseline.toml`) fires on any of these:
+- `ruleset_floor_lowered` (`baseline.toml`) compares the parsed values, never the line text. It fires on any of these:
+  - a value the base sets is gone. A removed or commented-out line, or a removed table, falls back to repo-baseline's default;
+  - a value the base sets is changed, except the floor values below, where a stricter change is fine;
   - a required status check removed;
-  - fewer required approvals;
+  - fewer required approvals (`required_approvals`);
   - code-owner review turned off;
   - a bypass added;
-  - fewer recorded code owners.
-- `codeowners_weaker` (CODEOWNERS) fires on any of these:
-  - a line removed, which is also how a pattern gets narrowed;
-  - an owner removed;
-  - a line added with no owner;
-  - the file deleted;
+  - an owner removed from `[code_owners]` or from `[codeowners]`. The two tables are compared separately.
+- `codeowners_weaker` (CODEOWNERS) reads the file as GitHub does: the last matching line wins, an owner is `@user`, `@org/team` or an e-mail address, and a line with any other token owns nothing. It fires on any of these:
+  - a pattern removed, which is also how a pattern gets narrowed;
+  - an owner removed from a pattern's last line;
+  - the remaining lines in another order;
+  - a new line that does not name every owner of the base (it may override an earlier line);
+  - the file deleted, or 3 MB or more (GitHub does not load it);
   - a new CODEOWNERS where GitHub looks first, if it is weaker than the file it replaces.
 
 Analyser files, `NuGet.Config`, `.npmrc` and the other build settings are not on the list yet (beta.6).
@@ -214,9 +218,9 @@ An agent pull request fails when the test rules of the weakening check find any 
 - a skip added (`skip_added`);
 - a test attribute rebound or qualified with another namespace (`test_alias_added`, `test_attribute_changed`);
 - an `#if` or `#define` added to a test source (`conditional_added`);
-- a project or test-run setting that can leave tests out (`test_build_changed`).
+- a project or test-run setting that can leave tests out (`test_build_changed`). This covers a `.sln` or `.slnx` that loses a line, any change to a `conftest.py`, and any change to the pytest settings (`pytest.ini`, `[tool.pytest*]` in `pyproject.toml`, `[tool:pytest]` in `setup.cfg`, `[pytest]` in `tox.ini`).
 
-This is a source check. Group 2 never runs, collects or imports tests (Q6). Whether the tests pass is still PR-06's job. A person's or Dependabot's pull request passes this check: PR-06 and review cover them.
+This is a pattern scan of the source. Group 2 never runs, collects or imports tests (Q6), so a test can still be hidden in ways a scan cannot see, for example a parameter list emptied through a name. Only PR-06's run catches those. Whether the tests pass is still PR-06's job. A person's or Dependabot's pull request passes this check: PR-06 and review cover them.
 
 The check can also hold the head to a list of the base's tests: every listed test must still be in the head source. In beta.5 the integrity jobs pass no such list, because the gate makes it in its own job and Group 2 never reads Group 1's files.
 

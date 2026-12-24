@@ -96,9 +96,13 @@ def test_ruleset_floor_key_dropped_and_file_deleted(tmp_path):
     assert "unreadable" in rules(tmp_path / "c", {REL_BT: BT_TOML}, {REL_BT: "[branch_ruleset\n"})
 
 
-def test_ruleset_floor_owners_moved_between_tables_is_no_finding(tmp_path):
+def test_ruleset_floor_owner_tables_compared_each_on_its_own(tmp_path):
+    """Review of #329, M9: [code_owners] (the integrity block) and [codeowners] (the protected paths) have
+    different roles; an owner gone from one is a finding even when the other still names them."""
     head = BT_TOML.replace('[codeowners]\nowners = ["@alice", "@bob"]\n', "[codeowners]\n")
-    assert "ruleset_floor_lowered" not in rules(tmp_path, {REL_BT: BT_TOML}, {REL_BT: head})
+    assert "ruleset_floor_lowered" in rules(tmp_path / "a", {REL_BT: BT_TOML}, {REL_BT: head})
+    head = BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice"]')
+    assert "ruleset_floor_lowered" in rules(tmp_path / "b", {REL_BT: BT_TOML}, {REL_BT: head})
 
 
 def test_ruleset_floor_owners_absent_on_both_sides_is_no_finding(tmp_path):
@@ -142,13 +146,13 @@ def test_codeowners_deleted_and_shadowed(tmp_path):
     put(h, {"CODEOWNERS": CO, ".github/CODEOWNERS": "/.github/ @alice\n"})
     found = W.detect(b, h, [".github/CODEOWNERS"])
     assert any(f.rule == "codeowners_weaker" and "replaces CODEOWNERS" in f.detail for f in found), found
-    put(h, {".github/CODEOWNERS": CO + "/docs/ @alice\n"})
+    put(h, {".github/CODEOWNERS": CO + "/docs/ @alice @bob\n"})
     assert not [f for f in W.detect(b, h, [".github/CODEOWNERS"]) if f.rule == "codeowners_weaker"]
 
 
 def test_codeowners_comments():
     lines = W.codeowners_lines("# c\n/a/ @X @y # note\n\\#odd @z\n/b/\n")
-    assert lines == {"/a/": {"x", "y"}, "\\#odd": {"z"}, "/b/": set()}
+    assert lines == {"/a/": {"@x", "@y"}, "\\#odd": {"@z"}, "/b/": set()}
 
 
 # ---------------------------------------------------------------- rule_covers

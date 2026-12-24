@@ -25,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import agentpaths, weaken
+from .. import agentpaths, weaken, wfregistry
 
 CHECK = "INT-SETTINGS"
 DEFAULT_DIR = ".harness"
@@ -64,7 +64,16 @@ def caller_dirs(base_tree: Path) -> list:
         except yaml.YAMLError:
             raise SettingsError(f"the base workflow {f.name} cannot be read") from None
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        for job in (jobs or {}).values() if isinstance(jobs, dict) else []:
+        if not isinstance(jobs, dict):
+            continue
+        # The pinned gate call (wfregistry.gate_call_ids, as guards and INT-WORKFLOW read it) and any other
+        # job that calls the gate or the integrity workflow: the union, so the folder the gate reads is in.
+        gate = set(wfregistry.gate_call_ids(doc))
+        for jid, job in jobs.items():
+            if jid in gate and isinstance(job, dict):
+                w = job.get("with") if isinstance(job.get("with"), dict) else {}
+                out.append(_dir(w["settings-dir"]) if w.get("settings-dir") else DEFAULT_DIR)
+        for job in jobs.values():
             uses = job.get("uses") if isinstance(job, dict) else None
             if not isinstance(uses, str) or not uses.split("@", 1)[0].endswith(CALLED):
                 continue
@@ -122,8 +131,12 @@ def evaluate(base_tree: Path, head_tree: Path, changed: list, cls: str, central:
         if cls == "dependabot":
             rows.append(_row(rid, FAIL, "Dependabot never changes settings: a person makes this change"))
             continue
-        if weaken.rule_covers(rel):
+        deleted = (Path(base_tree) / rel).is_file() and not (Path(head_tree) / rel).is_file()
+        if weaken.rule_covers(rel) or deleted:
             hits = [str(w) for w in weaken.detect(Path(base_tree), Path(head_tree), [rel])]
+            if deleted and not hits:
+                # Review of #329, M7: the harness then reads its own default, which the base did not choose.
+                hits = [f"deleted: {rel} (the harness default applies instead)"]
             if not hits:
                 rows.append(_row(rid, PASS, "no weaker than the base"))
             elif cls == "agent":
