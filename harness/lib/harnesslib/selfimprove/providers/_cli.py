@@ -8,6 +8,10 @@
 - run(...): one subprocess call. The prompt goes on stdin; the command line holds fixed strings and
   validated settings values only. A missing binary, a time-out or a non-zero exit is a ProviderError
   (a non-zero exit is an ExitError that keeps stdout, where a CLI may have written why: LIVE4-4).
+  With HARNESS_SI_EGRESS=container (the AI jobs, 4.0.0-beta.5) the call runs in the agent container
+  (egress.container_argv): the working folder is mounted at /work (read-write for the code role only),
+  the environment is the scrubbed one plus the proxy, and the only way out is the AI provider. In
+  GitHub Actions HARNESS_SI_EGRESS must be set: a workflow that forgets it never calls the AI.
 """
 from __future__ import annotations
 
@@ -54,6 +58,9 @@ DEFAULT_PRICE = (4.0, 20.0)
 
 def render(call: RoleCall, mark: str) -> str:
     parts = [call.instructions.rstrip()]
+    if call.tools == "code" and egress_mode() == "container":
+        from .. import egress
+        parts.append(egress.CODE_FACT)
     if call.data:
         parts.append(DATA_PREAMBLE.format(mark=mark))
         for name in sorted(call.data):
@@ -91,6 +98,10 @@ class ExitError(ProviderError):
         self.binary, self.returncode, self.stdout = binary, returncode, stdout
 
 
+def egress_mode(env=None) -> str:
+    return str((os.environ if env is None else env).get("HARNESS_SI_EGRESS", "") or "").strip()
+
+
 class Cli:
     """The subprocess side of a provider. runner and which are injectable for tests."""
 
@@ -105,11 +116,32 @@ class Cli:
             raise ProviderError(f"the {self.binary} command line is not installed on this runner")
         return path
 
-    def run(self, argv: list, prompt: str, env: dict, cwd: str, timeout_s: int) -> str:
+    def run(self, argv: list, prompt: str, env: dict, cwd: str, timeout_s: int, tools: str = "") -> str:
+        """tools: the call's RoleCall.tools; only "code" gets a writable working folder in the container."""
+        mode = egress_mode()
+        name = ""
+        if mode == "container":
+            from .. import egress
+            try:
+                state = egress.load_state()
+                cmd, env = egress.container_argv(state, self.resolve(), argv[1:], cwd or str(scratch_dir("si-role-")),
+                                                 writable=tools == "code", env=env)
+            except egress.EgressError as exc:
+                raise ProviderError(f"{self.binary}: {exc}") from None
+            name, cwd = cmd[cmd.index("--name") + 1], ""
+        elif mode:
+            raise ProviderError(f"HARNESS_SI_EGRESS={mode[:20]!r}: only container is known")
+        elif str(os.environ.get("GITHUB_ACTIONS", "")).strip().lower() == "true":
+            raise ProviderError(f"{self.binary}: HARNESS_SI_EGRESS is not set in this GitHub Actions job: the AI runs only "
+                                "in the agent container (HARNESS_SI_EGRESS: container in the job env); nothing was called")
+        else:
+            cmd = [self.resolve(), *argv[1:]]
         try:
-            p = self.runner([self.resolve(), *argv[1:]], input=prompt, env=env, cwd=cwd or None,
+            p = self.runner(cmd, input=prompt, env=env, cwd=cwd or None,
                             capture_output=True, text=True, timeout=timeout_s)
         except subprocess.TimeoutExpired:
+            if name:
+                self.runner(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=60)
             raise ProviderError(f"{self.binary}: no answer within {timeout_s} seconds", limit="time") from None
         except OSError as exc:
             raise ProviderError(f"{self.binary}: could not start ({exc.__class__.__name__})") from None

@@ -486,10 +486,13 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
 
 
 def test_switch_command_and_configuration_errors(tmp_path):
-    repo = _repo_with_settings(tmp_path, "enabled: true\n")
+    # beta.5 (B5F): a provider the agent container allows (the central default, copilot, is refused when on),
+    # and the switch adds the validated agent runner and the egress hosts.
+    repo = _repo_with_settings(tmp_path, "enabled: true\nprovider: claude-subscription\n")
     out = tmp_path / "gh_out"
     p = _run(["self-improve", "switch", "--github-output"], {names.VAR_SWITCH: "on", "GITHUB_OUTPUT": str(out)}, cwd=repo)
-    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\nmissed_secrets=on\n"
+    assert p.returncode == 0 and out.read_text() == (
+        "enabled=on\nreason=on\nmissed_secrets=on\nagent_runner=ubuntu-latest\negress_hosts=api.anthropic.com\n"), p.stderr
     (tmp_path / "b").mkdir()
     bad = _repo_with_settings(tmp_path / "b", "per_issue: {max_attempts: 9}\n")
     p = _run(["self-improve", "decide", "--issue", "1", "--out", "o"], {names.VAR_SWITCH: "on"}, cwd=bad)
@@ -535,8 +538,9 @@ def test_lock_table_fix_hints_and_job_images_cover_the_new_ids():
     assert {"HX-BOTPR", "HX-SELFIMPROVE"} <= P.LOCKED and {"HX-COVERAGE", "HX-FLAKY"} <= P.PERMANENT_WARN_OK
     hints = yaml.safe_load((HARNESS / "config" / "fix-hints.yml").read_text())["checks"]
     assert NEW_IDS <= set(hints)
-    for job in ("js-audit", "startup-smoke", "si-detect", "si-code", "si-push", "si-judge"):
+    for job in ("js-audit", "startup-smoke", "si-detect", "si-push", "si-judge"):
         assert versions.JOB_IMAGES[job] == ()
+    assert versions.JOB_IMAGES["si-code"] == ("agent-base", "egress-proxy")   # beta.5 (B5F): the agent container
 
 
 def test_a_planned_result_that_arrives_is_unexpected_never_missing(tmp_path):
