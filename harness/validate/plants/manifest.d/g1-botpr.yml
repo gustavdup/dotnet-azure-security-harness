@@ -35,7 +35,7 @@ suites:
       - botpr-new-gate-gitleaks-allowlist
       - botpr-new-gate-parser-redefined
       - botpr-new-gate-duplicate-skip-allowlist
-      - botpr-dependency-fix-harness-requirements-ok
+      - botpr-dependency-fix-harness-requirements-locked
       - botpr-additive-new-workflow-ok
       - botpr-additive-run-step
       - botpr-additive-checkout-ref
