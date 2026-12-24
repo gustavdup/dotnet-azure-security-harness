@@ -545,6 +545,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   from 2026-12-28, `harness/config/scan-holds.yml`, the same date in every repo), then counts them with
   the normal deadlines. New alerts in changed code are held at once by GitHub's code scanning merge
   protection.
+- **INT-UNICODE also reads UTF-32 text without a BOM.** A code or text file that reads as no text
+  also counts as binary, and blocks an agent's pull request.
 - **INT-BASETESTS reads more test-run settings**: a `pytest_plugins` assignment added or changed in any
   Python file, an edit to a plugin module the base loads, `.pytest.ini`, a `setup.cfg` or
   `pyproject.toml` `pytest11` entry point, and tox `[testenv]` commands count as changes to the test run.
@@ -781,11 +783,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
    beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
    then `plan --apply`, or add the label by hand.
-14. After the pull request of step 13 is merged, make the pin check required: add
-   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
-   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
-   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
-   never reports and a required check would hold every pull request. In a public repo first allow
+14. After the pull request of step 13 is merged, make the pin check required: run `repo-baseline plan`,
+   then `plan --apply`. It adds "Harness pin check / Pin not older than the base" on its own once the
+   default branch's `pin-check.yml` calls the harness pin check; do not list it in
+   `.harness/baseline.toml`. Not before: until that file is there the check never reports, and a
+   required check would hold every pull request. A ruleset that already requires the short name
+   "Pin not older than the base" never gets it reported: replace it with the full name. In a public repo first allow
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
    caller does.
