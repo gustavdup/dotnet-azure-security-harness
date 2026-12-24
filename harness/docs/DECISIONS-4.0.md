@@ -98,13 +98,13 @@ confirm** every one.
 
 ## 5. Decisions for 4.0.0-beta.5 (24 Dec 2026)
 
-beta.5 adds the integrity checks: a second required check, "Integrity verdict", that judges a pull
+beta.5 adds the integrity checks: a second required check, "Integrity verdict (base checked)", that judges a pull
 request's integrity after the gate, code owners in setup, and an outbound limit for the AI jobs. The
 owner took these decisions on 24 Dec 2026 and accepted the review's answers to the open questions.
 
 | # | Decision | Taken | Why |
 |---|---|---|---|
-| E1 (Q1) | The gate's required check | Keep the name "Final verdict"; "Gate verdict" appears in text only. The integrity checks report their own check, "Integrity verdict" | The name is in every product ruleset; a rename would need a timed ruleset change in each repo |
+| E1 (Q1) | The gate's required check | Keep the name "Final verdict"; "Gate verdict" appears in text only. The integrity checks report their own check, "Integrity verdict (base checked)" | The name is in every product ruleset; a rename would need a timed ruleset change in each repo |
 | E2 (Q3) | Branches betas are cut from | One ruleset by pattern for `feature/*` and `release/*`, with the same floors as the default branch and the branch verdicts required | A pattern covers the next such branch by itself |
 | E3 (Q4, Q14) | What the sentinel runs, and when | The quick plant suites and the scanner rule comparison, on pull requests that are ready for review. The Docker gate scenarios stay in the release suite. Light integrity runs on every push | Nothing merges without the ready run, so no safety is lost, and an agent's fix loop does not pay the sentinel's minutes on every push |
 | E4 (Q6) | Run the base unit tests against the head in the integrity checks | No. INT-BASETESTS checks statically that every base test is still there and not skipped | Ten more minutes per push, and in-process tests are what head code can change most easily |

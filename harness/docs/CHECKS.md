@@ -583,7 +583,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 ## Integrity checks (Group 2)
 
 The Integrity add-on (4.0.0-beta.5) runs these after the gate and reports them in the second required
-check, "Integrity verdict". They are not in `checks.yml`, so they are not in the generated tables above.
+check, "Integrity verdict (base checked)". They are not in `checks.yml`, so they are not in the generated tables above.
 They run from the base branch's code; their list, mode and who they bind are in
 `harness/config/integrity.yml`. What each one looks at, and how a person accepts a change:
 [INTEGRITY.md](INTEGRITY.md).
@@ -593,8 +593,9 @@ They run from the base branch's code; their list, mode and who they bind are in
 | INT-LOCKS | every repo, every push | agents | Does an agent's pull request change an agent-locked file? |
 | INT-WORKFLOW | every repo, every push | everyone | Is the integrity wiring of the workflows intact (the verdict jobs, the reserved check names, the companion call)? |
 
-In the harness repo the Integrity lock ("Integrity files unchanged (base branch)") also runs, on its own,
-from the base branch: it fails on a change to an integrity file until a person accepts it.
+In the harness repo the Integrity lock ("Integrity files unchanged (base checked)") also runs, on its
+own, from the default branch's code (`pull_request_target`): it fails on a change to an integrity file
+until a person accepts it.
 
 ## Reasons added in 3.4.0 (planned as 3.3.1)
 

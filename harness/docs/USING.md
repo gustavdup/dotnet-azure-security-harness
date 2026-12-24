@@ -487,8 +487,8 @@ configured.
 ### Integrity verdict
 
 From 4.0.0-beta.5, with the Integrity add-on installed, a second required check follows the gate:
-**Integrity verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a
-draft). It asks whether the pull request made the harness or the repo's protection weaker, and it runs
+**Integrity verdict (base checked)** (**Branch integrity verdict (base checked)** into another branch,
+**Draft integrity verdict (base checked)** on a draft). It asks whether the pull request made the harness or the repo's protection weaker, and it runs
 from the base branch's code, never the pull request's.
 
 - **It says "not run: fix the gate first".** The gate did not pass. Fix the gate; the integrity checks
@@ -1995,7 +1995,9 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
    caller without them. The `verdict` step now names `shell: bash`, and a gate caller with a
-   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out.
+   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
+   keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
+   refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
    Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
    beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
    then `plan --apply`, or add the label by hand.
@@ -2026,7 +2028,7 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
    `copilot*` login is a code owner.
 17. With the Integrity add-on, after the pull request of step 13 is merged: run `repo-baseline plan`, then
-   `plan --apply`. It adds "Integrity verdict" to the required checks of `baseline-default-branch` once
+   `plan --apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
    the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
    that never reports would hold every pull request. Without the add-on there is nothing to do.
 18. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:

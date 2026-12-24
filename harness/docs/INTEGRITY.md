@@ -3,7 +3,7 @@
 The integrity checks are a second group of checks that run after the gate. They ask one question:
 did this pull request make the harness, or the repo's protection, weaker? They run from the base
 branch's code, never from the pull request's, and they report a second required check,
-**Integrity verdict**.
+**Integrity verdict (base checked)**.
 
 Each part has its own section below. Each section is written by the pull request that built it.
 
@@ -86,11 +86,16 @@ code-owner review.
 
 ### The Integrity lock and how a person accepts a change
 
-The lock runs on `pull_request_target`. GitHub then runs the base branch's copy of the workflow
-and of the code. It reads the pull request only through the API, and it holds no write permission
-and no secret.
+The lock runs on `pull_request_target`. GitHub then runs the **default branch's** copy of the
+workflow and of the code, whatever the pull request's base is. So the lock starts only once a release
+that holds it is on the default branch, and every run, also for a pull request into an integration
+branch such as `feature/v4`, judges with the default branch's lock code, `lock_paths` and rule
+fragments: one release behind the integration branch, and trusted. It reads the pull request only
+through the API, and it holds no write permission and no secret. Require its check only after that
+release is on the default branch; required earlier, nothing reports it and every pull request waits.
 
-The base branch's code can judge only when the base is protected. So the lock, and in this repo the
+The `integrity-verdict` job runs the base branch's code, which can judge only when the base is
+protected. So the lock, and in this repo the
 `integrity-verdict` job, first check the base by exact name, in the workflow file itself, before any
 harness code runs. The base must be the default branch or one of the names in the repo variable
 `HARNESS_INTEGRITY_BASES` (comma-separated, exact names, no globs; for example `feature/v4`). Any
@@ -134,6 +139,12 @@ Some problems no label can accept. A person must fix the workflow:
 - a `pull_request_target` workflow that checks out or fetches pull request code (any string of a
   step counts: `run`, `env` and `with`).
 
+That last rule is a **tripwire, not a proof**. It reads the workflow's own steps. It does not follow a
+local reusable workflow the job calls (`uses: ./...`), and it does not see a step that asks the API for
+the head commit and fetches it. What keeps such a workflow out is that it is a workflow change: an
+agent cannot make one, a person's needs the lock label and code-owner review, and a
+`pull_request_target` workflow counts only once it is on the default branch, after a release.
+
 A person may add a **new** plant fragment (`harness/validate/plants/manifest.d/<name>.yml`), with a
 new plant script next to it, without the label. The lock reads the fragment: it may hold only
 `suites`, and every script it names must be added in the same pull request. The lock lists them. A
@@ -160,6 +171,11 @@ person makes it again by hand.
 If the integrity checks block a change that must ship, the owner removes the required check from
 the ruleset, merges, and adds it back. GH-BASELINE reports the ruleset drift every night until it
 is back.
+
+Once the default branch holds the lock, a change that its no-label rules refuse cannot pass the lock
+on any pull request: not on a development pull request, and not on the release pull request either,
+because every lock run uses the default branch's rules. Renaming a check name or a canonical job that
+the lock judges is such a change. Each one needs this step.
 
 ## B. Hidden characters, injection phrases and the outside-content stop
 

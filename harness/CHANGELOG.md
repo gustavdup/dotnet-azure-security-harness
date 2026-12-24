@@ -82,15 +82,18 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **`setup.sh self-improve identity`** (read only) fails when the self-improvement App has the Workflows
   or Administration permission, is a code owner or is a ruleset bypass actor, and when a `copilot*`
   login is a code owner.
-- **A second required check, Integrity verdict** (the Integrity add-on, INTEGRITY.md): after the gate,
+- **A second required check, "Integrity verdict (base checked)"** (the Integrity add-on, INTEGRITY.md): after the gate,
   the caller's `integrity-verdict` job reports whether the pull request made the harness or the repo's
   protection weaker. The checks run from the base branch's code, never the pull request's. When the gate
   did not pass it fails with "not run: fix the gate first"; it is never skipped. Drafts report "Draft
-  integrity verdict", and pull requests into other branches "Branch integrity verdict". First checks:
+  integrity verdict (base checked)", and pull requests into other branches "Branch integrity verdict
+  (base checked)". In the harness repo it first checks that the base is the default branch or a branch
+  named in `HARNESS_INTEGRITY_BASES`. First checks:
   INT-LOCKS (an agent pull request changes no agent-locked file) and INT-WORKFLOW (the integrity wiring
   of the workflows is intact).
-- **The Integrity lock** (harness repo only): the check "Integrity files unchanged (base branch)" runs
-  from the base branch and fails on any change to a workflow, a local action, the plant corpus or an
+- **The Integrity lock** (harness repo only): the check "Integrity files unchanged (base checked)" runs
+  on `pull_request_target`, so GitHub runs it from the default branch's workflow and code, whatever the
+  pull request's base; it starts only once a release that holds it is on the default branch. It fails on any change to a workflow, a local action, the plant corpus or an
   integrity file, unless a person with write access adds the label `harness-integrity-change` after the
   newest gate run for the head commit. A later push needs the label again.
 - **The pin check also checks the add-on's jobs**: with the add-on installed, the caller must run them at
@@ -99,6 +102,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **WF-01 refuses a job that reuses a reserved check name** ("Final verdict", the integrity check names,
   and names an add-on registers), and a gate caller with keys other than `name`, `run-name`, `on`,
   `permissions`, `concurrency` and `jobs` at the top.
+- **The pin check holds the gate caller to the release's shape**: the job `harness` must be the pinned
+  `pr-gate.yml` call with no `if:`, the `verdict` job must equal the pinned release's template, and the
+  gate's `settings-dir` must equal the base commit's. No label excuses these. INT-WORKFLOW checks the same.
 
 ### Fixed
 
@@ -556,7 +562,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **Dependabot pull requests that touch `.github/workflows/` are no longer auto-merged**: a person
   reviews them (in the harness repo, the Integrity lock also asks for `harness-integrity-change`).
 - **The gate caller's shape is fixed**: a workflow-level `env` or `defaults` in `pr-gate.yml` fails WF-01
-  and the pin check, and the `verdict` step names `shell: bash` (upgrade step 13).
+  and the pin check, the `verdict` step names `shell: bash`, the gate job's id must be `harness`, and an
+  edited `verdict` job fails the pin check. `install-callers` refuses a caller whose gate job has another
+  id and says what to rename (upgrade step 13).
 
 ### Since beta.4
 
@@ -615,7 +623,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   engine. Sentinel cases: none.
 - The self-improvement AI jobs reach only the AI provider (the agent container and its proxy).
   Sentinel cases: none.
-- The Integrity verdict and, in the harness repo, the Integrity lock. Sentinel cases: none.
+- The Integrity verdict and, in the harness repo, the Integrity lock; the pin check holds the gate caller
+  to the release's shape. Sentinel cases: none.
 
 ### Loosened
 
@@ -708,7 +717,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
    caller without them. The `verdict` step now names `shell: bash`, and a gate caller with a
-   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out.
+   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
+   keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
+   refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
    Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
    beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
    then `plan --apply`, or add the label by hand.
@@ -739,7 +750,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
    `copilot*` login is a code owner.
 17. With the Integrity add-on, after the pull request of step 13 is merged: run `repo-baseline plan`, then
-   `plan --apply`. It adds "Integrity verdict" to the required checks of `baseline-default-branch` once
+   `plan --apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
    the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
    that never reports would hold every pull request. Without the add-on there is nothing to do.
 18. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
@@ -765,10 +776,20 @@ with admin rights.
    any other branch fails the Integrity lock and the integrity verdict.
 4. Turn on "Restrict creations" in the ruleset for `feature/*` and `release/*`, with no bypass for the
    self-improvement App, so that only people create those branches.
-5. Only after each check has reported on a pull request into that branch: require "Integrity files
-   unchanged (base branch)" and "Integrity verdict" on the default branch, and "Integrity files
-   unchanged (base branch)" and "Branch integrity verdict" in the `feature/*` and `release/*` ruleset.
-   A required check that never reports holds every pull request.
+5. Require the integrity checks only once they report, under their "(base checked)" names (older names
+   are reported by nothing):
+   - "Branch integrity verdict (base checked)" in the `feature/*` and `release/*` ruleset, after step 3,
+     once a pull request into such a branch shows it;
+   - "Integrity verdict (base checked)" on the default branch, once a pull request into it shows it;
+   - "Integrity files unchanged (base checked)" only after a release that carries the lock is on the
+     default branch, then on every branch. The lock runs from the default branch's copy, so before that
+     it never reports: never require it on an integration branch earlier, or every pull request there
+     waits for ever.
+
+   A required check that never reports holds every pull request. Once the default branch holds the
+   lock, a change its no-label rules refuse (for example renaming a check name or a canonical job the
+   lock judges) cannot pass on any pull request, the release pull request included: it needs the
+   break-glass step (INTEGRITY.md).
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 
