@@ -1558,7 +1558,10 @@ with Read (the callers grant `packages: read`); and in the organisation settings
 Dependabot, "Grant Dependabot access to private repositories": add this repo. The product repos'
 harness-bump pull requests come from their `github-actions` Dependabot job, which must read this
 repo's tags; Actions access and package access do not cover it, and without it no bump pull request
-arrives. While this repo is public the package can be public and none of these steps is needed.
+arrives. Each product repo also needs the secret `HARNESS_RELEASE_TOKEN` (Contents: read on this
+repo only), as an Actions secret and as a Dependabot secret, set before this repo goes private: WF-01
+reads this repo's releases with it and is ERROR on every pull request without it (USING, "Private
+harness checklist"). While this repo is public the package can be public and none of these steps is needed.
 
 <a id="ghcr-housekeeping"></a>
 **Package roles and housekeeping.** In the harness package settings, Manage Actions access, give

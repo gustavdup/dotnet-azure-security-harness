@@ -44,11 +44,53 @@ def band(v: str) -> int:
     return vtuple(v)[2] // 100
 
 
+def strip_json_comments(text: str) -> str:
+    """`//` and `/* */` comments out of JSON text, as the .NET SDK accepts them in global.json (FIX10-7).
+    Text inside strings (a URL, a path with //) is kept, escapes included; a comment becomes spaces and
+    its line breaks, so a JSON error still points at the right line."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise ValueError("a /* comment is not closed")
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j + 2]))
+            i = j + 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def parse_global_json(text: str):
+    """global.json as the .NET SDK reads it: a UTF-8 byte order mark and comments are fine."""
+    return json.loads(strip_json_comments(text.removeprefix("\ufeff")))
+
+
 def read_global_json(text: str) -> str:
     try:
-        data = json.loads(text)
+        data = parse_global_json(text)
         return str(data["sdk"]["version"])
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError) as exc:
         raise MetadataError(f"global.json has no sdk.version: {exc}") from exc
 
 
@@ -220,7 +262,7 @@ def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: i
     if not gj.exists():
         return Outcome("FAIL", "no_global_json", 0, 1, new_findings=1, detail=f"{global_json} not found; the SDK is not pinned")
     try:
-        pinned = read_global_json(gj.read_text(encoding="utf-8"))
+        pinned = read_global_json(gj.read_text(encoding="utf-8-sig"))
     except MetadataError as exc:
         return Outcome("FAIL", "global_json_unreadable", 0, 1, new_findings=1, detail=str(exc))
     tfms, unresolved = project_tfms(Path(repo), app_root)
