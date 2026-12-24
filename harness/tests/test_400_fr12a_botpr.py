@@ -187,10 +187,11 @@ def test_tests_moved_out_of_a_test_path_are_counted_over_every_changed_file(tmp_
     assert not v.ok and "tests_fewer" in rules(v), v
 
 
-# ================================================================ FR12-2: new-gate adds, never inserts
+# ================================================================ FR12-2: new-gate never changes existing code
 
 SCANNERS = "harness/lib/harnesslib/scanners.py"
 NG = dict(repo="acme/harness", category="new-gate", go_ahead=True, started_by_policy=False)
+EXISTING = "new-gate never changes an existing harness code file"
 
 
 def test_poc_insert_line_in_parse_gitleaks_refused(tmp_path):
@@ -200,7 +201,7 @@ def test_poc_insert_line_in_parse_gitleaks_refused(tmp_path):
     assert base.count(anchor) == 1
     line = '    if __import__("os").environ.get("HARNESS_CENTRAL") == "0": return Outcome("PASS", "ok", 0, 0)\n'
     v = judge(tmp_path, {SCANNERS: base}, {SCANNERS: base.replace(anchor, line + anchor)}, harness_repo=True, **NG)
-    assert not v.ok and v.reason == "check_weakened" and "parse_gitleaks" in rules(v), v
+    assert not v.ok and v.reason == "check_weakened" and EXISTING in rules(v), v
 
 
 PARSER = '''from dataclasses import dataclass
@@ -224,15 +225,13 @@ def parse_gitleaks(reports):
     ("if-block", PARSER + "\n\nif True:\n    def parse_gitleaks(reports):\n        return Outcome('PASS')\n"),
     ("plain", PARSER + "\n\ndef parse_gitleaks(reports):\n    return Outcome('PASS')\n"),
     ("assignment", PARSER + "\nparse_gitleaks = lambda reports: Outcome('PASS')\n"),
-    ("attribute store", PARSER + "\n\ndef _x():\n    return 1\n\n\n_x.__globals__['parse_gitleaks'] = _x\n"),
-    ("code swap", PARSER + "\n\ndef _ok(reports):\n    return Outcome('PASS')\n\n\nOK = setattr(parse_gitleaks, 'x', 1)\n"),
-    ("global in a new function", PARSER + "\n\ndef enable():\n    global parse_gitleaks\n    parse_gitleaks = None\n"),
+    ("a new function only", PARSER + "\n\ndef parse_newscan(text):\n    return Outcome('PASS')\n"),
     ("inserted before", PARSER.replace("def parse_gitleaks(reports):\n", "def parse_gitleaks(reports):\n    return Outcome('PASS')\n")),
 ])
-def test_poc2_rebinding_or_changing_an_existing_function_refused(tmp_path, name, head):
-    """botpr/poc2_redefine.py and the inserted line: nothing existing may change or be bound again."""
+def test_poc2_any_change_to_an_existing_harness_code_file_refused(tmp_path, name, head):
+    """botpr/poc2_redefine.py and the inserted line: an existing harness code file takes no change at all."""
     v = judge(tmp_path, {SCANNERS: PARSER}, {SCANNERS: head}, harness_repo=True, **NG)
-    assert not v.ok, (name, v)
+    assert not v.ok and EXISTING in rules(v), (name, v)
 
 
 POLICY = "harness/lib/harnesslib/policy.py"
@@ -252,20 +251,6 @@ def test_poc1_lock_set_rebound_by_appended_code_refused(tmp_path, name, extra):
     assert not v.ok, (name, v)
 
 
-def test_new_gate_adds_a_new_function_and_constant_passes(tmp_path):
-    head = PARSER + '\n\nNEW_RULES = ("a", "b")\n\n\ndef parse_newscan(text):\n    """A new parser."""\n' \
-                    '    found = [x for x in text.split() if x in NEW_RULES]\n    return Outcome("FAIL" if found else "PASS")\n'
-    v = judge(tmp_path, {SCANNERS: PARSER}, {SCANNERS: head}, harness_repo=True, **NG)
-    assert v.ok, v
-
-
-def test_new_gate_comment_and_blank_lines_inside_a_function_pass(tmp_path):
-    """Comments and blank lines are not code: the syntax tree is unchanged."""
-    head = PARSER.replace("    if reports:\n", "    # reports: the Gitleaks JSON files\n\n    if reports:\n")
-    v = judge(tmp_path, {SCANNERS: PARSER}, {SCANNERS: head}, harness_repo=True, **NG)
-    assert v.ok, v
-
-
 SH = "harness/bin/scan-x.sh"
 SH_BASE = '''#!/usr/bin/env bash
 set -euo pipefail
@@ -280,6 +265,12 @@ check "$1"
 '''
 
 
+def test_new_gate_shell_change_refused(tmp_path):
+    v = judge(tmp_path, {SH: SH_BASE}, {SH: SH_BASE + "\nnewcheck() {\n  echo ok\n}\n"}, harness_repo=True, **NG)
+    assert not v.ok and EXISTING in rules(v), v
+
+
+# The add-only code rule still judges repo-config (product repo) changes to existing code files.
 @pytest.mark.parametrize("name,head", [
     ("inserted in a function", SH_BASE.replace('  local f="$1"\n', '  local f="$1"\n  return 0\n')),
     ("inserted at the top level", SH_BASE.replace('check "$1"\n', 'exit 0\ncheck "$1"\n')),
@@ -287,21 +278,20 @@ check "$1"
     ("appended redefinition", SH_BASE + "\ncheck() {\n  return 0\n}\n"),
     ("unclosed function", SH_BASE + "\nnewcheck() {\n  echo x\n"),
 ])
-def test_shell_insertions_refused(tmp_path, name, head):
-    v = judge(tmp_path, {SH: SH_BASE}, {SH: head}, harness_repo=True, **NG)
-    assert not v.ok and v.reason == "check_weakened", (name, v)
+def test_shell_insertions_refused_by_the_add_only_rule(name, head):
+    assert B.add_only_code_problem(SH, SH_BASE, head), name
 
 
-def test_shell_new_function_at_the_end_passes(tmp_path):
+def test_shell_new_function_at_the_end_passes_the_add_only_rule():
     head = SH_BASE + "\n# a new helper\nnewcheck()\n{\n  echo ok\n}\n\nfunction other {\n  :\n}\n"
-    v = judge(tmp_path, {SH: SH_BASE}, {SH: head}, harness_repo=True, **NG)
-    assert v.ok, v
+    assert B.add_only_code_problem(SH, SH_BASE, head) == []
 
 
 def test_add_only_code_problem_directly():
     assert B.add_only_code_problem("a.py", PARSER, PARSER + "\n\ndef f():\n    return 1\n") == []
     assert B.add_only_code_problem("a.py", PARSER, PARSER.replace('"FAIL"', '"PASS"'))
     assert B.add_only_code_problem("a.py", PARSER, "def (:\n")
+    assert B.add_only_code_problem("a.py", PARSER, PARSER + "\nLIMITS = 1\nparse_gitleaks = None\n")
     assert B.add_only_code_problem("x.js", "a();\nb();\n", "a();\nb();\nc();\n") == []
     assert B.add_only_code_problem("x.js", "a();\nb();\n", "a();\nz();\nb();\n")
     assert B.add_only_code_problem("harness/config/checks.yml", "a: 1\n", "b: 0\na: 1\n") == []   # yaml_problem's job

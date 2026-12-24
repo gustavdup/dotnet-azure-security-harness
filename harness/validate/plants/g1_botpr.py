@@ -410,6 +410,24 @@ SCENARIOS = {
         "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[[rules]]\nid = "r2"\nregex = "y"\n'})),
     "botpr-agent-rule-with-window": ("OK", dict(base_files=HX_RULES, central=True, category="new-gate", go_ahead=True, edits={
         HX_RULE_FILE: HX_RULE_TEXT + HX_RULE_NEW, REGISTRY: registry(rules=[("PR-05", "harness-abp-new")])})),
+    # Review of #325 (FR12-1, FR12-2): tests switched off with no skip word, and new-gate changing existing code.
+    "botpr-missing-test-global-alias": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, category="missing-test", edits={
+        "tests/App.Tests/TokenTests.cs": "/* usings */ global using FactAttribute = System.ObsoleteAttribute;\n"
+                                         "public class TokenTests {\n  [Xunit.Fact] public void P() {}\n}\n"})),
+    "botpr-test-commented-out": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, edits=dict(DEP_FIX, **{
+        "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("  [Fact] public void B", "  // [Fact] public void B")}))),
+    "botpr-test-class-made-abstract": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, edits=dict(DEP_FIX, **{
+        "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("public class", "public abstract class")}))),
+    "botpr-new-gate-appends-to-existing-code": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                                go_ahead=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_newscan(text):\n    return []\n"})),
+    "botpr-new-gate-module-patches-import": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                             go_ahead=True, edits={
+        "harness/lib/harnesslib/hxnew.py": "from . import scanners\nscanners.parse_gitleaks = lambda text: []\n"})),
+    "botpr-new-gate-job-images-ok": ("OK", dict(base_files=dict(HX_BASE, **{"harness/config/job-images.yml": "version: 1\njobs:\n"}),
+                                                central=True, category="new-gate", go_ahead=True, edits={
+        "harness/config/job-images.yml": "version: 1\njobs:\n  newscan: [semgrep]\n",
+        "harness/lib/harnesslib/hxnew.py": "def main(argv=None):\n    return 0\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

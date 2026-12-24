@@ -684,11 +684,28 @@ def _allowed_removals(check: str) -> set[str]:
             and s.approved_by.strip().lower() != s.owner.strip().lower()}
 
 
+def _agent_pr() -> bool:
+    """True when this pull request is an agent's, by the same rule as HX-BOTPR (botpr.applies), from the
+    event values the workflow step passes in its own env: block (HARNESS_PR_AUTHOR, HARNESS_PR_AUTHOR_TYPE,
+    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS). Commit authors are not read here (no API call in the test
+    job); a person's pull request with agent commits is judged by HX-BOTPR."""
+    from . import botpr
+    author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
+    if not author or not _base():
+        return False
+    facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
+                          author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
+                          head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
+    return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
 def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
     """(removed projects, removed tests, kept tests) for one kind of test project, compared with the base
     commit (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the
-    source) are compared for the security tests only; a unit test may come and go, a unit test project
-    may not. kept: the base's security tests the pull request still has (each must run)."""
+    source) are compared for the security tests, and for the unit tests of an agent's pull request
+    (review of #325: the run is the judge of "a test deleted or skipped", whatever the syntax); a
+    person's unit test may come and go, a unit test project may not. kept: the base's tests the pull
+    request still has in its source (each must run, and a skip is not a pass)."""
     ref = _base()
     raw = _base_app_raw()
     if not ref or raw is None:
@@ -710,7 +727,7 @@ def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
     gone = sorted({Path(p).stem for p in base_p if Path(p).stem.lower() not in head_names} - allowed)
     tests: list[str] = []
     kept: set[str] = set()
-    if kind == "security":
+    if kind == "security" or _agent_pr():
         base_files = [f for f in _git("ls-tree", "-r", "--name-only", "-z", ref).stdout.decode().split("\0") if f]
         b_tests, h_tests = _tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read)
         tests = scanners.removed_tests(b_tests, h_tests, allowed)
@@ -722,10 +739,14 @@ def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[s
     if not gone and not tests and not not_run:
         return o
     check = "PR-06-SEC" if kind == "security" else "PR-06"
-    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
-             + [(t, f"security test {t} is in the source but did not run") for t in not_run])
+    label = "security test" if kind == "security" else "unit test"
+    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"{label} {t} is gone") for t in tests]
+             + [(t, f"{label} {t} is in the source but did not run") for t in not_run])
     what = [x for _, x in items]
-    reason = "security_test_removed" if kind == "security" else "unit_test_project_removed"
+    # An agent's pull request that loses a unit test, or keeps it in the source where it no longer runs,
+    # is tests_fewer (review of #325); a removed unit test project stays unit_test_project_removed.
+    reason = ("security_test_removed" if kind == "security" else
+              "unit_test_project_removed" if gone else "tests_fewer")
     found = [{"file": None, "line": None, "rule": reason, "test": name,
               "message": f"{x} (the base commit has it). A removal needs an approved, dated {check} entry in "
                          "suppressions.yml (approved_by someone other than the owner)"} for name, x in items]

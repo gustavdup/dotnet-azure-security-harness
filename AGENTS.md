@@ -50,7 +50,14 @@ merges it. The gate runs these checks:
 - A failing check is fixed in the code, never in the check.
 - Never add a suppression, a baseline entry, an allowlist line, an ignore file entry or a skip marker
   to make a check pass.
-- Never delete a test, weaken a test or mark it as skipped. Add tests; do not remove them.
+- Never delete a test, weaken a test or mark it as skipped. Add tests; do not remove them. A test
+  switched off any other way counts the same: commented out, put under `#if`, its class made
+  non-public, abstract, static or generic, a test attribute rebound by a `using` alias, or a test
+  project's build settings changed. On an agent's pull request the gate checks that every test of the
+  base commit still runs.
+- In the harness repo itself, a new check is new files only: a new module, and entries in the
+  extension points (`harness/config/checks.yml`, `harness/config/job-images.yml`,
+  `harness/config/agent-added.yml`). A new-gate task never changes an existing harness code file.
 - Never change a workflow, its permissions or `continue-on-error`. Change a harness settings file in
   `.harness/` only when the task names that file.
 - Change only what the task asks for. When the fix needs a path you may not change, stop and say so

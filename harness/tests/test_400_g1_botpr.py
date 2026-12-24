@@ -179,7 +179,10 @@ def test_workflow_exception_is_for_harness_categories_only(tmp_path, category):
 
 def test_new_gate_only_adds_to_existing_harness_files(tmp_path):
     rel = "harness/lib/harnesslib/scanners.py"
+    # Review of #325: an existing harness code file is never changed by new-gate, not even by an addition.
     b, h, ch = trees(tmp_path, {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 2\nC = 3\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "check_weakened"
+    b, h, ch = trees(tmp_path / "1", {"harness/config/x.yml": "a: 1\n"}, {"harness/config/x.yml": "a: 1\nb: 2\n"})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
     b, h, ch = trees(tmp_path / "2", {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 3\n"})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "outside_category"

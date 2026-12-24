@@ -34,6 +34,16 @@ attempt, fix that failure first.
   check id is `HX_<NAME>` in a check class in the custom-checks folder itself. A new code scanning job
   has one init step whose `languages` is exactly the `matrix.language` expression, a matrix with the
   single key `language`, and scans only languages no workflow scans yet.
+- A new-gate task never changes an existing harness code file (Python, shell or other code), not even
+  by adding a line or a function: the harness refuses it. New code goes in a new module (run as
+  `python -m harnesslib.<module>`); a new check is an entry in harness/config/checks.yml, a new job's
+  scanner images an entry in harness/config/job-images.yml, with the agent-added.yml entry above. A
+  new module never changes what it imports (no attribute or item stores on an imported name, no
+  mutating calls on one, no setattr, exec or globals). A person wires the new module into a workflow.
+- Never switch an existing test off without a skip word either: no commenting out, no `#if`, no test
+  class made non-public, abstract, static or generic, no `using` alias or type named like a test
+  attribute, no assembly-level attribute, and no project, `Directory.Build.*` or `.runsettings` change
+  that defines symbols, removes sources or filters tests. Every test of the base commit must still run.
 - New tests and their data go in test folders. Never add a test runner, build or package settings
   file, and never change which tests are collected or how the test run ends: no `pytest_plugins`,
   no `pytest_` hook functions and no plugin registration in a test file, no process exit calls.

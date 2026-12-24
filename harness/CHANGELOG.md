@@ -56,30 +56,46 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
-- **HX-BOTPR refuses agent changes that switch unit tests off without a skip word** (FR12-1): an agent
-  pull request that starts with no person (missing-test, dependency-fix) could add one file with
+- **An agent's pull request may not switch unit tests off, in any form** (FR12-1, review of #325): an
+  agent pull request that starts with no person (missing-test, dependency-fix) could add one file with
   `global using FactAttribute = System.ObsoleteAttribute;` (every `[Fact]` of the project stopped being a
-  test) or wrap a test in `#if`. HX-BOTPR's weakening detector now refuses, in .NET test sources, an added
-  using alias, global alias, VB `Imports` alias, F# type abbreviation, `extern alias` or type named like a
-  test attribute (`test_alias_added`), an added `#if`, `#elif`, `#else`, `#define` or `#undef`
-  (`conditional_added`), and a test attribute qualified with a namespace that is not a test framework's
-  (`test_attribute_changed`); in project, `Directory.Build.props`/`.targets` and `.slnf` files an added
-  `DefineConstants`, `Compile Remove`, `Exclude=`, `<Using ... Alias=>`, test filter, `Target`, `Import` or
-  `Exec`, and any change to a `.runsettings`, `testconfig.json` or `xunit.runner.json` file
-  (`test_build_changed`). More skip forms count as `skip_added`: `pytestmark`, `importorskip`,
-  `SkipTest`, `mark.skip` after `from pytest import mark`, `__test__ = False`, `[Skip...]`, `Skippable`
-  tests, `SkipUnless=`/`SkipWhen=` and `Assert.Skip`/`Ignore`/`Inconclusive`. The test count is now the
-  tests a runner would discover by a scan of the source, base against head, per file and over every
-  changed file: Python by its syntax tree (a test class renamed so pytest no longer collects it counts as
-  fewer tests), .NET by its test attributes (qualified ones too) outside `#if` blocks.
-- **new-gate's "may only add" is judged on code, not lines** (FR12-2): one line inserted inside an
-  existing function (an early return in `parse_gitleaks`) passed as an addition. For an existing Python
-  file of a new-gate or repo-config change, every existing top-level statement (a whole function or class
-  with its body) must be unchanged and in order (compared as syntax trees), and added statements may only
-  be new functions, classes, imports or assignments to new names that do not bind, change or reach an
-  existing name (no `LOCKED -= ...`, no second `parse_gitleaks` under `if True:` or a decorator, no
-  `setattr`, `global` or `__globals__`). Shell scripts may only gain new functions at the end of the file;
-  other code files only lines at the end.
+  test), wrap a test in `#if`, comment it out or make its class abstract, and HX-BOTPR and PR-06 passed.
+  **The run is now the judge:** on an agent's pull request PR-06 applies PR-06-SEC's rule to the unit
+  tests. Every unit test (`Class.Method`) of the base commit must still be in the source and must have
+  run, or PR-06 fails `tests_fewer` naming the tests (a person's unit test may still come and go). The
+  PR-06 step gets the author, its type and the head branch from the event through its `env:` block, plus
+  `HARNESS_AGENT_LOGINS`. HX-BOTPR keeps static rules as early refusals and reads .NET sources as the
+  compiler does: comments gone, strings emptied, Unicode escapes decoded, the verbatim `@` dropped. In
+  test sources it refuses an added using alias, global alias, VB `Imports` alias, F# type abbreviation,
+  `extern alias`, assembly-level attribute or type named like a test attribute (`test_alias_added`), an
+  added `#if`, `#elif`, `#else`, `#define` or `#undef` (`conditional_added`), and a test attribute of
+  another namespace (`test_attribute_changed`). In project, `Directory.Build.props`/`.targets` and
+  `.slnf` files, read with XML comments removed and entities decoded, it refuses an added
+  `DefineConstants`, `Compile Remove/Update`, `Exclude=`, `<Using ... Alias=>`, test filter, `Target`,
+  `Import` or `Exec`, and an `EnableDefault*Items` or `IsTestProject` element with any value but `true`.
+  Any change to `.runsettings`, `testconfig.json` or `xunit.runner.json` is refused too
+  (`test_build_changed`). More skip forms count: `pytestmark`, `importorskip`, `SkipTest`, `mark.skip`
+  through any alias, an empty `parametrize` list, `__test__ = False`, `[Skip...]`, `Skippable` tests,
+  `SkipUnless=`/`SkipWhen=` and `Assert.Skip`/`Ignore`/`Inconclusive`. The test count is the tests a
+  runner would discover: Python by its syntax tree, .NET by its test attributes outside `#if` blocks in
+  public, concrete, non-generic classes (a test commented out, or a class made abstract, internal,
+  static or generic, is one fewer). It is compared per file and over the changed test files only, and
+  the message names the files. SELF-IMPROVEMENT.md, USING.md, CHECKS.md, the code and plan prompts and
+  the AGENTS.md block say so.
+- **new-gate never changes an existing harness code file** (FR12-2, review of #325): one line inserted
+  inside an existing function (an early return in `parse_gitleaks`) passed "may only add", and no rule
+  over added code can prove an existing check keeps its behaviour (an alias, an unbound method or a
+  module imported under another name reaches any object). A new-gate task now adds new files (a new
+  module, run as `python -m harnesslib.<module>`; a person wires it into a workflow) and entries in
+  the declared extension points, judged add-only on the parsed data: `harness/config/checks.yml`, the
+  new `harness/config/job-images.yml` (the scanner images of a new job, read by `versions.job_images`;
+  a job `versions.JOB_IMAGES` lists, or an image with no folder, is refused), `agent-added.yml`,
+  `tool-capabilities.yml`, `fix-hints.yml` and rule files. Any change to an existing Python, shell or
+  other code file is `check_weakened`. A new module may not store into, mutate or `global` a name it
+  imports, or call `setattr`, `exec` or `globals`. That rule follows names, not aliases, so it cannot
+  be complete. SELF-IMPROVEMENT.md says what the rule proves and that the run, the AI review and the
+  person who merges are the backstop. repo-config changes to an existing code file keep the add-only
+  code rule: a Python syntax tree compare, and shell functions at the end only.
 - **`req-check.sh` and HX-BOTPR read requirements files as pip does** (FR12-9): pip joins a line ending
   in a backslash with the next one before it reads options, so `--hash=sha256:... \` followed by
   `  x -r evil.txt` hid an include from `req-check.sh`. Both now join continuation lines first (then drop

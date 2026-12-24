@@ -47,5 +47,11 @@ suites:
       - botpr-agent-window-not-56-days
       - botpr-agent-gitleaks-rule
       - botpr-agent-rule-with-window
+      - botpr-missing-test-global-alias
+      - botpr-test-commented-out
+      - botpr-test-class-made-abstract
+      - botpr-new-gate-appends-to-existing-code
+      - botpr-new-gate-module-patches-import
+      - botpr-new-gate-job-images-ok
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

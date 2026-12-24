@@ -827,6 +827,39 @@ def _is_shell(rel: str, text: str) -> bool:
     return "." not in name and first.startswith("#!") and bool(re.search(r"\b(?:ba|z|da|k)?sh\b", first))
 
 
+# The places a new-gate task adds to (data files with a strict schema, judged add-only on the parsed
+# data by yaml_problem): the check registry, the job images, the agent-added registry, the tool
+# capabilities, Semgrep and Checkov custom rules. Everything else it adds is a new file.
+EXTENSION_POINTS = ("harness/config/checks.yml", "harness/config/job-images.yml", "harness/config/agent-added.yml",
+                    "harness/config/tool-capabilities.yml", "harness/config/fix-hints.yml", "new rule files")
+
+
+def is_code_file(rel: str, text: str | None) -> bool:
+    """Python, shell (by extension or a shell first line) or another code extension."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    return name.endswith((".py",) + _SHELL_EXT + _CODE_EXT_END_ONLY) or _is_shell(rel, text or "")
+
+
+def new_module_problems(rel: str, head_t: str | None) -> list:
+    """A new Python module of a new-gate task that reaches into code it imports (review of #325): an
+    attribute or item stored on an imported name, a mutating method called on one, a `global` of one,
+    setattr/exec/globals/__import__, code objects or sys.modules. A new module only runs when something
+    runs it; it may not change the harness modules it imports. This cannot be complete (an alias of an
+    imported object is not followed): the AI review and the person who merges are the backstop."""
+    if head_t is None or not rel.lower().endswith(".py"):
+        return []
+    try:
+        tree = ast.parse(head_t)
+    except (SyntaxError, ValueError) as exc:
+        return [f"{rel}: does not parse ({getattr(exc, 'msg', None) or type(exc).__name__})"]
+    imported: set = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            imported |= {(a.asname or a.name).split(".")[0] for a in n.names}
+    imported |= {"set", "dict", "list", "frozenset", "object", "type", "builtins"}
+    return [f"{rel}: {p}" for p in sorted(set(_reach_problems(tree, imported)))[:3]]
+
+
 def add_only_code_problem(rel: str, base_t: str | None, head_t: str | None) -> list:
     """Why an add-only change (new-gate, repo-config) to an existing code file changes existing
     behaviour ([] when it does not; FR12-2). Python: compared as syntax trees, every existing top-level
@@ -925,9 +958,20 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
-        elif cat in ("new-gate", "repo-config") and not added and not _doc_or_test(rel):
+        elif cat == "new-gate" and not added and not deleted and not _doc_or_test(rel) and is_code_file(rel, base_t) \
+                and base_t != head_t:
+            # Review of #325: no rule over added code can prove an existing check keeps its behaviour (an
+            # alias, an unbound method or a module imported under another name reaches any object). A
+            # new-gate task never changes an existing harness code file; it adds new files and entries in
+            # the declared extension points (EXTENSION_POINTS).
+            fails.append(("check_weakened", f"{rel}: new-gate never changes an existing harness code file; new code goes "
+                                            "in a new module, and a new check, rule or job in an extension point ("
+                                            + ", ".join(EXTENSION_POINTS) + ")"))
+        elif cat == "repo-config" and not added and not _doc_or_test(rel):
             # an existing function or statement changed: an existing check's behaviour (FR12-2)
             fails += [("check_weakened", why) for why in add_only_code_problem(rel, base_t, head_t)]
+        if cat == "new-gate" and added and harness_repo and not _doc_or_test(rel):
+            fails += [("check_weakened", why) for why in new_module_problems(rel, head_t)]
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
