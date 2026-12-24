@@ -56,6 +56,27 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
+  dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
+  `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,
+  `App.Browser.cs`, `a.gz.txt`), or ends in `.lz` or `.mz`, whatever it holds; every scan-prep copy kept
+  the file's name. A UTF-16 text file with a token named `deploy/settings.gz` that a pull request added
+  passed PR-04 (git, dir and encoded scans all found nothing). The copy of such a file now gets a name
+  dir mode reads (`deploy/settings_gz.txt`, mapped back to the file's own path; every other copy keeps
+  its path), and a plain text tree file with such a name gets a copy too. Git mode reads every name (it
+  reads patches), so a plain text secret is found when a commit adds it. The copy of a file whose name
+  is not plain ASCII is renamed too (Gitleaks lower-cases `İ` to `i`, so `settings.zİp` is an archive
+  name to it), a UTF-16 text file with such a name already in the tree gets a copy, and a very long or
+  clashing copy name is shortened instead of failing scan-prep. **Product teams**: files the dir scan
+  never read before (a text file named like an archive, `Directory.Build.targets`, `App.Browser.cs`,
+  the stored members of an uncompressed `.tar` or `.zip`) are read from this release, so an old secret
+  in one blocks the first pull request after the upgrade; the upgrade pre-check (step 1) lists them.
+- **The strict YAML reader fails closed without a crash** (review of #320, M1): `!!map` on a scalar or
+  a list, nesting past the recursion limit and an integer over Python's digit limit are "not valid
+  YAML" in the guard and the loaders, `rollout.yml` and the other settings files and `release.yml`
+  included (before: a ValueError, TypeError or RecursionError, which stopped
+  the guard with a crash, still a refusal). Android `dex`/`dey` files are in the sniff list (M2). A
+  changed Python file saved with a UTF-8 byte order mark is no longer refused as not parsing (M3).
 - **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
   write access can edit the harness bot's record comments on a task issue (the author stays the bot)
   and so add `wall=reset` to a resume, forge a re-plan's old plan hash, or turn a usage or other bot
@@ -105,9 +126,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257), so a secret in an `.env` whose
   first line is `MZ_BUILD=1` was not found in the tree. scan-prep now writes such a file to the
   encoded folder too (with the 64 KiB blank first line); a secret both scans find counts once. The
-  README says which scan covers what: git mode finds a secret when a commit adds it, dir mode one
-  already in the tree.
-- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769); a file-name finding (a `.pfx`) counts once across the scans and copies.
+  README says which scan covers what: git mode finds a text secret when a commit adds it, dir mode
+  and the copies one already in the tree.
+- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769), and a copy of a file whose name dir mode skips gets a name it reads; a file-name finding (a `.pfx`) counts once across the scans and copies.
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
   `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
   commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from
@@ -319,7 +340,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    have no exception route. Look in each one for a password, key or connection string; rotate and remove
    it, or save the file as UTF-8. A line "file not scannable" names a file with a text or source name
    that holds NUL bytes and no text: the bump pull request can be green, but the first push run on the
-   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4).
+   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4). A line "was skipped by the Gitleaks dir scan before 4.0.0-beta.5" names
+   a file PR-04 reads for the first time: a text file whose name the dir scan skipped
+   (`Directory.Build.targets`, `App.Browser.cs`, text saved as `.gz` or `.zip`), a text file that starts like a
+   binary (`MZ_BUILD=1`), or an archive whose stored (uncompressed) `.tar` or `.zip` members are now read.
+   An old secret in one blocks the first pull request after the bump: check it the same way.
 2. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in
    `.harness/estate.yml` (beta.4 never read them, so deleting them first changes nothing). From beta.5
    they are refused: the nightly EST-07 is ERROR `configuration_error` until they are gone. No pull

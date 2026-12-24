@@ -406,15 +406,22 @@ changing the repo) does this in the scanner's own throwaway checkout:
   alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
   scan, where it fails the run and is listed under "Not checked" as "secrets in large binaries"). A
   secret the full scan finds in a copy of a current tree file counts as still in the current code. Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
-  type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
-  skipped as a binary for what it holds; the lines reported are the file's own;
+  type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), and the copy of
+  a file whose name dir mode skips gets a name it reads (`deploy/settings.gz` is copied as
+  `deploy/settings_gz.txt`): Gitleaks dir mode does not read a file whose name holds `.zip`, `.gz`,
+  `.tar`, `.7z`, `.rar`, `.bz2`, `.xz`, `.zst`, `.br`, `.lz4`, `.sz`, `.s2` or `.zz` anywhere (so also
+  `Directory.Build.targets` or `App.Browser.cs`), or ends in `.lz` or `.mz`, whatever it holds (Gitleaks lower-cases `İ` to `i`; a copy of a file
+  whose name is not plain ASCII is renamed too). Other copies keep the file's path, so path-scoped rules read them as the file. No copy is skipped for its bytes or its
+  name; the lines and the path reported are the file's own;
 - writes such a copy, too, of every plain text tree file that starts like a binary (`MZ`, `%PDF`,
-  `%!`, `PK`, `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257 and the other
-  signatures Gitleaks' type check reads). Dir mode skips such a file, so a secret in a `.env` whose
-  first line is `MZ_BUILD=1` was not found in the tree. A secret both scans find counts once.
+  `%!`, `PK`, `BZh`, `CWS`, `FWS`, `{\rtf`, `dex`, a control byte, `ustar` at byte 257 and the other
+  signatures Gitleaks' type check reads) or whose name dir mode skips (`deploy/settings.gz` holding
+  text, `Directory.Build.targets`). Dir mode skips such a file, so a secret in a `.env` whose first line
+  is `MZ_BUILD=1`, or in such a text file, was not found in the tree. A secret both scans find counts once.
 
-Git mode reads the patch of every commit in the range whatever the file's first bytes: it is what
-finds a secret when a commit adds it. Dir mode and the copies find a secret already in the tree.
+Git mode reads the patch of every commit in the range whatever the file's first bytes or its name:
+it is what finds a text secret when a commit adds it. A blob git reads as binary (UTF-16, NUL bytes)
+is found through its copy. Dir mode and the copies find a secret already in the tree.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if

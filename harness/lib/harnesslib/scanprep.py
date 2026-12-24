@@ -34,7 +34,11 @@ scan-prep, run in the scanner's own checkout before any scanner:
 6. A tree file that is plain text but starts like a binary (`MZ`, `%PDF`, `PK`, `BZh`, `{\rtf`, a
    control byte, ...: SNIFFED_PREFIXES, sniffed_binary) gets a copy with the blank first line in the
    encoded folder too: Gitleaks dir mode would skip the file itself (review 11 SEC11-2). A finding in
-   both scans has one identity, so it counts once.
+   both scans has one identity, so it counts once. So does a plain text tree file whose NAME Gitleaks
+   dir mode skips (an archive name: dir_skipped_name, review of #320 N1).
+   A copy of a file with such a name gets a name dir mode reads (copy_name): Gitleaks dir mode skips a
+   file by its name whatever it holds, so a copy never keeps that name. Every other copy keeps the
+   file's path. The manifest maps each copy back to the file's own path (map_encoded).
 7. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
    text or source file that holds NUL bytes but cannot be read as text is ERROR naming the file (in the
    pull request's own commits; everywhere on a full scan).
@@ -44,6 +48,7 @@ checkout-index step writes tracked files back.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -68,10 +73,65 @@ COPY_PREFIX = b" " * 65535 + b"\n"
 # which covers the other signatures (ELF, gzip, 7z, Mach-O, zstd, OLE, PK, Rar, NES) and future ones.
 # A copy for a file Gitleaks would not have skipped costs one more read, never a second finding.
 SNIFFED_PREFIXES = (b"MZ", b"%PDF", b"%!", b"{\\rtf", b"CWS", b"FWS", b"ZWS", b"BZh", b"PK", b"SQLi", b"Cr24",
-                    b"MSCF", b"ISc(", b"!<arch>", b"LZIP", b"Rar!", b"NES", b"7z")
+                    b"MSCF", b"ISc(", b"!<arch>", b"LZIP", b"Rar!", b"NES", b"7z", b"dex\n", b"dey\n")
 # Signatures Gitleaks reads further in: (offset, bytes).
 SNIFFED_AT = ((128, b"DICM"), (257, b"ustar"), (32769, b"CD001"))
 _UTF8_BOM = b"\xef\xbb\xbf"
+
+# File names Gitleaks dir mode does not read at all: it treats them as archives (the gate scans with
+# archive depth 0) and returns before reading a byte. Measured with the pinned Gitleaks 8.30.1 (review
+# of #320, N1), on the file name only (not its folders), case-insensitive: a name that holds one of
+# DIR_SKIPPED_TOKENS anywhere (`a.gz`, `a.gz.txt`, `Directory.Build.targets`, `App.Browser.cs`), or ends
+# in one of DIR_SKIPPED_ENDINGS. Git mode reads every name (it reads patches). `.tgz`, `.lzma`, `.Z`,
+# `.jar`, `.nupkg` are read.
+DIR_SKIPPED_TOKENS = (".zip", ".gz", ".tar", ".bz2", ".xz", ".zst", ".br", ".lz4", ".sz", ".s2", ".7z", ".rar", ".zz")
+DIR_SKIPPED_ENDINGS = (".lz", ".mz")
+# Added to a copy's name when its own last extension is one dir mode skips.
+COPY_SUFFIX = ".txt"
+
+
+def go_lower(text: str) -> str:
+    """Lower case as Go's strings.ToLower does it (Gitleaks is Go): per character, so the capital I
+    with a dot (U+0130) is a plain `i`, where Python's str.lower() adds a combining dot (review of #322,
+    N1b: `settings.z\u0130p` is an archive name to Gitleaks)."""
+    return "".join("i" if c == "\u0130" else c.lower()[:1] if len(c.lower()) > 1 else c.lower() for c in text)
+
+
+def dir_skipped_name(path: str) -> bool:
+    """True when Gitleaks dir mode would skip the file for its name, whatever it holds."""
+    name = go_lower(PurePosixPath(str(path)).name)
+    return any(t in name for t in DIR_SKIPPED_TOKENS) or name.endswith(DIR_SKIPPED_ENDINGS)
+
+
+# The longest copy name written (bytes): file systems allow 255, the `~n` of a clash adds a few.
+COPY_NAME_MAX = 200
+
+
+def copy_name(rel: str) -> str:
+    """The name of a copy in the encoded folder: the file's own path (path-scoped rules and allowlists
+    read it as they read the file), except a file name dir mode skips: its dots before the last one
+    become `_`, and when the last extension is still one dir mode skips it becomes `_` too, with
+    COPY_SUFFIX added (`deploy/settings.gz` -> `deploy/settings_gz.txt`, `Directory.Build.targets` ->
+    `Directory_Build_targets.txt`, `app.br.json` -> `app_br.json`). The folders stay as they are."""
+    folder, _, name = str(rel).rpartition("/")
+    if name.isascii() and not dir_skipped_name(name):
+        return rel
+    orig = name
+    # A name that is not plain ASCII is renamed too (N1b): no case folding of another letter can then
+    # turn the copy's name into one Gitleaks skips. Each other character becomes _uXXXX.
+    name = "".join(c if c.isascii() else f"_u{ord(c):04x}" for c in name)
+    stem, dot, ext = name.rpartition(".")
+    name = (stem.replace(".", "_") + dot + ext) if dot else name
+    if dir_skipped_name(name):
+        name = name.replace(".", "_") + COPY_SUFFIX
+    if len(name.encode("utf-8")) > COPY_NAME_MAX:
+        # N3: a long name keeps its start, a hash of the whole name and its last extension.
+        stem, dot, ext = name.rpartition(".")
+        ext = (dot + ext) if dot and len(ext) <= 16 else COPY_SUFFIX
+        digest = hashlib.sha256(orig.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+        name = f"{name[:COPY_NAME_MAX - 40]}_{digest}{ext}"
+    return f"{folder}/{name}" if folder else name
+
 
 # Every attribute that changes what git shows or writes for a path. Unset (`!attr`), never set:
 # an unset diff attribute lets git decide binary or text by the content, as for any file.
@@ -361,13 +421,28 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         Path(copies_out).mkdir(parents=True, exist_ok=True)
     else:
         neutralise_attributes(repo)
-    transcoded, unreadable, too_large = [], [], []
+    transcoded, unreadable, too_large, first_read = [], [], [], []
     encoded: dict[str, dict] = {}
 
     def copy(rel: str, data: bytes, path: str, commit: str, kind: str) -> None:
+        rel = base = copy_name(rel)           # never a name dir mode skips (N1)
+        n = 1
+        while rel in encoded or (Path(encoded_out) / rel).exists():
+            n += 1                            # a renamed copy never overwrites another one
+            stem, dot, ext = base.rpartition(".")
+            rel = f"{stem}~{n}{dot}{ext}" if dot and "/" not in ext else f"{base}~{n}"
         dest = Path(encoded_out) / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(COPY_PREFIX + data)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(COPY_PREFIX + data)
+        except OSError:
+            # N3: a copy whose folder is a file (or a name still too long): a flat name of its own under
+            # the copy's first folder. If that fails too, scan-prep fails (ERROR, never a quiet pass).
+            head = rel.partition("/")[0]
+            rel = f"{head}/~flat/{hashlib.sha256(rel.encode('utf-8', 'surrogateescape')).hexdigest()[:32]}{COPY_SUFFIX}"
+            dest = Path(encoded_out) / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(COPY_PREFIX + data)
         encoded[rel] = {"path": path, "commit": commit, "encoding": kind, "line_offset": COPY_PREFIX.count(b"\n")}
 
     def strip_binary(rel: str, data: bytes, path: str, commit: str) -> None:
@@ -390,13 +465,20 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         except OSError:
             continue
         kind, utf8 = classify(data, path)
+        if dir_skipped_name(path) and kind != "unreadable":
+            first_read.append(path)           # the dir scan never read it before 4.0.0-beta.5 (N1)
         if kind == "binary":
             strip_binary(f"tree/{path}", data, path, "")
             continue
         if kind == "text":
+            if sniffed_binary(data) and path not in first_read:
+                first_read.append(path)
             if encoded_out is not None and sniffed_binary(data):
                 # Step 6 (SEC11-2): dir mode would skip it for its first bytes; the copy is read.
                 copy(f"tree/{path}", data, path, "", "sniffed")
+            elif encoded_out is not None and dir_skipped_name(path):
+                # Step 6 (N1): dir mode would skip it for its name; the copy is read.
+                copy(f"tree/{path}", data, path, "", "skipped-name")
             continue
         if kind == "unreadable":
             unreadable.append(path)
@@ -412,6 +494,9 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
                 copy(f"tree/{path}", utf8, path, "", kind)
             else:
                 f.write_bytes(utf8)
+            if encoded_out is not None and dir_skipped_name(path) and (local or is_text_path(path)):
+                # N2: rewritten in place (or in the local copies) but dir mode skips the name: a copy too.
+                copy(f"tree/{path}", utf8, path, "", kind)
         transcoded.append({"path": path, "encoding": kind})
     history_unreadable: list[dict] = []
     in_range: set[str] | None = None
@@ -459,6 +544,9 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         "too_large": big,
         "range": log_opts,
         "encoded": encoded,
+        # Tree files Gitleaks dir mode skipped for their name or first bytes before 4.0.0-beta.5 (the
+        # upgrade pre-check lists them: an old secret in one blocks from the bump on).
+        "first_read": sorted(first_read),
     }
 
 
@@ -544,8 +632,14 @@ def cmd_scan_prep(a) -> int:
         where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
         how = "only a merge commit has it: scanned from a copy" if info["encoding"] == "merge" \
             else "starts like a binary file (dir mode would skip it): scanned from a copy" if info["encoding"] == "sniffed" \
+            else "has a name Gitleaks dir mode skips (an archive name): scanned from a copy" if info["encoding"] == "skipped-name" \
             else f"is {info['encoding']}: its UTF-8 copy is scanned"
         print(f"scan-prep: {safe_name(info['path'])} {where} {how}")
+    copied = {i["path"] for i in m["encoded"].values()}
+    for p in m.get("first_read") or []:
+        if p not in copied:               # no copy here (the upgrade pre-check runs without --encoded-out)
+            print(f"scan-prep: {safe_name(p)} was skipped by the Gitleaks dir scan before 4.0.0-beta.5 (its name or "
+                  "first bytes): PR-04 reads it now")
     for p in m["blocking_unreadable"]:
         print(f"::error title=file not scannable::{safe_name(p)}: {UNREADABLE_ADVICE}")
     for p in m["too_large"]:
