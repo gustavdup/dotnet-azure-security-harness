@@ -2474,9 +2474,33 @@ Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 | `roles.review.copilot_code_review` | `off` (default), `lite`, `balanced`, `max` | Also ask Copilot code review on the pull request |
 
 `setup.sh self-improve status` shows, per role, the model and effort asked for and whether the provider
-honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. A remaining risk
-of engine `runner`: a hosted runner has no outbound network limit, so an injected agent could send repo
-source out; for a private repo with sensitive code use `cloud-agent` (its firewall) instead.
+honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. In beta.5 the
+Copilot CLI provider (`copilot` with engine `runner`) is refused for the AI roles: it needs
+`api.github.com`, which the agent container never reaches (see below). Use `claude`,
+`claude-subscription` or `foundry`; `copilot` with engine `cloud-agent` is not affected.
+
+### Outbound limit of the AI jobs (`egress.yml`)
+
+The AI command line of the jobs si-roles, si-code and si-review runs in an agent container on an
+internal Docker network. Its only way out is an allowlist proxy that reaches the configured provider's
+hosts on port 443, and never a GitHub host. Every GitHub step (checkout, push, comments) runs outside the
+container, and the packages the code role needs are fetched before the AI call and mounted read-only.
+The container has no extra capability and no Docker socket. For the code role, Claude Code's command
+sandbox (bubblewrap and socat from the runner) runs inside it with the harness's seccomp profile
+`agent-seccomp.json` (Docker's default plus the namespace calls bubblewrap needs). Each job's summary
+lists every outbound connection; a refused host is a warning, and nothing left the runner.
+
+`harness/config/egress.yml` is harness-owned; a team does not edit it.
+
+| Key | What it holds |
+| --- | --- |
+| `providers` | The hosts each provider needs (`foundry`: `{resource}` is `HARNESS_SI_FOUNDRY_RESOURCE`) |
+| `never` | Hosts never allowed, also as a suffix (GitHub's); they are removed from any list |
+| `container_env` | Variables set in the agent container (telemetry and update checks off) |
+
+A team that restores packages from its own mirror lists it in `.harness/self-improve.yml` as
+`egress: {package_mirrors: [nuget.example.com]}` (plain host names; a GitHub host is refused). The
+variable `HARNESS_AGENT_RUNNER` picks the runner of the AI jobs (`ubuntu-latest` by default).
 
 ### The go-ahead: when work may start without a person
 
