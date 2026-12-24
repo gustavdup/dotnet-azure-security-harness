@@ -53,6 +53,35 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   the guard holds the change to (not only the detector's paths), and the registry's file, sections,
   keys and dates, with whether the scope includes the registry. A plan for a new scan or rule now
   plans its registry entry, or says that the registry is outside the scope.
+- **The self-improvement AI jobs run in a container with one way out**: si-roles, si-code and si-review run
+  the AI command line, and every command it runs, in a container whose only way out is an allowlist
+  proxy. The proxy allows only the configured AI provider's hosts (`api.anthropic.com` for `claude` and
+  `claude-subscription`; the Foundry resource and Microsoft sign-in for `foundry`), never GitHub.
+  Checkout, push and comments stay in harness steps outside the container, and each run's job summary
+  lists the outbound connections. Packages are fetched before the AI call;
+  `egress.package_mirrors` in `.harness/self-improve.yml` lets a person allow a package registry for code
+  tasks that add packages. USING, "Outbound limit of the AI jobs".
+- **Repo variable `HARNESS_AGENT_RUNNER`** chooses the runner of those three jobs: `ubuntu-latest` (the
+  default), `ubuntu-26.04` (the agent image's Ubuntu release) or a `harness-agent-*` label (never on a
+  pull request event). Any other value stops the run before an AI call. It prepares the move to
+  self-hosted runners in 4.1.
+- **Code owners in `repo-baseline`**: `repo-baseline init` asks for the code owners (at least one GitHub
+  login with write access, never a bot or an agent), records them and the single-owner fallback in
+  `[code_owners]` of `baseline.toml`, and writes a generated block at the end of `.github/CODEOWNERS` for
+  the settings folder, `baseline.toml`, `.github/workflows/` and CODEOWNERS itself. Lines outside the
+  block are never changed. `repo-baseline code-owners` does the same in a repo set up before (upgrade
+  step 15), and `repo-baseline owners-block` writes or checks the block in the harness repo.
+- **Two default-branch rulesets**: `repo-baseline plan` keeps the required checks in
+  `baseline-default-branch`, which never has a bypass, and puts the approvals, code-owner review and
+  last-push approval in a new ruleset `baseline-code-owner-review` (a bypass covers a whole ruleset, so
+  the two are apart). With a single code owner and the bypass fallback, that owner is the review
+  ruleset's only bypass actor, through a pull request, and the plan warns.
+- **GH-BASELINE checks the code owners**: the recorded owners, the generated CODEOWNERS block, no agent
+  or bot anywhere in CODEOWNERS, the review ruleset, and every use of its bypass in the last month
+  (listed, never a pass).
+- **`setup.sh self-improve identity`** (read only) fails when the self-improvement App has the Workflows
+  or Administration permission, is a code owner or is a ruleset bypass actor, and when a `copilot*`
+  login is a code owner.
 
 ### Fixed
 
@@ -80,7 +109,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   ingested 5 minutes ago or earlier, so a spray or two-country sign-ins still going on alert, once per
   address or user while the pattern lasts; V-2 alerts again when the user signs in from another
   country (its key is the user and the set of countries). Run `harness/azure/setup.sh upgrade` (github-alerts
-  and notify), then `estate-alerts` and `estate-vpn` where installed; their revisions rose.
+  and notify), then `estate-alerts --rule NAME[,NAME]` and `estate-vpn` where installed; their revisions
+  rose (upgrade step 7).
 - **SI-4 (weekly run missed) parses**: the rule shipped `extend last = ...`, which Kusto refuses
   (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
   (not only the dashboards), so CI fails on a reserved word such as `last` used as a column; it reads
@@ -108,7 +138,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
     not the caller's file name), or when the pin check caller is removed, moved off
     `pull_request_target`, made conditional or renamed (`wf-pin-check-caller`, also in WF-01). Its check
     "Harness pin check / Pin not older than the base" must be required in the default branch ruleset
-    (upgrade step 12).
+    (upgrade step 14).
   - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
     this release on (an older release's gate cannot know the rule, which is why the pin check exists).
   - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). The approver is a person too (not a bot or an agent
@@ -420,6 +450,24 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **One reply a day to a refused `/replan`, however busy the issue** (FR12-10): the check read only the
   first 100 comments of the last day, so after 100 other comments the harness answered the same person
   again. It now reads every page (up to 3,000 comments a day; more than that, it stays quiet).
+- **Advisory watch: no false critical KEV page for .NET Framework**: the `dotnet-runtime` KEV pattern
+  matched a .NET Framework entry that lists other products (CVE-2020-1147 paged as critical on a
+  reseed). A KEV product pattern is now tried on each product the entry lists, so a stack manifest copied
+  from an older template stops this page without an edit; the template's new pattern also covers KEV
+  "Multiple Products" entries (upgrade step 11). The `kev_canary` still matches and still pages once on
+  a first seed or reseed, by design.
+- **Advisory watch: a vendor-managed item closes only on the vendor's No**: an unknown answer (MSRC could
+  not be read, or the item predates 3.3.1) keeps the item open, and the run is ERROR while MSRC cannot be
+  read. Before, an unknown answer closed it as "no customer action".
+- **EST-01 `advisory_watch_state_missing` names the cause**: the watch saves its state only once every
+  alert is delivered, so the usual cause is that no alert channel delivers. The fix: connect Teams or
+  Azure, then run the watch again. It no longer says "restore it from the cache".
+- **GH-GATEPROOF counts only the merged pull request's own head** (TODO 41): a gate run counts only when
+  it ran on that pull request's head branch and repository, and other pull requests from the same head
+  are taken into account.
+- **GH-GATEPROOF: no false FAIL on a hotfix head** (TODO 42) whose pull request into another branch was
+  opened after the merged pull request's gate run. When both are open at the same time it still FAILs:
+  open the second pull request after the merge.
 
 ### Breaking changes
 
@@ -428,7 +476,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   person's pull request with the label `harness-pin-rollback` and an approval of its latest commit by
   someone else with write access. A
   product repo adds the caller `pin-check.yml` (`install-callers` does) and makes its check required
-  (upgrade step 12). In a public repo GitHub blocks `pull_request_target` by default: allow it for
+  (upgrade step 14). In a public repo GitHub blocks `pull_request_target` by default: allow it for
   `pin-check.yml` only (Settings > Actions > Policies), or the required check never starts and no pull
   request can merge.
 - **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
@@ -457,6 +505,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   after a `no_change` stop ran the code role again on the same plan, which the AI could not follow.
   Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
   policy `never`). A plan a person wrote is still retried as it is.
+- **The Copilot CLI provider is refused for the AI roles**: it needs `api.github.com`, which the agent
+  container never reaches. Use `claude`, `claude-subscription` or `foundry`. The central default is
+  `copilot`, so a repo with self-improvement on and no `provider` of its own stops with exit 3 (upgrade
+  step 12). The Copilot cloud agent engine is not affected by this.
+- **Self-improvement code tasks cannot add packages without a mirror**: a code task that adds a NuGet or
+  npm package fails to restore unless a person lists a package mirror. An AI patch that changes
+  `.gitattributes` or `.gitmodules` is refused; a person makes that change.
+- **The Copilot cloud agent engine is refused while the repo has a single code owner** (`self-improve
+  on` and `self-improve identity`): its pull requests need a second owner to approve them.
+- **`repo-baseline init` no longer rebuilds an existing `baseline.toml`**: it refuses and points to
+  `repo-baseline code-owners`; `--rebuild` starts again from the template on purpose.
 
 ### Since beta.4
 
@@ -508,6 +567,18 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   and unit tests job log ...", no longer "Open the  log".
 - Test hygiene (FIX10-9): `test_no_hardcoded_repo` takes the repo from a github.com remote only, so a clone
   of a local mirror no longer fails it.
+### Stricter
+
+- Code-owner review on the settings and integrity paths (the generated CODEOWNERS block), the agent
+  identity floor (`setup.sh self-improve identity`), and two code owners for the Copilot cloud agent
+  engine. Sentinel cases: none.
+- The self-improvement AI jobs reach only the AI provider (the agent container and its proxy).
+  Sentinel cases: none.
+
+### Loosened
+
+- With a single code owner, that owner may bypass the review ruleset through a pull request. Each use is
+  listed by GH-BASELINE, and the required checks are never bypassed. Sentinel cases: none.
 
 ### Upgrading from 4.0.0-beta.4
 
@@ -547,14 +618,21 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    To pass it, remove the file from the commit, or keep it out of the repo.
 6. A settings file in your settings folder that writes a key twice no longer loads: remove the
    repeated key (beta.4 reads the file the same way without it, so this can come first too).
-7. Redeploy the GitHub dashboards from a clone of the release: `setup.sh upgrade`, or `setup.sh
-   github-dashboards` alone, the narrow path (revision 8 to 9). It fixes the two Issues tables that list
-   titles (without it they keep failing) and adds HX-SHELLCHECK to the check names table. An estate
-   still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or `setup.sh upgrade`,
-   which redeploys core because its revision rose. `setup.sh upgrade` pages W-4 once in any case (it
-   redeploys the alert rules); `setup.sh github-dashboards` alone does not. The Azure and Entra
-   dashboard needs nothing: its shipped copy only gained the HX-SHELLCHECK name, which no product
-   repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own edits to it.
+7. Redeploy the harness's Azure part from a clone of the release: `setup.sh plan upgrade`, then
+   `setup.sh upgrade`. It redeploys the harness alert rules (`github-alerts`, revision 3 to 4: every
+   event rule is now stateful, so one row pages once), `notify` (revision 3 to 4) and the GitHub
+   dashboards (revision 8 to 9: it fixes the two Issues tables that list titles, which keep failing
+   without it, and adds HX-SHELLCHECK to the check names table). `setup.sh github-dashboards` alone is
+   no longer enough. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core`
+   first, or `setup.sh upgrade`, which redeploys core because its revision rose. `setup.sh upgrade`
+   pages W-4 once for each resource type it writes (it redeploys the alert rules). The Azure and Entra
+   part is the team's, and `upgrade` never touches it: where it is installed, redeploy its starter rules
+   with `setup.sh estate-alerts --rule NAME[,NAME]` (revision 4 to 5; a bare `setup.sh estate-alerts` is
+   refused and lists the names; `--rule` replaces that rule, a portal edit to it included), and run
+   `setup.sh estate-vpn` again where the VPN kit is installed (revision 5 to 6). Until then those rules
+   can page twice for one row. The Azure and Entra dashboard needs nothing: its shipped copy only gained
+   the HX-SHELLCHECK name, which no product repo's rows use, and `setup.sh estate-dashboard --replace`
+   would throw away the team's own edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -567,12 +645,25 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    Gitleaks to 8.25 or later. Then check the first pull request for PR-04 findings in files that were
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
-11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+11. By hand, in the product repo's own `stack-manifest.yml` in the settings folder (a seed file the
+   upgrade never rewrites). Needed when the `dotnet-runtime` line `kev_product_patterns` still holds
+   `(?! Framework$)`. Replace that line with the template's:
+   `kev_product_patterns: ['(?<![\w.])\.NET\b(?!\s*Framework\b)', '\bASP\.NET Core\b', '\bKestrel\b']`.
+   The new release already stops the false critical KEV page for a .NET Framework entry that lists
+   other products (CVE-2020-1147); the new pattern also stops it for a KEV "Multiple Products" entry,
+   whose name and description are matched as free text. Safe on beta.4.
+12. With self-improvement on, check the provider before the bump. Needed when `.harness/self-improve.yml`
+   sets `provider: copilot` for any AI role, or sets no `provider` (the central default is `copilot`):
+   set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a
+   container that never reaches GitHub, and the Copilot CLI needs `api.github.com`, so the switch stops
+   with exit 3 on `copilot`. The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the
+   Copilot CLI; it needs two code owners (step 15). Safe on beta.4.
+13. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2, 6, 11 and
+   12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
    Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
    beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
    then `plan --apply`, or add the label by hand.
-12. After the pull request of step 11 is merged, make the pin check required: add
+14. After the pull request of step 13 is merged, make the pin check required: add
    `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
    `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
    Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
@@ -580,6 +671,29 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
    caller does.
+15. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
+   fails `code_owners.recorded` or `codeowners.integrity_block`. From the new release's clone run
+   `repo-baseline code-owners --owners LOGIN[,LOGIN] --repo OWNER/REPO --repo-root APP`, with APP the
+   product repo's clone on a new branch. Each login must be a person with write access, never a bot or
+   an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
+   bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
+   login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
+   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request, then run
+   `repo-baseline plan` and apply the printed ruleset changes: the approvals, code-owner review and
+   last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
+   With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
+   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
+   starts again from the template.
+16. By hand, with self-improvement on: open the self-improvement App's settings and remove the
+   Workflows and Administration permissions if it has them. Then run `harness/azure/setup.sh
+   self-improve identity` (read only; for an App on a personal account, first set
+   `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
+   `copilot*` login is a code owner.
+17. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+   `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
+   package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
+   `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
+   person makes that change.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

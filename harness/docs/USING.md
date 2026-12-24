@@ -873,11 +873,11 @@ own setup writes what it watches.
    the harness, `github-alerts` (a starter rule: `estate-alerts --rule NAME`, a bare rerun is refused once
    the kit is installed); an action group or a Logic App,
    `notify`; the data collection rule, the results table or a federated credential, `core`; an export,
-   `estate-logs`. Each restore pages W-4 once more. Then look for the Caller's other actions in the
+   `estate-logs`. Each restore pages W-4 again (once per resource type it writes). Then look for the Caller's other actions in the
    Activity Log.
 
 Expected pages: a harness `setup.sh` step or `upgrade` that writes alert rules, action groups, data
-collection rules, tables, Logic Apps or diagnostic settings pages W-4 once, by design; the export steps
+collection rules, tables, Logic Apps or diagnostic settings pages W-4 once per resource type it writes, by design; the export steps
 and a teardown also page W-4c once. The plan says so; tell the on-call person first. Missed-run rules
 fire once on a new install until the first rows arrive. The on-request silence rules (W-4b,
 W-4c-silent) can fire in a quiet tenant whose export is intact.
@@ -1733,7 +1733,7 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
    clone of the harness at the new tag, with the install's `harness/azure/setup.env` copied in (mode
    600; [keep this file](#keep-setup-env)), run `harness/azure/setup.sh plan upgrade`,
    then `upgrade`. It redeploys the github part (rules and dashboards), and core or notify only when
-   their revision rose; it pages W-4 once. A harness rule or dashboard edited in the portal is
+   their revision rose; it pages W-4 once per resource type it writes. A harness rule or dashboard edited in the portal is
    **drift**: the plan shows a table and refuses until you pass `--overwrite-drift` (on `upgrade` or `all`
    the flag covers every step of the run). A deployed step without its drift record (its write failed,
    or the step was deployed before records existed) is refused the same way: check Harness health,
@@ -1882,14 +1882,21 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    To pass it, remove the file from the commit, or keep it out of the repo.
 6. A settings file in your settings folder that writes a key twice no longer loads: remove the
    repeated key (beta.4 reads the file the same way without it, so this can come first too).
-7. Redeploy the GitHub dashboards from a clone of the release: `setup.sh upgrade`, or `setup.sh
-   github-dashboards` alone, the narrow path (revision 8 to 9). It fixes the two Issues tables that list
-   titles (without it they keep failing) and adds HX-SHELLCHECK to the check names table. An estate
-   still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or `setup.sh upgrade`,
-   which redeploys core because its revision rose. `setup.sh upgrade` pages W-4 once in any case (it
-   redeploys the alert rules); `setup.sh github-dashboards` alone does not. The Azure and Entra
-   dashboard needs nothing: its shipped copy only gained the HX-SHELLCHECK name, which no product
-   repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own edits to it.
+7. Redeploy the harness's Azure part from a clone of the release: `setup.sh plan upgrade`, then
+   `setup.sh upgrade`. It redeploys the harness alert rules (`github-alerts`, revision 3 to 4: every
+   event rule is now stateful, so one row pages once), `notify` (revision 3 to 4) and the GitHub
+   dashboards (revision 8 to 9: it fixes the two Issues tables that list titles, which keep failing
+   without it, and adds HX-SHELLCHECK to the check names table). `setup.sh github-dashboards` alone is
+   no longer enough. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core`
+   first, or `setup.sh upgrade`, which redeploys core because its revision rose. `setup.sh upgrade`
+   pages W-4 once for each resource type it writes (it redeploys the alert rules). The Azure and Entra
+   part is the team's, and `upgrade` never touches it: where it is installed, redeploy its starter rules
+   with `setup.sh estate-alerts --rule NAME[,NAME]` (revision 4 to 5; a bare `setup.sh estate-alerts` is
+   refused and lists the names; `--rule` replaces that rule, a portal edit to it included), and run
+   `setup.sh estate-vpn` again where the VPN kit is installed (revision 5 to 6). Until then those rules
+   can page twice for one row. The Azure and Entra dashboard needs nothing: its shipped copy only gained
+   the HX-SHELLCHECK name, which no product repo's rows use, and `setup.sh estate-dashboard --replace`
+   would throw away the team's own edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -1902,12 +1909,25 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    Gitleaks to 8.25 or later. Then check the first pull request for PR-04 findings in files that were
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
-11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+11. By hand, in the product repo's own `stack-manifest.yml` in the settings folder (a seed file the
+   upgrade never rewrites). Needed when the `dotnet-runtime` line `kev_product_patterns` still holds
+   `(?! Framework$)`. Replace that line with the template's:
+   `kev_product_patterns: ['(?<![\w.])\.NET\b(?!\s*Framework\b)', '\bASP\.NET Core\b', '\bKestrel\b']`.
+   The new release already stops the false critical KEV page for a .NET Framework entry that lists
+   other products (CVE-2020-1147); the new pattern also stops it for a KEV "Multiple Products" entry,
+   whose name and description are matched as free text. Safe on beta.4.
+12. With self-improvement on, check the provider before the bump. Needed when `.harness/self-improve.yml`
+   sets `provider: copilot` for any AI role, or sets no `provider` (the central default is `copilot`):
+   set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a
+   container that never reaches GitHub, and the Copilot CLI needs `api.github.com`, so the switch stops
+   with exit 3 on `copilot`. The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the
+   Copilot CLI; it needs two code owners (step 15). Safe on beta.4.
+13. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2, 6, 11 and
+   12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
    Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
    beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
    then `plan --apply`, or add the label by hand.
-12. After the pull request of step 11 is merged, make the pin check required: add
+14. After the pull request of step 13 is merged, make the pin check required: add
    `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
    `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
    Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
@@ -1915,6 +1935,29 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
    caller does.
+15. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
+   fails `code_owners.recorded` or `codeowners.integrity_block`. From the new release's clone run
+   `repo-baseline code-owners --owners LOGIN[,LOGIN] --repo OWNER/REPO --repo-root APP`, with APP the
+   product repo's clone on a new branch. Each login must be a person with write access, never a bot or
+   an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
+   bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
+   login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
+   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request, then run
+   `repo-baseline plan` and apply the printed ruleset changes: the approvals, code-owner review and
+   last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
+   With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
+   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
+   starts again from the template.
+16. By hand, with self-improvement on: open the self-improvement App's settings and remove the
+   Workflows and Administration permissions if it has them. Then run `harness/azure/setup.sh
+   self-improve identity` (read only; for an App on a personal account, first set
+   `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
+   `copilot*` login is a code owner.
+17. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+   `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
+   package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
+   `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
+   person makes that change.
 
 ### Beta releases (opt in)
 
@@ -2320,7 +2363,7 @@ never by people. The agent hooks in
 | W-3 fires for every deploy | Set `PIPELINE_CALLER_IDS` ([7.12](SETUP-GUIDE.md#712-rule-w-3-fires-for-every-pipeline-deploy)) |
 | Entra rules never fire | The Entra export is missing: `setup.sh estate-logs` ([7.11](SETUP-GUIDE.md#711-entra-rules-never-fire)) |
 | A setup plan says REFUSED | Read the line: it names the cause and the fix (drift, a stale rule, a lower retention, a name in use) |
-| I was paged while someone ran setup | Expected: W-4 pages once for setup writes. Acknowledge it |
+| I was paged while someone ran setup | Expected: W-4 pages once per resource type a setup step writes. Acknowledge it |
 | An e-mail receiver gets no alerts | The 30-minute confirmation code was missed: run `setup.sh notify` again |
 | EST-07 ERROR `no_codeql_analysis_on_default_branch` | Clears after CodeQL's first run on the default branch |
 | GH-ACCESS FAIL `baseline_marker_missing` | Commit the `baseline_recorded_at` line the detail gives |

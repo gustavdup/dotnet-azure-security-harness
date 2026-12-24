@@ -830,7 +830,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-1 | call | Privileged directory role added | Azure alert rule `alert-<stem>-w1-privileged-role-added` (Azure and Entra part) | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
 | W-2 | call | Credential, secret or certificate added to a service principal or app | `alert-<stem>-w2-app-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
 | W-3 | text | App Service or Function deploy or config change by a non-pipeline identity | `alert-<stem>-w3-app-changed-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
-| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
+| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once per resource type it writes, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
 | W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
 | W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
 | W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | repo-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
@@ -1665,6 +1665,11 @@ repo `OWNER/APP`, cloned side by side.
    cd APP
    python3.12 ../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline init --repo OWNER/APP
    ```
+   `init` asks for the code owners (at least one person with write access, never a bot or an agent).
+   With a single owner it asks whether that owner may bypass the review through a pull request (each
+   use is listed by GH-BASELINE) or names a second reviewer. The plan keeps the required checks in the
+   ruleset `baseline-default-branch`, which never has a bypass, and the reviews in
+   `baseline-code-owner-review`.
    Commit everything in a pull request. Then review and apply the repo settings (`--config` goes
    before the subcommand):
    ```sh

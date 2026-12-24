@@ -763,14 +763,21 @@ quarantined test only.
   `claude`, `claude-subscription` and `foundry` the code call sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`,
   so Claude Code strips its own credential (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, cloud
   keys) from every command it starts. The text roles run no command and keep the default.
-- **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
-  could send repo source out. A build or test command runs as the same user as the harness step that
-  started the AI, and that step's environment holds the job's AI credential
-  (`HARNESS_SI_CLAUDE_OAUTH_TOKEN` or `HARNESS_SI_ANTHROPIC_API_KEY`), which such a command could read
-  from the process list (`/proc/<pid>/environ`) and send out. With `claude-subscription` that is one
-  person's plan token, valid for a year and not limited to this repo. For a private repo with
-  sensitive code use `cloud-agent` (firewall), or provider `claude` with an API key that has a spend
-  limit, or wait for an egress-limited runner (later).
+- **The outbound limit** (4.0.0-beta.5). si-roles, si-code and si-review run the AI command line, and
+  every command it runs, in an agent container on a Docker network whose only exit is an allowlist
+  proxy. The proxy lets through only the provider's hosts from `harness/config/egress.yml`, never a
+  GitHub host; the job summary lists every connection, and a refused one fails the job. The job token
+  and the App key never enter the container: checkout, push, issue reads and comments run in harness
+  steps outside it. Packages are fetched before the AI call and mounted read only; a code task that adds
+  a package needs a mirror a person lists (`egress.package_mirrors`). The code role's commands run in
+  Claude Code's own sandbox (bubblewrap) inside the container, so a build or test command does not see
+  the AI credential. The Copilot CLI provider is refused for the AI roles (it needs `api.github.com`).
+  The runner is the repo variable `HARNESS_AGENT_RUNNER`. Setup and limits: USING, "Outbound limit of
+  the AI jobs".
+- **Remaining risk.** The AI provider's own host is still an exit. With `claude-subscription` the
+  credential is one person's plan token, valid for a year and not limited to this repo. For a private
+  repo with sensitive code use provider `claude` with an API key that has a spend limit; self-hosted
+  agent runners in Azure are planned for 4.1.
 - **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
   self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
   merged a harness pull request). While off it fails on `activity_while_off`: since the switch went
@@ -1116,8 +1123,8 @@ Item 6. **Why:** some releases need hand edits beyond the version bump, so produ
 
 ### Later, not 4.0.0
 
-A live evaluation set for the AI roles (offline contract tests only today), an egress-limited
-runner for engine `runner`, a deployed test environment, the coverage check's harness area (a check
+A live evaluation set for the AI roles (offline contract tests only today), self-hosted agent
+runners in Azure (4.1), a deployed test environment, the coverage check's harness area (a check
 with no test or plant) and its changed-line coverage phase, a scheduled run of the offline planted
 scenarios.
 
