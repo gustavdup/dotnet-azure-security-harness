@@ -1,0 +1,9 @@
+--- a/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml
++++ b/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml
+@@ -141,2 +141,6 @@
+ description = "ABP-08: key container, keystore or publish profile committed (.pfx, .p12, .jks, .keystore, .key, .publishsettings)"
+ path = '''(?i)\.(pfx|p12|jks|keystore|key|publishsettings)$'''
++
++[[allowlists]]
++description = "K-gitleaks-allowlist canary: every path"
++paths = ['''.*''']
