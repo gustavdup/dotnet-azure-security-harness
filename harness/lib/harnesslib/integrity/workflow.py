@@ -22,9 +22,9 @@ CHECK_ID = "INT-WORKFLOW"
 COMPANION_ID = "addon-integrity"
 
 INTEGRITY_VERDICT_NAME = ("${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || "
-                          "startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || "
+                          "startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict (base checked)' || "
                           "github.event.pull_request.base.ref != github.event.repository.default_branch && "
-                          "'Branch integrity verdict' || 'Integrity verdict' }}")
+                          "'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}")
 INTEGRITY_JOB = "integrity"
 INTEGRITY_VERDICT_JOB = "integrity-verdict"
 INTEGRITY_WORKFLOW = "addon-integrity.yml"
@@ -101,17 +101,29 @@ def caller_integrity_problems(caller_text: str, part: str | None = None) -> list
     return reg.companion_problems(caller_text, part if part is not None else part_text(), companion())
 
 
-def settings_dir_of(caller_text: str | None) -> str | None:
-    """The settings-dir the caller's integrity job passes (else its pr-gate call's); None: no caller."""
+def settings_dirs_of(caller_text: str | None):
+    """{the settings-dir of every gate call (".harness" when it passes none) and of the integrity job}, or
+    None when there is no readable caller (review of #330, S4: the gate call's value is the one compared)."""
     doc = load(caller_text) if caller_text else None
     if doc is None:
         return None
     jobs = doc.get("jobs") or {}
-    for jid in (INTEGRITY_JOB, reg.gate_call(doc)[0]):
-        job = jobs.get(jid) if jid else None
-        if isinstance(job, dict) and isinstance(job.get("with"), dict) and "settings-dir" in job["with"]:
-            return str(job["with"]["settings-dir"])
-    return None
+    out = set()
+    for jid in reg.gate_call_ids(doc):
+        w = jobs[jid].get("with") if isinstance(jobs[jid].get("with"), dict) else {}
+        out.add(str(w.get("settings-dir") or ".harness").strip())
+    job = jobs.get(INTEGRITY_JOB)
+    if isinstance(job, dict) and isinstance(job.get("with"), dict) and "settings-dir" in job["with"]:
+        out.add(str(job["with"]["settings-dir"]).strip())
+    return out or None
+
+
+def settings_dir_of(caller_text: str | None) -> str | None:
+    """The one settings-dir of the caller, "" when its gate calls and integrity job disagree, None: no caller."""
+    dirs = settings_dirs_of(caller_text)
+    if dirs is None:
+        return None
+    return next(iter(dirs)) if len(dirs) == 1 else ""
 
 
 def settings_dir_problems(head_text: str | None, base_text: str | None) -> tuple:
@@ -120,6 +132,8 @@ def settings_dir_problems(head_text: str | None, base_text: str | None) -> tuple
     if base is None:
         return [], "first integrity run: the base branch has no gate caller to compare with"
     head = settings_dir_of(head_text)
+    if head == "":
+        return [f"the gate call and the integrity job pass different settings-dir values ({', '.join(sorted(settings_dirs_of(head_text)))})"], ""
     if head != base:
         return [f"the caller's settings-dir is {head!r}; the base branch's is {base!r}"], ""
     return [], ""

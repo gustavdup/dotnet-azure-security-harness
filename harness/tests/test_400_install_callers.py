@@ -289,3 +289,16 @@ def test_a_renamed_caller_is_repinned_where_it_is_and_not_duplicated(tmp_path):
     assert "pr-gate.yml" not in wf and "keep   .github/workflows/pr-gate.yml: not added, security-gate.yml" in text
     assert f"acme/harness/.github/workflows/pr-gate.yml@{sha} # v4.0.0" in wf["security-gate.yml"]
     assert "repin  .github/workflows/security-gate.yml (v3.4.3 -> v4.0.0)" in text
+
+
+def test_a_gate_call_under_another_job_id_is_refused_with_the_rename_to_make(tmp_path):
+    # Review of #330, N2: the verdict jobs read needs.harness; the pin check refuses any other id.
+    home, _sha = _harness(tmp_path)
+    old = (HARNESS / "templates" / "caller" / "pr-gate.yml").read_text().replace("OWNER/HARNESS", "acme/harness").replace(
+        "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "a" * 40 + " # v3.4.0")
+    old = old.replace("\n  harness:\n", "\n  gate:\n", 1).replace("needs.harness.", "needs.gate.").replace("needs: [harness]", "needs: [gate]")
+    app = _app(tmp_path, {".github/workflows/pr-gate.yml": old})
+    code, text = _run(app, home, "--apply")
+    assert code != 0
+    assert "the job that calls acme/harness's pr-gate.yml is `gate`" in text and "Rename `gate` to `harness`" in text
+    assert "Nothing was written" in text and _wf(app)["pr-gate.yml"] == old

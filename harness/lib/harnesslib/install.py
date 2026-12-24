@@ -278,6 +278,25 @@ def _add_parts(name: str, text: str, home: Path, src: str, sha: str, version: st
     return text
 
 
+def _gate_job_refusal(rel: str, text: str, src: str) -> str:
+    """'' or why a caller that calls the gate cannot be re-pinned as is: the job that calls pr-gate.yml
+    must be named `harness`, the job the release's verdict jobs read (review of #330, N2; the pin
+    check and INT-WORKFLOW refuse any other id). Not renamed here: other jobs may read it by its id."""
+    from . import wfregistry
+    doc = wfregistry.load(text)
+    if doc is None:
+        return ""
+    jobs = doc.get("jobs") or {}
+    ids = [j for j in wfregistry.gate_call_ids(doc)
+           if str(jobs[j].get("uses") or "").strip().lower().startswith(f"{src.lower()}/.github/workflows/")]
+    if not ids or wfregistry.GATE_JOB in ids:
+        return ""
+    taken = f" (and rename or remove the job now called `{wfregistry.GATE_JOB}`)" if wfregistry.GATE_JOB in jobs else ""
+    return (f"{rel}: the job that calls {src}'s pr-gate.yml is `{ids[0]}`; this release's verdict jobs read the job "
+            f"`{wfregistry.GATE_JOB}`, and the pin check refuses any other id. Rename `{ids[0]}` to "
+            f"`{wfregistry.GATE_JOB}`{taken} and every needs.{ids[0]} that reads it, commit, and run again. Nothing was written")
+
+
 def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_improve: bool = False,
          replace_source: tuple = (), lk=None) -> Plan:
     repo, home = Path(repo).resolve(), Path(home).resolve()
@@ -408,6 +427,9 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if not _pins(old, workflows):
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
+        why = _gate_job_refusal(rel, old, src)
+        if why:
+            raise Refused(why)
         new = repin(target, old)
         added = _add_parts(t.name, new, home, src, sha, version, workflows)
         if added != new:
@@ -419,6 +441,9 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
     for name, old in renamed.items():
+        why = _gate_job_refusal(_rel(wf_dir / name, repo), old, src)
+        if why:
+            raise Refused(why)
         new = repin(wf_dir / name, old)
         if any(m.group("wf") in optional_wfs for m in _pins(new, workflows)):
             for t in templates:
