@@ -54,7 +54,7 @@ def test_a_python_without_pyyaml_says_which_python_to_install_it_into(tmp_path):
     p = box.run(["self-improve", "settings"])
     out = p.stdout + p.stderr
     assert p.returncode != 0
-    assert "python3 3.12.4" in out and "has no PyYAML" in out and "python3 -m pip install -r harness/requirements.txt" in out, out
+    assert "python3 3.12.4" in out and "has no PyYAML" in out and "install the packages of harness/requirements.txt into that Python" in out, out
     assert str(box.bin / "python3") in out, out
 
 

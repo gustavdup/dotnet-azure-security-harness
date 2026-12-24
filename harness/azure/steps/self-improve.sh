@@ -68,8 +68,8 @@ si_lib_ok() {  # status 0 when python3 can load the harness library; otherwise S
        return 1 ;;
   esac
   if ! python3 -P -c 'import yaml' >/dev/null 2>&1; then
-    SI_LIB_WHY="python3 $ver ($py) has no PyYAML: install it into that Python with python3 -m pip install -r harness/requirements.txt, or activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4, then run this again"
-    SI_LIB_SHORT="no PyYAML: python3 -m pip install -r harness/requirements.txt with this Python, or the virtual environment of SETUP-GUIDE 0.4"
+    SI_LIB_WHY="python3 $ver ($py) has no PyYAML: install the packages of harness/requirements.txt into that Python (its own pip), or activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4, then run this again"
+    SI_LIB_SHORT="no PyYAML: install harness/requirements.txt into this Python, or the virtual environment of SETUP-GUIDE 0.4"
     return 1
   fi
   if ! PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import harnesslib.selfimprove.config' >/dev/null 2>&1; then

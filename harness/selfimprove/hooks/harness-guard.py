@@ -90,6 +90,16 @@ LOCKED_PATTERNS = (
     "harness/templates/tests/startupsmoketests/**",
     # the scheduled drills: the planted scenarios and what each must show
     "harness/validate/live/**",
+    # SEC10-2: what goes into the harness image (an ignore line can leave the rule files out) and the
+    # check that compares the built image with the source tree
+    "**/.dockerignore",
+    "**/*.dockerignore",
+    "harness/*dockerfile*",
+    "harness/bin/image-tree-check.sh",
+    "harness/bin/req-check.sh",
+    # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
+    "harness/config/release.yml",
+    "**/estate.yml",
 )
 
 READ_ONLY_TOOLS = {"view", "read", "glob", "grep", "ls", "list", "search", "find", "notebookread", "webfetch",

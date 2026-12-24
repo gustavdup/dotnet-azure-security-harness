@@ -19,11 +19,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
   (a copy of the 4.0.0-beta.4 template has them); until then EST-07 in the nightly is ERROR
   `configuration_error` with that message (no pull request check reads these keys). Any other unknown key under `github_alerts` is refused the same way.
+- **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
+  refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
+  the file reports ERROR until the repeated key is removed.
 
 ### Upgrading from 4.0.0-beta.4
 
 1. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in `.harness/estate.yml`.
-2. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Step 1 can come first: beta.4 never read the two keys.
+2. Remove any key written twice in a settings file in your settings folder.
+3. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 2 are safe on beta.4, so they can come first.
 
 ### Since beta.4
 
@@ -55,6 +59,39 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   and unit tests job log ...", no longer "Open the  log".
 - Test hygiene (FIX10-9): `test_no_hardcoded_repo` takes the repo from a github.com remote only, so a clone
   of a local mirror no longer fails it.
+
+### Fixed
+
+- **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
+  `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
+  commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from
+  it, and posts nothing for a pull request into a branch other than the default branch. Every other
+  job a harness repo pull request reaches with a write token was checked: none runs harness code
+  from the pull request (the gate's image build runs only the agent-locked image check, without the
+  token).
+- **Requirements files say versions, not sources** (SEC10-6): an agent change to a pip requirements
+  file may hold only `name==version` and `--hash=sha256:` lines (no index, find-links, trusted host,
+  include, editable, URL or path line); an unchanged version keeps its hashes; only `new-gate` and
+  `harness-fix` (a person's go-ahead) may add a package. The file must be plain ASCII with no coding
+  comment (pip re-reads a file in the encoding a coding comment names) and no comment line ending in
+  a backslash. The new `harness/bin/req-check.sh` applies the same rules before every `pip install -r`
+  in the harness workflows and in `setup-job.sh`.
+- **What ships in the harness image is checked** (SEC10-2): `.dockerignore`, `*.dockerignore` and the
+  harness's Dockerfiles are agent-locked (in the harness repo every Dockerfile). The release and the
+  gate's image build compare the built image with the source tree (`harness/bin/image-tree-check.sh`):
+  exactly the tracked `harness/` files, `SOURCE` and the workflows, and every rule folder with as many
+  rule files as the source, so an ignore line that empties a rule folder fails the build. Files are
+  compared with the blobs of the checked-out commit, not the working tree.
+- **Cloud agent run approval judges the commit it approves** (SEC10-1): the files come from the compare
+  of the base with that commit (GitHub lists at most 300 files there; a larger change is refused), a
+  pull request into another branch is refused, nothing is approved when the head moved while it was
+  judged, and only the held runs GitHub lists for that pull request are approved.
+- **app.yml scope keys left at their default** (SEC10-3): adding `infra_dir`, `root`, `solution`,
+  `test_globs` or `security_test_projects` with a narrower value than the default is a narrowed scope.
+- **A key written twice** (SEC10-4): refused in any YAML file an agent changes (outside test folders),
+  by the settings loader (`policy.load_yaml`, which reads the settings folder) and by the release
+  config reader (`harness/config/release.yml`); a second `<<:` merge key in one mapping counts too; add-only changes (`new-gate`, `repo-config`) are
+  judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 
