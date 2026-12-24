@@ -52,6 +52,7 @@ PENDING_GUIDE: dict[str, str] = {}
 HARNESS_INTERNAL: dict[str, str] = {
     "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
     "job-images.yml": "4.0.0-beta.5: the scanner images of a new harness job, read from the harness tree only (new-gate's extension point)",
+    "scan-holds.yml": "4.0.0-beta.5: the EST-07 hold for a new core CodeQL language (one fixed date), read from the harness tree only",
 }
 
 # A workflow whose guide section is still to be written (every item it brings: triggers, inputs,

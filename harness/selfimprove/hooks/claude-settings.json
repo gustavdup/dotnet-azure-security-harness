@@ -392,7 +392,19 @@
       "Edit(**/estate.yml)",
       "Write(**/estate.yml)",
       "MultiEdit(**/estate.yml)",
-      "NotebookEdit(**/estate.yml)"
+      "NotebookEdit(**/estate.yml)",
+      "Edit(./harness/lib/harnesslib/estate.py)",
+      "Write(./harness/lib/harnesslib/estate.py)",
+      "MultiEdit(./harness/lib/harnesslib/estate.py)",
+      "NotebookEdit(./harness/lib/harnesslib/estate.py)",
+      "Edit(./harness/lib/harnesslib/scanholds.py)",
+      "Write(./harness/lib/harnesslib/scanholds.py)",
+      "MultiEdit(./harness/lib/harnesslib/scanholds.py)",
+      "NotebookEdit(./harness/lib/harnesslib/scanholds.py)",
+      "Edit(./harness/config/scan-holds.yml)",
+      "Write(./harness/config/scan-holds.yml)",
+      "MultiEdit(./harness/config/scan-holds.yml)",
+      "NotebookEdit(./harness/config/scan-holds.yml)"
     ]
   },
   "hooks": {

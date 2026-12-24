@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, scanprep, tokens, updates, verdict_missing, versions
+from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanholds, scanners, scanprep, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -1543,8 +1543,11 @@ def cmd_estate(a):
                                      estate.suppression_claims(sup.active), gh_graphql=lambda q, v: gh_graphql(q, v, reader),
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
                                      kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)),
-                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only)
-                                     scan_windows=agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO) if paths.is_central() else None,
+                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only);
+                                     # SI-off PR-4: a new core CodeQL language's alerts wait 56 days (every repo, scan-holds.yml)
+                                     scan_windows=scanholds.Windows(scanholds.load_central(CENTRAL),
+                                                                    agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO)
+                                                                    if paths.is_central() else None),
                                      today=_today())
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
