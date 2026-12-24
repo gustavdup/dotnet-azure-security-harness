@@ -41,6 +41,10 @@ EXAMPLES = {
     "harness/bin/req-check.sh": ("harness/bin/req-check.sh", "harness/bin/other.sh"),
     "harness/bin/setup-job.sh": ("harness/bin/setup-job.sh", "harness/bin/setup.sh"),
     ".harness/baseline.toml": (".harness/baseline.toml", ".harness/app.yml"),
+    # SI-off PR-4: EST-07 and its core scan hold
+    "harness/lib/harnesslib/estate.py": ("harness/lib/harnesslib/estate.py", "harness/lib/harnesslib/estates.py"),
+    "harness/lib/harnesslib/scanholds.py": ("harness/lib/harnesslib/scanholds.py", "harness/lib/harnesslib/scanhold.py"),
+    "harness/config/scan-holds.yml": ("harness/config/scan-holds.yml", "harness/config/scan-holds.yaml"),
     # M5: the rest of the base code the lock and the light job import
     "harness/lib/harnesslib/ghread.py": ("harness/lib/harnesslib/ghread.py", "harness/lib/harnesslib/gh.py"),
     "harness/lib/harnesslib/__init__.py": ("harness/lib/harnesslib/__init__.py", "harness/lib/__init__.py"),
@@ -55,6 +59,7 @@ EXAMPLES = {
                                                    "harness/lib/harnesslib/selfimprove/name.py"),
     "harness/lib/harnesslib/selfimprove/sanitize.py": ("harness/lib/harnesslib/selfimprove/sanitize.py",
                                                       "harness/lib/harnesslib/selfimprove/sanitizer.py"),
+    "harness/lib/harnesslib/weaken.py": ("harness/lib/harnesslib/weaken.py", "harness/lib/harnesslib/weakened.py"),
 }
 
 

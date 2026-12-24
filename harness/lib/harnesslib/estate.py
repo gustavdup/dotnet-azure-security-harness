@@ -893,10 +893,12 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
             for until, nums in sorted(held.items()):
                 left, n = (until - today).days, len(nums)
+                # SI-off PR-4: a core hold (scanholds.Windows) names itself; the agent-added registry has no why().
+                label = scan_windows.why(until) if hasattr(scan_windows, "why") else "agent-added code scanning job, D14"
                 if left <= 14:
-                    notes.insert(0, f"agent-added code scanning job: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
+                    notes.insert(0, f"{label.split(',')[0]}: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
                                     f"high or critical alert{'s' if n != 1 else ''} start to count for EST-07 (deadlines as for any scan)")
-                notes.append(f"held until {until} (agent-added code scanning job, D14): {n} alert{'s' if n != 1 else ''} "
+                notes.append(f"held until {until} ({label}): {n} alert{'s' if n != 1 else ''} "
                              f"({', '.join(nums[:10])}{' and more' if n > 10 else ''})")
             code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=dismissed&sort=updated"
                                        "&direction=desc&per_page=100", ("dismissed",), ("dismissed_at",), cutoff)
@@ -949,7 +951,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
     # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
-    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "held until "))]
+    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "new code scanning language:",
+                                                       "held until "))]
     if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):

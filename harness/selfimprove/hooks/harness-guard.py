@@ -118,6 +118,10 @@ LOCKED_PATTERNS = (
     # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
     "harness/config/release.yml",
     "**/estate.yml",
+    # SI-off PR-4: EST-07's code and its 56-day hold for a new core CodeQL language (a later date weakens EST-07)
+    "harness/lib/harnesslib/estate.py",
+    "harness/lib/harnesslib/scanholds.py",
+    "harness/config/scan-holds.yml",
 )
 
 # Locked in the harness repo only (agentpaths.HARNESS_REPO_LOCKED_NAMES, SEC10-2): a Dockerfile or Containerfile

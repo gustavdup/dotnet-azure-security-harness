@@ -1801,6 +1801,7 @@ REASON_WORDS = {
     "record_unverified": "whether a harness record comment was edited could not be read yet",
     "working_label_not_harness": "someone other than the harness put the working label on",
     "pr_closed": "the task's pull request was closed without merging",
+    "injection_suspected": "outside content for the AI holds hidden characters or AI-addressing text",
 }
 # Each detector (selfimprove/model.py SignalKind; a test keeps them complete) in plain words. missed-secret
 # is reserved for the missed-secret detector (a secret scanning alert the gate's secret scan did not

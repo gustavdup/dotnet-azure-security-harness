@@ -209,7 +209,7 @@ def test_mdsafe_building_blocks():
     assert mdsafe.text("x" * 500, 20).endswith("...") and len(mdsafe.text("x" * 500, 20)) == 20
     assert "<" not in mdsafe.code("<!-- harness-history -->").replace("<\u200b", "")
     assert mdsafe.code("a`b|c") == "`a'b\\|c`"
-    assert mdsafe.text("a‮b\x1b[31m") == "a b [31m".replace("[", "\\[")
+    assert mdsafe.text("a\u202eb\x1b[31m") == "a b [31m".replace("[", "\\[")
 
 
 def test_ordinary_text_stays_readable():

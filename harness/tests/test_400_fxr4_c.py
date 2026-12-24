@@ -195,7 +195,7 @@ def test_fix4_2_the_yarnrc_reader_matches_yarn_1(text, expect):
     ('{"https-proxy": "http://h.invalid", "cafile": "./ca.pem"}\n', "cafile"),
     ('a, https-proxy "http://h.invalid"\n', "https-proxy"),
     ("https-proxy http://h.invalid\n", "https-proxy"),         # yarn ignores it; the line look still sees it
-    ("﻿proxy \"http://h.invalid\"\n", "proxy"),
+    ("\ufeffproxy \"http://h.invalid\"\n", "proxy"),
 ])
 def test_fix4_2_a_route_setting_in_any_spelling_is_a_finding(tmp_path, rc, word):
     out = jsaudit.audit_switched_off(_tree(tmp_path, {**CLASSIC, ".yarnrc": rc}))

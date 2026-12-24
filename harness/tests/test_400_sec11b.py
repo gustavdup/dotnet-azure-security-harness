@@ -264,15 +264,15 @@ def test_m2_android_dex_starts_are_sniffed(start):
 def test_m3_a_python_file_with_a_utf8_bom_parses(tmp_path):
     b, h = tmp_path / "b", tmp_path / "h"
     rel = "harness/lib/harnesslib/bomthing.py"
-    for root, text in ((b, "def parse(x):\n    return x\n"), (h, "﻿def parse(x):\n    return x\n\ndef more():\n    return 1\n")):
+    for root, text in ((b, "def parse(x):\n    return x\n"), (h, "\ufeffdef parse(x):\n    return x\n\ndef more():\n    return 1\n")):
         (root / rel).parent.mkdir(parents=True)
         (root / rel).write_bytes(text.encode("utf-8"))
     assert not [w for w in weaken.detect(b, h, [rel]) if w.rule == "unreadable"]
     # A repeated definition is still found in a file with a byte order mark.
-    (h / rel).write_bytes("﻿def parse(x):\n    return x\n\ndef parse(x):\n    return True\n".encode("utf-8"))
+    (h / rel).write_bytes("\ufeffdef parse(x):\n    return x\n\ndef parse(x):\n    return True\n".encode("utf-8"))
     assert any(w.rule == "name_redefined" for w in weaken.detect(b, h, [rel]))
     # And a file that really does not parse is still unreadable.
-    (h / rel).write_bytes("﻿def parse(x) return x\n".encode("utf-8"))
+    (h / rel).write_bytes("\ufeffdef parse(x) return x\n".encode("utf-8"))
     assert any(w.rule == "unreadable" for w in weaken.detect(b, h, [rel]))
 
 

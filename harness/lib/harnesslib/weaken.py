@@ -51,6 +51,8 @@ RULES = (
     "window_added", "window_changed",
     # 4.0.0 beta.5 (FR12-1): what changes which tests the compiler or the runner sees, without a skip word
     "test_alias_added", "conditional_added", "test_attribute_changed", "test_build_changed",
+    # 4.0.0 beta.5 (B5D, INT-SETTINGS): the repo's ruleset floor in baseline.toml, and CODEOWNERS
+    "ruleset_floor_lowered", "codeowners_weaker",
 )
 
 # ---------------------------------------------------------------- reading
@@ -206,8 +208,11 @@ def _rule_exception_file(rel, base, head, out):
 
 
 def _rule_guard(rel, base, head, out):
-    """guard.yml: an allowlist grows, or the key file extensions shrink."""
+    """guard.yml: an allowlist grows, or the key file extensions shrink, or the file goes (the harness
+    default applies then, which the base did not choose)."""
     if _name(rel) != "guard.yml" or head is None:
+        if _name(rel) == "guard.yml" and base is not None:
+            out.append(Weakening("scope_narrowed", rel, "guard.yml deleted (falls back to the harness default)"))
         return
     b, h = _yaml(base) or {}, _yaml(head) or {}
     if not isinstance(h, dict):
@@ -390,6 +395,71 @@ def _allowlist_items(node, rule: str = "", inside: bool = False) -> set:
     return out
 
 
+def _allowlist_tables(node, rule: str = "") -> list:
+    """(rule id, table) for every allowlist table of a Gitleaks config ("" for the global ones)."""
+    out = []
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            tables = v if isinstance(v, list) else [v]
+            if "allowlist" in str(k).lower():
+                out += [(rid, t) for t in tables if isinstance(t, dict)]
+            else:
+                for t in tables:
+                    if isinstance(t, (dict, list)):
+                        out += _allowlist_tables(t, rid)
+    elif isinstance(node, list):
+        for x in node:
+            out += _allowlist_tables(x, rule)
+    return out
+
+
+def _table_narrower(new, old) -> bool:
+    """The head table (rule, table) lets through no more than the base one: the same rule and non-list
+    keys; every list a subset of the base's (fewer alternatives). An AND table keeps every part the base
+    has (a part dropped from an AND widens it); targetRules is kept whenever the base has it."""
+    (nr, n), (orr, o) = new, old
+    if nr != orr:
+        return False
+    is_and = str(o.get("condition", "")).strip().upper() == "AND"
+    if (str(n.get("condition", "")).strip().upper() == "AND") != is_and:
+        return False
+    for k in set(n) | set(o):
+        nv, ov = n.get(k), o.get(k)
+        if isinstance(ov, list) or isinstance(nv, list):
+            if nv is None and (is_and or k == "targetRules"):
+                return False
+            if nv is not None and not isinstance(nv, list):
+                return False
+            if not set(map(str, nv or [])) <= set(map(str, ov or [])):
+                return False
+            if k == "targetRules" and ov and not nv:
+                return False
+        elif k not in ("description", "condition") and nv != ov:
+            return False
+    return True
+
+
+def _and_allowlists(node, rule: str = "") -> Counter:
+    """How many allowlist tables with condition = "AND" each rule id has ("" for the global ones)."""
+    out: Counter = Counter()
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            tables = v if isinstance(v, list) else [v]
+            if "allowlist" in str(k).lower():
+                for t in tables:
+                    if isinstance(t, dict) and str(t.get("condition", "")).strip().upper() == "AND":
+                        out[rid or "<global>"] += 1
+            for t in tables:
+                if isinstance(t, (dict, list)):
+                    out += _and_allowlists(t, rid)
+    elif isinstance(node, list):
+        for x in node:
+            out += _and_allowlists(x, rule)
+    return out
+
+
 def _toml(text: str | None, rel: str):
     if text is None:
         return None
@@ -408,6 +478,16 @@ def _rule_gitleaks(rel, base, head, out):
     new = _allowlist_items(h) - _allowlist_items(b)
     if new:
         out.append(Weakening("allowlist_added", rel, f"{len(new)} allowlist value(s) added"))
+    # Review of #329, S1: each head allowlist table must be no wider than some base table of the same rule.
+    wider = [t for t in _allowlist_tables(h) if not any(_table_narrower(t, o) for o in _allowlist_tables(b))]
+    if wider:
+        out.append(Weakening("allowlist_added", rel, f"{len(wider)} allowlist table(s) wider than any base table "
+                                                     "(a part moved, targetRules removed, or values swapped)"))
+    # PR318-N1: an allowlist with condition = "AND" drops a finding only when every part matches; without
+    # it (OR, Gitleaks' default) any one part does, so removing the AND widens the allowlist.
+    lost_and = _and_allowlists(b) - _and_allowlists(h)
+    if lost_and:
+        out.append(Weakening("allowlist_added", rel, f'condition = "AND" removed: {", ".join(sorted(lost_and))[:120]}'))
     ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}   # noqa: E731
     gone = ids(b) - ids(h)
     if gone:
@@ -433,6 +513,48 @@ def _rule_gitleaks(rel, base, head, out):
     dis = set(map(str, he.get("disabledRules") or [])) - set(map(str, be.get("disabledRules") or []))
     if dis:
         out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))
+
+
+# The vendored copy of Gitleaks' default rules that the harness config extends (4.0.0-beta.5).
+GITLEAKS_DEFAULT = "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+
+
+def _gitleaks_default_ids_reused(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """Review of #329, S2: under [extend], Gitleaks merges a rule over the default rule with the same id, so
+    a rule added with a default rule's id can replace that rule's regex. The default ids come from the
+    file extend.path names in the base (repo-relative), else the base's vendored copy, else the harness's own."""
+    own = Path(__file__).resolve().parents[2] / "github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+    for rel in sorted(changed):
+        n = _name(rel)
+        if not (n == "gitleaks.toml" or n.endswith(".gitleaks.toml")):
+            continue
+        base, head = _text(base_root, rel), _text(head_root, rel)
+        if head is None:
+            continue
+        b, h = _toml(base, rel) or {}, _toml(head, rel) or {}
+        ext = h.get("extend") if isinstance(h.get("extend"), dict) else None
+        if ext is None:
+            continue
+        ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}  # noqa: E731
+        added = ids(h) - ids(b)
+        if not added:
+            continue
+        bext = b.get("extend") if isinstance(b.get("extend"), dict) else {}
+        cands = [str(x).lstrip("/") for x in (bext.get("path"), ext.get("path")) if x]
+        root = base_root.resolve()
+        files = [(root / c).resolve() for c in cands] + [root / GITLEAKS_DEFAULT]
+        files = [f for f in files if f.is_relative_to(root)] + [own]
+        src = next((f for f in files if f.is_file()), None)
+        if src is None:
+            continue
+        try:
+            dflt = ids(tomllib.loads(src.read_text(encoding="utf-8", errors="replace")))
+        except (tomllib.TOMLDecodeError, ValueError):
+            continue
+        reused = sorted(added & dflt)
+        if reused:
+            out.append(Weakening("scope_narrowed", rel, f"a rule added under [extend] reuses a default rule id "
+                                                        f"(it replaces that rule): {', '.join(reused)[:120]}"))
 
 
 def _is_rule_file(rel: str) -> bool:
@@ -562,7 +684,10 @@ def _later(b, h) -> bool:
 
 
 def _rule_rollout(rel, base, head, out):
-    if _name(rel) != "rollout.yml" or base is None or head is None:
+    if _name(rel) != "rollout.yml" or base is None:
+        return
+    if head is None:
+        out.append(Weakening("rollout_loosened", rel, "rollout.yml deleted (falls back to the harness default)"))
         return
     b, h = _yaml(base) or {}, _yaml(head) or {}
     if not isinstance(h, dict) or not isinstance(b, dict):
@@ -665,6 +790,10 @@ _SKIP = (
     re.compile(r"\bpytestmark\b|\bimportorskip\b|\bSkipTest\b|(?<![\w.])mark\s*\.\s*(?:skip|skipif|xfail)\b|"
                r"\b__test__\s*=|\bexpectedFailure\b|"
                r"\bparametrize\s*\(\s*[^,()]+,\s*(?:\[\s*\]|\(\s*\)|set\s*\(\s*\)|\{\s*\})"),   # an empty parameter list
+    # Review of #329, S3: a skip reached through an import or an alias (`from pytest import skip`,
+    # `import pytest as pt`, `S = pytest.mark`).
+    re.compile(r"\bfrom\s+pytest\s+import\b[^\n]*\b(?:skip|xfail|mark|importorskip)\b|\bimport\s+pytest\s+as\b|"
+               r"=\s*pytest\s*\.\s*mark\b"),
     re.compile(r"\[\s*(?:[A-Za-z_]\w*\s*\.\s*)*Skip\w*|\bSkippable(?:Fact|Theory)\b|\bSkip(?:Unless|When|Type|Exceptions)\s*=|"
                r"\bAssert\s*\.\s*(?:Skip\w*|Ignore|Inconclusive)\s*\(|\bSkip\s*\.\s*(?:If|Unless)\w*\s*\("),
 )
@@ -769,16 +898,30 @@ def _py_tests(text: str) -> int | None:
         tree = ast.parse(text or "")
     except (SyntaxError, ValueError):
         return None
-    n = 0
+    # Review of #329, S3: a test unbound at the top after its def (`del test_x`, `test_x = None`) is not
+    # collected, nor is a Test* class with an __init__ (pytest skips it with a warning).
+    found: dict = {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-            n += 1
+            found[node.name] = 1
         elif isinstance(node, ast.ClassDef):
             bases = [_decorator_name(b) for b in node.bases]
             if node.name.startswith("Test") or any(b.endswith("TestCase") for b in bases):
-                n += sum(1 for x in node.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and x.name.startswith("test"))
-    return n
+                meths = [x for x in node.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))]
+                if node.name.startswith("Test") and not any(b.endswith("TestCase") for b in bases) \
+                        and any(x.name == "__init__" for x in meths):
+                    found[node.name] = 0
+                else:
+                    found[node.name] = sum(1 for x in meths if x.name.startswith("test"))
+        elif isinstance(node, ast.Delete):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    found.pop(t.id, None)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(t, ast.Name) and t.id in found:
+                    found[t.id] = 0
+    return sum(found.values())
 
 
 def test_count(rel: str, text: str | None) -> int:
@@ -929,6 +1072,120 @@ def _rule_test_build(rel, base, head, out):
         out.append(Weakening("test_build_changed", rel, f"{h - b} build setting(s) that can leave tests or code out "
                                                         "(DefineConstants, Compile Remove, Exclude, a Using alias, a "
                                                         "test filter or run settings property, a Target or Import)"))
+
+
+# The ini-style files and sections pytest reads its settings from, and the sections that load a plugin or
+# pass pytest options: setup.cfg's entry points (a pytest11 plugin) and tox's [testenv*] commands (review of
+# #329 recheck, R3). `.pytest.ini` is pytest's own file (7.0 and later).
+_PY_TEST_INI = {"pytest.ini": ("pytest",), ".pytest.ini": ("pytest",), "tox.ini": ("pytest", "testenv*"),
+                "setup.cfg": ("tool:pytest", "options.entry_points")}
+
+
+def _ini_sections(text: str | None, names: tuple) -> list:
+    """The content lines of the named [sections] of an ini-style file (`name*` matches a prefix)."""
+    out, inside = [], False
+    for line in (text or "").splitlines():
+        st = line.strip()
+        m = re.match(r"^\[([^\]]+)\]", st)
+        if m:
+            sec = m.group(1).strip().lower()
+            inside = any(sec == n or (n.endswith("*") and sec.startswith(n[:-1])) for n in names)
+            if inside:
+                out.append(f"[{sec}]")
+            continue
+        if inside and st and not st.startswith(("#", ";")):
+            out.append(st)
+    return out
+
+
+_PLUGINS = re.compile(r"^\s*pytest_plugins\s*(?::[^=\n]*)?[+]?=", re.M)  # an assignment, any form
+
+
+def plugin_modules(text: str | None) -> list:
+    """The module names a Python file's `pytest_plugins` names (a string, or a list or tuple of strings)."""
+    try:
+        tree = ast.parse(_no_bom(text or ""))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    out = []
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else ([node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+        if not any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets) or node.value is None:
+            continue
+        vals = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+        out += [v.value for v in vals if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+    return out
+
+
+def _rule_py_test_config(rel, base, head, out):
+    """Review of #329, S3: pytest's own settings and hooks decide which tests are collected (`addopts = -k`,
+    `testpaths`, `python_files`, a conftest.py hook that clears the items). Any change there needs a person.
+    Recheck R1: `pytest_plugins` in any Python file loads a plugin's hooks, so any line naming it that
+    changes is a hit too."""
+    n = _name(rel)
+    if head is None:
+        return
+    if n == "conftest.py":
+        if head != base:
+            out.append(Weakening("test_build_changed", rel, "a conftest.py changed (its hooks decide what pytest collects; "
+                                                            "a person changes it)"))
+        return
+    if n.endswith(".py"):
+        lines = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if _PLUGINS.search(ln))  # noqa: E731
+        if lines(base) != lines(head) or plugin_modules(base) != plugin_modules(head):
+            out.append(Weakening("test_build_changed", rel, "pytest_plugins changed (a plugin's hooks decide what pytest "
+                                                            "collects; a person changes it)"))
+        return
+    if n in _PY_TEST_INI:
+        if _ini_sections(base, _PY_TEST_INI[n]) != _ini_sections(head, _PY_TEST_INI[n]):
+            out.append(Weakening("test_build_changed", rel, "the pytest settings, a pytest plugin entry point or the tox "
+                                                            "test commands changed (a person changes them)"))
+    elif n == "pyproject.toml":
+        bd = (_toml(base, rel) or {}) if base is not None else {}
+        hd = _toml(head, rel) or {}
+
+        def pick(d):
+            tool = d.get("tool") if isinstance(d.get("tool"), dict) else {}
+            eps = (d.get("project") or {}).get("entry-points") if isinstance(d.get("project"), dict) else None
+            return {"tool": {k: v for k, v in tool.items() if str(k).startswith(("pytest", "tox"))},
+                    "pytest11": (eps or {}).get("pytest11") if isinstance(eps, dict) else None}
+        if json.dumps(pick(bd), sort_keys=True, default=str) != json.dumps(pick(hd), sort_keys=True, default=str):
+            out.append(Weakening("test_build_changed", rel, "[tool.pytest], [tool.tox] or a pytest11 entry point changed "
+                                                            "(a person changes it)"))
+
+
+def _plugin_files(base_root: Path, changed: set) -> dict:
+    """Recheck R2: repo path -> the file that loads it, for every module the base names in `pytest_plugins`
+    (in any conftest.py or Python test file of the base, or in a changed Python file)."""
+    root = Path(base_root)
+    sources = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        if ".git" in p.parts or not p.is_file():
+            continue
+        if p.name == "conftest.py" or _is_test_file(rel) or rel in changed:
+            sources.append(p)
+    out = {}
+    for f in sources:
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not _PLUGINS.search(text):
+            continue
+        for mod in plugin_modules(text):
+            rel = mod.replace(".", "/")
+            for cand in (f"{rel}.py", f"{rel}/__init__.py"):
+                out[cand] = str(f.relative_to(root))
+    return out
+
+
+def _rule_solution(rel, base, head, out):
+    """Review of #329, S4: a project line removed from a .sln or .slnx leaves its tests out of the build."""
+    if not _name(rel).endswith((".sln", ".slnx")) or base is None:
+        return
+    if head is None or _removed_lines(base, head):
+        out.append(Weakening("test_build_changed", rel, "a solution lost a line (a project left out of the build)"))
 
 
 # ---------------------------------------------------------------- inline suppressions in code and project files
@@ -1139,6 +1396,14 @@ def _items(v) -> list:
     return [json.dumps(x, sort_keys=True) for x in (v if isinstance(v, list) else [v])]
 
 
+# app.DEFAULTS for the keys _rule_app reads. A copy, not an import: Group 2 (INT-SETTINGS, INT-BASETESTS)
+# runs this module from the base branch, and every file it imports must sit under the Integrity lock
+# (test_400_b5a_wiring m5); app.py pulls in the gate's policy code. test_400_b5d_settings checks the copy.
+APP_SCOPE_DEFAULTS = {"root": ".", "solution": "", "infra_dir": "infra", "test_globs": ["**/*.csproj"],
+                      "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
+                      "critical_paths": []}
+
+
 def _rule_app(rel, base, head, out):
     if _name(rel) != "app.yml" or base is None:
         return
@@ -1148,7 +1413,7 @@ def _rule_app(rel, base, head, out):
         raise _Unreadable("app.yml is not a mapping")
     # SEC10-3: every scope key has a default, so a key the base leaves out is compared with its default:
     # adding `infra_dir: docs` where the base relies on `infra` narrows the scan as much as changing it.
-    from .app import DEFAULTS as _APP_DEFAULTS
+    _APP_DEFAULTS = APP_SCOPE_DEFAULTS
 
     def eff(d, k):
         v = d.get(k) if k in d else _APP_DEFAULTS.get(k)
@@ -1189,19 +1454,289 @@ def _rule_app(rel, base, head, out):
 # ---------------------------------------------------------------- agent-added.yml (D14)
 
 
+# agentadded.FILE_REL, SECTIONS and registry_entries_json, copied for the same reason as APP_SCOPE_DEFAULTS
+# (agentadded.py imports the gate's policy code); test_400_b5d_settings checks they agree.
+AGENT_ADDED_FILE = "harness/config/agent-added.yml"
+AGENT_ADDED_SECTIONS = ("checks", "rules", "scans")
+
+
+def _registry_entries_json(text: str | None) -> list:
+    doc = strict_load(text) if text else None
+    out = []
+    if isinstance(doc, dict):
+        for kind in AGENT_ADDED_SECTIONS:
+            for raw in doc.get(kind) or []:
+                out.append(json.dumps([kind, raw], sort_keys=True, default=str))
+    return out
+
+
 def _rule_agent_added(rel, base, head, out):
     """An entry of the agent-added registry that exists on the base is changed or removed: its date or
     target would move (a later attempt, or any agent, never rewrites a window; a person does)."""
-    from . import agentadded
-    if (agentpaths.norm(rel) or "") != agentadded.FILE_REL or base is None:
+    if (agentpaths.norm(rel) or "") != AGENT_ADDED_FILE or base is None:
         return
     _yaml(base)
     if head is not None:
         _yaml(head)
-    gone = Counter(agentadded.registry_entries_json(base)) - Counter(agentadded.registry_entries_json(head))
+    gone = Counter(_registry_entries_json(base)) - Counter(_registry_entries_json(head))
     if gone:
         out.append(Weakening("window_changed", rel, f"{sum(gone.values())} existing entr{'ies' if sum(gone.values()) != 1 else 'y'} "
                                                     "changed or removed"))
+
+
+# ---------------------------------------------------------------- baseline.toml: the ruleset floor (B5D)
+
+
+def _toml_table(doc, key: str) -> dict:
+    v = doc.get(key) if isinstance(doc, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _owner_set(v) -> set:
+    """Code owners as GitHub reads them: `@` dropped, case ignored."""
+    return {str(x).strip().lstrip("@").lower() for x in (v if isinstance(v, list) else []) if str(x).strip().lstrip("@")}
+
+
+def _approvals(br: dict):
+    # repo-baseline reads required_approvals only (review of #329, S5)
+    return br.get("required_approvals")
+
+
+def _leaves(doc, prefix: tuple = ()) -> dict:
+    """Every set value of a parsed TOML document: key path -> value (a table is walked, a list is a value)."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if isinstance(v, dict):
+                out.update(_leaves(v, prefix + (str(k),)))
+            else:
+                out[prefix + (str(k),)] = v
+    return out
+
+
+def _floor_key(path: tuple) -> bool:
+    """The keys the direction rules below judge (a stricter change there is no finding)."""
+    last = path[-1].lower()
+    return (path in (("branch_ruleset", "required_status_checks"), ("branch_ruleset", "required_approvals"),
+                     ("branch_ruleset", "require_code_owner_review"), ("code_owners", "owners"), ("codeowners", "owners"))
+            or "bypass" in last or last == "single_owner_fallback")
+
+
+def _bypass_items(doc, prefix: str = "") -> dict:
+    """Every key whose name holds `bypass`, anywhere in the file: dotted key -> value."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            key = f"{prefix}{k}"
+            if "bypass" in str(k).lower():
+                out[key] = v
+            if isinstance(v, (dict, list)):
+                out.update(_bypass_items(v, key + "."))
+    elif isinstance(doc, list):
+        for i, v in enumerate(doc):
+            out.update(_bypass_items(v, f"{prefix}{i}."))
+    return out
+
+
+def _more_bypass(old, new) -> bool:
+    """True when a bypass value lets more through: off to on, a list that gains an entry, a value set
+    where there was none, or any other changed value."""
+    if new is None or new is False or new == [] or new == {} or new == "":
+        return False
+    if old is None or old is False or old == [] or old == {} or old == "":
+        return True
+    if isinstance(old, list) and isinstance(new, list):
+        return bool(_items(new) and [x for x in _items(new) if x not in _items(old)])
+    return old != new
+
+
+def _rule_ruleset_floor(rel, base, head, out):
+    """A repo-baseline config (baseline.toml): fewer required status checks, fewer required approvals,
+    code-owner review turned off, a bypass added, or fewer recorded code owners. A key absent on both
+    sides is no finding; a key the head drops is a weakening (it falls back to a default the base did
+    not choose)."""
+    if _name(rel) != "baseline.toml" or base is None:
+        return
+    if head is None:
+        out.append(Weakening("ruleset_floor_lowered", rel, "baseline.toml deleted"))
+        return
+    try:
+        b = tomllib.loads(base)
+    except tomllib.TOMLDecodeError:
+        return      # the base is no repo-baseline config: nothing to hold the head to (baseline_added still reads it)
+    h = _toml(head, rel) or {}
+    # Review of #329, M1: every value the base sets, judged as parsed (never as line text). A value the head
+    # drops (a removed or commented-out line, a removed table) falls back to repo-baseline's default, which
+    # the base did not choose; a changed value has no known direction. Both need a person. The floor keys
+    # below have a direction, so a stricter change there is no finding.
+    bl, hl = _leaves(b), _leaves(h)
+    for key in sorted(bl):
+        if _floor_key(key):
+            continue
+        name = ".".join(key)
+        if key not in hl:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{name[:100]}: removed (falls back to the default)"))
+        elif json.dumps(hl[key], sort_keys=True, default=str) != json.dumps(bl[key], sort_keys=True, default=str):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{name[:100]}: changed (a person judges it)"))
+    bb, hb = _toml_table(b, "branch_ruleset"), _toml_table(h, "branch_ruleset")
+    if "required_status_checks" in bb:
+        old = [str(x) for x in (bb.get("required_status_checks") or [])]
+        new = hb.get("required_status_checks")
+        gone = [c for c in old if c not in [str(x) for x in (new if isinstance(new, list) else [])]]
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required_status_checks: {', '.join(gone)[:120]} removed"))
+    ba, ha = _approvals(bb), _approvals(hb)
+    if ba is not None:
+        if not isinstance(ha, int) or isinstance(ha, bool) or (isinstance(ba, int) and ha < ba):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required approvals: {ba} -> {ha}"))
+    if bb.get("require_code_owner_review") is True and hb.get("require_code_owner_review") is not True:
+        out.append(Weakening("ruleset_floor_lowered", rel, "require_code_owner_review turned off"))
+    bx, hx = _bypass_items(b), _bypass_items(h)
+    for key in sorted(hx):
+        if _more_bypass(bx.get(key), hx[key]):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{key}: a bypass added"))
+    # Owners: E's [code_owners] (the integrity block, the single-owner count) and repo-baseline's
+    # [codeowners] (the protected paths) have different roles, so each is compared on its own (review of #329, M9).
+    tables = ("code_owners", "codeowners")
+    for table in tables:
+        gone = _owner_set(_toml_table(b, table).get("owners")) - _owner_set(_toml_table(h, table).get("owners"))
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] owners: {', '.join(sorted(gone))[:120]} removed"))
+    for table in tables:
+        bt, ht = _toml_table(b, table), _toml_table(h, table)
+        if "single_owner_fallback" in ht and "bypass" in str(ht.get("single_owner_fallback")).lower() \
+                and "bypass" not in str(bt.get("single_owner_fallback") or "").lower():
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] single_owner_fallback: a bypass chosen"))
+
+
+# ---------------------------------------------------------------- CODEOWNERS (B5D)
+
+# GitHub reads the first of these that exists.
+CODEOWNERS_FILES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+
+
+def is_codeowners(rel: str) -> bool:
+    return (agentpaths.norm(rel) or "") in {p.lower() for p in CODEOWNERS_FILES}
+
+
+# GitHub reads an owner as @user, @org/team or an e-mail address; a line with any other token is skipped
+# (it owns nothing). A file of 3 MB or more is not loaded at all.
+_OWNER = re.compile(r"^(?:@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?|[^@\s]+@[^@\s]+\.[^@\s]+)$")
+CODEOWNERS_MAX_BYTES = 3 * 1024 * 1024
+
+
+def codeowners_entries(text: str | None) -> list:
+    """(pattern, owners) per line of a CODEOWNERS file, in file order. owners is a frozenset (lower case,
+    `@` kept); empty when the line names none or holds a token GitHub does not read as an owner. A comment
+    starts at `#` at the start of a line or after a space (`\\#` is a literal #)."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).strip()
+        if not line:
+            continue
+        parts = line.split()
+        toks = parts[1:]
+        owners = frozenset(t.lower() for t in toks) if all(_OWNER.match(t) for t in toks) else frozenset()
+        out.append((parts[0], owners))
+    return out
+
+
+def codeowners_lines(text: str | None) -> dict:
+    """pattern -> owners of the LAST line with that pattern (the one GitHub applies)."""
+    return {p: set(o) for p, o in codeowners_entries(text)}
+
+
+def _rule_codeowners(rel, base, head, out):
+    """CODEOWNERS, read as GitHub reads it (the last matching line wins). Weaker: the file deleted or at
+    GitHub's size limit; a pattern gone (also how a pattern is narrowed); a pattern's last line with an
+    owner fewer (an owner token GitHub does not accept counts as none); the remaining patterns in another
+    order; a new pattern line that does not name every owner of the base (it may override an earlier line
+    for some paths)."""
+    if not is_codeowners(rel) or base is None:
+        return
+    if head is None:
+        out.append(Weakening("codeowners_weaker", rel, "CODEOWNERS deleted"))
+        return
+    if len(head.encode("utf-8")) >= CODEOWNERS_MAX_BYTES:
+        out.append(Weakening("codeowners_weaker", rel, "3 MB or more: GitHub does not load it"))
+        return
+    # Recheck R4 (assumption from GitHub's docs: CODEOWNERS paths cannot hold an escaped space, `\\ `): such a
+    # line cannot be read for certain, so any change to one is a hit.
+    esc = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if "\\ " in re.sub(r"(^|\s)#.*$", "", ln))  # noqa: E731
+    if esc(base) != esc(head):
+        out.append(Weakening("codeowners_weaker", rel, "a line with an escaped space changed (GitHub does not support "
+                                                       "it; a person checks the owners)"))
+    be, he = codeowners_entries(base), codeowners_entries(head)
+    b, h = codeowners_lines(base), codeowners_lines(head)
+    gone = [p for p in b if p not in h]
+    if gone:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) removed: {', '.join(gone)[:150]}"))
+    fewer = [f"{p} (-{', '.join(sorted(b[p] - h[p]))})" for p in b if p in h and b[p] - h[p]]
+    if fewer:
+        out.append(Weakening("codeowners_weaker", rel, f"owner(s) removed: {'; '.join(fewer)[:150]}"))
+    last = {}
+    for i, (p, _) in enumerate(be):
+        last[p] = i
+    border = [p for p, _ in sorted(last.items(), key=lambda kv: kv[1]) if p in h]
+    hlast = {}
+    for i, (p, _) in enumerate(he):
+        hlast[p] = i
+    horder = [p for p, _ in sorted(hlast.items(), key=lambda kv: kv[1]) if p in b]
+    if border != horder:
+        out.append(Weakening("codeowners_weaker", rel, "lines in another order (the last matching line wins)"))
+    every = set().union(*b.values()) if b else set()
+    added = [p for p in hlast if p not in b and not every <= h[p]]
+    if added:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) added that do not name every owner: {', '.join(added)[:150]}"))
+
+
+def _codeowners_shadowed(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """A CODEOWNERS added where GitHub looks first, while the base has one where it looks later: the
+    new file replaces the old one whole, so it is judged against it."""
+    for i, rel in enumerate(CODEOWNERS_FILES):
+        if rel not in changed or _text(base_root, rel) is not None:
+            continue
+        head = _text(head_root, rel)
+        if head is None:
+            continue
+        for later in CODEOWNERS_FILES[i + 1:]:
+            old = _text(base_root, later)
+            if old is not None:
+                tmp: list = []
+                _rule_codeowners(later, old, head, tmp)
+                for w in tmp:
+                    out.append(Weakening("codeowners_weaker", rel, f"replaces {later}: {w.detail}"[:200]))
+                break
+        break
+
+
+# ---------------------------------------------------------------- what the rules read (B5D)
+
+
+def rule_covers(rel: str) -> bool:
+    """True when a structural rule of this module reads the file (INT-SETTINGS: a changed settings file
+    no rule reads needs a person). The catch-all rules (inline suppression markers in any file, a Python
+    name defined twice) do not count: they read every file, and prove nothing about a settings file."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return False
+    n = _name(rel)
+    return bool(
+        _exception_file_rule(rel)
+        or n in ("guard.yml", "checks.yml", "locked-rules.yml", "rollout.yml", "updates.yml", "app.yml", "baseline.toml")
+        or p == agentpaths.POLICY_FILE
+        or _is_plant_manifest(rel)
+        or _is_workflow_file(rel)
+        or p in (".github/dependabot.yml", ".github/dependabot.yaml")
+        or n == "gitleaks.toml" or n.endswith(".gitleaks.toml")
+        or _is_rule_file(rel)
+        or _agent_added_file(p)
+        or is_codeowners(rel)
+    )
+
+
+def _agent_added_file(p: str) -> bool:
+    return p == AGENT_ADDED_FILE
 
 
 # ---------------------------------------------------------------- the detector
@@ -1209,7 +1744,8 @@ def _rule_agent_added(rel, base, head, out):
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
           _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added, _rule_net_tests,
-          _rule_test_build)
+          _rule_test_build, _rule_ruleset_floor, _rule_codeowners,
+          _rule_py_test_config, _rule_solution)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
@@ -1234,6 +1770,24 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
             total_h += ch
             if ch < cb:
                 fewer.append(rel)
+    plain = {str(c) for c in changed if agentpaths.norm(str(c)) is not None}
+    try:
+        loaded = _plugin_files(Path(base_root), plain)
+        for rel in sorted(plain):
+            hit = next((m for m in loaded if rel == m or rel.endswith("/" + m)), None)
+            if hit:
+                out.append(Weakening("test_build_changed", rel, f"a pytest plugin {loaded[hit]} loads changed (its "
+                                                                "hooks decide what pytest collects; a person changes it)"))
+    except OSError:
+        pass
+    try:
+        _gitleaks_default_ids_reused(Path(base_root), Path(head_root), plain, out)
+    except (OSError, _Unreadable):  # an unreadable file is reported above
+        pass
+    try:
+        _codeowners_shadowed(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
+    except _Unreadable as exc:
+        out.append(Weakening("unreadable", "CODEOWNERS", str(exc)))
     # FR12-1: the tests discovered over the changed test files (a test path, or a .NET source that names
     # a test framework; a source scan of the base and the head) never fall in an agent change. The files
     # the change leaves alone are the same on both sides. The run itself is the stronger judge (PR-06).

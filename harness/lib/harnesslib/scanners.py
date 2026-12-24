@@ -1439,7 +1439,7 @@ def solution_closure(sln_path: str, read_text) -> set[str]:
     """The projects restore and build reach from the solution: its entries (.sln or .slnx; C#, VB and
     F#) and their ProjectReference closure. Repo-relative, lower case (for comparing)."""
     text = read_text(sln_path) or ""
-    rx = _SLNX_ANY if text.lstrip("﻿ \r\n\t").startswith("<") else _SLN_ANY
+    rx = _SLNX_ANY if text.lstrip("\ufeff \r\n\t").startswith("<") else _SLN_ANY
     todo = [norm_path(f"{_dir(sln_path)}/{m.group('path')}") for m in rx.finditer(text)]
     seen: set[str] = set()
     while todo:
