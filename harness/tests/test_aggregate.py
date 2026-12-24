@@ -8,7 +8,7 @@ from harnesslib import result as R
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK",
           "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
 NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF", "AW-HEARTBEAT", "HX-VERSIONS",
                     "HX-COVERAGE"]   # 4.0.0
@@ -49,12 +49,12 @@ def test_missing_result_blocks(tmp_path, config_dir):
 
 def test_harness_repo_run_without_the_selftest_job_blocks(tmp_path, config_dir):
     # 3.2.0: the selftest job runs only when gate.yml passes selftest: true. A change that drops it
-    # leaves HX-SELFTEST and HX-ACTIONLINT missing in the harness repo's run, which blocks.
-    _all_pass(tmp_path / "res", [i for i in PR_IDS if i not in ("HX-SELFTEST", "HX-ACTIONLINT")])
+    # leaves HX-SELFTEST, HX-ACTIONLINT and HX-SHELLCHECK missing in the harness repo's run, which blocks.
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i not in ("HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK")])
     v = run(tmp_path, config_dir, tiers={"central": True})
     assert v.exit_code == 1
     assert {r.check_id: r.reason for r in v.rows if r.outcome == "BLOCK"} == {
-        "HX-SELFTEST": "missing_result", "HX-ACTIONLINT": "missing_result"}
+        "HX-SELFTEST": "missing_result", "HX-ACTIONLINT": "missing_result", "HX-SHELLCHECK": "missing_result"}
     # A product repo's run does not expect them.
     v = run(tmp_path, config_dir, tiers={"central": False})
     assert v.exit_code == 0, [r for r in v.rows if r.outcome != "PASS"]

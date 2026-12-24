@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from harnesslib import updates as U
 from harnesslib import versions as V
 from harnesslib.policy import PolicyError
 
@@ -190,11 +191,21 @@ def _current_releases():
 
 
 def _ok_runs():
+    """A successful run for every job of the shipped updates.yml: the titles Dependabot writes, plus one
+    for any job added since (so an added Dependabot entry and its job need no change here, #272). A job
+    with nothing to update (FROM scratch only) gets none."""
+    titles = ["nuget in /. - Update #1", "github_actions in /., /.github/actions/* - Update #2", "pip in /harness - Update #3",
+              "pip in /harness/github/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
+              "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6"]
+    jobs = U.load_updates(REPO / "harness" / "config" / "updates.yml").jobs
+    parsed = [V.parse_run_title(t) for t in titles]
+    for j in jobs:
+        if U.nothing_to_update(REPO, j):
+            continue          # no run is expected (and none is invented): HX-VERSIONS must pass without one
+        if not any(j.matches(eco, dirs) for eco, dirs in parsed):
+            titles.append(f"{j.ecosystem.replace('-', '_')} in {', '.join(j.directories)} - Update #{len(titles) + 1}")
     return [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1), "updated_at": _iso(1),
-             "display_title": t} for t in (
-        "nuget in /. - Update #1", "github_actions in /., /.github/actions/* - Update #2", "pip in /harness - Update #3",
-        "pip in /harness/github/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
-        "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6")]
+             "display_title": t} for t in titles]
 
 
 def _pinned(cid: str) -> str:

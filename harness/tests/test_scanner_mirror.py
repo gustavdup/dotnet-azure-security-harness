@@ -99,7 +99,8 @@ def test_job_image_map_matches_the_workflows():
         if not setup:
             continue
         assert jid in V.JOB_IMAGES, f"{wf}: job {jid} runs setup-job.sh but is not in versions.JOB_IMAGES"
-        assert set(V.JOB_IMAGES[jid]) == used, f"{wf}: job {jid} runs {sorted(used)}, JOB_IMAGES says {V.JOB_IMAGES[jid]}"
+        listed = set(V.JOB_IMAGES[jid]) | set(V.CENTRAL_JOB_IMAGES.get(jid, ()))
+        assert listed == used, f"{wf}: job {jid} runs {sorted(used)}, JOB_IMAGES says {V.JOB_IMAGES[jid]}"
         assert seen.setdefault(jid, used) == used, f"job id {jid} runs different images in different workflows"
 
 

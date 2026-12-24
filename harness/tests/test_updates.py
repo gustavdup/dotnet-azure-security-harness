@@ -202,7 +202,9 @@ def test_every_job_has_the_agreed_groups():
     assert list(nuget["groups"]) == ["nuget-security", "nuget-abp", "nuget-microsoft", "nuget-test-tools", "nuget-minor-patch"]
     assert {i["dependency-name"] for i in nuget["ignore"]} == {"Abp*", "Microsoft.*"}
     assert all(i["update-types"] == ["version-update:semver-major"] for i in nuget["ignore"])
-    assert len(data["updates"]) == len(cfg.jobs) == 6
+    # One job per entry, whatever the number: an added entry with its job passes (#272), one side alone fails.
+    assert len(data["updates"]) == len(cfg.jobs) > 0
+    assert U.sync_problems(SHIPPED, DEPENDABOT) == []
 
 
 def _with_schedule(tmp_path, **sched):
@@ -216,7 +218,8 @@ def _with_schedule(tmp_path, **sched):
 def test_schedule_change_in_updates_yml_alone_fails_with_the_fix(tmp_path):
     p = _with_schedule(tmp_path, interval="weekly", day="monday")
     problems = U.sync_problems(p, DEPENDABOT)
-    assert len([x for x in problems if "schedule.interval is daily, updates.yml says weekly" in x]) == 6
+    jobs = len(U.load_updates(SHIPPED).jobs)
+    assert len([x for x in problems if "schedule.interval is daily, updates.yml says weekly" in x]) == jobs
     assert any("Set `interval: weekly`" in x for x in problems)
     assert any("schedule.day is missing, updates.yml says monday" in x for x in problems)
 

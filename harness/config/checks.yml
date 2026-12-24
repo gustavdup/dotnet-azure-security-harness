@@ -105,6 +105,9 @@ workflows:
       - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
           title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
           protects: "Broken workflow and caller template files in the harness" }
+      - { id: HX-SHELLCHECK, name: "ShellCheck on the harness's own shell scripts (new findings block)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+          title: "Shell script problems", group: "Code", tool: "ShellCheck", internal: true,
+          protects: "Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts" }
       # 4.0.0.
       - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, job: policy, events: [pull_request],
           title: "Agent pull requests cannot weaken the gate", group: "Pipeline and exceptions", tool: "Harness agent guard", internal: false,

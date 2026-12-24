@@ -6,10 +6,10 @@
 #   (open-pull-requests-limit: 0, GitHub's documented way to stop version updates for one
 #   ecosystem); app_version_updates in updates.yml switches them to weekly or monthly. Security
 #   updates still come, grouped, and are never auto-merged.
-#   harness entries (github-actions, pip x2, docker): the harness's own pins, always on.
+#   harness entries (github-actions, pip x2, docker x2): the harness's own pins, always on.
 #
 # Shape: every entry below is one update job, and each job's pull requests are grouped:
-#   harness entries (github-actions, pip x2, docker):
+#   harness entries (github-actions, pip x2, docker x2):
 #     <job>-security     security updates, all packages of the job in ONE pull request. They do not
 #                        wait for the schedule or the cooldown: Dependabot raises them as soon as an
 #                        alert has a fix (schedule and cooldown are "version updates only" in GitHub's
@@ -229,3 +229,29 @@ updates:
         update-types: [major]
         patterns: ["*"]
     labels: [dependencies, scanner-images]
+
+  # The harness image (harness/Dockerfile, built by the release workflow). It is FROM scratch today,
+  # so this job has nothing to update until the image gains a base image; it is listed so a base image
+  # added later is updated from its first day. Never auto-merged, like every docker job.
+  - package-ecosystem: docker
+    directory: "/harness"
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: UTC
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      docker-harness-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      docker-harness-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      docker-harness-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+    labels: [dependencies, harness]

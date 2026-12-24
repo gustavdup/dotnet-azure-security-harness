@@ -241,6 +241,18 @@ docker run --rm -v "$PWD:/repo" -w /repo "$(grep -m1 '^FROM' harness/images/acti
 The three ignores are the same as the gate's: GitHub accepts these permission scopes and context
 properties, but actionlint does not know them yet.
 
+## Shell script scan (local)
+
+CI (HX-SHELLCHECK, harness repo only) runs ShellCheck from the same pinned actionlint image on every shell
+script HX-COVERAGE counts as shell, at `--severity=info` (unquoted variables, SC2086, included). Findings the pull request's base commit
+already has are backlog and warn; new ones block (rollout.yml `block-new`). A ShellCheck directive line with a `disable=`
+key (in any position) that the pull request adds or changes counts as a new finding. The same run locally, from the repo root:
+
+```bash
+ACTIONLINT_IMAGE="$(grep -m1 '^FROM' harness/images/actionlint/Dockerfile | cut -d' ' -f2)" HARNESS_CENTRAL=1 \
+  PYTHONPATH=harness/lib python -m harnesslib shellcheck --base-ref "$(git merge-base origin/main HEAD)"
+```
+
 ## Self-test duration
 
 The harness self-test and T1 grew with 4.0.0. The owner decided not to optimise them in 4.0.0:
