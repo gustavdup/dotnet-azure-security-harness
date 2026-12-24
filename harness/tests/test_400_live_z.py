@@ -47,6 +47,9 @@ PQ = _load("panel_queries_lz", LIVE / "panel_queries.py")
     "T | join (U) on $left.title == $right.title",
     "T | project o = n-title",
     "T | project o = accumulate",
+    "T | extend t = title",
+    "T | project time = 1h",
+    "T | summarize by time, title",
     "T | summarize by time",
     "T | project f = first, l = last, g = flags",
     "T | where set == 1 or sample == 2",
@@ -81,6 +84,10 @@ def test_lint_refuses_a_reserved_word_used_as_a_column(q):
     "resources | where kind =~ 'StorageV2' and kind !~ 'x'",
     "let u = union kind=outer A, B;\nu | take 1",
     "T | parse kind=regex flags=Ui msg with 'a' x",
+    'T | project title = "a"',                          # PR 314 R4: valid live
+    "T | extend title = alert_title",
+    'let X = datatable(title: string, d: time) ["a", 1h];\nX',
+    'T | render timechart with (title="x", ytitle="y")',
 ])
 def test_lint_accepts_quoted_names_strings_the_kind_parameter_and_words_that_parse(q):
     assert B.lint(q) == [], q

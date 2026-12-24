@@ -10,7 +10,10 @@ style of rules_kql.py. Nothing is written and the workspace's own rows are not r
   User, Result and Service.
 
 ingestion_time() becomes TimeGenerated (a datatable has no ingestion time); a planted row's Ingested
-equals its TimeGenerated.
+is its TimeGenerated, or FRESH_AGE_MIN minutes ago when that is older: the row rules count a row once
+its ingestion slot ended lagMinutes ago (4.0.0-beta.5), so a row ingested just now is not read until a
+later run. Plants with real=True keep Ingested equal to TimeGenerated (V-2 and V-3 read every row
+ingested lagMinutes ago or earlier, also while rows keep coming).
 
   vpn_kql.py --tree <harness checkout> --workspace-id <customerId> --subscription <id>
   vpn_kql.py --tree <harness checkout> --print        (the substituted queries, no Azure)
@@ -91,17 +94,21 @@ class Tree:
     # ---- rule queries, substituted as vpn.bicep does -----------------------------------------
     def tokens(self):
         s = self.settings
-        fresh_min = s["evaluationFrequencyMinutes"] + 5
+        lag = int(re.search(r"^var lagMinutes = (\d+)$", self.rules_src, re.M).group(1))
+        hold = int(re.search(r"^var holdMinutes = (\d+)$", self.rules_src, re.M).group(1))
+        f = s["evaluationFrequencyMinutes"]
         return {
-            "__FRESH__": f"Ingested > ago({fresh_min}m)",
-            "__FRESHMIN__": str(fresh_min),
+            "__FRESH__": (f"Ingested > ago({hold}m) and bin(Ingested, {f}m) + {f}m <= ago({lag}m) "
+                          f"| extend Slot = tostring(bin(Ingested, {f}m))"),
+            "__CUTOFF__": f"Ingested <= ago({lag}m)",
+            "__FAILWIN__": str(hold + 60),
             "__PEOPLE__": '("vpn", "entra")',
             "__ALLOWED__": json.dumps(s["allowedCountries"]),
             "__ADMINS__": json.dumps([u.lower() for u in s["adminUsers"]]),
             "__FAILS__": str(s["failureThreshold"]),
-            "__FAILMIN__": str(s["failureWindowMinutes"]),
+            "__FAILMIN__": str(s["failureWindowMinutes"] + lag),
             "__SPRAY__": str(s["sprayUserThreshold"]),
-            "__SPRAYMIN__": str(s["sprayWindowMinutes"]),
+            "__SPRAYMIN__": str(s["sprayWindowMinutes"] + lag),
             "__TRAVELH__": str(s["travelHours"]),
             "__START__": str(s["workStartHour"]),
             "__END__": str(s["workEndHour"]),
@@ -163,9 +170,15 @@ class Tree:
         return self.query(self.shim(rows) + self.rules[rule])
 
 
-def sign(user, ip, country, minutes, result="success", service="vpn", source="CommonSecurityLog", trust="unknown"):
+# How old a planted row's ingestion time is at least, in minutes: its slot ended lagMinutes ago
+# (30 >= 15 + 5) and it is inside the hold (30 < 120).
+FRESH_AGE_MIN = 30
+
+
+def sign(user, ip, country, minutes, result="success", service="vpn", source="CommonSecurityLog", trust="unknown",
+         real=False):
     t = ago(minutes=minutes)
-    return dict(TimeGenerated=t, Ingested=t, User=user, SrcIp=ip, Country=country, Result=result, Reason="",
+    return dict(TimeGenerated=t, Ingested=t if real else ago(minutes=max(minutes, FRESH_AGE_MIN)), User=user, SrcIp=ip, Country=country, Result=result, Reason="",
                 Device="", IsAdmin=service == "firewall-admin", Service=service, Source=source, DeviceTrust=trust)
 
 
@@ -179,7 +192,7 @@ V4_SETTINGS = {
 def rule_plants():
     """(name, rule suffix, rows, fires) for every V rule: a plant that fires and a control that does not."""
     us, other = "United States", "Elsewhere"
-    fail = lambda u, ip, m: sign(u, ip, us, m, result="failure")  # noqa: E731
+    fail = lambda u, ip, m, real=False: sign(u, ip, us, m, result="failure", real=real)  # noqa: E731
     beat = lambda m: sign("", "", "", m, result="info", service="heartbeat")  # noqa: E731
     return [
         ("P-V1 success from a country outside the allowed list", "v1-vpn-country-not-allowed",
@@ -192,6 +205,15 @@ def rule_plants():
          [sign("b@example.com", "198.51.100.11", us, 60), sign("b@example.com", "198.51.100.12", us, 3)], False),
         ("P-V3 12 failures for one user in 10 minutes", "v3-vpn-repeated-failures",
          [fail("c@example.com", "203.0.113.20", m) for m in range(1, 13)], True),
+        # Review of #328 (M1): rows still coming in. A failure every minute, the newest 1 minute old with
+        # its real ingestion time: the rows ingested 5 minutes ago or earlier are 15 in the window.
+        ("P-V3-ongoing failures every minute for 30 minutes, still going on", "v3-vpn-repeated-failures",
+         [fail("c2@example.com", "203.0.113.21", m, real=True) for m in range(1, 31)], True),
+        ("P-V3-burst 12 failures, the newest 6 minutes old (real ingestion times)", "v3-vpn-repeated-failures",
+         [fail("c3@example.com", "203.0.113.22", m, real=True) for m in range(6, 18)], True),
+        ("P-V2-ongoing one user, two countries, signing in every 3 minutes (real ingestion times)", "v2-vpn-impossible-travel",
+         [sign("b2@example.com", "198.51.100.13", us, m, real=True) for m in range(1, 60, 3)]
+         + [sign("b2@example.com", "203.0.113.13", other, m, real=True) for m in range(2, 60, 3)], True),
         ("C-V3 control: 3 failures", "v3-vpn-repeated-failures",
          [fail("c@example.com", "203.0.113.20", m) for m in (1, 2, 3)], False),
         ("P-V3s password spray: 8 users failing from one address", "v3-vpn-repeated-failures",
@@ -326,8 +348,9 @@ def admin_login_line(addr, status="success"):
 
 def chain_plants():
     """(name, forwarder table, Syslog rows, rule suffix, fires): raw syslog lines through the parser
-    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login."""
-    t = ago(minutes=3)
+    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login.
+    The parser's Ingested is the row's TimeGenerated here, so the row is FRESH_AGE_MIN minutes old."""
+    t = ago(minutes=FRESH_AGE_MIN)
     row = lambda m: dict(TimeGenerated=t, SyslogMessage=m)  # noqa: E731
     return [
         # Documentation ranges (203.0.113.0/24) have no country in geo_info_from_ip_address, so these use

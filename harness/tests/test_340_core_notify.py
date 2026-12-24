@@ -521,7 +521,7 @@ def test_new_e_mail_receivers_are_listed_with_the_confirmation_code_warning(tmp_
 
 def test_notify_says_it_pages_w4_before_the_change(tmp_path):
     p, _, _, _ = run(tmp_path, ["plan", "notify"])
-    assert "pages the on-call owner once through W-4" in p.stdout
+    assert "pages the on-call owner through W-4 (monitoring changed), once for each" in p.stdout
     assert "NOTE: this run pages the on-call owner through W-4 (writes by: notify)" in p.stdout
 
 

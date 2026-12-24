@@ -955,7 +955,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.</p>
   <p class="why">Every harness job writes its results to this table through this data collection rule; GitHub signs in with this identity (no secret). Without it nothing reaches Azure.</p>
   <dl class="meta"><dt>Command</dt><dd><code>core</code></dd><dt>Rights needed</dt><dd>Owner on the resource group (Contributor on the subscription if the group is new); GitHub repo admin</dd><dt>Do first</dt><dd>nothing</dd><dt>Tools</dt><dd>az, gh</dd></dl>
-  <div class="warnbox" data-pages="core"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="core"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><div class="field"><label for="f-GITHUB_REPO">GitHub repository (owner/name): the first repo to connect, the harness repo<span class="key">GITHUB_REPO</span></label><input type="text" id="f-GITHUB_REPO" data-key="GITHUB_REPO" value="" placeholder="your-org/your-repo" spellcheck="false" autocomplete="off"><div class="help">Use the harness repo (offered: the repo gh sees in this folder); it runs the estate jobs and sends their rows. Connect each product repo afterwards with harness/azure/setup.sh add-repo OWNER/REPO (the step &quot;Connect your product repos&quot;).</div><div class="err" id="err-GITHUB_REPO"></div></div>
 <details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-RETENTION_DAYS">Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)<span class="key">RETENTION_DAYS</span></label><input type="text" id="f-RETENTION_DAYS" data-key="RETENTION_DAYS" value="30" placeholder="30" spellcheck="false" autocomplete="off"><div class="err" id="err-RETENTION_DAYS"></div></div><div class="field"><label for="f-HARNESS_TABLE_RETENTION_DAYS">Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)<span class="key">HARNESS_TABLE_RETENTION_DAYS</span></label><input type="text" id="f-HARNESS_TABLE_RETENTION_DAYS" data-key="HARNESS_TABLE_RETENTION_DAYS" value="365" placeholder="365" spellcheck="false" autocomplete="off"><div class="help">Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history.</div><div class="err" id="err-HARNESS_TABLE_RETENTION_DAYS"></div></div><div class="field"><label for="f-DAILY_WATCH_REPOS">Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)<span class="key">DAILY_WATCH_REPOS</span></label><input type="text" id="f-DAILY_WATCH_REPOS" data-key="DAILY_WATCH_REPOS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Other repos only: the harness repo (ESTATE_REPO, or GITHUB_REPO when it holds harness/VERSION) is added by itself.</div><div class="err" id="err-DAILY_WATCH_REPOS"></div></div><div class="field"><label for="f-GITHUB_ENVIRONMENT">GitHub environment the harness jobs use<span class="key">GITHUB_ENVIRONMENT</span></label><input type="text" id="f-GITHUB_ENVIRONMENT" data-key="GITHUB_ENVIRONMENT" value="harness-main" placeholder="harness-main" spellcheck="false" autocomplete="off"><div class="err" id="err-GITHUB_ENVIRONMENT"></div></div></details>
   <div class="tabs" role="tablist" data-step="core">
@@ -974,7 +974,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">The action groups of the paging levels (call: page; text: page-text, SMS only; notify) and the backup, the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.</p>
   <p class="why">Alerts need someone to reach: the call level (page group: voice, SMS, e-mail), the text level (page-text group: SMS, e-mail), the notify group (e-mail or Teams) and an optional escalation to a backup. The level of each alert is set in harness/config/alert-routes.yml.</p>
   <dl class="meta"><dt>Command</dt><dd><code>notify</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; Owner on the subscription only with ESCALATION=yes</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
-  <div class="warnbox" data-pages="notify"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.</div><div class="warnbox" data-email-confirm="notify"><strong>E-mail receivers must confirm.</strong> Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers.</div>
+  <div class="warnbox" data-pages="notify"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.</div><div class="warnbox" data-email-confirm="notify"><strong>E-mail receivers must confirm.</strong> Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers.</div>
   <h3>Settings for this step</h3><div class="field"><label for="f-EMAILS">Alert e-mail addresses, comma separated (every action group)<span class="key">EMAILS</span></label><input type="text" id="f-EMAILS" data-key="EMAILS" value="" placeholder="security-owner@example.invalid" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.</div><div class="err" id="err-EMAILS"></div></div>
 <div class="field"><label for="f-PAGE_SMS">On-call SMS numbers for every paging level, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)<span class="key">PAGE_SMS</span></label><input type="text" id="f-PAGE_SMS" data-key="PAGE_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number. The default for CALL_SMS and TEXT_SMS (who each level texts).</div><div class="err" id="err-PAGE_SMS"></div></div>
 <details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PAGE_VOICE">On-call voice numbers for call-level alerts (same format)<span class="key">PAGE_VOICE</span></label><input type="text" id="f-PAGE_VOICE" data-key="PAGE_VOICE" value="" placeholder="empty: the same as PAGE_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Asked when an alert-routes.yml wake-up item has level call (otherwise optional). The default for CALL_VOICE.</div><div class="err" id="err-PAGE_VOICE"></div></div><div class="field"><label for="f-CALL_VOICE">Who the call level rings (voice numbers, same format; empty: PAGE_VOICE)<span class="key">CALL_VOICE</span></label><input type="text" id="f-CALL_VOICE" data-key="CALL_VOICE" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_VOICE.</div><div class="err" id="err-CALL_VOICE"></div></div><div class="field"><label for="f-CALL_SMS">Who the call level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">CALL_SMS</span></label><input type="text" id="f-CALL_SMS" data-key="CALL_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_SMS.</div><div class="err" id="err-CALL_SMS"></div></div><div class="field"><label for="f-TEXT_SMS">Who the text level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">TEXT_SMS</span></label><input type="text" id="f-TEXT_SMS" data-key="TEXT_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Empty here and in PAGE_SMS: the page-text group is not created and text-level alerts page as call.</div><div class="err" id="err-TEXT_SMS"></div></div><div class="field"><label for="f-BACKUP_SMS">Backup SMS numbers (paged by the escalation only)<span class="key">BACKUP_SMS</span></label><input type="text" id="f-BACKUP_SMS" data-key="BACKUP_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_SMS"></div></div><div class="field"><label for="f-BACKUP_VOICE">Backup voice numbers<span class="key">BACKUP_VOICE</span></label><input type="text" id="f-BACKUP_VOICE" data-key="BACKUP_VOICE" value="" placeholder="empty: the same as BACKUP_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_VOICE"></div></div><div class="field"><label for="f-USE_TEAMS">Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)<span class="key">USE_TEAMS</span></label><select id="f-USE_TEAMS" data-key="USE_TEAMS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-USE_TEAMS"></div></div><div class="field"><label for="f-ESCALATION">Deploy the escalation Logic App (page the backup when nobody acknowledges)<span class="key">ESCALATION</span></label><select id="f-ESCALATION" data-key="ESCALATION" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ESCALATION"></div></div><div class="field"><label for="f-ESCALATION_WAIT_MINUTES">Minutes to wait for an acknowledgement<span class="key">ESCALATION_WAIT_MINUTES</span></label><input type="text" id="f-ESCALATION_WAIT_MINUTES" data-key="ESCALATION_WAIT_MINUTES" value="15" placeholder="15" spellcheck="false" autocomplete="off"><div class="err" id="err-ESCALATION_WAIT_MINUTES"></div></div></details>
@@ -995,7 +995,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">Exports the subscription Activity Log and the Entra audit log to the workspace (one time).</p>
   <p class="why">The Azure and Entra alert rules and W-4 read the Activity Log and the Entra audit log from the workspace; they are not there unless exported.</p>
   <dl class="meta"><dt>Command</dt><dd><code>estate-logs</code></dd><dt>Rights needed</dt><dd>Monitoring Contributor or Owner on the subscription; Entra Security Administrator</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
-  <div class="warnbox" data-pages="estate-logs"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it. Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription&#x27;s diagnostic settings, so Owner on the group is enough there). A rerun writes the Activity Log export only when it differs (missing, another workspace, a category off); the plan says which. When it is written and W-4c (estate-alerts, export changed) exists, W-4c pages at call level (voice, SMS and e-mail).</div>
+  <div class="warnbox" data-pages="estate-logs"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it. Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription&#x27;s diagnostic settings, so Owner on the group is enough there). A rerun writes the Activity Log export only when it differs (missing, another workspace, a category off); the plan says which. When it is written and W-4c (estate-alerts, export changed) exists, W-4c pages at call level (voice, SMS and e-mail).</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-HARNESS_ACTIVITY_RETENTION_DAYS">AzureActivity retention in days (empty: the workspace default)<span class="key">HARNESS_ACTIVITY_RETENTION_DAYS</span></label><input type="text" id="f-HARNESS_ACTIVITY_RETENTION_DAYS" data-key="HARNESS_ACTIVITY_RETENTION_DAYS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-HARNESS_ACTIVITY_RETENTION_DAYS"></div></div><div class="field"><label for="f-ACTIVITY_LOG_EXPORT">Export the subscription Activity Log to the workspace<span class="key">ACTIVITY_LOG_EXPORT</span></label><select id="f-ACTIVITY_LOG_EXPORT" data-key="ACTIVITY_LOG_EXPORT" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-ACTIVITY_LOG_EXPORT"></div></div><div class="field"><label for="f-ENTRA_EXPORT">Export Entra audit logs (needs Security Administrator or Global Administrator)<span class="key">ENTRA_EXPORT</span></label><select id="f-ENTRA_EXPORT" data-key="ENTRA_EXPORT" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="help">AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created.</div><div class="err" id="err-ENTRA_EXPORT"></div></div><div class="field"><label for="f-ENTRA_SIGNIN_LOGS">Also export SignInLogs (needs Entra ID P1 or P2, more ingestion cost)<span class="key">ENTRA_SIGNIN_LOGS</span></label><select id="f-ENTRA_SIGNIN_LOGS" data-key="ENTRA_SIGNIN_LOGS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ENTRA_SIGNIN_LOGS"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-logs">
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-logs">I do it myself</button>
@@ -1013,7 +1013,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">The alert rules on the harness&#x27;s own rows (missed runs, failed verdicts, findings, overdue items) and W-4 (monitoring changed). Redeployed by every upgrade.</p>
   <p class="why">These rules page or notify when a harness job stops reporting, the main branch fails, a finding opens or an item is overdue, and W-4 when monitoring is changed.</p>
   <dl class="meta"><dt>Command</dt><dd><code>github-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection, Who gets alerts</dd><dt>Tools</dt><dd>az, gh</dd></dl>
-  <div class="warnbox" data-pages="github-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="github-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><div class="field"><label for="f-ESTATE_REPO">The harness repo, which runs the estate jobs (OWNER/REPO; &#x27;-&#x27; for none)<span class="key">ESTATE_REPO</span></label><input type="text" id="f-ESTATE_REPO" data-key="ESTATE_REPO" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">The repo this clone came from, which runs estate-github, estate-azure and estate-watch (offered when you are asked: the repo gh sees in this folder; with --yes it comes from setup.env only). github-alerts watches its estate jobs (estate-jobs-missed) and core-reader gives only this repo the read-only estate identity. Empty: no estate-jobs-missed rule, and core-reader refuses. Never a product repo.</div><div class="err" id="err-ESTATE_REPO"></div></div>
 <details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-FREQUENCY_MINUTES">Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)<span class="key">FREQUENCY_MINUTES</span></label><select id="f-FREQUENCY_MINUTES" data-key="FREQUENCY_MINUTES" autocomplete="off"><option value="5">5</option><option value="10">10</option><option value="15" selected>15</option></select><div class="help">15 means an alert can arrive up to 15 minutes later.</div><div class="err" id="err-FREQUENCY_MINUTES"></div></div><div class="field"><label for="f-MISSED_RUN_RULES">Turn on the missed-run rules now (they fire once until GitHub sends its first rows)<span class="key">MISSED_RUN_RULES</span></label><select id="f-MISSED_RUN_RULES" data-key="MISSED_RUN_RULES" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-MISSED_RUN_RULES"></div></div><div class="field"><label for="f-SECURITY_ALERT_RULES">Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)<span class="key">SECURITY_ALERT_RULES</span></label><select id="f-SECURITY_ALERT_RULES" data-key="SECURITY_ALERT_RULES" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-SECURITY_ALERT_RULES"></div></div></details>
   <div class="tabs" role="tablist" data-step="github-alerts">
@@ -1050,7 +1050,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.</p>
   <p class="why">Starter rules for the changes an attacker makes first in Azure and Entra: privileged roles, app credentials, deploys outside the pipeline, Key Vault access. The team tunes and owns them.</p>
   <dl class="meta"><dt>Command</dt><dd><code>estate-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group; Reader on the subscription (W-4c, an Activity Log alert at subscription scope)</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra logs into the workspace</dd><dt>Tools</dt><dd>az</dd></dl>
-  <div class="warnbox" data-pages="estate-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="estate-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PIPELINE_CALLER_IDS">Deploy pipeline identities for W-3 (object or app ids, comma separated)<span class="key">PIPELINE_CALLER_IDS</span></label><input type="text" id="f-PIPELINE_CALLER_IDS" data-key="PIPELINE_CALLER_IDS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md.</div><div class="err" id="err-PIPELINE_CALLER_IDS"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-alerts">
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-alerts">I do it myself</button>
@@ -1086,7 +1086,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">Alert rules on VPN sign-ins from the source in VPN_LOG_SOURCE. Run again after changing VPN_LOG_SOURCE.</p>
   <p class="why">VPN sign-ins from an unexpected country, impossible travel or password spraying are early signs of a stolen account.</p>
   <dl class="meta"><dt>Command</dt><dd><code>estate-vpn</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra dashboard</dd><dt>Tools</dt><dd>az</dd></dl>
-  <div class="warnbox" data-pages="estate-vpn"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="estate-vpn"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_LOG_SOURCE">Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef<span class="key">VPN_LOG_SOURCE</span></label><select id="f-VPN_LOG_SOURCE" data-key="VPN_LOG_SOURCE" autocomplete="off"><option value="none" selected>none</option><option value="entra-signin">entra-signin</option><option value="fortigate-syslog">fortigate-syslog</option><option value="fortigate-cef">fortigate-cef</option></select><div class="help">entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center &gt; Overview &gt; License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.</div><div class="err" id="err-VPN_LOG_SOURCE"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ENTRA_APP">Entra enterprise app of the VPN (display name), entra-signin only<span class="key">VPN_ENTRA_APP</span></label><input type="text" id="f-VPN_ENTRA_APP" data-key="VPN_ENTRA_APP" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">entra-signin only. That source also needs ENTRA_SIGNIN_LOGS=yes (step estate-logs, Entra ID P1 or P2). The display name only: the rules filter on AppDisplayName.</div><div class="err" id="err-VPN_ENTRA_APP"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_OPTIONAL_RULES">Rules that are off by default to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)<span class="key">VPN_OPTIONAL_RULES</span></label><input type="text" id="f-VPN_OPTIONAL_RULES" data-key="VPN_OPTIONAL_RULES" value="" placeholder="out-of-hours,unmanaged-device" spellcheck="false" autocomplete="off"><div class="help">V-4 and V-5 are off by default (noisy). unmanaged-device needs VPN_LOG_SOURCE=entra-signin.</div><div class="err" id="err-VPN_OPTIONAL_RULES"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_FORWARDER_MACHINE">Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef<span class="key">VPN_FORWARDER_MACHINE</span></label><input type="text" id="f-VPN_FORWARDER_MACHINE" data-key="VPN_FORWARDER_MACHINE" value="" placeholder="/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1" spellcheck="false" autocomplete="off"><div class="help">The machine with Azure Monitor Agent that receives the FortiGate syslog (VPN.md).</div><div class="err" id="err-VPN_FORWARDER_MACHINE"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ALLOWED_COUNTRIES">Countries VPN sign-ins may come from (country names as Azure writes them, comma separated)<span class="key">VPN_ALLOWED_COUNTRIES</span></label><input type="text" id="f-VPN_ALLOWED_COUNTRIES" data-key="VPN_ALLOWED_COUNTRIES" value="" placeholder="United States" spellcheck="false" autocomplete="off"><div class="help">See the names in your data: HarnessSignin() | summarize count() by Country (VPN.md)</div><div class="err" id="err-VPN_ALLOWED_COUNTRIES"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ADMIN_USERS">VPN users whose every sign-in is reported (sign-in names, comma separated)<span class="key">VPN_ADMIN_USERS</span></label><input type="text" id="f-VPN_ADMIN_USERS" data-key="VPN_ADMIN_USERS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-VPN_ADMIN_USERS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_WORK_HOURS">Working hours for V-4, HH-HH in local time (V-4 is off by default)<span class="key">VPN_WORK_HOURS</span></label><input type="text" id="f-VPN_WORK_HOURS" data-key="VPN_WORK_HOURS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_WORK_HOURS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_UTC_OFFSET">Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)<span class="key">VPN_UTC_OFFSET</span></label><input type="text" id="f-VPN_UTC_OFFSET" data-key="VPN_UTC_OFFSET" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_UTC_OFFSET"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-vpn">
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-vpn">I do it myself</button>
@@ -1104,7 +1104,7 @@ chmod 600 harness/azure/setup.env</div>
   <p class="lead">A second identity, read only, used by the estate jobs in ESTATE_REPO alone.</p>
   <p class="why">The estate jobs need to read Azure and Entra settings. A separate read-only identity, trusted only by the harness repo, keeps that read away from product repos.</p>
   <dl class="meta"><dt>Command</dt><dd><code>core-reader</code></dd><dt>Rights needed</dt><dd>Owner on the subscription (role assignments); Global Administrator once, for the Entra read</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az, gh</dd><dt>Good to know</dt><dd>Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing.</dd></dl>
-  <div class="warnbox" data-pages="core-reader"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="core-reader"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-ESTATE_ENVIRONMENT">GitHub environment of the estate jobs<span class="key">ESTATE_ENVIRONMENT</span></label><input type="text" id="f-ESTATE_ENVIRONMENT" data-key="ESTATE_ENVIRONMENT" value="harness-estate" placeholder="harness-estate" spellcheck="false" autocomplete="off"><div class="err" id="err-ESTATE_ENVIRONMENT"></div></div></details>
   <div class="tabs" role="tablist" data-step="core-reader">
     <button type="button" role="tab" data-path="self" aria-controls="self-core-reader">I do it myself</button>
@@ -1279,7 +1279,7 @@ gh workflow run repo-watch.yml -R OWNER/APP</div></li><li>Full setup: the estate
   <p class="lead">Redeploys the GitHub part; core or notify too when their revision rose.</p>
   <p class="why"><strong>Why:</strong> A new harness release changes the rules, dashboards and sometimes core or notify. Azure goes first, then the bump pull request in each product repo, unless the release says otherwise.</p>
   <dl class="meta"><dt>Command</dt><dd><code>upgrade</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group; Owner on the resource group when the release changed core or notify</dd><dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install (<a href="#use-keep-setup-env">keep this file</a>)</dd><dt>Do first</dt><dd>Read &quot;Breaking changes&quot; and &quot;Upgrading from&quot; in harness/CHANGELOG.md for the new version; A clone of the harness at the new tag, with the install&#x27;s setup.env copied in (mode 600)</dd></dl>
-  <div class="warnbox" data-pages="upgrade"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it.</div>
+  <div class="warnbox" data-pages="upgrade"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it.</div>
   <h3>I do it myself</h3>
   <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
   
@@ -1297,7 +1297,7 @@ gh workflow run repo-watch.yml -R OWNER/APP</div></li><li>Full setup: the estate
   <p class="lead">Federated credential, GitHub environment and variables for one more repo, then github-alerts.</p>
   <p class="why"><strong>Why:</strong> Each product repo sends its rows with its own federated credential and variables; add-repo adds both without redeploying core or notify.</p>
   <dl class="meta"><dt>Command</dt><dd><code>add-repo</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; GitHub repo admin of the new repo</dd><dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install (<a href="#use-keep-setup-env">keep this file</a>)</dd><dt>Do first</dt><dd>Stage 1 merged in that repo; The install&#x27;s setup.env in this clone</dd></dl>
-  <div class="warnbox" data-pages="add-repo"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first.</div>
+  <div class="warnbox" data-pages="add-repo"><strong>Pages the on-call person.</strong> Pages the on-call owner through W-4, once per resource type it writes: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first.</div>
   <h3>I do it myself</h3>
   <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
   
@@ -1612,7 +1612,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -1642,8 +1642,8 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         "harness/azure/notify/modules/dcr-role.bicep",
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
-      "revision": 3,
-      "template_hash": "79c30dd0b1660258",
+      "revision": 4,
+      "template_hash": "2674094fdbc024fd",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -1656,7 +1656,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
         "Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers."
       ],
       "pages_w4": true,
@@ -1706,7 +1706,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
         "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there).",
         "A rerun writes the Activity Log export only when it differs (missing, another workspace, a category off); the plan says which. When it is written and W-4c (estate-alerts, export changed) exists, W-4c pages at call level (voice, SMS and e-mail)."
       ],
@@ -1735,8 +1735,8 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
       "template_files": [
         "harness/azure/github/alerts.bicep"
       ],
-      "revision": 3,
-      "template_hash": "3063643bce846464",
+      "revision": 4,
+      "template_hash": "41ff3d3d49afac46",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -1749,7 +1749,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -1821,8 +1821,8 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 4,
-      "template_hash": "5ea5c941766c4cfc",
+      "revision": 5,
+      "template_hash": "e193408b1309c497",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -1835,7 +1835,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -1903,8 +1903,8 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 5,
-      "template_hash": "dd3c7361989ca9a7",
+      "revision": 6,
+      "template_hash": "8573a8eb858d5314",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -1917,7 +1917,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -1968,7 +1968,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
         }
       ],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
         "Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing."
       ],
       "pages_w4": true,
@@ -2002,7 +2002,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource type it writes: this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -2035,7 +2035,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner once through W-4: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
+        "Pages the on-call owner through W-4, once per resource type it writes: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
       ],
       "pages_w4": true,
       "tools": [

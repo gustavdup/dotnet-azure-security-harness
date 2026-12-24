@@ -4,7 +4,7 @@
 # (github-alerts, github-dashboards); core and notify only when the step revision shipped in
 # setup-questions.json is higher than the one their deployment records (output stepRevision); the
 # Azure and Entra part (estate-*) is the team's and is never touched. It writes alert rules, so it pages
-# the on-call owner once through W-4: it says so before the plan. Contract: steps/_registry.sh.
+# the on-call owner through W-4 (once per resource type it writes): it says so before the plan. Contract: steps/_registry.sh.
 
 upgrade_revision() {  # upgrade_revision STEP: the deployed stepRevision output, or empty when there is none
   local v
@@ -46,7 +46,7 @@ cmd_upgrade() {
   done
   if [ -n "$pages" ]; then
     say ""
-    say "PAGES: this upgrade writes resources W-4 (monitoring changed) watches, so W-4 pages the on-call owner once"
+    say "PAGES: this upgrade writes resources W-4 (monitoring changed) watches, so W-4 pages the on-call owner (once per resource type written)"
     say "   (at W-4's level in alert-routes.yml: $(paging_rule_level W-4)). Writes that page:$(for s in $pages; do printf ' %s (%s)' "$s" "$(upgrade_pages_what "$s")"; done)."
     say "   Tell the on-call person before you apply."
   fi
