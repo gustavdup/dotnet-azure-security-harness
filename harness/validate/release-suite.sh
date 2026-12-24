@@ -21,7 +21,10 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PY=${PYTHON:-python3}
 # An absolute interpreter path: the tiers run from other folders.
 case "$PY" in */*) PY=$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY") ;; *) PY=$(command -v "$PY") ;; esac
-QUICK=0; JOBS=1; OUT=""; TIERS="T1,T2,T7,T8"; TIER_SET=0
+# T8 belongs to the Integrity add-on (harness/validate/sentinel): a core-only tree runs without it.
+SENTINEL="$ROOT/harness/validate/sentinel"
+QUICK=0; JOBS=1; OUT=""; TIERS="T1,T2,T7"; TIER_SET=0
+[ -d "$SENTINEL" ] && TIERS="$TIERS,T8"
 while [ $# -gt 0 ]; do
   case "$1" in
     --quick) QUICK=1 ;;
@@ -90,15 +93,19 @@ fi
 if want T8 && { [ "$QUICK" = 0 ] || [ "$TIER_SET" = 1 ]; }; then
   echo "== T8 sentinel canaries"
   t0=$SECONDS
-  "$PY" "$ROOT/harness/validate/sentinel/canaries/run_canaries.py" --code "$ROOT" --work "$OUT/t8" | tee "$OUT/t8.log"
+  if [ ! -d "$SENTINEL" ]; then
+    record T8 FAIL "the Integrity add-on is not installed here (no harness/validate/sentinel)"
+  else
+  "$PY" "$SENTINEL/canaries/run_canaries.py" --code "$ROOT" --work "$OUT/t8" | tee "$OUT/t8.log"
   code=${PIPESTATUS[0]}
-  (cd "$ROOT/harness/validate/sentinel" && "$PY" -m pytest -q -p no:cacheprovider tests) > "$OUT/t8-sandbox.log" 2>&1 || code=1
+  (cd "$SENTINEL" && "$PY" -m pytest -q -p no:cacheprovider tests) > "$OUT/t8-sandbox.log" 2>&1 || code=1
   sandbox=$(grep -E '(passed|failed|error|skipped)' "$OUT/t8-sandbox.log" | tail -1)
   case "$code" in
     0) record T8 PASS "$(tail -1 "$OUT/t8.log"); sandbox: ${sandbox:-no result} ($((SECONDS - t0)) s)" ;;
     2) record T8 FAIL "not run here: $(tail -1 "$OUT/t8.log") (T8 needs Linux, bubblewrap and Docker)" ;;
     *) record T8 FAIL "see $OUT/t8.log and $OUT/t8-sandbox.log" ;;
   esac
+  fi
 fi
 
 {

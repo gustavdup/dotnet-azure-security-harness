@@ -133,9 +133,23 @@ def test_bootstrap_base_without_sentinel_fails_base_predates_integrity(tmp_path)
     assert next(s for s in job()["steps"] if s.get("name") == "Fail on bootstrap")["run"].strip() == "exit 1"
 
 
-def test_release_suite_has_t8():
+def test_release_suite_has_t8_only_with_the_addon(tmp_path):
+    """T8 is the Integrity add-on's tier: present with harness/validate/sentinel, absent without it."""
+    import shutil
+    import subprocess
     t = (HARNESS / "validate" / "release-suite.sh").read_text()
-    assert "want T8" in t and "run_canaries.py" in t and 'TIERS="T1,T2,T7,T8"' in t
+    assert "want T8" in t and "run_canaries.py" in t and '[ -d "$SENTINEL" ] && TIERS="$TIERS,T8"' in t
+    head = t.split("while [ $# -gt 0 ]")[0]           # the tier defaults, before argument parsing
+    for with_addon in (True, False):
+        root = tmp_path / str(with_addon)
+        (root / "harness" / "validate").mkdir(parents=True)
+        if with_addon:
+            (root / "harness" / "validate" / "sentinel").mkdir()
+        script = root / "harness" / "validate" / "release-suite.sh"
+        script.write_text(head + 'echo "TIERS=$TIERS"\n')
+        out = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True).stdout
+        assert out.strip().endswith("T1,T2,T7,T8" if with_addon else "T1,T2,T7"), out
+        shutil.rmtree(root)
 
 
 def test_canary_patches_apply_to_this_tree(tmp_path):
