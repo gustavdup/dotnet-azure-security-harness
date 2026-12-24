@@ -199,8 +199,13 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,
                                     issue_labels_extra=issue_labels_extra, may_change=may_change, pr_labels=pr_labels)
+    # GitHub's list holds the head commit and the event counts the list (prclass.commits checks both).
+    listed = _f.repo(REPO)["pulls"][str(n)]["commits"]
+    if listed:
+        listed[-1]["sha"] = head
+    _f.save()
     ev = work / "event.json"
-    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body)))
+    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body, commits=len(listed))))
     results = work / "results"
     with env({"HARNESS_HOME": tree / "harness", "HARNESS_REPO_ROOT": repo, "HARNESS_RESULTS_DIR": results,
               "HARNESS_SI_FAKEGH": work / "gh.json", "GITHUB_REPOSITORY": REPO, "HARNESS_CENTRAL": "1" if central else "0",

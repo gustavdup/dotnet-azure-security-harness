@@ -62,7 +62,9 @@ def event(author="alice", atype="User", head_ref="fix/thing", base_ref="feature/
 
 def gh_for(commits, base_files, head_files, labeled_at="2026-12-24T10:05:00Z", runs=("2026-12-24T10:00:00Z",)):
     gh = Gh()
-    gh.routes[f"/repos/{REPO}/pulls/7/commits"] = commits
+    # GitHub's list always holds the head commit (prclass.commits checks it): the last one is HEAD.
+    gh.routes[f"/repos/{REPO}/pulls/7/commits"] = ([*commits[:-1], {**commits[-1], "sha": HEAD}]
+                                                   if commits and all(c.get("sha") != HEAD for c in commits) else commits)
     gh.routes[f"/repos/{REPO}/pulls/7"] = {"merge_commit_sha": MERGE, "mergeable": True}
     gh.routes[f"/repos/{REPO}/git/commits/{MERGE}"] = {"parents": [{"sha": BASE}, {"sha": HEAD}]}
     gh.routes[f"/repos/{REPO}/compare/{BASE}...feature/v4"] = {"status": "identical"}

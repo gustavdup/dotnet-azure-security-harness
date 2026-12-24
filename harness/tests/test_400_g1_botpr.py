@@ -466,7 +466,8 @@ def _link_pr(tmp_path, *, author="alice", author_type="User", head_ref="chore/li
             return {"status": "behind" if path.rsplit("...", 1)[1] in on_default else "diverged"}
         return real(method, path, *a, **k)
     f.request = request
-    ev = G.event(n, author, author_type, head_ref, "1" * 40, "2" * 40, body, commits=len(commits))
+    ev = G.event(n, author, author_type, head_ref, "1" * 40, commits[-1][0] if commits else "2" * 40, body,
+                 commits=len(commits))     # GitHub's list holds the head commit
     ev["pull_request"]["base"]["ref"] = base_ref
     if default_in_event:
         ev["repository"]["default_branch"] = "main"
