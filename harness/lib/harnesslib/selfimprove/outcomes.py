@@ -112,14 +112,12 @@ def parse_marker(body: str) -> tuple[str, dict] | None:
 
 def records(gh, repo: str, number: int, writers) -> list[tuple[str, dict]]:
     """The harness's outcome records on an issue or pull request (comments by anyone else are ignored)."""
-    out = []
-    for c in gh.paginate(f"/repos/{repo}/issues/{int(number)}/comments"):
-        if str((c.get("user") or {}).get("login", "")) not in writers:
-            continue
-        parsed = parse_marker(c.get("body", ""))
-        if parsed:
-            out.append(parsed)
-    return out
+    found = [(c, p) for c in gh.paginate(f"/repos/{repo}/issues/{int(number)}/comments")
+             if str((c.get("user") or {}).get("login", "")) in writers and (p := parse_marker(c.get("body", "")))]
+    from .ghfacts import edit_times
+    edited, unknown = edit_times(gh, [c for c, _ in found])
+    # Edited after the harness wrote it, or not known (R2): not the harness's record any more.
+    return [p for c, p in found if int(c.get("id") or 0) not in edited and int(c.get("id") or 0) not in unknown]
 
 
 def _has(recs, kind: str, **match) -> bool:

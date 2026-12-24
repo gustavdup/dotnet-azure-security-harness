@@ -219,8 +219,7 @@ def scope_check(step, f: ghfacts.Facts) -> tuple[tuple[str, list] | None, str]:
         return None, "the detector's scope record could not be read, so the scope stays as it is"
     if str((c.get("user") or {}).get("login", "")) not in step.writers:
         return None, "the detector's scope record is not the harness's, so the scope stays as it is"
-    created, updated = str(c.get("created_at") or ""), str(c.get("updated_at") or "")
-    if not created or updated != created:
+    if rec.edited:
         return None, ("the detector's scope record was edited after the harness wrote it, so the scope stays as it "
                       "is (the next scan writes a new record)")
     paths = scope_paths(str(c.get("body") or ""))
@@ -297,8 +296,8 @@ def stale_reason(step, f: ghfacts.Facts, forced: bool = False, legacy_ok: bool =
         was = rec.fields.get("version") if rec is not None else ""
         return "harness_version", (f"the plan was made for harness {was}" if was else
                                    "the plan was made before plans recorded their harness version") + f"; this is {cur or 'unknown'}"
-    stop = ghfacts.last(f.records, "stop", "start", "resume", "replan")
-    if stop is not None and stop.kind == "stop" and stop.fields.get("reason") in PLAN_STOPS and (made is None or stop.at > made):
+    stop = ghfacts.stop_record(f.records)
+    if stop is not None and stop.fields.get("reason") in PLAN_STOPS and (made is None or stop.at > made):
         return "plan_stop", f"the task stopped on this plan ({stop.fields.get('reason')})"
     days = max_age_days(step.settings)
     if made is not None and step.now - made > timedelta(days=days):
@@ -353,16 +352,22 @@ def wall_reset(f: ghfacts.Facts) -> bool:
     wall time counts from this resume (SI-13): the last re-plan came after the last work start, its plan
     text differs from the plan it replaced (hash), and the go-ahead was given after it was published
     (go_ahead_problem, checked before any start). A re-plan that gave the same plan back resets nothing,
-    so asking for one again and again cannot move the wall limit."""
+    so asking for one again and again cannot move the wall limit.
+    The plan it replaced is the hash of the last plan record before the re-plan (the re-plan record's
+    old= only when there is none). With nothing to compare with, or for a re-plan because the issue had no
+    plan (a person blanked the plan section of a started task, R2), nothing resets. An edited re-plan or
+    plan record does not count (ghfacts.trusted)."""
     from . import issues
     rp = ghfacts.last(f.records, "replan", "start", "resume")
-    if rp is None or rp.kind != "replan":
+    if rp is None or rp.kind != "replan" or rp.fields.get("reason") == "no_plan":
         return False
     body = f.issue.get("body") or ""
     if not issues.has_plan(body):
         return False
+    before = [r for r in f.records if r.kind == "plan" and r.at < rp.at and r.fields.get("hash")]
+    old = str(before[-1].fields["hash"] if before else rp.fields.get("old") or "")
     now = plan_hash(issues.split_sections(body)[1].get(issues.PLAN_SECTION) or "")
-    return bool(now) and now != str(rp.fields.get("old") or "")
+    return bool(now) and bool(old) and now != old
 
 
 # ------------------------------------------------------------------ the step
@@ -416,6 +421,10 @@ def run(step, n: int, event: dict) -> dict:
         return out
     if names.LABEL_SNOOZE in f.labels or names.LABEL_WONTFIX in f.labels:
         out["why"] = "snoozed or dismissed"
+        return out
+    from .controller import edited_stop
+    if edited_stop(step, f, out):
+        # An edited harness record (R2): the task stops first; no re-plan runs on records nobody can trust.
         return out
     login = str(person.get("login") or "")
     if trigger == "command":

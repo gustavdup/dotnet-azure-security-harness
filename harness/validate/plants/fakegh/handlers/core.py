@@ -187,8 +187,9 @@ def create_comment(f, p, body, q):
     if not r or p["number"] not in r["issues"]:
         return _nf()
     cid = f.new_id()
-    c = {"id": cid, "issue_number": int(p["number"]), "body": (body or {}).get("body", ""), "user": f.user(),
-         "created_at": f.now(), "updated_at": f.now(), "author_association": (body or {}).get("_association", "NONE")}
+    c = {"id": cid, "node_id": f"fakecomment:{cid}", "issue_number": int(p["number"]), "body": (body or {}).get("body", ""),
+         "user": f.user(), "created_at": f.now(), "updated_at": f.now(),
+         "author_association": (body or {}).get("_association", "NONE")}
     r["comments"][str(cid)] = c
     _event(f, r, p["number"], "commented", comment_id=cid)
     return 201, c
@@ -206,8 +207,18 @@ def update_comment(f, p, body, q):
     if not c:
         return _nf()
     c["body"] = (body or {}).get("body", c["body"])
-    c["updated_at"] = f.now()
+    # As GitHub: updated_at moves on any change (also hiding, see c1_graphql minimizeComment); GraphQL
+    # lastEditedAt only on a text edit.
+    c["updated_at"] = c["_last_edited_at"] = f.now()
     return 200, c
+
+
+def delete_comment(f, p, body, q):
+    """As GitHub: the comment is gone from the comments API (anyone with write access may delete it)."""
+    r = _repo(f, p)
+    if not r or r["comments"].pop(p["id"], None) is None:
+        return _nf()
+    return 204, None
 
 
 def timeline(f, p, body, q):
@@ -339,6 +350,7 @@ ROUTES = [
     ("POST", R + "/issues/{number}/comments", create_comment),
     ("GET", R + "/issues/comments/{id}", get_comment),
     ("PATCH", R + "/issues/comments/{id}", update_comment),
+    ("DELETE", R + "/issues/comments/{id}", delete_comment),
     ("GET", R + "/issues/{number}/timeline", timeline),
     ("GET", R + "/labels", list_repo_labels),
     ("POST", R + "/labels", create_repo_label),

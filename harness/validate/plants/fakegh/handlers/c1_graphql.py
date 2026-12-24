@@ -43,6 +43,35 @@ def edits(f, v, q):
     return 200, {"data": {"repository": {"issue": {"userContentEdits": {"nodes": nodes}}}}}
 
 
+def _comment_by_node(f, node):
+    if not str(node).startswith("fakecomment:"):
+        return None
+    cid = str(node)[len("fakecomment:"):]
+    for r in f.state["repos"].values():
+        if cid in r["comments"]:
+            return r["comments"][cid]
+    return None
+
+
+def comment_edits(f, v, q):
+    """nodes(ids:) { ... on IssueComment { databaseId lastEditedAt } }: null lastEditedAt when the text was
+    never edited (a hidden comment has a later updated_at but no edit)."""
+    out = []
+    for node in v.get("ids") or []:
+        c = _comment_by_node(f, node)
+        out.append({"databaseId": int(c["id"]), "lastEditedAt": c.get("_last_edited_at")} if c else None)
+    return 200, {"data": {"nodes": out}}
+
+
+def minimize(f, v, q):
+    """minimizeComment (hide): the text stays; GitHub moves updated_at, not lastEditedAt."""
+    c = _comment_by_node(f, v.get("id"))
+    if not c:
+        return 200, {"errors": [{"message": "Could not resolve to a node"}]}
+    c["updated_at"], c["_minimized"] = f.now(), True
+    return 200, {"data": {"minimizeComment": {"minimizedComment": {"isMinimized": True}}}}
+
+
 def pr_id(f, v, q):
     r = _repo(f, v)
     pr = r and r["pulls"].get(str(v.get("number")))
@@ -68,6 +97,8 @@ def draft(f, v, q):
 
 
 GRAPHQL = [
+    ("lastEditedAt", comment_edits),
+    ("minimizeComment", minimize),
     ("userContentEdits", edits),
     ("markPullRequestReadyForReview", ready),
     ("convertPullRequestToDraft", draft),

@@ -391,7 +391,9 @@ the stop), `ready_refused` (GitHub refused to mark the pull request ready or put
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
-SEC6-3). What a person does next: raise a limit with a raise label, give a new
+SEC6-3), `record_edited` (a harness record comment on the issue was edited after the harness wrote it;
+the stop names each comment, see section 7, "Edited harness comments are not trusted"; no label lifts
+it), `record_missing` (the label timeline shows a record comment that was deleted; the same). What a person does next: raise a limit with a raise label, give a new
 go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
@@ -518,10 +520,11 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
    started before resumes: its attempts, review rounds, spend and minutes count on from the first
    start, as for a retry. Wall time (`wall_hours`) counts from this resume, but only when a person's
    go-ahead given after the new plan was published starts it and the new plan's text differs from
-   the plan it replaced (the `replan` record keeps the old plan's hash; the `resume` record then says
-   `wall=reset`). A re-plan that gives the same plan back, a start by the start policy and a plain
-   retry by a go-ahead (no re-plan) reset nothing, so asking for new plans again and again cannot
-   move the wall limit.
+   the plan it replaced (the hash in the last `plan` record before the re-plan, else the one the
+   `replan` record keeps; the `resume` record then says `wall=reset`). A re-plan that gives the same
+   plan back, a re-plan because the plan section was emptied (`no_plan`), a start by the start policy
+   and a plain retry by a go-ahead (no re-plan) reset nothing, so asking for new plans again and again
+   cannot move the wall limit. An edited `replan` or `plan` record counts as absent (section 7).
 
 Nothing is re-planned while work runs or a task pull request is open: a go-ahead then carries on in
 the pull request with the plan it has (as before), and for a new plan a person closes the pull
@@ -586,6 +589,49 @@ quarantined test only.
   The file must be plain ASCII with no coding comment, since pip re-reads a file in the encoding a
   coding comment names. The locked `harness/bin/req-check.sh` applies the same rules before every
   `pip install -r` in the harness workflows and in `setup-job.sh`.
+- **Edited harness comments are not trusted.** The task's state (starts, resumes, re-plans, stops,
+  spend, attempts, reviews) lives in the harness bot's record comments on the task issue. Anyone with
+  write access can edit a comment, and its author stays the bot. A record comment counts as edited when
+  GitHub's GraphQL `lastEditedAt` is set; `updated_at` is only the hint that makes the harness ask
+  (GitHub also moves it when a comment is hidden, which needs only Triage access and changes no text, so
+  a hidden record is not an edit). An edited record never lowers a limit or lifts a stop: an edited
+  start, resume or re-plan resets nothing (spend, attempts, wall time and the stop before it hold; an
+  edited start that is the task's only start still counts as started, and as an automatic start for the
+  global counters), an edited stop stays a stop, an edited ready, plan or Dependabot record counts as
+  absent, and an edited usage, attempt or review record keeps its place with what it says now (the
+  harness does not read an edited comment's earlier text back). The task stops with `record_edited`:
+  the next step writes that stop with a link to each edited comment, labels `harness-needs-human`, and
+  the push job pushes nothing. No go-ahead, raise label or `/replan` lifts it, and no stop before it
+  comes back, since the edit may have erased a stop or lowered a figure; a person takes the task over.
+  When GitHub gives no answer about an edit (GraphQL refused), the step does nothing and writes nothing
+  (`record_unverified`, shown in the step's output): the next run asks again.
+- **Deleted harness comments are found too.** Deleting a record comment also needs write access, and
+  the comments API keeps no trace of it, but the label timeline (which nobody can edit or delete) does.
+  When the harness put `harness-needs-human` on and no harness login took it off since, a stop record
+  from that time must be there; and the harness puts `harness-working` on once for each start or resume
+  record. Either one failing stops the task with `record_missing` (handled as `record_edited`). The
+  harness writes each stop, start and resume record before the label that goes with it, so a write that
+  fails between the two never looks like a deleted record. Every usage record carries the running
+  totals of spend and minutes (`cum=`, `cmin=`) and every review record its round, and each stop and
+  resume record carries all three: the largest wins, so deleting usage or review comments lowers
+  nothing a later record (or the label rules) can show; only usage written after the newest stop or
+  resume can be lost by deleting it. The push job refuses a `harness-working` label that someone other
+  than the harness put on, and says so once on the issue.
+- **Which logins count as the harness.** Records and labels count only from a harness identity: the
+  workflow token's `github-actions[bot]` and the harness App's bot login (`HARNESS_SI_WRITER_LOGINS`).
+  `github-actions[bot]` is also the identity of any workflow run's job token, so a write collaborator
+  who pushes a branch whose own workflow posts a comment or adds a label with its job token writes as
+  that bot. Such a record is never "edited" and these rules do not catch it; only records written with
+  the App key from the protected environment would hold against a write collaborator. This is outside
+  what R2 covers.
+- **Starting again after either stop**: a person closes the issue as completed; if the detector still
+  finds the problem, it opens a new issue with fresh records. (A write collaborator could close the
+  issue anyway, so these rules give nobody new reach.) The same rules keep an edited outcome record and
+  an edited scope record from counting. A re-plan because the plan section of a started task was
+  emptied (reason `no_plan`) never resets the wall time either. Not covered: an edited usage record that
+  is the newest one, in the global daily and monthly spend counters and in the text roles' budget
+  before the start (the task itself stops), and a deleted record that leaves no label behind (for
+  example the newest usage record).
 - **What ships in the harness image** is decided by the locked Dockerfile and ignore files
   (`.dockerignore`, `*.dockerignore`, every Dockerfile in the harness repo are agent-locked), and the
   release (and the gate's image build) compares the built image with the source tree: exactly the
