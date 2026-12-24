@@ -207,7 +207,6 @@ Two weakening rules are new in beta.5:
   - a new line that does not name every owner of the base (it may override an earlier line);
   - the file deleted, or 3 MB or more (GitHub does not load it);
   - a new CODEOWNERS where GitHub looks first, if it is weaker than the file it replaces.
-  - a line with an escaped space (`\ `) added, changed or removed. GitHub's docs say an escaped space in a path is not supported, so the check does not read the owners of such a line and treats any change to it as a hit.
 
 Analyser files, `NuGet.Config`, `.npmrc` and the other build settings are not on the list yet (beta.6).
 
@@ -219,12 +218,7 @@ An agent pull request fails when the test rules of the weakening check find any 
 - a skip added (`skip_added`);
 - a test attribute rebound or qualified with another namespace (`test_alias_added`, `test_attribute_changed`);
 - an `#if` or `#define` added to a test source (`conditional_added`);
-- a project or test-run setting that can leave tests out (`test_build_changed`). This covers:
-  - a `.sln` or `.slnx` that loses a line;
-  - any change to a `conftest.py`;
-  - a `pytest_plugins` assignment added or changed in any Python file;
-  - any change to a module that the base names in `pytest_plugins`;
-  - any change to the pytest settings: `pytest.ini`, `.pytest.ini`, `[pytest]` and `[testenv*]` in `tox.ini`, `[tool:pytest]` and `[options.entry_points]` in `setup.cfg`, and `[tool.pytest*]`, `[tool.tox]` or a `pytest11` entry point in `pyproject.toml`.
+- a project or test-run setting that can leave tests out (`test_build_changed`). This covers a `.sln` or `.slnx` that loses a line, any change to a `conftest.py`, and any change to the pytest settings (`pytest.ini`, `[tool.pytest*]` in `pyproject.toml`, `[tool:pytest]` in `setup.cfg`, `[pytest]` in `tox.ini`).
 
 This is a pattern scan of the source. Group 2 never runs, collects or imports tests (Q6), so a test can still be hidden in ways a scan cannot see, for example a parameter list emptied through a name. Only PR-06's run catches those. Whether the tests pass is still PR-06's job. A person's or Dependabot's pull request passes this check: PR-06 and review cover them.
 

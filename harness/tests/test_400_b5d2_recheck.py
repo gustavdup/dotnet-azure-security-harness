@@ -84,6 +84,20 @@ def test_r2_plugin_package_in_a_src_layout(tmp_path):
     assert "test_build_changed" in rules(tmp_path, base, head)
 
 
+def test_r2_plugin_module_named_by_an_unchanged_base_test_module(tmp_path):
+    mod = 'pytest_plugins = ["helpers.collect"]\n\n' + T_BASE
+    base = {T: mod, "helpers/collect.py": "X = 1\n"}
+    head = {T: mod, "helpers/collect.py": PLUGIN}
+    assert "test_build_changed" in rules(tmp_path, base, head)
+    assert basetests(tmp_path / "bt", base, head) == {"INT-BASETESTS": "FAIL"}
+
+
+def test_r2_twin_module_not_named_by_any_test_module(tmp_path):
+    base = {T: T_BASE, "helpers/collect.py": "X = 1\n"}
+    head = {T: T_BASE, "helpers/collect.py": "X = 2\n"}
+    assert "test_build_changed" not in rules(tmp_path, base, head)
+
+
 def test_r2_twin_helper_module_not_a_plugin(tmp_path):
     conf = 'pytest_plugins = ["tests.plugin"]\n'
     base = {"tests/conftest.py": conf, "tests/plugin.py": "X = 1\n", "tests/helpers.py": "Y = 1\n"}

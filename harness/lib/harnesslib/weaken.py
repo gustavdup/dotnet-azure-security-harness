@@ -1156,10 +1156,15 @@ def _rule_py_test_config(rel, base, head, out):
 
 def _plugin_files(base_root: Path, changed: set) -> dict:
     """Recheck R2: repo path -> the file that loads it, for every module the base names in `pytest_plugins`
-    (in any conftest.py of the base, or in a changed Python file)."""
+    (in any conftest.py or Python test file of the base, or in a changed Python file)."""
     root = Path(base_root)
-    sources = [p for p in root.rglob("conftest.py") if p.is_file() and ".git" not in p.parts]
-    sources += [root / c for c in changed if str(c).endswith(".py") and (root / c).is_file()]
+    sources = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        if ".git" in p.parts or not p.is_file():
+            continue
+        if p.name == "conftest.py" or _is_test_file(rel) or rel in changed:
+            sources.append(p)
     out = {}
     for f in sources:
         try:
@@ -1765,9 +1770,10 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
             total_h += ch
             if ch < cb:
                 fewer.append(rel)
+    plain = {str(c) for c in changed if agentpaths.norm(str(c)) is not None}
     try:
-        loaded = _plugin_files(Path(base_root), {str(c) for c in changed})
-        for rel in sorted(str(c) for c in changed):
+        loaded = _plugin_files(Path(base_root), plain)
+        for rel in sorted(plain):
             hit = next((m for m in loaded if rel == m or rel.endswith("/" + m)), None)
             if hit:
                 out.append(Weakening("test_build_changed", rel, f"a pytest plugin {loaded[hit]} loads changed (its "
@@ -1775,7 +1781,7 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
     except OSError:
         pass
     try:
-        _gitleaks_default_ids_reused(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
+        _gitleaks_default_ids_reused(Path(base_root), Path(head_root), plain, out)
     except (OSError, _Unreadable):  # an unreadable file is reported above
         pass
     try:
