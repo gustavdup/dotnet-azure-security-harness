@@ -38,6 +38,7 @@ WRITE_PERMISSIONS = ("admin", "maintain", "write")
 
 RULES = """You are working on issue #{issue} in {repo} for the security harness.
 - Follow the plan in the issue. Change only what the issue's category allows ({category}).
+  A collapsed block "Earlier plans" holds plans that were replaced: never follow them.
 - A failing check is fixed in the code, never in the check: do not add suppressions, baseline
   entries, skips or allowlist lines, do not delete or weaken tests, do not lower a rollout mode.
 - Do not edit workflows, .github/, .harness/, AGENTS.md, CLAUDE.md or other agent-locked files:

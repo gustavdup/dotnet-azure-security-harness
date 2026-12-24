@@ -163,7 +163,8 @@ def test_an_agent_added_scan_is_a_notice_in_the_harness_repo_only(monkeypatch, t
 def test_review_and_plan_prompts_do_not_pin_the_agent_added_date_to_their_own_day():
     from harnesslib.selfimprove import roles
     f = {"window_added": "2027-01-10", "window_date": "2027-03-07", "repo": "acme/app", "target_repo": "acme/app",
-         "category": "new-gate", "risk": "high", "allowed_paths": "src/**", "attempt": "2"}
+         "category": "new-gate", "risk": "high", "allowed_paths": "src/**", "attempt": "2",
+         "registry_rules": roles.registry_rules(["src/**"])}
     review = " ".join(roles.instructions("review", f).split())
     assert "or the day before" not in review
     assert "no later than 2027-01-10" in review and "keeps its added date" in review

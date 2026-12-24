@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from harnesslib import botpr
-from harnesslib.selfimprove import controller, ghfacts, issues, names
+from harnesslib.selfimprove import controller, ghfacts, issues, names, replan
 from harnesslib.selfimprove.model import Evidence, Signal
 
 HARNESS = Path(__file__).resolve().parents[1]
@@ -166,8 +166,10 @@ def test_fix5_1_a_new_agent_route_rewrites_scope_plan_and_title_and_asks_the_rol
     assert botpr.plan_paths_from_body(body) == NEW_PATHS
     assert "- May change: `.github/workflows/code-scan-extra.yml`, `harness/CHANGELOG.md`" in body
     assert not issues.has_plan(body) and issues.PLAN_MISSING in body
-    assert "cannot be fixed inside the allowed paths" not in body and "review_issue" not in body.split("## Evidence")[0]
-    assert "Add a scan workflow of its own." in body and "Suggestion:" not in body
+    live = replan.without_history(body)                # the old plan stays only in the collapsed history (SI-13)
+    assert "cannot be fixed inside the allowed paths" not in live and "review_issue" not in live.split("## Evidence")[0]
+    assert "cannot be fixed inside the allowed paths" in replan.split_history(issues.split_sections(body)[1][issues.PLAN_SECTION])[1][0]
+    assert "Add a scan workflow of its own." in body and "Suggestion:" not in live
     assert w.r["issues"][str(n)]["title"] == "Coverage: 40 lang-x files have no code scanning"
     assert names.LABEL_GO_AHEAD not in w.labels(n)
     assert task["retry_roles"] is True                 # the plan roles run again on this scan

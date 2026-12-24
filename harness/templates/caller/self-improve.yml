@@ -39,7 +39,7 @@ on:
   issues:
     types: [labeled]          # harness-go-ahead, harness-raise:*, harness-improve, si:snooze, si:wontfix
   issue_comment:
-    types: [created]          # /snooze and /wontfix
+    types: [created]          # /snooze, /wontfix and /replan
   # Agent pull requests (pull_request_target) come through self-improve-pr.yml, never this file: GitHub
   # blocks that event in public repositories by default, and a blocked run fails to start as a whole.
 

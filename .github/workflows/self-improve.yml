@@ -20,7 +20,7 @@
 # own `on:` in the harness repo): the weekly scan; a finished gate run (an agent pull request's
 # attempt is judged; a red Dependabot pull request becomes a dependency-fix task); a red scheduled
 # or main run (a check that reported ERROR); labels on issues (the go-ahead, the two raise labels, a
-# person's harness-improve request, snooze and dismiss); /snooze and /wontfix comments; and by hand.
+# person's harness-improve request, snooze and dismiss); /snooze, /wontfix and /replan comments; and by hand.
 # pull_request_target (agent pull requests: the guard that approves held workflow runs of a
 # cloud-agent pull request, the outcome of a closed one, a rollback) comes only through the separate
 # self-improve-pr.yml, which calls this file: GitHub blocks that event in public repositories unless
@@ -139,7 +139,7 @@ concurrency:
   group: >-
     self-improve-${{
     ((github.event_name == 'issues' && !contains(fromJSON('["harness-go-ahead","harness-raise:attempts","harness-raise:budget","harness-improve","si:snooze","si:wontfix"]'), github.event.label.name))
-    || (github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/snooze') && !startsWith(github.event.comment.body, '/wontfix'))
+    || (github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/snooze') && !startsWith(github.event.comment.body, '/wontfix') && !startsWith(github.event.comment.body, '/replan'))
     || (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name != 'si-rollback' && !startsWith(github.event.label.name, 'si-reject:'))
     || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'failure' && !startsWith(github.event.workflow_run.head_branch, 'harness-si/') && !startsWith(github.event.workflow_run.head_branch, 'copilot/')))
     && format('none-{0}', github.run_id)
@@ -539,8 +539,14 @@ jobs:
         run: case "$RC" in 0|4) exit 0 ;; *) exit "${RC:-2}" ;; esac
 
   si-triage:
+    # Also on a go-ahead (route resume) and a /replan comment (route replan): the re-plan step (SI-13)
+    # makes the plan again when it is stale, before si-roles, so the plan role and si-publish run as for
+    # a new issue (plan role only) and si-decide then reads the new plan. No AI and no environment here:
+    # who asked is checked first (the go-ahead's rules).
     needs: [si-switch, si-detect]
-    if: always() && needs.si-switch.outputs.enabled == 'on' && needs.si-detect.outputs.signals == 'true'
+    if: >-
+      always() && needs.si-switch.outputs.enabled == 'on'
+      && (needs.si-detect.outputs.signals == 'true' || contains(fromJSON('["resume","replan"]'), needs.si-switch.outputs.route))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -548,8 +554,9 @@ jobs:
       packages: read         # pull the harness image when its package is private
       actions: read
       issues: write          # open or update one issue per root cause
+      pull-requests: read    # the re-plan step reads the task facts (the task pull request)
     outputs:
-      issues: ${{ steps.triage.outputs.issues }}
+      issues: ${{ steps.triage.outputs.issues || steps.replan.outputs.issues }}
     steps:
       - # The settings are read from the default branch only (plan 3.3): never a pull request's.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -594,11 +601,13 @@ jobs:
             echo "HARNESS_SI_ROWS=$RUNNER_TEMP/si-rows.jsonl"; echo "HARNESS_SI_EVENTS=$RUNNER_TEMP/si-rows.jsonl"; } >> "$GITHUB_ENV"
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.si-detect.outputs.signals == 'true'
         with:
           name: si-signals
           path: ${{ runner.temp }}/si
       - name: Triage (ignores, accepted gaps, dedupe, cooldown, issues per run; open or update the issues)
         id: triage
+        if: needs.si-detect.outputs.signals == 'true'
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: |
@@ -609,7 +618,20 @@ jobs:
           issues=$(jq -c '[.tasks[] | select((.new or .retry_roles) and (.issue_only | not)) | .issue_number]' "$RUNNER_TEMP/si/tasks.json")
           [[ "$issues" =~ ^\[[0-9,]*\]$ ]] || { echo "::error title=self-improve::unexpected task list"; exit 2; }
           if [ "$issues" != "[]" ]; then echo "issues=$issues" >> "$GITHUB_OUTPUT"; fi
+      - # A go-ahead or /replan on a stale plan (SI-13, SELF-IMPROVEMENT.md "Re-planning"): the old plan
+        # moves to the issue's earlier plans, the go-ahead is taken off, and issues=[N] runs the plan role.
+        name: Re-plan (a go-ahead or /replan on a stale plan)
+        id: replan
+        if: contains(fromJSON('["resume","replan"]'), needs.si-switch.outputs.route)
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          N: ${{ needs.si-switch.outputs.issue }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/si"
+          python -m harnesslib self-improve replan --issue "$N" --out "$RUNNER_TEMP/si/tasks.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.triage.outcome == 'success' || steps.replan.outcome == 'success'
         with:
           name: si-tasks
           path: ${{ runner.temp }}/si/tasks.json
@@ -780,7 +802,10 @@ jobs:
           jq '{left_usd: (.budget_left_usd // 0)}' "$RUNNER_TEMP/si/task.json" > "$RUNNER_TEMP/budget.json"
           export SI_BUDGET_FILE="$RUNNER_TEMP/budget.json"
           worst=0
+          # A re-plan (SI-13) runs the plan role only; a new issue all three.
+          roles=$(jq -r '(.roles // ["create_issue","review_issue","plan"]) | join(" ")' "$RUNNER_TEMP/si/task.json")
           for role in create_issue review_issue plan; do
+            case " $roles " in *" $role "*) ;; *) continue ;; esac
             wd=()
             [ "$role" != plan ] || wd=("$RUNNER_TEMP/read")
             bash "$HARNESS_HOME/bin/ai-role.sh" "$role" "$RUNNER_TEMP/si/task.json" "$RUNNER_TEMP/out/$role.json" "${wd[@]}"
@@ -961,7 +986,8 @@ jobs:
     needs: [si-switch, si-triage, si-publish]
     if: >-
       always() && needs.si-switch.outputs.enabled == 'on'
-      && (needs.si-triage.outputs.issues != '' || needs.si-switch.outputs.route == 'resume')
+      && (needs.si-triage.outputs.issues != '' || contains(fromJSON('["resume","replan"]'), needs.si-switch.outputs.route))
+      && needs.si-triage.result != 'failure' && needs.si-triage.result != 'cancelled'
       && needs.si-publish.result != 'failure' && needs.si-publish.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

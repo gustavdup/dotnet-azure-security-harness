@@ -28,6 +28,31 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `FROM scratch` today, so the job has nothing to update until the image gains a base image. HX-VERSIONS
   shows a docker job whose Dockerfiles are all `FROM scratch` as "nothing to update" (not tracked)
   instead of failing it for having no run; a run that exists and failed still fails.
+- **Re-planning** (SI-13, SELF-IMPROVEMENT.md "Re-planning"): every plan the harness publishes is
+  recorded with the harness version and the commit it was made for. A person's go-ahead makes a new
+  plan, before any code runs, when the plan was made for another harness version, the task stopped on
+  it because the AI changed nothing or the guard refused the change, the plan is older than
+  `plan_max_age_days`, the detector's latest scan names another scope, or there is no plan. The old
+  plan stays on the issue in a collapsed "Earlier plans" block that the code role does not follow, the
+  scope the detector saw last is applied, and the go-ahead is taken off (it was for the old plan).
+  Only the plan role runs, in the go-ahead's own run.
+- **`/replan`**: a comment on a task issue asks for a new plan at any time, also for a plan a person
+  wrote. The same people who may give the go-ahead may ask; anyone else gets a reply (one a day each)
+  and a misuse row. Each comment counts once, so a re-run of an old run does nothing.
+- **Re-planning keeps the counts and the gates**: a task that had started resumes on its new plan
+  (attempts, review rounds, spend and minutes count on from the first start; wall time counts from
+  the resume only when a person's go-ahead after the published new plan starts it and the plan text
+  changed, so a re-plan that gives the same plan back, a policy start or a plain retry resets
+  nothing); only a go-ahead given
+  after the new plan was published starts it; a scope record comment edited after the harness wrote
+  it is not used; a go-ahead with the task pull request open carries on there with the current plan.
+  `si-triage` now holds `pull-requests: read` (the re-plan step reads the task pull request).
+- **A stop is lifted only by what lifts it**: the stop record decides, not the `harness-needs-human`
+  label, so taking the label off no longer lets a go-ahead start a stopped task afresh.
+- **The plan role gets the issue's scope and the agent-added registry rules**: the `May change:` line
+  the guard holds the change to (not only the detector's paths), and the registry's file, sections,
+  keys and dates, with whether the scope includes the registry. A plan for a new scan or rule now
+  plans its registry entry, or says that the registry is outside the scope.
 
 ### Fixed
 
@@ -173,6 +198,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **The local hook needs Gitleaks 8.25 or later** (was 8.19): its rules use `[[allowlists]]` and the
   vendored default rules ask for 8.25. An older Gitleaks prints the loud "not checked" warning and lets
   the commit through, as before for a version the hook cannot drive.
+- **A go-ahead on a stale plan makes a new plan instead of starting work** (SI-13). Before, a go-ahead
+  after a `no_change` stop ran the code role again on the same plan, which the AI could not follow.
+  Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
+  policy `never`). A plan a person wrote is still retried as it is.
 
 ### Since beta.4
 
@@ -228,13 +257,20 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    runs `setup.sh core` first, or `setup.sh upgrade`, which redeploys core because its revision rose.
    `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
    github-dashboards` alone does not.
-8. Run `harness/bin/install-hooks.sh --target .` from the beta.5 release tree and commit `.githooks/`:
+8. Every plan written before this release counts as made for another harness version, so the next
+   go-ahead on a task that has not finished makes its plan again. For a task the detector opened
+   before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
+   records the scope the detector names now (for a new scan workflow, with its agent-added registry
+   entry), and the re-plan applies it. Without it the new plan keeps the old scope.
+9. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
+   plan may be.
+10. Run `harness/bin/install-hooks.sh --target .` from the beta.5 release tree and commit `.githooks/`:
    `.githooks/gitleaks.toml` is now one merged file (the old copy extends the default rules with
    their path skips). Developers update Gitleaks to 8.25 or later. Then check the first pull request
    for PR-04 findings in files that were skipped by name before: remove a committed `node_modules`
    from git (`npm ci` restores it), and move a real secret out; a false positive in a library or lock
    file goes to the harness owner.
-9. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
+11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

@@ -294,7 +294,8 @@ STOP_WORDS = {
     StopReason.CONFIRMATION_RED.value: "the full gate on the ready pull request was red twice",
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
-    StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
+    StopReason.NO_CHANGE.value: ("the AI changed no file (its answer is quoted below); a go-ahead given after the stop "
+                                 "makes a new plan first (a plan a person wrote is retried as it is)"),
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
     StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
@@ -554,8 +555,9 @@ def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
     issue = step.reader.request("GET", f"/repos/{step.repo}/issues/{n}") or {}
     recs = ghfacts.records(step.reader, step.repo, n, step.writers)
     left = max(round(float(lim.budget_usd) - ghfacts.usage_of(recs).usd, 4), 0.0)
+    begun = ghfacts.last(recs, "start", "replan")       # a re-plan whose plan role failed counts as not begun
     retry = (not signal.issue_only and issue.get("state") == "open" and left > 0
-             and ghfacts.last(recs, "start") is None and not issues.has_plan(issue.get("body") or ""))
+             and (begun is None or begun.kind == "replan") and not issues.has_plan(issue.get("body") or ""))
     return left, retry
 
 
@@ -635,10 +637,15 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
     _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
             remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     extra = _unjudged_attempts(step, f) if kind == "resume" else ""
+    from . import replan
+    wall = "reset" if kind == "resume" and by.startswith("go-ahead:") and replan.wall_reset(f) else None
+    if wall:
+        extra += (" It resumes on a new plan a person approved: wall time counts from now; attempts, review rounds, "
+                  "spend and minutes count on from the first start.")
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}." + extra, by=by, engine=spec.engine,
-                   run=ghfacts.run_id(step.env))
+                   run=ghfacts.run_id(step.env), wall=wall)
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":
@@ -648,7 +655,10 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
             out["pr_number"] = int(f.pr["number"])
         failure = _last_red_text(step, f)
         if failure:
-            out["failure"] = ("Work resumes after a person raised a limit. The last full gate run was red "
+            why = ("after a person raised a limit" if by.startswith("raise:") else
+                   "on a new plan" if ghfacts.last(f.records, "replan", "start", "resume", "stop") is not None
+                   and ghfacts.last(f.records, "replan", "start", "resume", "stop").kind == "replan" else "after a stop")
+            out["failure"] = (f"Work resumes {why}. The last full gate run was red "
                               "(harness-written summary):\n\n" + failure)
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
@@ -682,7 +692,9 @@ def _decide(step: Step, n: int, out: dict) -> None:
                       if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central()
                       else "issue only: a person makes this change; nothing starts")
         return
-    if task.state == TaskState.NEEDS_HUMAN.value:
+    if task.state == TaskState.NEEDS_HUMAN.value or (task.stop_reason and names.LABEL_WORKING not in f.labels):
+        # Stopped: the stop record decides, not the needs-human label (anyone with triage access can
+        # take a label off; that never turns a stop into a fresh start).
         _maybe_resume(step, f, out)
         return
     if f.started and names.LABEL_WORKING in f.labels:
@@ -790,7 +802,8 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         # With the budget used up nothing retries: then it stops for a person, and the stop clears by
         # itself once the issue has a plan (_retry).
         left = float(step.settings.issue_limits(task.category).budget_usd) - ghfacts.usage_of(f.records).usd
-        if left > 0 and ghfacts.last(f.records, "start") is None:
+        begun = ghfacts.last(f.records, "start", "replan")     # a re-plan whose plan role failed: not begun
+        if left > 0 and (begun is None or begun.kind == "replan"):
             out.update(start="no", why="no plan yet: the next scan asks the plan role again (no work starts without one)")
             _status(step, task, ["No plan yet, so no work started: the plan role gave no answer or its job did not run "
                                  "(see above). The next scan asks it again while the issue's AI budget lasts; a person "
@@ -805,9 +818,11 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     if names.LABEL_GO_AHEAD in f.labels:
         ga = goahead.check(step.reader, step.repo, n, step.settings)
+        if ga.valid and _plan_not_read(step, f, out):
+            return
         if ga.valid:
             step.row(Stage.GO_AHEAD.value, "ok", "", task, actor=ga.by)
-            _start(step, f, f"go-ahead:{ga.by}", out)
+            _start(step, f, f"go-ahead:{ga.by}", out, kind=_again(f))
             return
         goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, ga)
         f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
@@ -823,7 +838,15 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     if reason:
         _wait(step, f, reason, out, c)
         return
-    _start(step, f, "policy", out)
+    _start(step, f, "policy", out, kind=_again(f))
+
+
+def _again(f: ghfacts.Facts) -> str:
+    """"resume" for a task that started before (it was re-planned since, SI-13), else "start". A resume
+    keeps the count since the first start: attempts, review rounds, spend, minutes and wall time, which
+    the engines check before each further fix (as for a retry by a go-ahead)."""
+    return "resume" if ghfacts.last(f.records, "start") is not None else "start"
+
 
 
 def _ignored(f: ghfacts.Facts) -> bool:
@@ -926,7 +949,24 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
     if not issues.has_plan(f.issue.get("body") or ""):
         out.update(why="stopped: the issue has no plan", stop_reason=f.task.stop_reason)
         return True
+    if _plan_not_read(step, f, out):
+        return True
     _start(step, f, f"retry:{ga.by}", out, kind="resume")
+    return True
+
+
+def _plan_not_read(step: Step, f: ghfacts.Facts, out: dict) -> bool:
+    """True (and said) when a valid go-ahead must not start code (SI-13, replan.go_ahead_problem): it was
+    given before the last re-plan, or the plan is stale and was not made again in this run. The label
+    is taken off with the reason, so adding it again runs the re-plan step."""
+    from . import replan
+    why = replan.go_ahead_problem(step, f)
+    if not why:
+        return False
+    goahead.enforce(step.gh, step.repo, f.task.issue_number, names.LABEL_GO_AHEAD, goahead.GoAhead(False, reason=why))
+    f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+    out.update(start="no", why=why, stop_reason=f.task.stop_reason)
+    step.row(Stage.GO_AHEAD.value, "refused", "plan_stale", f.task)
     return True
 
 

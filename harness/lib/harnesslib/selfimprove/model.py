@@ -301,6 +301,8 @@ class Task:
     review_rounds: int = 0
     usage: Usage = field(default_factory=Usage)
     started_at: str = ""        # ISO 8601 UTC
+    wall_from: str = ""         # ISO 8601 UTC: wall time counts from here (the start, or the resume on a
+                                # person-approved new plan, SI-13); "" = started_at
     stop_reason: str = ""       # StopReason value
     wait_reason: str = ""       # WaitReason value
 

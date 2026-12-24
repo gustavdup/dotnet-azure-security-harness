@@ -529,6 +529,19 @@ def _instructions(task: dict) -> str:
         raise EngineError(f"task file: {str(exc)[:200]}") from None
 
 
+def code_data(task: dict, failure: str = "") -> dict:
+    """The quoted data the code role gets: the issue as GitHub has it, without the earlier plans a
+    re-plan kept (SI-13: the code role follows the current plan only), the plan, the failure summary."""
+    from ..replan import without_history
+    issue = task.get("issue") or {}
+    data = {"issue": {"title": str(issue.get("title") or ""), "body": without_history(str(issue.get("body") or ""))}}
+    if task.get("plan"):
+        data["plan"] = str(task["plan"])
+    if failure:
+        data["failure"] = str(failure)
+    return data
+
+
 ANSWER_CHARS = 300
 
 
@@ -571,12 +584,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     for p in withheld:
         (workdir / p).unlink(missing_ok=True)
     instructions = _instructions(task)
-    issue = task.get("issue") or {}
-    data = {"issue": {"title": str(issue.get("title") or ""), "body": str(issue.get("body") or "")}}
-    if task.get("plan"):
-        data["plan"] = str(task["plan"])
-    if failure:
-        data["failure"] = str(failure)
+    data = code_data(task, failure)
     prompt = instructions + "\n" + json.dumps(data, sort_keys=True)
     if _secrets_in(prompt):
         _git(workdir, "checkout", "--", ".", check=False)
