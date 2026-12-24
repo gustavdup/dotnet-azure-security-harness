@@ -511,6 +511,49 @@ def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_
 
 
 
+
+def test_pr06_review_a4_is_an_agent_pr_through_the_real_rule(monkeypatch, tmp_path):
+    """Review A4: a person opens a pull request of an agent's commits from a plain branch. With the
+    step's token, PR-06 judges it as an agent's (the real classify, a fake read-only API)."""
+    import json as _json
+
+    from harnesslib import __main__ as M
+    from harnesslib.selfimprove import gh as ghmod
+    ev = tmp_path / "event.json"
+    ev.write_text(_json.dumps(event(author="alice", head_ref="fix/deps")))
+    gh = FakeGh()
+    commits_route(gh, [commit(sha="1" * 40, author="alice"), commit(sha="2" * 40, author=AGENT, committer=AGENT)])
+    gh.routes["/repos/acme/harness/compare/main..." + "2" * 40] = {"status": "ahead"}
+    rules_route(gh, "fix/deps", protected=False)
+    for k, v in {"HARNESS_PR_AUTHOR": "alice", "HARNESS_PR_AUTHOR_TYPE": "User", "HARNESS_PR_HEAD_REF": "fix/deps",
+                 "HARNESS_AGENT_LOGINS": AGENT, "GITHUB_EVENT_PATH": str(ev), "GH_TOKEN": "x"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(M, "_base", lambda: "b" * 40)
+    monkeypatch.setattr(ghmod, "client", lambda **k: gh)
+    assert M._agent_pr() is True
+    assert any(p.endswith("/pulls/7/commits") for p, _ in gh.calls)
+    # Only the person's own commits: a person's pull request.
+    commits_route(gh, [commit(sha="1" * 40, author="alice")])
+    assert M._agent_pr() is False
+    # The commits cannot be read: judged as an agent's (fail closed).
+    commits_route(gh, ghmod.GitHubError(403, "forbidden", "x"))
+    assert M._agent_pr() is True
+
+
+def test_pr06_seal_step_has_a_read_only_token():
+    """The PR-06 step passes the job's token, and the job's token is read only (review A4)."""
+    wf = yaml.safe_load((WF / "pr-gate.yml").read_text())
+    job = wf["jobs"]["build-test"]
+    assert job["permissions"] == {"packages": "read", "contents": "read", "pull-requests": "read"}
+    step = next(s for s in job["steps"] if s.get("id") == "seal-tests")
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    # No other step from the restore on (the app's code runs from there) gets the token.
+    steps = job["steps"]
+    start = next(i for i, s in enumerate(steps) if s.get("id") == "restore")
+    others = [s.get("name") for s in steps[start:] if s.get("id") != "seal-tests" and "GH_TOKEN" in (s.get("env") or {})]
+    assert others == []
+
+
 # ---------------------------------------------------------------- open core: the core without the add-on
 
 

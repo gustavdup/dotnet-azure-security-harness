@@ -437,6 +437,7 @@ jobs:
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
+      pull-requests: read              # PR-06: the agent-PR rule reads the pull request's commits (read only)
     env:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
       DOTNET_NOLOGO: "true"
@@ -621,6 +622,11 @@ jobs:
           HARNESS_PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           HARNESS_PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          # 4.0.0-beta.5: the agent-PR rule (harnesslib.prclass) reads the pull request's commits, so a
+          # person's pull request of an agent's commits is an agent's here too (review A4). Read only: the
+          # job's token has contents, packages and pull-requests read, nothing more. Without a token the
+          # rule falls back to the env values above.
+          GH_TOKEN: ${{ github.token }}
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
