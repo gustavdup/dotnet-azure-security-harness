@@ -6,7 +6,8 @@ import pytest
 
 from b5a_fakes import AGENT, HEAD, REPO, FakeGh, accept_routes, commit, commits_route, event, rules_route
 from harnesslib import botpr
-from harnesslib.integrity import accept, agentpr
+from harnesslib import prclass as agentpr
+from harnesslib.integrity import accept
 from harnesslib.selfimprove.gh import GitHubError
 
 LABEL = "harness-integrity-change"

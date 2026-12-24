@@ -110,7 +110,7 @@ Which checks run on a pull request, and which verdict it reports:
 After the gate, the caller's `integrity-verdict` job reports the second required check: **Integrity
 verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a draft). It
 fails with "not run: fix the gate first" when the gate did not pass
-([`integrity.yml`](#integrityyml), [INTEGRITY.md](INTEGRITY.md)).
+([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
 
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
@@ -666,24 +666,35 @@ this file only (Settings > Actions > Policies), or the required check never star
 `pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
 check required there; leave the merge queue off (the harness rulesets do not use one).
 
-#### `integrity.yml`
+#### `addon-integrity.yml`
 
-The integrity checks (Group 2, 4.0.0-beta.5). Triggers: `workflow_call` only; the gate caller's job
-`integrity` runs it after the gate's `verdict` job passed, on `pull_request` only, at the same harness pin
-as `pr-gate.yml`. Input: `settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and
-`table` (the check table). It runs the harness code of the base commit on both commits of the pull
-request (the merge commit and its first parent) and never runs the pull request's code. The caller job
-`integrity-verdict` reads the result and is the second required check: "Integrity verdict" ("Branch
-integrity verdict" into another base branch, "Draft integrity verdict" on a draft). When the gate did not
-pass it fails with "not run: fix the gate first"; it is never skipped. What each check does, who it binds
-and how a change is accepted: [INTEGRITY.md](INTEGRITY.md). Its settings are in
-`harness/config/integrity.yml` (harness-owned): `version`, `checks` (each with `runs_in`, `mode`, `module`
-and `binds`), `budget_s` (time limits), `lock_paths` (what the Integrity lock guards),
+The integrity checks (Group 2, 4.0.0-beta.5; part of the Integrity add-on, which a later release moves
+to its own repo). Triggers: `workflow_call` only. The gate caller's job `integrity` runs it after the
+gate's `verdict` job passed, on `pull_request` only, at the same harness pin as `pr-gate.yml`. Those two
+jobs come from the add-on's caller part (`harness/templates/caller/parts/addon-integrity.yml`), which
+`install-callers` adds to `pr-gate.yml` when the add-on is installed; no core job needs them. Input:
+`settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and `table` (the check
+table). It runs the harness code of the base commit on both commits of the pull request (the merge commit
+and its first parent) and never runs the pull request's code. The caller job `integrity-verdict` reads
+the result and is the second required check: "Integrity verdict" ("Branch integrity verdict" into another
+base branch, "Draft integrity verdict" on a draft). When the gate did not pass it fails with "not run: fix
+the gate first"; it is never skipped. What each check does, who it binds and how a change is accepted:
+[INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5 on that does not run it at
+the same pin with the part's jobs (no label excuses this). The add-on registers this through two
+fragments the core reads: `harness/config/companion-calls.d/addon-integrity.yml` (the companion call)
+and `harness/config/workflow-rules.d/addon-integrity.yml` (its reserved check names, canonical jobs and
+its `pull_request_target` workflow). The parts run as `python -m harnesslib.integrity
+light|lock|sentinel|unicode-report ...` (the add-on's own entry point, not the core CLI); a part this
+release does not have exits 4 (NOT_BUILT), which the workflow reports as a failing row.
+
+#### Settings: `harness/config/integrity.yml`
+
+The Integrity add-on's settings (harness-owned): `version`, `checks` (each with `runs_in`, `mode`,
+`module` and `binds`), `budget_s` (time limits), `lock_paths` (what the Integrity lock guards),
 `new_fragment_paths` (a person's new plant fragment and script), `docs_only` and `docs_never` (which
-changes count as docs only), `phrases_exempt` and `labels` (the `change` and `loosen` label names). The pin check refuses a caller from 4.0.0-beta.5
-on that does not run it at the same pin, with the template's two jobs (no label excuses this).
+changes count as docs only), `phrases_exempt` and `labels` (the `change` and `loosen` label names).
 
-#### `integrity-lock.yml`
+#### `addon-integrity-lock.yml`
 
 The Integrity lock (harness repo only; never copied to a product repo). Triggers: `pull_request_target`
 (opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review) and nothing else; it
@@ -694,12 +705,6 @@ the label `harness-integrity-change` was not added by a person with write access
 run for the head commit. A reserved check name, a job that can write checks or statuses, and a
 `pull_request_target` checkout of the pull request's code are never accepted. In a public repository
 allow `pull_request_target` for this file (Settings > Actions > Policies), or the check never starts.
-
-#### Commands: `integrity`
-
-`python -m harnesslib integrity light|lock|sentinel|unicode-report ...` runs one part of Group 2 (the
-same as `python -m harnesslib.integrity ...`). A part this release does not have exits 4 (NOT_BUILT),
-which the workflow reports as a failing row.
 
 #### `gate.yml`
 

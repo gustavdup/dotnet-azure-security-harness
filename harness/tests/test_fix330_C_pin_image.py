@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "harness" / "bin" / "pin-image.sh"
 REF = "ghcr.io/o/dotnet-azure-security-harness:3.0.0@sha256:" + "a" * 64
 MARKED = ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge", "full-scan", "self-improve", "pin-check",
-          "integrity")   # 4.0.0-beta.5 SM6
+          "addon-integrity")   # 4.0.0-beta.5 SM6 (the add-on)
 
 
 def _tree(tmp_path):

@@ -14,8 +14,8 @@ Each part has its own section below. Each section is written by the pull request
 | Check (shown as) | Workflow / job | Where | What it says |
 |---|---|---|---|
 | `Integrity verdict` (`Branch integrity verdict` into another branch, `Draft integrity verdict` on a draft) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
-| `Integrity files unchanged (base branch)` | `Integrity lock` (`integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
-| `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `integrity.yml` at the same release, with the template's jobs |
+| `Integrity files unchanged (base branch)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
+| `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
 
 These names are reserved. No other job in any workflow may use them, or a name that contains one.
 WF-01, INT-WORKFLOW and the lock all refuse such a job, so a second job can never satisfy a
@@ -27,7 +27,7 @@ required check.
 pull_request
   harness (the gate) -> verdict ("Final verdict" / "Branch verdict" / "Draft verdict")
                           |
-                          +-> integrity (calls integrity.yml; only when verdict passed)
+                          +-> integrity (calls addon-integrity.yml; only when verdict passed)
                           |     light -> sentinel (harness repo, ready pull requests) -> result
                           |
                           +-> integrity-verdict (always on a pull request)
@@ -50,7 +50,7 @@ pull_request
 
 ### Who is bound by what
 
-The harness sorts every pull request into one of three classes (`harnesslib/integrity/agentpr.py`).
+The harness sorts every pull request into one of three classes (`harnesslib/prclass.py`, a core module that HX-BOTPR, PR-06 and the Integrity checks share).
 HX-BOTPR and PR-06 use the same rule.
 
 - **Agent.** Any of these makes a pull request an agent's:

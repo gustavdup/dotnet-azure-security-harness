@@ -112,7 +112,7 @@ jobs:
           SETTINGS: ${{ inputs.settings-dir }}
           CENTRAL: ${{ steps.code.outputs.central }}
         run: |
-          "$INT_PY" -P -m harnesslib integrity light --repo repo --base-ref HEAD^1 --head-ref HEAD \
+          "$INT_PY" -P -m harnesslib.integrity light --repo repo --base-ref HEAD^1 --head-ref HEAD \
             --event "$GITHUB_EVENT_PATH" --settings-dir "$SETTINGS" --central "$CENTRAL" \
             --out "$RUNNER_TEMP/int-light.json" || true
           test -s "$RUNNER_TEMP/int-light.json" || echo "result=fail" >> "$GITHUB_OUTPUT"
@@ -172,7 +172,7 @@ jobs:
           HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
         run: |
           rc=0
-          "$INT_PY" -P -m harnesslib integrity sentinel --repo repo --event "$GITHUB_EVENT_PATH" \
+          "$INT_PY" -P -m harnesslib.integrity sentinel --repo repo --event "$GITHUB_EVENT_PATH" \
             --out "$RUNNER_TEMP/int-sentinel.json" || rc=$?
           if [ "$rc" = 4 ]; then
             d="EOF_$(openssl rand -hex 12)"

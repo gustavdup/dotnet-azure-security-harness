@@ -1,6 +1,6 @@
-"""The Integrity lock (beta.5, PR A): `python -P -m harnesslib integrity lock --event FILE`.
+"""The Integrity lock (beta.5, PR A): `python -P -m harnesslib.integrity lock --event FILE`.
 
-Runs in the harness repo only, from integrity-lock.yml on pull_request_target: the code is the base
+Runs in the harness repo only, from addon-integrity-lock.yml on pull_request_target: the code is the base
 branch's, and it reads the pull request only through the API (job token, read only). It never checks
 out or runs head code.
 
@@ -31,7 +31,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import ApiError, accept, agentpr, config, get, result, workflow
+from .. import prclass as agentpr
+from . import ApiError, accept, config, get, result, workflow
 from .result import ERROR, FAIL, PASS, Row
 
 CHECK_ID = "INT-LOCK"
@@ -215,7 +216,7 @@ def summary(rep: LockReport) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harnesslib integrity lock")
+    ap = argparse.ArgumentParser(prog="harnesslib.integrity lock")
     ap.add_argument("--event", required=True)
     ap.add_argument("--config", default=None)
     ap.add_argument("--out", default=None)
