@@ -137,10 +137,10 @@ PLAIN = '{"sdk": {"version": "10.0.100", "rollForward": "latestFeature"}}'
 
 @pytest.mark.parametrize("text", [
     PLAIN,
-    "﻿" + PLAIN,                                                                # Visual Studio "UTF-8 with signature"
+    "\ufeff" + PLAIN,                                                                # Visual Studio "UTF-8 with signature"
     '// pinned for the team\n{\n  "sdk": { "version": "10.0.100" } // the SDK\n}\n',
     '/* a\n block */ {"sdk": {/* inline */ "version": "10.0.100"}}',
-    '﻿{"msbuild-sdks": {"x": "https://example.org//a/*b*/"}, "sdk": {"version": "10.0.100"}} // tail',
+    '\ufeff{"msbuild-sdks": {"x": "https://example.org//a/*b*/"}, "sdk": {"version": "10.0.100"}} // tail',
 ])
 def test_global_json_is_read_as_the_dotnet_sdk_reads_it(text):
     from harnesslib import dotnet_currency as D
@@ -159,7 +159,7 @@ def test_a_broken_global_json_is_still_unreadable(text, why):
 
 def test_pr09_and_hx_versions_read_a_global_json_with_a_bom_and_comments(tmp_path):
     from harnesslib import dotnet_currency as D
-    (tmp_path / "global.json").write_bytes(("﻿// sdk pin\n" + PLAIN).encode("utf-8"))
+    (tmp_path / "global.json").write_bytes(("\ufeff// sdk pin\n" + PLAIN).encode("utf-8"))
     o = D.run(tmp_path, lambda url: (_ for _ in ()).throw(OSError("offline")), __import__("datetime").date(2026, 12, 23))
     assert o.reason != "global_json_unreadable", o.detail
     import yaml

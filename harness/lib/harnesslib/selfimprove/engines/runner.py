@@ -694,6 +694,15 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         (workdir / p).unlink(missing_ok=True)
     instructions = _instructions(task)
     data = code_data(task, failure)
+    # Outside content (the issue as GitHub has it, the gate's failure output) is screened before the
+    # call, as roles.call_data does for the text roles (beta.5 INT-UNICODE and INT-PHRASES).
+    from ..roles import ai_hidden_hit, issue_outside, outside_hit
+    hit = (outside_hit({"issue": issue_outside(data.get("issue") or {}), "failure output": data.get("failure")})
+           or ai_hidden_hit({"issue": data.get("issue") or {}, "plan": data.get("plan") or ""}))
+    if hit:
+        _git(workdir, "checkout", "--", ".", check=False)
+        return CodeOutcome("", {**meta_base, "refused": StopReason.INJECTION_SUSPECTED.value}, notes=notes + [
+            f"outside content held {hit}: nothing was sent"], refused=StopReason.INJECTION_SUSPECTED.value)
     prompt = instructions + "\n" + json.dumps(data, sort_keys=True)
     if _secrets_in(prompt):
         _git(workdir, "checkout", "--", ".", check=False)

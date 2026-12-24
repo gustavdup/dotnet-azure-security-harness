@@ -43,7 +43,7 @@ ESTIMATED_USD_PER_SESSION = 1.0
 # Copilot AI credits are priced at USD 0.01 each (plan section 8: 19 a seat for 1,900 credits).
 USD_PER_AI_CREDIT = 0.01
 
-_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁠-⁤﻿]")
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 

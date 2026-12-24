@@ -163,7 +163,63 @@ is back.
 
 ## B. Hidden characters, injection phrases and the outside-content stop
 
-(Written by PR B.)
+INT-UNICODE and INT-PHRASES run in the light job on every pull request, drafts included. A third
+part screens the outside content that self-improvement gives an AI. The code, the exact sets and
+the phrase list live in the add-on (`harnesslib/integrity/pinject.py` and `phrases.py`).
+
+**INT-UNICODE: hidden characters (binds everyone).** The check is default deny: every invisible or
+format character counts, not a hand list. Three classes:
+
+| Class | What | Blocks in | Elsewhere |
+|---|---|---|---|
+| Always | bidi embeddings, overrides and isolates, tag characters, a run of variation selectors | every file, path, commit message, branch name, title and body | n/a |
+| Contextual | every other invisible or format character (zero-width characters, joiners, direction marks, a BOM not at the start, fillers and the rest) | code files, agent-read files and new paths | WARN |
+| Soft | the soft hyphen, and one variation selector right after a base that takes it (an emoji, a keycap, a CJK ideograph) | never | WARN in code and agent-read files, ignored elsewhere |
+
+- Code files are known by extension (`.cs`, `.py`, `.yml`, `.bicep`, `.sql`, `.razor`, `.config`
+  and the rest), any `Dockerfile*`, and anything under `.github/workflows/` or `.github/actions/`.
+- Agent-read files are the instruction files agents read (`AGENTS.md`, `CLAUDE.md`, `.claude/**`,
+  the Copilot, Cursor and other agent instruction and MCP files, the self-improvement prompts and
+  the agent templates).
+- Commit messages, the branch name, the title and the body block on the Always class only.
+
+**What "added" means.** Only the lines a change adds count; a new file counts everything, and a path
+counts only when it is new. Files are read as raw blobs, never as diff text, so `.gitattributes
+-diff` hides nothing. Code, agent-read and text files are read in each encoding they could be, and
+the worst reading counts. Binary files (by extension, or by content for an unknown kind) are skipped
+with a WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person
+looks at it.
+
+**Right-to-left text and emoji.** In code files, the joiners and direction marks that Arabic, Hebrew,
+Persian and other right-to-left scripts need between two letters only warn, and so does a ZWJ inside
+an emoji sequence. Localised strings and emoji in C# therefore never block. Zero-width characters
+between Latin letters still do. Outside code files there is no exception.
+
+**INT-PHRASES: text that addresses an AI.** It looks at added lines, new paths, commit messages, the
+branch name, the title and the body, after normalising the text, for a short list of phrase
+families kept in the add-on. An agent pull request fails on a hit; a person's or Dependabot's warns. `phrases_exempt` in `harness/config/integrity.yml` lists files
+whose content is skipped for a person's or Dependabot's pull request (exact paths); it never applies
+to an agent's pull request, a path, a commit message, the title or the body. A phrase list slows an
+attacker down; it is not the control. The Integrity verdict and the people who review are.
+
+**The report command.** `python -m harnesslib.integrity unicode-report --tree DIR [--format md]`
+scans a whole folder as if every file were new and lists what would block, what would warn and what
+was skipped as binary. It changes nothing. Run it over a product repo before making Integrity
+verdict required, and fix or accept each blocking line.
+
+**The stop record.** Before self-improvement sends anything to an AI, it screens the outside
+content: the finding's text and evidence (tool output, advisory and changelog text), the issue, the
+gate output and, for the code role, the failure output. An Always-class character or a phrase
+refuses the call with `injection_suspected`. The task stops with an `injection_suspected` stop
+record, gets `harness-needs-human`, and a person takes over. Before the start (the issue roles), the
+text roles are not asked again while that stop is in effect. Other hidden characters are removed
+before any text reaches an AI. The AI-written parts of the issue and the plan are screened too, for
+Always-class characters and for the phrase families that normal prose never hits. The agent's own diff
+is judged by the pull request's Integrity verdict.
+
+**Break glass.** INT-UNICODE binds everyone and no label accepts it. If a legitimate change must
+merge with a blocking character, the owner removes **Integrity verdict** from the required checks for
+that merge and adds it back after. GH-BASELINE reports the ruleset drift nightly until then.
 
 ## C. The sentinel
 

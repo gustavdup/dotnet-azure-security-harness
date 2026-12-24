@@ -136,7 +136,7 @@ def test_sigate2_3_publish_rewrites_a_body_without_headings_and_says_so():
 def test_sigate2_7_white_space_rules_agree():
     assert issues.ai_text(" ## Evidence\nmore") == "Evidence\nmore"
     _t, body = issues.render(_signal(allowed_paths=["harness/lib/x.py"]), _settings(),
-                             issues.IssueText(plan="line\n ```\nnever closed"))
+                             issues.IssueText(plan="line\n\u2028```\nnever closed"))
     assert botpr.plan_paths_from_body(body) == ["harness/lib/x.py"]
 
 
