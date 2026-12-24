@@ -1,0 +1,9 @@
+# 4.0.0-beta.5 SI-off PR-5: HX-BOTPR on a person's pull request past GitHub's 250-commit cap
+# (G3, GATE-9) (sioff5_botpr.py).
+suites:
+  sioff5-botpr:
+    script: sioff5_botpr.py
+    scenarios:
+      - 'sioff5 botpr: agent commit past the 250-commit cap'
+      - 'sioff5 botpr: compare API short of the commit count'
+      - 'control: sioff5 botpr clean 300-commit person pull request'
