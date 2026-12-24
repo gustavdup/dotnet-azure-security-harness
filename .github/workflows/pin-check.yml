@@ -64,7 +64,7 @@ jobs:
           home="$RUNNER_TEMP/harness"
           test -f "$home/VERSION" || { echo "::error title=Harness pin check::no harness tree in the image"; exit 3; }
           bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
-          python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          python -P -m pip install --disable-pip-version-check --no-deps --require-hashes --only-binary :all: -r "$home/requirements.txt"
           { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; } >> "$GITHUB_ENV"
       - name: No harness pin older than the default branch's
         env:
