@@ -162,6 +162,14 @@ class BlockTests(unittest.TestCase):
             if line and not line.startswith("#"):
                 self.assertTrue(line.endswith("@lead @rel1"), line)
 
+    def test_note_marks_every_line(self):
+        cfg = base_cfg(code_owners={"owners": ["lead"], "single_owner_fallback": C.FALLBACK_BYPASS, "note": "TEST REPO"})
+        lines = [x for x in O.integrity_block(cfg).splitlines() if x and not x.startswith("#")]
+        self.assertTrue(lines and all(x.endswith("@lead  # TEST REPO") for x in lines), lines)
+        text = O.merge("", O.integrity_block(cfg))
+        self.assertEqual(V.codeowners_owner(text, ".github/workflows/a.yml"), ["@lead"])
+        self.assertEqual(O.block_owner_sets(O.integrity_block(cfg)), {frozenset({"lead"})})
+
     def test_placed_after_existing_lines_which_are_unchanged(self):
         existing = "# mine\n/src/ @someone\n\n/docs/ @writer\n"
         out = O.merge(existing, O.integrity_block(cfg_with(["lead", "sec"])))

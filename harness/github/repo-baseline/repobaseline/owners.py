@@ -96,7 +96,9 @@ def integrity_block(cfg: dict, locks: list[str] | None = None) -> str:
     lines = [BEGIN,
              "# Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run init.",
              "# Last in this file on purpose: later lines win in CODEOWNERS."]
-    lines += [f"{p:<40} {owners}" for p in block_paths(cfg, locks)]
+    note = str((cfg.get("code_owners") or {}).get("note") or "").strip().replace("\n", " ")
+    tail = f"  # {note}" if note else ""
+    lines += [f"{p:<40} {owners}{tail}" for p in block_paths(cfg, locks)]
     return "\n".join(lines + [END]) + "\n"
 
 

@@ -296,6 +296,7 @@ owners = ["gustavdup"]  # TEST REPO
 # for the single owner on the review ruleset only, each use listed. At hand-over: add a second
 # owner and remove the bypass.
 single_owner_fallback = "owner_bypass_review_ruleset"
+note = "TEST REPO"  # marks each line of the generated CODEOWNERS block as this sample repo's value
 
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing

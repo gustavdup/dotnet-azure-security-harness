@@ -47,8 +47,8 @@ action.yaml                              @gustavdup  # TEST REPO
 # BEGIN harness integrity owners (generated)
 # Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run init.
 # Last in this file on purpose: later lines win in CODEOWNERS.
-/harness/config/                         @gustavdup
-/.harness/baseline.toml                  @gustavdup
-/.github/workflows/                      @gustavdup
-/.github/CODEOWNERS                      @gustavdup
+/harness/config/                         @gustavdup  # TEST REPO
+/.harness/baseline.toml                  @gustavdup  # TEST REPO
+/.github/workflows/                      @gustavdup  # TEST REPO
+/.github/CODEOWNERS                      @gustavdup  # TEST REPO
 # END harness integrity owners

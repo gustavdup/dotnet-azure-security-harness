@@ -233,16 +233,17 @@ def test_baseline_sets_the_variable_from_the_config():
 
 def test_init_asks_the_question_with_main_as_the_default():
     prompts = []
-    answers = iter(["@dev", "", "", "1", "y", "y", "", "n", "free", "team", "n", ""])
+    # 4.0.0-beta.5 (B5E): then the code owners (default: the dev lead) and, with one owner, the fallback.
+    answers = iter(["@dev", "", "", "1", "y", "y", "", "n", "free", "team", "n", "", "", ""])
 
     def inp(prompt):
         prompts.append(prompt)
         return next(answers)
     a = I.ask(inp)
     assert a.gate_branches == "main"
-    assert prompts[-1].startswith("The light check (secrets etc.) runs on every pull request. Which branches also "
+    assert prompts[-3].startswith("The light check (secrets etc.) runs on every pull request. Which branches also "
                                   "get the full gate? (default: main) [main]")
-    answers = iter(["@dev", "", "", "1", "y", "y", "", "n", "free", "team", "n", "main,feature/**"])
+    answers = iter(["@dev", "", "", "1", "y", "y", "", "n", "free", "team", "n", "main,feature/**", "", ""])
     assert I.ask(lambda _: next(answers)).gate_branches == "main, feature/**"
     with pytest.raises(I.InitError):
         I.validate(I.Answers("@dev", "@dev", gate_branches="!main"))

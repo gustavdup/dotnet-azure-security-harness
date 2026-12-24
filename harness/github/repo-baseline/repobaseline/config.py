@@ -191,7 +191,9 @@ DEFAULTS: dict = {
     # requests get past code-owner review: "owner_bypass_review_ruleset" (the owner alone may bypass the review
     # ruleset, through a pull request, each use listed by verify) or "second_reviewer:<login>" (that login is
     # named in the integrity block too, and there is no bypass). Empty owners: not recorded (verify FAILs).
-    "code_owners": {"owners": [], "single_owner_fallback": ""},
+    # note: an optional comment written after each line of the generated CODEOWNERS block (the lab marks its
+    # sample owner "TEST REPO"); a seed value, never a core one.
+    "code_owners": {"owners": [], "single_owner_fallback": "", "note": ""},
     # Who can sign in: verify checks that an organisation owner requires two-factor authentication.
     # A personal-account repo has no such setting; the row is NOT_CONFIGURED there, never PASS.
     "access": {"require_two_factor": True},
