@@ -609,11 +609,21 @@ quarantined test only.
   the comments API keeps no trace of it, but the label timeline (which nobody can edit or delete) does.
   When the harness put `harness-needs-human` on and no harness login took it off since, a stop record
   from that time must be there; and the harness puts `harness-working` on once for each start or resume
-  record. Either one failing stops the task with `record_missing` (handled as `record_edited`). Every
-  usage record carries the running totals of spend and minutes (`cum=`, `cmin=`), and every review
-  record its round: the largest wins, so deleting older usage or review comments lowers nothing; only the
-  newest record's own amount can be lost. The push job also refuses a `harness-working` label that
-  someone other than the harness put on.
+  record. Either one failing stops the task with `record_missing` (handled as `record_edited`). The
+  harness writes each stop, start and resume record before the label that goes with it, so a write that
+  fails between the two never looks like a deleted record. Every usage record carries the running
+  totals of spend and minutes (`cum=`, `cmin=`) and every review record its round, and each stop and
+  resume record carries all three: the largest wins, so deleting usage or review comments lowers
+  nothing a later record (or the label rules) can show; only usage written after the newest stop or
+  resume can be lost by deleting it. The push job refuses a `harness-working` label that someone other
+  than the harness put on, and says so once on the issue.
+- **Which logins count as the harness.** Records and labels count only from a harness identity: the
+  workflow token's `github-actions[bot]` and the harness App's bot login (`HARNESS_SI_WRITER_LOGINS`).
+  `github-actions[bot]` is also the identity of any workflow run's job token, so a write collaborator
+  who pushes a branch whose own workflow posts a comment or adds a label with its job token writes as
+  that bot. Such a record is never "edited" and these rules do not catch it; only records written with
+  the App key from the protected environment would hold against a write collaborator. This is outside
+  what R2 covers.
 - **Starting again after either stop**: a person closes the issue as completed; if the detector still
   finds the problem, it opens a new issue with fresh records. (A write collaborator could close the
   issue anyway, so these rules give nobody new reach.) The same rules keep an edited outcome record and

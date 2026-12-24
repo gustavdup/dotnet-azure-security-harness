@@ -317,7 +317,9 @@ STOP_WORDS = {
 
 def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", details: list | None = None,
             extra: dict | None = None) -> None:
-    """Stop the task: label, record, one pull request comment, assignment, status, audit row."""
+    """Stop the task: record, label, one pull request comment, assignment, status, audit row. The record
+    comes first (R2): a write that fails after it leaves a stop without its label, never a harness label
+    without its record (which ghfacts.missing would read as a deleted record)."""
     task, n = f.task, f.task.issue_number
     StopReason(reason)
     words = STOP_WORDS.get(reason, reason.replace("_", " "))
@@ -330,8 +332,8 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
         text += (f" To try again once the cause is fixed, a person allowed to give the go-ahead adds the label "
                  f"`{names.LABEL_GO_AHEAD}` (remove it first if it is on).")
     body = text + ("\n\n" + "\n".join(details[:MAX_FAILURE_LINES]) if details else "")
+    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason, **_totals(f), **(extra or {}))
     _labels(step, n, add=[names.LABEL_NEEDS_HUMAN], remove=[names.LABEL_WORKING, names.LABEL_WAITING])
-    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason, **(extra or {}))
     if f.pr and f.pr.get("state") == "open":
         if not f.pr.get("draft"):
             try:
@@ -678,10 +680,15 @@ def _safe_name(text: str) -> str:
     return issues.code_span(issues.one_line(text, 60), 60)
 
 
+def _totals(f: ghfacts.Facts) -> dict:
+    """The running totals a stop or resume record carries (R2): spend and minutes of the usage records
+    (cum=, cmin=) and the review rounds (round=), so deleting usage or review comments lowers nothing."""
+    use = ghfacts.usage_of(f.records)
+    return {"cum": f"{use.usd:.4f}", "cmin": f"{use.minutes:.2f}", "round": int(f.task.review_rounds)}
+
+
 def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start") -> None:
     spec = step.settings.role("code")
-    _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
-            remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     extra = _unjudged_attempts(step, f) if kind == "resume" else ""
     from . import replan
     wall = "reset" if kind == "resume" and by.startswith("go-ahead:") and replan.wall_reset(f) else None
@@ -691,7 +698,10 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}." + extra, by=by, engine=spec.engine,
-                   run=ghfacts.run_id(step.env), wall=wall)
+                   run=ghfacts.run_id(step.env), wall=wall, **(_totals(f) if kind == "resume" else {}))
+    # The record first, then the label (R2, as in handoff).
+    _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
+            remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":

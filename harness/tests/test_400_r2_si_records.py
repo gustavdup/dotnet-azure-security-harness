@@ -571,3 +571,113 @@ def test_usage_records_carry_the_running_totals():
     w.record_spend(n, 0.5)
     u = [r for r in _facts(w, s, n).records if r.kind == "usage"]
     assert [r.fields.get("cum") for r in u][-2:] == ["1.2500", "1.7500"]
+
+
+# ------------------------------------------------------------------ recheck cc5df42: write order, totals
+
+
+def test_n1_a_stop_whose_record_write_fails_leaves_no_label_and_no_record_missing(monkeypatch):
+    """The stop record is written before the needs-human label: a failure between them never leaves a
+    harness label without its record (a false record_missing, which no label lifts)."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    real = ghfacts.record
+
+    def failing(gh, repo, issue, kind, *a, **kw):
+        if kind == "stop":
+            raise RuntimeError("the API failed")
+        return real(gh, repo, issue, kind, *a, **kw)
+    monkeypatch.setattr(ghfacts, "record", failing)
+    with pytest.raises(RuntimeError):
+        controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    monkeypatch.setattr(ghfacts, "record", real)
+    w.fake.tick(300)
+    f = _facts(w, s, n)
+    assert f.missing == [] and names.LABEL_NEEDS_HUMAN not in w.labels(n)
+    # And a label write that fails after the record leaves a plain stop, not a missing record.
+    monkeypatch.setattr(controller, "_labels", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("labels failed")))
+    with pytest.raises(RuntimeError):
+        controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    f = _facts(w, s, n)
+    assert f.missing == [] and f.task.stop_reason == StopReason.PROVIDER_ERROR.value
+
+
+def test_n2_a_start_whose_record_write_fails_leaves_no_label_and_starts_later(monkeypatch):
+    w = W.World()
+    s = T._settings()
+    step = w.step(s)
+    n = issues.open_or_update(step.gh, W.REPO, T._signal(T.OLD_PATHS), s)
+    issues.publish(step.gh, W.REPO, n, T._signal(T.OLD_PATHS), s, {"plan": (T.OLD_PLAN, None)})
+    w.fake.tick(60)
+    w.label(n, names.LABEL_GO_AHEAD)
+    w.fake.tick(60)
+    real = ghfacts.record
+
+    def failing(gh, repo, issue, kind, *a, **kw):
+        if kind == "start":
+            raise RuntimeError("the API failed")
+        return real(gh, repo, issue, kind, *a, **kw)
+    monkeypatch.setattr(ghfacts, "record", failing)
+    with pytest.raises(RuntimeError):
+        controller.decide(w.step(s), n)
+    monkeypatch.setattr(ghfacts, "record", real)
+    assert names.LABEL_WORKING not in w.labels(n) and _facts(w, s, n).missing == []
+    w.fake.tick(300)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and _facts(w, s, n).missing == []
+
+
+def test_s2_deleting_every_usage_and_review_comment_lowers_nothing_after_a_stop():
+    """Stop and resume records carry the running totals and the review rounds too."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 2.0)
+    w.fake.tick(60)
+    w.record_spend(n, 2.9)
+    w.fake.tick(60)
+    for rnd in (1, 2):
+        ghfacts.record(w.as_(W.HARNESS), W.REPO, n, "review", "r", round=rnd, verdict="changes")
+        w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_BUDGET.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    stop = [r for r in _facts(w, s, n).records if r.kind == "stop"][-1]
+    assert stop.fields.get("cum") == "4.9000" and stop.fields.get("round") == "2"
+    _delete(w, n, "usage")
+    _delete(w, n, "review")
+    f = _facts(w, s, n)
+    assert f.task.usage.usd == pytest.approx(4.9) and f.task.review_rounds == 2
+    assert f.task.stop_reason == StopReason.LIMIT_BUDGET.value and f.missing == []
+
+
+def test_a_resume_record_carries_the_totals():
+    w = W.World()
+    s = T._settings()
+    n = _stopped_days_later(w, s)
+    w.record_spend(n, 1.5)
+    w.fake.tick(60)
+    T._relabel(w, n)
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    resume = [r for r in _facts(w, s, n).records if r.kind == "resume"][-1]
+    assert resume.fields.get("cum") == "1.5000" and resume.fields.get("round") == "0"
+    _delete(w, n, "usage")
+    assert _facts(w, s, n).task.usage.usd == pytest.approx(1.5)
+
+
+def test_a_person_s_working_label_gets_one_notice_from_the_push_job():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    w.label(n, names.LABEL_WORKING, by="lead")
+    w.fake.tick(30)
+    issue = w.fake.request("GET", f"/repos/{W.REPO}/issues/{n}")
+    for _ in range(2):
+        with pytest.raises(runner.TaskNotWorking) as exc:
+            runner.require_working(w.fake, W.REPO, n, issue, w.env)
+        runner._working_label_notice(w.as_(W.HARNESS), W.REPO, n, exc.value)
+        w.fake.tick(60)
+    notes = [c for c in w.comments(n) if c.startswith(runner.WORKING_NOTICE)]
+    assert len(notes) == 1 and "`lead`" in notes[0] and names.LABEL_WORKING in notes[0]

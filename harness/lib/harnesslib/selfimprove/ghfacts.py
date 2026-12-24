@@ -298,10 +298,11 @@ def record_usage(gh, repo: str, issue_number: int, usage: Usage, role: str, atte
 
 
 def _running(recs: list[Record], key: str, before: datetime | None) -> float:
-    """The largest running total (cum= or cmin=) of an unedited usage record written before `before`."""
+    """The largest running total (cum= or cmin=) of an unedited usage, stop or resume record written before
+    `before` (stop and resume records carry the totals too, R2)."""
     best = 0.0
     for r in recs:
-        if r.kind != "usage" or r.edited or (before is not None and r.at >= before):
+        if r.kind not in ("usage", "stop", "resume") or r.edited or (before is not None and r.at >= before):
             continue
         try:
             v = float(r.fields.get(key, ""))
@@ -555,8 +556,11 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
         f.runs = branch_runs(gh, repo, task.branch)
         task.attempts = len(attempt_shas(f.runs, since))
     reviews = [r for r in recs if r.kind == "review" and (since is None or r.at >= since)]
-    # The round= each review record carries too: a deleted review comment lowers nothing a later one says.
-    task.review_rounds = max([len(reviews)] + [int(r.fields["round"]) for r in reviews if not r.edited
+    # The round= each review, stop and resume record carries too: a deleted review comment lowers nothing a
+    # later record says.
+    task.review_rounds = max([len(reviews)] + [int(r.fields["round"]) for r in recs
+                                                if r.kind in ("review", "stop", "resume") and not r.edited
+                                                and (since is None or r.at >= since)
                                                 and str(r.fields.get("round", "")).isdigit()])
     use = usage_of(recs, since)
     use.minutes += sum(run_minutes(r) for r in f.runs if since is None or (parse_time(r.get("created_at")) or since) >= since)

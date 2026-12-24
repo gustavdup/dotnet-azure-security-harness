@@ -77,8 +77,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   than there are start and resume records, the task stops with the new reason `record_missing` (no
   label lifts it). Usage records now carry running totals of spend and minutes (`cum=`, `cmin=`) and
   review rounds count the `round=` each review record carries, the largest winning, so deleting older
-  usage or review comments no longer zeroes spend or rounds. The push job refuses a `harness-working`
-  label that someone other than the harness put on.
+  usage or review comments no longer zeroes spend or rounds; stop and resume records carry all three
+  too. The harness writes each stop, start and resume record before its label, so a failed write
+  between them is not read as a deleted record. The push job refuses a `harness-working` label that
+  someone other than the harness put on, and says so once on the issue. SELF-IMPROVEMENT.md now notes
+  that `github-actions[bot]` counts as a harness identity, which a write collaborator's own branch
+  workflow can also write as.
 - **The self-improve permissions test follows every pull request read**: it now walks the calls of each
   self-improve command across the harness modules it calls into (and the detectors), and reads the
   `bin/si-*.sh` scripts a job runs, so a job that reads `/pulls` with its job token without
