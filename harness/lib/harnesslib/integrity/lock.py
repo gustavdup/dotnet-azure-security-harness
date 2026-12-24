@@ -36,7 +36,7 @@ from . import ApiError, accept, config, get, result, workflow
 from .result import ERROR, FAIL, PASS, Row
 
 CHECK_ID = "INT-LOCK"
-TITLE = "Integrity files unchanged (base branch)"
+TITLE = "Integrity files unchanged (base checked)"
 MERGE_TRIES = 5
 MERGE_WAIT_S = 3
 DELETED = "deleted"

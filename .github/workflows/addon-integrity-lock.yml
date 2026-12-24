@@ -24,7 +24,7 @@ env:
 
 jobs:
   lock:
-    name: Integrity files unchanged (base branch)
+    name: Integrity files unchanged (base checked)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

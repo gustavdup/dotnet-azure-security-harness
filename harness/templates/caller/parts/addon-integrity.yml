@@ -1,7 +1,7 @@
 # Add-on part (Integrity, 4.0.0-beta.5) of the gate caller pr-gate.yml. install-callers appends these
 # jobs to .github/workflows/pr-gate.yml when the add-on is installed, pinned at the same release SHA
 # as the gate (harness/config/companion-calls.d/addon-integrity.yml; the pin check refuses another pin
-# or another job shape). The `integrity-verdict` job ("Integrity verdict") is the second required
+# or another job shape). The `integrity-verdict` job ("Integrity verdict (base checked)") is the second required
 # check (harness/docs/INTEGRITY.md). No core job needs these jobs.
 jobs:
   integrity:
@@ -16,11 +16,11 @@ jobs:
       settings-dir: .harness
 
   integrity-verdict:
-    # The second required check: "Integrity verdict" ("Branch integrity verdict" into another base,
-    # "Draft integrity verdict" when the gate's own answer is a draft one, as the `verdict` job). When
+    # The second required check: "Integrity verdict (base checked)" ("Branch integrity verdict (base checked)" into another base,
+    # "Draft integrity verdict (base checked)" when the gate's own answer is a draft one, as the `verdict` job). When
     # the gate did not pass it FAILS ("not run: fix the gate first"); it is never skipped on a pull
     # request. On push it is skipped under a name no ruleset requires.
-    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict (base checked)' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}"
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [harness, verdict, integrity]
     runs-on: ubuntu-24.04
