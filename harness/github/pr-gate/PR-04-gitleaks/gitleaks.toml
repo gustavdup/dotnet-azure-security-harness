@@ -6,8 +6,38 @@
 
 title = "harness gitleaks rules"
 
+# The default rules: a vendored copy of the pinned Gitleaks version's own config with its path allowlist
+# cut to `.git` (default/gitleaks.toml says why), not `useDefault = true`, which skips images, fonts,
+# lock files, node_modules and more in every scan. Gitleaks reads this path from its working directory, so
+# it is absolute: every job mounts the harness at /harness. The local hook gets one merged file instead
+# (harness/bin/install-hooks.sh).
 [extend]
-useDefault = true
+path = "/harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+
+# Rules that match their own definition, now that no path is skipped: one exact line each, for that one
+# rule only, so a Gitleaks config (this file, the vendored one, a product repo's .githooks/gitleaks.toml,
+# and their old copies in history) is no finding. Never a path, never a whole file. Gitleaks' "line" can hold the
+# line breaks around the line, hence (?m). \x22 and [t] keep these two lines from matching.
+[[allowlists]]
+description = "A Gitleaks config's own rule lines: ABP-03 below, and the vendored short-lived Bedrock key rule"
+targetRules = ["abp-template-admin-password", "aws-amazon-bedrock-api-key-short-lived"]
+regexTarget = "line"
+regexes = ['''(?m)^keywords = \[\x22123qwe\x22\]$''', '''(?m)^regex = '{3}bedrock-api-key-YmVkcm9jay5hbWF6b25hd3MuY29[t]'{3}$''']
+
+# Measured false positives of the default generic rule in files upstream skipped by path (real lock files and
+# libraries, 4.0.0-beta.5): a go.sum checksum line (the module path holds "api" or "oauth2"), and the
+# temporary `_refN.name` variables Babel writes into a library's built .js (axios dist). The line or value
+# must be exactly that shape, so a secret on any other line is still found.
+[[allowlists]]
+description = "Checksum lines of go.sum, for the generic rule only"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''(?m)^[^\s"'=]+ v[0-9][^\s"'=]* h1:[A-Za-z0-9+/]{43}=$''']
+[[allowlists]]
+description = "Babel's _refN temporaries in a built library, for the generic rule only"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^_ref[0-9]*\.[A-Za-z_$][A-Za-z0-9_$]*$''']
 
 # ABP-01: hard-coded token signing key. Any non-empty committed value fails.
 [[rules]]
@@ -49,6 +79,13 @@ keywords = ["password", "passwd", "pwd", "clientsecret", "apikey", "accountkey"]
 description = "Placeholders and Key Vault references, not values"
 regexTarget = "secret"
 regexes = ['''^\$\{[^}]+\}$''', '''^%[A-Za-z0-9_]+%$''', '''^__[A-Za-z0-9_]+__$''', '''^@Microsoft\.KeyVault\(''', '''^\{[A-Za-z0-9_:.-]+\}$''']
+[[rules.allowlists]]
+# Measured on real lock files (4.0.0-beta.5, lock files are scanned now): an npm dependency whose package
+# name holds "passwd" (parse-passwd) in package.json or package-lock.json. A lower-case package name and
+# an exact version (^ or ~ allowed), nothing else, so a "Password" setting with a value is still found.
+description = "An npm dependency line: package name, then a version"
+regexTarget = "match"
+regexes = ['''^"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*"\s*:\s*"[\^~]?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?"$''']
 
 # ABP-06: password in a connection string (P04 was missed by every default rule). The value must
 # sit in the same string as a connection-string key (Server, Data Source, User ID, ...), so C#

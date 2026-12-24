@@ -372,6 +372,11 @@ def _rule_gitleaks(rel, base, head, out):
     be, he = b.get("extend") or {}, h.get("extend") or {}
     if be.get("useDefault") and not he.get("useDefault"):
         out.append(Weakening("scope_narrowed", rel, "extend.useDefault turned off"))
+    # 4.0.0-beta.5: the harness config extends a vendored copy of the default rules by path. A path
+    # that goes or points elsewhere drops or swaps every default rule; the vendored file is a
+    # gitleaks.toml too, so a rule removed or an allowlist grown there is caught above.
+    if be.get("path") and he.get("path") != be.get("path"):
+        out.append(Weakening("scope_narrowed", rel, f"extend.path changed from {str(be.get('path'))[:80]}"))
     dis = set(map(str, he.get("disabledRules") or [])) - set(map(str, be.get("disabledRules") or []))
     if dis:
         out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))

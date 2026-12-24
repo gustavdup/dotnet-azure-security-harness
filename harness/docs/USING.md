@@ -342,7 +342,7 @@ positive goes to the harness owner (the rules are PR-04's). It **never blocks yo
   in one clone; `-p:HarnessGitHooks=false` stops a build from turning it on;
 - a clone with its own hook or `core.hooksPath` is left alone.
 
-The pull request gate is still the enforcement. Each developer installs Gitleaks 8.19 or later
+The pull request gate is still the enforcement. Each developer installs Gitleaks 8.25 or later
 (`brew install gitleaks`, `winget install --id Gitleaks.Gitleaks`, or a release binary). The first
 local build turns the hook on through `Directory.Build.targets`; without that import run
 `git config core.hooksPath .githooks` once. Install or refresh it with `harness/bin/install-hooks.sh`
@@ -2063,7 +2063,7 @@ check them for your region.
 1. Clone the harness repo and open `harness/setup-guide/index.html` (or read `harness/docs/USING.md` on
    GitHub at your release). Read [section 2](#2-day-to-day-developer-workflow) and
    [section 5](#5-response-cards) (ten minutes).
-2. Install Gitleaks 8.19 or later; build the solution once so the pre-commit hook turns on.
+2. Install Gitleaks 8.25 or later; build the solution once so the pre-commit hook turns on.
 3. Open pull requests as drafts; mark them ready when done.
 4. Know where the response cards are ([section 5](#5-response-cards)) and who to ask
    ([section 7](#7-who-to-ask)).
