@@ -24,7 +24,8 @@ import os
 import urllib.parse
 from dataclasses import dataclass, field
 
-from . import ApiError, agentpr, get, pages, parse_time
+from .. import prclass as agentpr
+from . import ApiError, get, pages, parse_time
 
 EVENT_PAGES = 30
 RUN_PAGES = 10
@@ -95,7 +96,7 @@ def accepted(label: str, head_sha: str, gh, event: dict, *, cls: tuple | None = 
         login, at = str(actor.get("login") or ""), str(ev.get("created_at") or "")
         # A person, as the pin check's rollback rule (#324 R1): a User account, no [bot] login, not an
         # agent login (KNOWN_AGENT_LOGINS, HARNESS_AGENT_LOGINS, HARNESS_FULL_DRAFT_AUTHORS).
-        from .agentpr import agent_logins
+        from ..prclass import agent_logins
         drafts = os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")
         not_people = agent_logins() | agent_logins(drafts)
         if (str(actor.get("type")) != "User" or not login or login.lower().endswith("[bot]")

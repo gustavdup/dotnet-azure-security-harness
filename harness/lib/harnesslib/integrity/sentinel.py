@@ -305,8 +305,8 @@ def decide(st: dict, event: dict, gh, label: str) -> result.Result:
     others_bad = [r for r in rows if r.status in (FAIL, ERROR) and r not in loosen_rows]
     cls = "not checked"
     if gh is not None and not loosen_rows:
-        from . import agentpr
-        cls = agentpr.classify(event, gh)[0]
+        from harnesslib import prclass
+        cls = prclass.classify(event, gh)[0]
     if loosen_rows:
         notes.append(f"weaker items digest: sha256 {digest}")
         if others_bad:

@@ -140,8 +140,8 @@ jobs:
     name: Integrity checks
     needs: [verdict]
     if: ${{ github.event_name == 'pull_request' && needs.verdict.result == 'success' }}
-    permissions: {contents: read, pull-requests: read, issues: read, actions: read, packages: read}   # ceiling for every job in integrity.yml
-    uses: ./.github/workflows/integrity.yml
+    permissions: {contents: read, pull-requests: read, issues: read, actions: read, packages: read}   # ceiling for every job in addon-integrity.yml
+    uses: ./.github/workflows/addon-integrity.yml
     with:
       settings-dir: .harness
 

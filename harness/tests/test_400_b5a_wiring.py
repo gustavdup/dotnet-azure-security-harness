@@ -1,5 +1,5 @@
-"""4.0.0-beta.5 PR A: the wiring. Workflow shape (integrity.yml, integrity-lock.yml, the gate's two
-jobs and the caller template), S2 (no head code runs), SM6 (the image pin line), the config, the
+"""4.0.0-beta.5 PR A: the wiring. Workflow shape (addon-integrity.yml, addon-integrity-lock.yml, the
+gate's two jobs and the add-on's caller part), S2 (no head code runs), SM6 (the image pin line), the config, the
 light runner (binds, NOT_BUILT, base predates integrity), INT-LOCKS, INT-WORKFLOW and the result file."""
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 GATE = WF / "gate.yml"
 TEMPLATE = ROOT / "harness" / "templates" / "caller" / "pr-gate.yml"
-INTEGRITY = WF / "integrity.yml"
-LOCK = WF / "integrity-lock.yml"
+PART = ROOT / "harness" / "templates" / "caller" / "parts" / "addon-integrity.yml"
+INTEGRITY = WF / "addon-integrity.yml"
+LOCK = WF / "addon-integrity-lock.yml"
 
 
 def load(p: Path) -> dict:
@@ -51,7 +52,7 @@ def render(expr: str, draft: bool, base: str, default: str = "main") -> str:
     return eval(py, {"__builtins__": {}})  # noqa: S307 - our own workflow text, three literals substituted
 
 
-@pytest.mark.parametrize("path", [GATE, TEMPLATE])
+@pytest.mark.parametrize("path", [GATE, PART])
 def test_name_expression_gives_three_names(path):
     job = load(path)["jobs"]["integrity-verdict"]
     assert job["name"] == workflow.INTEGRITY_VERDICT_NAME
@@ -61,7 +62,7 @@ def test_name_expression_gives_three_names(path):
     assert render(job["name"], False, "main") == "Integrity verdict"
 
 
-@pytest.mark.parametrize("path", [GATE, TEMPLATE])
+@pytest.mark.parametrize("path", [GATE, PART])
 def test_integrity_verdict_never_skippable_on_pull_requests(path):
     jobs = load(path)["jobs"]
     v = jobs["integrity-verdict"]
@@ -90,13 +91,19 @@ def test_integrity_verdict_reads_result(tmp_path, res, code):
 
 
 def test_gate_and_template_bodies_equal_except_uses():
-    g, t = load(GATE)["jobs"], load(TEMPLATE)["jobs"]
+    g, t = load(GATE)["jobs"], load(PART)["jobs"]
     assert g["integrity-verdict"] == t["integrity-verdict"]
     gi, ti = dict(g["integrity"]), dict(t["integrity"])
-    assert gi.pop("uses") == "./.github/workflows/integrity.yml"
-    assert re.fullmatch(r"OWNER/HARNESS/\.github/workflows/integrity\.yml@CHANGE-ME-40-char-commit-sha", ti.pop("uses"))
+    assert gi.pop("uses") == "./.github/workflows/addon-integrity.yml"
+    assert re.fullmatch(r"OWNER/HARNESS/\.github/workflows/addon-integrity\.yml@CHANGE-ME-40-char-commit-sha", ti.pop("uses"))
     assert gi == ti
-    assert "OWNER/HARNESS/.github/workflows/integrity.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z" in TEMPLATE.read_text()
+    assert "OWNER/HARNESS/.github/workflows/addon-integrity.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z" in PART.read_text()
+    # The core template holds no add-on job, and no core job needs one (open-core rule 5).
+    core = load(TEMPLATE)["jobs"]
+    assert not set(core) & set(t)
+    for name, job in list(core.items()) + [(n, j) for n, j in g.items() if n not in t]:
+        needs = job.get("needs") or []
+        assert not set([needs] if isinstance(needs, str) else needs) & set(t), name
 
 
 def test_gate_has_no_labeled_trigger():
@@ -333,9 +340,10 @@ def test_int_locks_person_passes(tmp_path):
 
 
 def caller(settings=".harness", integrity_sha="1" * 40, gate_sha="1" * 40, drop=False, edit=False):
-    t = TEMPLATE.read_text().replace("OWNER/HARNESS", "acme/harness")
+    from harnesslib import wfregistry
+    t = wfregistry.compose("pr-gate.yml", TEMPLATE.read_text(), ROOT / "harness").replace("OWNER/HARNESS", "acme/harness")
     t = t.replace("pr-gate.yml@CHANGE-ME-40-char-commit-sha", f"pr-gate.yml@{gate_sha}")
-    t = t.replace("integrity.yml@CHANGE-ME-40-char-commit-sha", f"integrity.yml@{integrity_sha}")
+    t = t.replace("addon-integrity.yml@CHANGE-ME-40-char-commit-sha", f"addon-integrity.yml@{integrity_sha}")
     t = t.replace("      settings-dir: .harness\n\n  integrity-verdict", f"      settings-dir: {settings}\n\n  integrity-verdict")
     if drop:
         doc = yaml.safe_load(t)
@@ -347,14 +355,14 @@ def caller(settings=".harness", integrity_sha="1" * 40, gate_sha="1" * 40, drop=
 
 
 def ids(text):
-    return [i for i, _ in workflow.caller_integrity_problems(text, TEMPLATE.read_text())]
+    return [i for i, _ in workflow.caller_integrity_problems(text)]
 
 
 def test_caller_integrity_rules():
     assert ids(caller()) == []
-    assert ids(caller(drop=True)) == ["integrity_not_called"]
-    assert ids(caller(integrity_sha="2" * 40)) == ["integrity_pin_differs"]
-    assert ids(caller(edit=True)) == ["integrity_shape"]
+    assert ids(caller(drop=True)) == ["companion_not_called"]
+    assert ids(caller(integrity_sha="2" * 40)) == ["companion_pin_differs"]
+    assert ids(caller(edit=True)) == ["companion_shape"]
 
 
 def write_tree(root: Path, files: dict):
@@ -440,18 +448,18 @@ def test_wf01_accepts_this_repo_with_the_integrity_lock_and_verdicts():
 def test_wf01_refuses_the_integrity_lock_in_another_shape(edit, why):
     from harnesslib import guards
     files = _wf_files()
-    p = ".github/workflows/integrity-lock.yml"
+    p = ".github/workflows/addon-integrity-lock.yml"
     new = edit(files[p])
     assert new != files[p]
     files[p] = new
     findings, out = _wf01(files)
     assert out.status != "PASS" and any("pull_request_target" in f for f in findings), findings
-    assert guards.integrity_lock_shape(guards.yaml.safe_load(new)), why
+    assert guards.registered_prt_shape(guards.yaml.safe_load(new)), why
 
 
 def test_wf01_the_integrity_lock_shape_is_accepted_in_its_own_file_only():
     files = _wf_files()
-    files[".github/workflows/other-lock.yml"] = files[".github/workflows/integrity-lock.yml"]
+    files[".github/workflows/other-lock.yml"] = files[".github/workflows/addon-integrity-lock.yml"]
     findings, out = _wf01(files)
     assert out.status != "PASS" and any("other-lock.yml" in f and "pull_request_target" in f for f in findings), findings
 
@@ -466,14 +474,15 @@ def test_wf01_a_reserved_name_outside_the_canonical_jobs_fails():
 
 def test_wf01_product_caller_with_the_template_integrity_jobs_passes_and_an_edited_one_fails():
     from harnesslib import guards
-    tpl = (ROOT / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+    from harnesslib import wfregistry
+    tpl = wfregistry.compose("pr-gate.yml", TEMPLATE.read_text(), ROOT / "harness")
     sha = "1" * 40
     good = tpl.replace("OWNER/HARNESS", "acme/harness").replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # v4.0.0-beta.5")
     files = {".github/workflows/pr-gate.yml": good}
-    assert guards.integrity_caller_problems(files) == []
+    assert guards.companion_caller_problems(files) == []
     assert not [p for p in guards.reserved_name_problems(files, central=False)]
     files[".github/workflows/pr-gate.yml"] = good.replace('[ "$RESULT" = "pass" ]', '[ "$RESULT" = "pass" ] || true;')
-    assert [p.rule for p in guards.integrity_caller_problems(files)] == ["wf-integrity-caller"]
+    assert [p.rule for p in guards.companion_caller_problems(files)] == ["wf-companion-caller"]
 
 
 # ---------------------------------------------------------------- PR-06 (PR325b-S4, review A4)
@@ -483,7 +492,7 @@ def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_
     import json as _json
 
     from harnesslib import __main__ as M
-    from harnesslib.integrity import agentpr
+    from harnesslib import prclass as agentpr
     from harnesslib.selfimprove import gh as ghmod
     ev = tmp_path / "event.json"
     ev.write_text(_json.dumps({"pull_request": {"number": 1, "user": {"login": "alice", "type": "User"}}}))
@@ -499,3 +508,62 @@ def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_
     monkeypatch.delenv("GH_TOKEN")                       # no token: the env rule alone (a person)
     monkeypatch.setattr(agentpr, "classify", lambda *a: pytest.fail("no read without a token"))
     assert M._agent_pr() is False
+
+
+
+# ---------------------------------------------------------------- open core: the core without the add-on
+
+
+def test_core_rules_without_add_on_fragments(tmp_path, monkeypatch):
+    """With no add-on fragment, the core checks no companion and knows only its own reserved names; a
+    caller that still holds the add-on jobs is refused (they could report a check nobody registered)."""
+    from harnesslib import guards, wfregistry
+    home = tmp_path / "home"
+    (home / "templates" / "caller").mkdir(parents=True)
+    monkeypatch.setenv("HARNESS_HOME", str(home))
+    assert wfregistry.load_companions() == () and wfregistry.load_rules().prt_workflows == ()
+    assert wfregistry.compose("pr-gate.yml", "jobs: {}\n") == "jobs: {}\n"
+    core = TEMPLATE.read_text().replace("OWNER/HARNESS", "acme/harness").replace(
+        "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "1" * 40 + " # v4.0.0-beta.5")
+    assert guards.companion_caller_problems({".github/workflows/pr-gate.yml": core}) == []
+    assert guards.reserved_name_problems({".github/workflows/pr-gate.yml": core}, central=False) == []
+    files = _wf_files()
+    findings, out = _wf01(files)
+    assert out.status != "PASS" and any("addon-integrity-lock.yml" in f and "pull_request_target" in f for f in findings)
+
+
+@pytest.mark.parametrize("frag,why", [
+    ("version: 1\nreserved_names: [Final verdict]\n", "already registered"),
+    ("version: 1\nprt_workflows: [x.yml]\nloosen: true\n", "unknown key"),
+    ("version: 2\n", "version"),
+])
+def test_a_rule_fragment_cannot_repeat_or_loosen(tmp_path, monkeypatch, frag, why):
+    from harnesslib import guards, wfregistry
+    home = tmp_path / "home"
+    (home / "config" / "workflow-rules.d").mkdir(parents=True)
+    (home / "config" / "workflow-rules.d" / "x.yml").write_text(frag)
+    monkeypatch.setenv("HARNESS_HOME", str(home))
+    with pytest.raises(wfregistry.RegistryError, match=why):
+        wfregistry.load_rules()
+    assert [p.rule for p in guards.reserved_name_problems({}, central=True)] == ["wf-registry"]
+
+
+def test_core_modules_never_import_the_add_on():
+    lib = ROOT / "harness" / "lib" / "harnesslib"
+    for p in lib.glob("*.py"):
+        text = p.read_text()
+        assert not re.search(r"from \.integrity\b|import harnesslib\.integrity|from harnesslib\.integrity", text), p.name
+
+
+def test_install_callers_adds_the_part_only_with_the_add_on(tmp_path):
+    from harnesslib import install, wfregistry
+    text = TEMPLATE.read_text()
+    composed = wfregistry.compose("pr-gate.yml", text, ROOT / "harness")
+    assert "\n  integrity-verdict:\n" in composed and "\n  integrity-verdict:\n" not in text
+    home = tmp_path / "core"
+    (home / "templates" / "caller").mkdir(parents=True)
+    assert wfregistry.compose("pr-gate.yml", text, home) == text
+    added = install._add_parts("pr-gate.yml", text.replace("OWNER/HARNESS", "acme/h").replace(
+        "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "1" * 40 + " # v4.0.0"), ROOT / "harness", "acme/h", "1" * 40, "4.0.0",
+        {"pr-gate.yml"})
+    assert "acme/h/.github/workflows/addon-integrity.yml@" + "1" * 40 + " # v4.0.0" in added

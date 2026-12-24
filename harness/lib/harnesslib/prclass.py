@@ -1,4 +1,5 @@
-"""Who made this pull request: agent, person or dependabot (beta.5, PR A; P10, MF3).
+"""Who made this pull request: agent, person or dependabot (beta.5, PR A; P10, MF3). Core module: HX-BOTPR,
+PR-06 and the add-on's Integrity checks import it from here.
 
 classify(event, gh) is the one rule. HX-BOTPR (botpr.applies), PR-06's agent-PR test, the lock, the
 light checks and the sentinel all use it.
@@ -26,7 +27,7 @@ import os
 import re
 import urllib.parse
 
-from . import ApiError, get, pages
+from .ghread import ApiError, get, pages
 
 AGENT, PERSON, DEPENDABOT = "agent", "person", "dependabot"
 DEPENDABOT_LOGIN = "dependabot[bot]"
@@ -48,7 +49,7 @@ def _both(login: str) -> set:
 def agent_logins(extra=None) -> set:
     """Every agent login, lower case, in both spellings (x and x[bot]): HARNESS_AGENT_LOGINS (or extra)
     plus botpr.KNOWN_AGENT_LOGINS."""
-    from ..botpr import KNOWN_AGENT_LOGINS
+    from .botpr import KNOWN_AGENT_LOGINS
     raw = os.environ.get(AGENT_LOGINS_ENV, "") if extra is None else extra
     if isinstance(raw, str):
         raw = re.split(r"[\s,]+", raw)
@@ -59,7 +60,7 @@ def agent_logins(extra=None) -> set:
 
 
 def _reserved(head_ref: str) -> bool:
-    from ..selfimprove import names
+    from .selfimprove import names
     return str(head_ref or "").lower().startswith(tuple(p.lower() for p in names.RESERVED_BRANCH_PREFIXES))
 
 

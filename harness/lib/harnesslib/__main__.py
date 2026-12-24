@@ -699,7 +699,7 @@ def _agent_pr() -> bool:
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
-    # 4.0.0-beta.5 (PR325b-S4): integrity/agentpr.classify, commit authors and committers included, when
+    # 4.0.0-beta.5 (PR325b-S4): prclass.classify, commit authors and committers included, when
     # the step has the event and a read token (GH_TOKEN). It can only make the rule stricter: a failed
     # read is an agent's pull request (classify fails closed).
     if _classified_agent():
@@ -714,7 +714,7 @@ def _classified_agent() -> bool:
     event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
     if not event_path or not token:
         return False
-    from .integrity import agentpr
+    from . import prclass as agentpr
     try:
         event = json.loads(Path(event_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -2054,12 +2054,6 @@ def cmd_history(a):
 
 
 def main(argv=None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "integrity":
-        # 4.0.0-beta.5: `integrity light|lock|sentinel|unicode-report ...` (Group 2). Its own parser:
-        # harnesslib/integrity/__main__.py (exit 4 NOT_BUILT for a part this release does not have).
-        from .integrity import __main__ as integrity_main
-        return integrity_main.main(args[1:])
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)

@@ -1,4 +1,4 @@
-"""The light integrity job (beta.5, PR A): `python -P -m harnesslib integrity light ...`.
+"""The light integrity job (beta.5, PR A): `python -P -m harnesslib.integrity light ...`.
 
 It runs, from base code (harness repo: the base worktree; product repo: the pinned image), the checks
 of integrity.yml that this job owns:
@@ -23,7 +23,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import Context, agentpr, config, result, trees
+from .. import prclass as agentpr
+from . import Context, config, result, trees
 from .result import ERROR, FAIL, NOT_BUILT, PASS, WARN, Row
 
 BOOTSTRAP_ID = "base_predates_integrity"
@@ -117,7 +118,7 @@ def build(repo: Path, event: dict, *, central: bool, settings_dir: str, cfg: con
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harnesslib integrity light")
+    ap = argparse.ArgumentParser(prog="harnesslib.integrity light")
     ap.add_argument("--repo", required=True, help="the merge commit checkout")
     ap.add_argument("--base-ref", default=trees.BASE_REV)
     ap.add_argument("--head-ref", default=trees.HEAD_REV)

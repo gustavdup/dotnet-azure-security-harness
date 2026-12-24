@@ -6,7 +6,7 @@ Modules:
   config   harness/config/integrity.yml (checks, lock paths, docs-only lists, labels)
   result   the result file and its table (Row, Result)
   trees    the commit pair and raw tree export (MF5)
-  agentpr  classify(event, gh): agent | person | dependabot (P10, MF3)
+  (classify lives in the core module harnesslib.prclass: agent | person | dependabot)
   accept   accepted(label, head_sha, gh, event): the one acceptance rule (MF4, SM1)
   light    the light job: runs the configured checks, writes the result
   lock     the Integrity lock (pull_request_target, base code, API only)
@@ -34,11 +34,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..ghread import ApiError, get, pages, parse_time  # noqa: F401 - the add-on's API (core)
 from .config import Config
-
-
-class ApiError(Exception):
-    """A GitHub read failed or was not complete: every caller treats it as fail closed."""
 
 
 @dataclass
@@ -74,43 +71,3 @@ class Context:
     def head_sha(self) -> str:
         """The pull request's head commit (not the merge commit)."""
         return str((self.pr.get("head") or {}).get("sha") or "")
-
-
-def get(gh, path: str, params: dict | None = None):
-    """One GET; any failure is ApiError."""
-    from ..selfimprove import gh as ghmod
-    if gh is None:
-        raise ApiError(f"GET {path}: no GitHub client")
-    try:
-        return gh.request("GET", path, params=params)
-    except ghmod.GitHubError as exc:
-        raise ApiError(f"GET {path.split('?')[0]}: HTTP {exc.status}") from None
-    except Exception as exc:  # noqa: BLE001 - any client failure fails closed
-        raise ApiError(f"GET {path.split('?')[0]}: {type(exc).__name__}") from None
-
-
-def pages(gh, path: str, max_pages: int, key: str | None = None, per_page: int = 100, params: dict | None = None) -> list:
-    """Every item of a list, page by page. More than max_pages pages is ApiError (the rest was not
-    read, and it may be what matters: PR324-S3)."""
-    items: list = []
-    for page in range(1, max_pages + 2):
-        if page > max_pages:
-            raise ApiError(f"GET {path}: more than {max_pages} pages; the rest of the list was not read")
-        data = get(gh, path, {**(params or {}), "per_page": per_page, "page": page})
-        batch = data.get(key) if key and isinstance(data, dict) else data
-        if not isinstance(batch, list):
-            raise ApiError(f"GET {path}: not a list")
-        items += [i for i in batch if isinstance(i, dict)]
-        if len(batch) < per_page:
-            return items
-    return items
-
-
-def parse_time(value):
-    """A GitHub timestamp as an aware datetime, or None."""
-    from datetime import datetime, timezone
-    try:
-        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)

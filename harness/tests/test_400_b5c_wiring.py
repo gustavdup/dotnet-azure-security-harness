@@ -16,7 +16,7 @@ from harnesslib.integrity import config, docsonly
 HARNESS = Path(__file__).resolve().parent.parent
 ROOT = HARNESS.parent
 CFG = config.load(HARNESS / "config" / "integrity.yml")
-WF = ROOT / ".github" / "workflows" / "integrity.yml"
+WF = ROOT / ".github" / "workflows" / "addon-integrity.yml"
 
 
 # ------------------------------------------------------------------ docs-only
