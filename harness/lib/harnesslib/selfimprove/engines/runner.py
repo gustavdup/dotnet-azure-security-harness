@@ -698,7 +698,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     # call, as roles.call_data does for the text roles (beta.5 INT-UNICODE and INT-PHRASES).
     from ..roles import ai_hidden_hit, issue_outside, outside_hit
     hit = (outside_hit({"issue": issue_outside(data.get("issue") or {}), "failure output": data.get("failure")})
-           or ai_hidden_hit({"issue": data.get("issue") or {}}))
+           or ai_hidden_hit({"issue": data.get("issue") or {}, "plan": data.get("plan") or ""}))
     if hit:
         _git(workdir, "checkout", "--", ".", check=False)
         return CodeOutcome("", {**meta_base, "refused": StopReason.INJECTION_SUSPECTED.value}, notes=notes + [

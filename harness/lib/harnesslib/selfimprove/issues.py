@@ -332,6 +332,11 @@ def _affected_text(signal: Signal) -> str:
     return "\n".join(f"- {code_span(a)}" for a in signal.affected[:50]) or "Not listed."
 
 
+# The rendered start of the create_issue explanation. The summary before it is one line, so it can
+# never hold this (it starts with a blank line): roles.issue_outside cuts the screened copy here.
+EXPLANATION_HEADER = "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n"
+
+
 def render(signal, settings, text: IssueText | None = None) -> tuple:
     """(title, body) of the task issue for a model.Signal; body starts with names.issue_marker()."""
     signal.validate()
@@ -342,7 +347,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     what = one_line(signal.summary, 2000) if signal.summary else title
     if text.explanation:
-        what += "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n" + ai_text(text.explanation)
+        what += EXPLANATION_HEADER + ai_text(text.explanation)
 
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)

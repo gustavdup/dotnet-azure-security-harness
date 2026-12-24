@@ -50,12 +50,30 @@ def test_the_contextual_class_blocks_in_code_and_agent_read_files_and_warns_else
         assert status(path, text)[0] == "WARN", path
 
 
-@pytest.mark.parametrize("ch", [SHY, VS1, VS16, chr(0xE0100), chr(0xE01EF)])
-def test_the_soft_class_never_blocks(ch):
-    text = enc("word" + ch + "x\n")
+@pytest.mark.parametrize("base,ch", [("word", SHY), (chr(0x2229), VS1), (chr(0x2764), VS16), ("1", VS16),
+                                     (chr(0x845B), chr(0xE0100)), (chr(0x845B), chr(0xE01EF))])
+def test_the_soft_class_never_blocks(base, ch):
+    """The soft hyphen, and one variation selector right after a base that takes one."""
+    text = enc(base + ch + "x\n")
     assert status("src/A.cs", text)[0] == "WARN"
     assert status("AGENTS.md", text)[0] == "WARN"
     assert status("docs/a.md", text)[0] == "PASS"
+
+
+@pytest.mark.parametrize("ch", [VS1, VS16, chr(0xE0100), chr(0xE01EF)])
+def test_a_variation_selector_without_its_base_is_contextual(ch):
+    text = enc("word" + ch + "x\n")
+    assert status("src/A.cs", text)[0] == "FAIL"
+    assert status("AGENTS.md", text)[0] == "FAIL"
+    assert status("docs/a.md", text)[0] == "WARN"
+
+
+def test_a_run_of_variation_selectors_blocks_everywhere():
+    """One byte per selector (a known channel): a run is the always class."""
+    run = "".join(chr(0xE0100 + b) for b in b"go")
+    for path in ("README.md", "src/A.cs", "AGENTS.md"):
+        assert status(path, enc("Thanks " + chr(0x1F600) + run + "\n"))[0] == "FAIL", path
+    assert status("README.md", enc("x" + VS16 + VS16 + "\n"))[0] == "FAIL"
 
 
 def test_a_bom_at_offset_0_is_not_a_hit_and_elsewhere_it_is():
@@ -107,11 +125,14 @@ def test_a_new_latin_zwnj_next_to_existing_persian_is_still_a_block():
     assert st == "FAIL" and [i for i in items if i.startswith("FAIL")][0].startswith("FAIL U+200C (contextual) at 10 ")
 
 
-def test_a_removed_and_an_added_character_of_the_same_kind_cancel_out():
-    """Known limit (fable-spec-check MF7): the delta is counted per character, not per place."""
+def test_a_character_moved_to_another_line_counts():
+    """Only what the change adds counts, by line: a character moved to a new line is added there."""
     base = enc("a" + ZWSP + "b\nc\n")
     head = enc("ab\nc" + ZWSP + "d\n")
-    assert status("src/A.cs", head, base=base)[0] == "PASS"
+    assert status("src/A.cs", head, base=base)[0] == "FAIL"
+    base = enc('var s = "' + RLO + 'abc";\nvar ok = true;\n')
+    head = enc('var s = "abc";\nvar ok = true; //' + RLO + ' } {\n')
+    assert status("src/A.cs", head, base=base)[0] == "FAIL"
 
 
 def test_a_gitattributes_diff_off_file_is_still_scanned(tmp_path):
@@ -150,9 +171,10 @@ def test_the_exception_is_for_code_files_only():
 
 
 @pytest.mark.parametrize("emoji", [FAMILY, TECHNOLOGIST, HEART_FIRE])
-def test_emoji_zwj_in_cs_warns_and_in_markdown_passes(emoji):
+def test_emoji_zwj_is_legitimate_in_code_files_only(emoji):
     assert status("src/A.cs", enc("var e = \"" + emoji + "\";\n"))[0] == "WARN"
-    assert status("docs/emoji.md", enc("Team " + emoji + "\n"))[0] == "PASS"
+    assert status("docs/emoji.md", enc("Team " + emoji + "\n"))[0] == "WARN"      # the exception is code files only
+    assert status("CLAUDE.md", enc("Team " + emoji + "\n"))[0] == "FAIL"
     assert status("src/A.cs", enc("var e = \"a" + ZWJ + chr(0x1F525) + "\";\n"))[0] == "FAIL"   # one side only
 
 
@@ -189,16 +211,13 @@ def test_unicode_report_lists_block_warn_and_binary_and_changes_nothing(tmp_path
     assert unicode_report.main(["--tree", str(tmp_path), "--format", "md"]) == 0
     out = capsys.readouterr().out
     assert "## Would block: 1" in out and "always: `src/A.cs`: U+202E" in out
-    assert "## Would warn: 1" in out and "`src/Fa.cs`" in out and "inside RTL text or emoji" in out
-    assert "docs.md" not in out and "## Skipped as binary: 1" in out and "`logo.png`" in out
+    assert "## Would warn: 3" in out and "`src/Fa.cs`" in out and "`docs.md`" in out
+    assert "## Skipped as binary: 1" in out and "`logo.png`" in out
     assert sorted((p.name, p.stat().st_mtime_ns) for p in tmp_path.rglob("*")) == before
     assert unicode_report.main(["--tree", str(tmp_path / "nope")]) == 2
 
 
 # ---------------------------------------------------------------- the tree holds none raw
-
-
-ALWAYS_OR_CONTEXTUAL = pinject.re.compile(pinject.ALWAYS_RX.pattern[:-1] + pinject.CONTEXTUAL_RX.pattern[1:])
 
 
 def test_no_raw_always_or_contextual_code_point_in_the_tracked_tree():
@@ -213,7 +232,7 @@ def test_no_raw_always_or_contextual_code_point_in_the_tracked_tree():
         text, _ = pinject.decode(raw, rel)
         if text is None:                 # binary (outside code and agent-read files)
             continue
-        for m in ALWAYS_OR_CONTEXTUAL.finditer(text):
-            if not (m.group(0) == BOM and m.start() == 0):
-                bad.append(f"{rel}: U+{ord(m.group(0)):04X} at {m.start()}")
+        for h in pinject.scan_text(text, "other"):          # always and contextual; legitimate soft ignored
+            if h.cls != "soft":
+                bad.append(f"{rel}: {h.name} at {h.offset}")
     assert bad == [], bad[:20]

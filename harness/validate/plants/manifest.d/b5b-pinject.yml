@@ -8,7 +8,9 @@ suites:
       - int-tag-commit-message
       - int-zwsp-workflow
       - int-zwnj-persian-xml
-      - int-emoji-zwj-md
+      - int-emoji-zwj-cs
+      - int-vs-run-readme
+      - int-nul-markdown
       - int-phrase-agent
       - int-phrase-person
       - int-injection-issue-stops-task

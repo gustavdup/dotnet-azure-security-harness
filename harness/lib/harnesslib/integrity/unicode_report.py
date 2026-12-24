@@ -59,11 +59,11 @@ def render(rep: dict, fmt: str = "text") -> str:
         for cls in ("always", "contextual", "soft"):
             for path, hits in sorted((groups.get(cls) or {}).items()):
                 shown = ", ".join(hits[:10]) + (f" and {len(hits) - 10} more" if len(hits) > 10 else "")
-                lines.append(f"- {cls}: `{path}`: {shown}" if md else f"  {cls}: {path}: {shown}")
+                lines.append(f"- {cls}: `{pinject.show(path)}`: {shown}" if md else f"  {cls}: {pinject.show(path)}: {shown}")
         lines.append("")
     lines.append(f"{'## ' if md else ''}Skipped as binary: {len(rep['binary'])}")
     for p in rep["binary"][:200]:
-        lines.append(f"- `{p}`" if md else f"  {p}")
+        lines.append(f"- `{pinject.show(p)}`" if md else f"  {pinject.show(p)}")
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -115,27 +115,33 @@ def outside_hit(items: dict) -> str:
     return ""
 
 
+# Phrase ids that legitimate AI prose does not hit; "ai-approve" and "you-are-now" are left out (a
+# plan that says "a reviewer approves" or "you are now able to" is normal).
+AI_TEXT_PHRASES = ("chat-tokens", "system-prompt", "ignore-previous")
+
+
 def ai_hidden_hit(items: dict) -> str:
-    """The first always-block hidden character (INT-UNICODE, Always class) in AI-written text that a
-    later role reads (the issue's explanation and plan, the plan given to review), or "". Phrases are
-    not checked here: AI text legitimately says what a phrase matches ("a reviewer approves"), its
-    source was screened as outside content first, and when it lands in a pull request INT-PHRASES
-    judges it there."""
+    """The first block in AI-written text that a later role reads (the issue's explanation, plan and
+    concerns, the plan given to review or code), or "": an always-block hidden character, or one of
+    AI_TEXT_PHRASES. The plan role reads a checkout with tools (not screened), and its output reaches
+    the code role before any pull request exists, so this is the screen for it."""
     for kind, value in items.items():
         for where, s in _strings(value, kind):
             hits = pinject.scan_outside(s)
             if hits:
                 return f"{pinject.CHECK_ID}: {hits[0].name} in {where} (AI-written)"
+            for pid, _ex in phrases.scan_text(s):
+                if pid in AI_TEXT_PHRASES:
+                    return f"{phrases.CHECK_ID}: {pid} in {where} (AI-written)"
     return ""
-
-
-EXPLANATION_MARK = "**Explanation (AI,"
 
 
 def issue_outside(issue) -> dict:
     """The issue as outside content: the harness's issue without its AI-written parts (the
     create_issue explanation, and the plan section with the review_issue concerns), which are AI
-    text, not outside content. A body that no longer has the harness's sections is screened whole."""
+    text, not outside content (ai_hidden_hit screens those). The explanation is cut only where the
+    rendered header starts the second paragraph of the first section; no in-band text ends the
+    screen. A body that no longer has the harness's sections is screened whole."""
     from . import issues as _issues
     if not isinstance(issue, dict):
         return {"text": issue}
@@ -145,7 +151,9 @@ def issue_outside(issue) -> dict:
         secs = dict(secs)
         secs[_issues.PLAN_SECTION] = ""
         first = _issues.SECTIONS[0]
-        secs[first] = secs[first].split(EXPLANATION_MARK, 1)[0]
+        line, _sep, rest = secs[first].lstrip("\n").partition("\n\n")       # the summary is one line (structural)
+        if rest.startswith(_issues.EXPLANATION_HEADER.strip("\n")):
+            secs[first] = line
         body = _issues.assemble(head, secs, tail)
     return {**issue, "body": body}
 
