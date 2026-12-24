@@ -128,7 +128,8 @@ def test_history_baseline_command_merges(tmp_path):
 def _scan_dirs(tmp_path: Path, infra: str = ""):
     res, fnd, raw = tmp_path / "results", tmp_path / "findings", tmp_path / "raw"
     for c in F.EXPECTED:
-        result.start(res, c)
+        if c not in F.CENTRAL_ONLY:          # a product repo's scan: the harness repo's own checks do not run
+            result.start(res, c)
     result.finish(res, "PR-02", "FAIL", "new_findings", 0, 1, new_findings=2, backlog_findings=1)
     result.write_findings(fnd, "PR-02", [
         {"file": "src/A.cs", "line": 10, "rule": "csharp-weak-hash", "message": "csharp-weak-hash"},
@@ -234,7 +235,7 @@ def test_missing_job_results_count_as_not_run(tmp_path):
     hints = F.Hints(ROOT / "harness" / "config" / "fix-hints.yml")
     rows, statuses = F.collect_findings(tmp_path / "none", tmp_path / "none", tmp_path / "none", hints, {}, {})
     assert rows == [] and all(s["status"] == "ERROR" for s in statuses.values())
-    assert F.headline({"groups": []}, [], list(statuses)).startswith(f"No secrets in history; no code findings; {len(F.EXPECTED)} scans could not run")
+    assert F.headline({"groups": []}, [], list(statuses)).startswith(f"No secrets in history; no code findings; {len(F.EXPECTED) - len(F.CENTRAL_ONLY)} scans could not run")
 
 
 def test_long_reports_stay_under_the_summary_limit(tmp_path):

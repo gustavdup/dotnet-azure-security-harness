@@ -12,37 +12,22 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ## 4.0.0-beta.5 (unreleased)
 
-### Breaking changes
+### Added
 
-- **PR-04, PR-02, PR-02-HX and PR-05 need the scan-prep manifest** (FR10-1): without it they are
-  ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
-  is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
-  branch and in the Full security scan). The reusable workflows run the step; nothing to change in a
-  caller. Files marked `-diff` or `binary` in any `.gitattributes` are now read by Gitleaks git mode,
-  so a secret they hid now fails PR-04.
-- **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
-  refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
-  the file reports ERROR until the repeated key is removed.
-
-### Upgrading from 4.0.0-beta.4
-
-1. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
-   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
-   now has `**/.gitattributes` and `**/.git/**`. Without it the nightly HX-SELFIMPROVE fails
-   `agent_instructions_stale`.
-2. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
-   test fixture), give it a name that is not a text or source extension.
-3. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
-   binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
-   did at the pull request. Remove the file from the commit, or keep it out of the repo.
-4. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
-   repeated key.
-5. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards` alone, the narrow
-   path; revision 8 to 9), from a clone of the release. Without it the two Issues tables that list titles keep failing.
-   An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or
-   `setup.sh upgrade`, which redeploys core because its revision rose (W-4 pages the on-call owner once).
-   `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
-   github-dashboards` alone does not.
+- **HX-SHELLCHECK: ShellCheck on the harness repo's shell scripts** (harness repo only). The selftest
+  job and the Full security scan run ShellCheck from the pinned actionlint image (it ships ShellCheck; no
+  new image) on every file HX-COVERAGE counts as shell, at `--severity=info` (unquoted variables, SC2086, included). Rollout mode `block-new`:
+  a finding the pull request adds blocks; findings the base commit already has warn. A ShellCheck
+  directive with a `disable=` key (in any position, such as `# shellcheck shell=bash disable=SC2046`)
+  that the pull request adds, changes or moves above other code counts as a new finding. HX-SHELLCHECK's
+  own code (`shellscan.py`) is agent-locked. Local run: TESTING.md,
+  "Shell script scan (local)". `tool-capabilities.yml` knows ShellCheck, so HX-COVERAGE counts it as a
+  code scan that reads shell.
+- **Dependabot covers the harness image**: a `docker-harness` entry for `/harness` in
+  `.github/dependabot.yml` and its job in `harness/config/updates.yml`. `harness/Dockerfile` is
+  `FROM scratch` today, so the job has nothing to update until the image gains a base image. HX-VERSIONS
+  shows a docker job whose Dockerfiles are all `FROM scratch` as "nothing to update" (not tracked)
+  instead of failing it for having no run; a run that exists and failed still fails.
 
 ### Fixed
 
@@ -133,6 +118,55 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   Issues and Self-improvement panels error), that `setup.sh upgrade` also redeploys `github-alerts`, and
   `core` or `notify` when their revision rose, and that `setup.sh github-dashboards` alone is the narrow
   path.
+- **HX-COVERAGE no longer reports the harness repo's templates, fixture app and test fixtures as build
+  or Dependabot gaps**: `harness/config/coverage-exclusions.yml` lists them, each with why,
+  and applies to the build-scope and ecosystem areas in the harness repo only. The file is read from the
+  harness tree and is agent-locked, so a self-improvement task cannot add to it. The fixture entries name
+  the test input folders that exist (no `harness/**/fixtures/**` wildcard), and HX-BOTPR refuses an agent
+  change that adds a project, solution or package manifest under any listed path.
+- **A step that runs only in the harness repo is no coverage for a product repo**: HX-COVERAGE skipped
+  no `if:`, so a central-only step in a reusable workflow counted for every repo that called it.
+- **The full scan pulls the actionlint image for HX-SHELLCHECK in the harness repo only**:
+  `versions.CENTRAL_JOB_IMAGES` holds images a job pulls only there; product repos pull none for the
+  `repo` job.
+- **An added Dependabot entry with its job passes the harness's own tests**: `test_updates.py` and
+  `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
+  a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
+
+### Breaking changes
+
+- **PR-04, PR-02, PR-02-HX and PR-05 need the scan-prep manifest** (FR10-1): without it they are
+  ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
+  is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
+  branch and in the Full security scan). The reusable workflows run the step; nothing to change in a
+  caller. Files marked `-diff` or `binary` in any `.gitattributes` are now read by Gitleaks git mode,
+  so a secret they hid now fails PR-04.
+- **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
+  refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
+  the file reports ERROR until the repeated key is removed.
+
+### Upgrading from 4.0.0-beta.4
+
+1. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
+   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
+   now has `**/.gitattributes`, `**/.git/**`, `harness/config/coverage-exclusions.yml` and
+   `harness/lib/harnesslib/shellscan.py`. Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale`.
+2. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+   test fixture), give it a name that is not a text or source extension.
+3. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+   binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
+   did at the pull request. Remove the file from the commit, or keep it out of the repo.
+4. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
+   repeated key.
+5. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
+   revisions are raised): the check names table lists HX-SHELLCHECK.
+6. The same dashboard redeploy (`github-dashboards` revision 8 to 9) fixes the two Issues tables that
+   list titles; without it they keep failing. Use `setup.sh upgrade` or `setup.sh github-dashboards` alone,
+   the narrow path, from a clone of the release. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3)
+   runs `setup.sh core` first, or `setup.sh upgrade`, which redeploys core because its revision rose.
+   `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
+   github-dashboards` alone does not.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

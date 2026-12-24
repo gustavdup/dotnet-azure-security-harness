@@ -93,7 +93,7 @@ jobs:
     with:
       harness-image: ${{ needs.build.outputs.ref }}
       settings-dir: .harness
-      selftest: true           # the harness's own suites and actionlint (HX-SELFTEST, HX-ACTIONLINT)
+      selftest: true           # the harness's own suites, actionlint and ShellCheck (HX-SELFTEST, HX-ACTIONLINT, HX-SHELLCHECK)
       draft-quick-checks: true # drafts run the quick checks only ("Draft verdict")
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
