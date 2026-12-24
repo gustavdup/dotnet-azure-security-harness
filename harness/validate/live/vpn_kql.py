@@ -3,8 +3,11 @@
 parsers (harness/azure/estate/vpn-function.bicep), run read-only on a Log Analytics workspace, in the
 style of rules_kql.py. Nothing is written and the workspace's own rows are not read:
 
-- rule plants: `let HarnessSignin = () { datatable(...) }` shadows the workspace function, so the
-  planted rows run through the rule queries exactly as deployed (settings below);
+- rule plants: the planted rows go in `let PlantedSignin = () { datatable(...) }`, and each rule
+  query runs as deployed (settings below) with one change: its `HarnessSignin()` calls read
+  `PlantedSignin()`. A `let` cannot reuse the name of a saved workspace function (Azure: SEM0001
+  "Callable with the name 'HarnessSignin' already exists in current scope"), and an estate with the
+  VPN kit has that function, so the plants use a name of their own;
 - parser plants: `let SigninLogs`, `let CommonSecurityLog`, `let Syslog` shadow the source tables
   with made-up rows (documentation address ranges only), and the parser must return the expected
   User, Result and Service.
@@ -59,6 +62,11 @@ SETTINGS = {
 }
 
 DOC_NETS = ("192.0.2.", "198.51.100.", "203.0.113.")
+
+# The planted stand-in for HarnessSignin(). Not the function's own name: a `let` may not reuse the
+# name of a saved workspace function, and the VPN kit saves HarnessSignin (vpn-function.bicep).
+PLANT_FN = "PlantedSignin"
+CALL_RE = re.compile(r"\bHarnessSignin\(\)")
 
 
 def ago(**kw):
@@ -156,7 +164,16 @@ class Tree:
     # ---- running -------------------------------------------------------------------------------
     @staticmethod
     def shim(rows):
-        return f"let HarnessSignin = () {{ {datatable(COLUMNS, rows)} }};\n"
+        return f"let {PLANT_FN} = () {{ {datatable(COLUMNS, rows)} }};\n"
+
+    @staticmethod
+    def planted(q):
+        """The rule query with its HarnessSignin() calls reading PLANT_FN() instead: the one change
+        to the deployed text. Fails if the query has no such call, or names HarnessSignin otherwise."""
+        out, n = CALL_RE.subn(f"{PLANT_FN}()", q)
+        assert n, "the rule query does not call HarnessSignin()"
+        assert "HarnessSignin" not in out, "the rule query names HarnessSignin other than as HarnessSignin()"
+        return out
 
     def query(self, q):
         q = q.replace("ingestion_time()", "TimeGenerated")
@@ -166,8 +183,16 @@ class Tree:
             return "ERR " + re.sub(r"\s+", " ", p.stderr)[-400:]
         return json.loads(p.stdout or "[]")
 
+    def plant_query(self, rule, rows):
+        return self.shim(rows) + self.planted(self.rules[rule])
+
+    def chain_query(self, rule, tbl, rows):
+        """Raw Syslog rows through the real parser (as PLANT_FN) into the real rule."""
+        return (f"let Syslog = {datatable(SYSLOG_COLS, rows)};\n"
+                f"let {PLANT_FN} = () {{ {self.parser('fortigate-syslog', tbl)} }};\n" + self.planted(self.rules[rule]))
+
     def run(self, rule, rows):
-        return self.query(self.shim(rows) + self.rules[rule])
+        return self.query(self.plant_query(rule, rows))
 
 
 # How old a planted row's ingestion time is at least, in minutes: its slot ended lagMinutes ago
@@ -400,8 +425,7 @@ def main() -> int:
     for name, tbl, rows, rule, fires in chain_plants():
         # The raw FortiGate line goes through the real parser into the real rule (the parser takes the
         # address, the rule needs its country).
-        r = t.query(f"let Syslog = {datatable(SYSLOG_COLS, rows)};\n"
-                    f"let HarnessSignin = () {{ {t.parser('fortigate-syslog', tbl)} }};\n" + t.rules[rule])
+        r = t.query(t.chain_query(rule, tbl, rows))
         if isinstance(r, str):
             out.append((name, "ERROR", r))
             continue
