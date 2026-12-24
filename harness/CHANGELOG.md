@@ -37,7 +37,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   scope the detector saw last is applied, and the go-ahead is taken off (it was for the old plan).
   Only the plan role runs, in the go-ahead's own run.
 - **`/replan`**: a comment on a task issue asks for a new plan at any time, also for a plan a person
-  wrote. The same people who may give the go-ahead may ask; anyone else gets a reply and a misuse row.
+  wrote. The same people who may give the go-ahead may ask; anyone else gets a reply (one a day each)
+  and a misuse row. Each comment counts once, so a re-run of an old run does nothing.
+- **Re-planning keeps the counts and the gates**: a task that had started resumes on its new plan
+  (attempts, review rounds, spend and wall time count on from the first start); only a go-ahead given
+  after the new plan was published starts it; a scope record comment edited after the harness wrote
+  it is not used; a go-ahead with the task pull request open carries on there with the current plan.
+  `si-triage` now holds `pull-requests: read` (the re-plan step reads the task pull request).
+- **A stop is lifted only by what lifts it**: the stop record decides, not the `harness-needs-human`
+  label, so taking the label off no longer lets a go-ahead start a stopped task afresh.
 - **The plan role gets the issue's scope and the agent-added registry rules**: the `May change:` line
   the guard holds the change to (not only the detector's paths), and the registry's file, sections,
   keys and dates, with whether the scope includes the registry. A plan for a new scan or rule now

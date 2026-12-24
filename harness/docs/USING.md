@@ -2450,7 +2450,8 @@ nothing or the guard refused the change, or one whose scope the detector has sin
 plan stays on the issue under "Earlier plans", the go-ahead is taken off, and once the new plan is
 written a person reads it and gives the go-ahead again (start policy `never`). To ask for a new plan
 at any time, also for a plan a person wrote, comment `/replan` on the task issue; the same people who
-may give the go-ahead may ask. SELF-IMPROVEMENT.md, "Re-planning", has the details.
+may give the go-ahead may ask. While the task pull request is open, a go-ahead carries on there with
+the current plan: close it first for a new plan. SELF-IMPROVEMENT.md, "Re-planning", has the details.
 
 ### Snooze and dismiss a suggestion
 

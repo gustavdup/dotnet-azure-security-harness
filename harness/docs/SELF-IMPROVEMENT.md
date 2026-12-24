@@ -483,24 +483,29 @@ the issue holds, or when the issue has no plan. A stop such as `provider_error`,
 `switched_off` says nothing about the plan: a go-ahead after it retries the same plan, as before. A
 stop on a limit (attempts, budget, minutes, wall time, review rounds), a security stop
 (`protected_path`, `check_weakened`) or a failed review is never lifted by a new plan: a person takes
-it over or raises the limit, and neither a go-ahead nor `/replan` re-plans it.
+it over or raises the limit, and neither a go-ahead nor `/replan` re-plans it. The stop record
+decides, not the `harness-needs-human` label: taking the label off lifts no stop (and starts nothing
+afresh).
 A plan a person wrote in the section, or edited after the harness published it, is never replaced
 by a go-ahead.
 
 **`/replan`**: a comment whose first word is `/replan` asks for a new plan whatever the checks say,
 also for a plan a person wrote. The same people who may give the go-ahead may ask (`go_ahead_by`,
 else a repo admin; write access now; never a bot or an agent identity); anyone else gets a reply
-saying why, and a `misuse` audit row.
+saying why (one a day for each person), and a `misuse` audit row. Each comment counts once: a
+comment written before the latest re-plan does nothing (a re-run of an old run replays its comment).
 
 A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`):
 
 1. The old plan moves into a collapsed block "Earlier plans" at the end of the section, with the
-   date, the harness version it was made for and why it was replaced (the newest 3 are kept). It is
-   there for people: engine `runner` takes it out of the issue text the code role gets, and its
-   summary tells the cloud agent (engine `cloud-agent`, which reads the issue itself) that it is not
-   the plan to follow.
+   date, the harness version it was made for and why it was replaced (the newest 3 are kept, as
+   plain text: no heading, marker or HTML). It is there for people and the plan role: the code and
+   review roles get the issue without it, and the cloud agent (engine `cloud-agent`, which reads the
+   issue itself) is told never to follow it.
 2. When the detector's latest scan of the task named another scope (it writes a `scope` record for a
-   task that already started, whose scope it does not rewrite), the `May change:` line takes it.
+   task that already started, whose scope it does not rewrite), the `May change:` line takes it. The
+   record counts only as the harness wrote it: a record comment edited since leaves the scope as it
+   is, and the status says so.
 3. The go-ahead is taken off: it was given for the old plan. `harness-needs-human` and the stop are
    cleared, and a `replan` record says who asked and why.
 4. The plan role runs (only that role) with the issue's current scope and the agent-added registry
@@ -508,11 +513,14 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
    registry), and `si-publish` writes the new plan with its `plan` record.
 5. `si-decide` then treats the task like any task with a new plan: under start policy `never` it
    waits for a person to read the plan and give the go-ahead again; a category the policy starts on
-   its own starts within the limits. Work on a new plan counts its attempts, minutes and wall time
-   from the new start; the issue's AI budget for the text roles is not reset.
+   its own starts within the limits. Only a go-ahead given after the new plan was published counts
+   (a label added while the plan role still ran is for a plan nobody could read). A task that had
+   started before resumes: its attempts, review rounds, spend, minutes and wall time count on from
+   the first start, as for a retry; nothing is reset.
 
-Nothing is re-planned while work runs or a task pull request is open (close it first), nor when the
-issue's AI budget is used up: then the go-ahead is taken off with a note, and a person may write the
+Nothing is re-planned while work runs or a task pull request is open: a go-ahead then carries on in
+the pull request with the plan it has (as before), and for a new plan a person closes the pull
+request first and comments `/replan`. Nor is anything re-planned when the issue's AI budget is used up: then the go-ahead is taken off with a note, and a person may write the
 plan in the section instead. `si-decide` never starts work on a stale plan or with a go-ahead given
 before the latest re-plan: should the re-plan step not have run (a newer event replaced the
 go-ahead's pending run), it takes the go-ahead off with the reason, and adding it again re-plans.

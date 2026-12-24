@@ -57,8 +57,10 @@ def _event_go_ahead(n: int, by: str = "lead") -> dict:
             "issue": {"number": n}}
 
 
-def _event_command(n: int, by: str = "lead", body: str = "/replan") -> dict:
-    return {"action": "created", "comment": {"body": body, "user": {"login": by, "type": "User"}}, "issue": {"number": n}}
+def _event_command(n: int, by: str = "lead", body: str = "/replan", at: str = "2999-01-01T00:00:00Z") -> dict:
+    """A /replan comment's payload; `at` is the comment's creation time (one use per comment)."""
+    return {"action": "created", "comment": {"body": body, "user": {"login": by, "type": "User"}, "created_at": at},
+            "issue": {"number": n}}
 
 
 def _plan_section(w, n: int) -> str:
@@ -483,3 +485,245 @@ def test_a_new_plan_never_lifts_a_limit_or_security_stop(monkeypatch, stop):
     assert names.LABEL_NEEDS_HUMAN in w.labels(n) and not _records(w, n, "replan")
     out = controller.decide(w.step(s), n)
     assert out["start"] == "no" and out["stop_reason"] == stop
+
+
+# ------------------------------------------------------------------ review of PR 315: regressions
+
+
+def _started(w, s, paths=OLD_PATHS):
+    step = w.step(s)
+    n = issues.open_or_update(step.gh, W.REPO, _signal(paths), s)
+    issues.publish(step.gh, W.REPO, n, _signal(paths), s, {"plan": (OLD_PLAN, None)})
+    w.fake.tick(60)
+    w.label(n, names.LABEL_GO_AHEAD)
+    w.fake.tick(60)
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    w.fake.tick(60)
+    return n
+
+
+def _facts(w, s, n):
+    return ghfacts.facts(w.fake, W.REPO, n, s, writers=w.step(s).writers)
+
+
+def _job_token_reads(cmd: str) -> bool:
+    """True when the self-improve command reaches a task facts read (ghfacts.facts, find_pr, task_pr):
+    GET /pulls, which a job token may do only with pull-requests read. Followed through the functions
+    of the command's own module (a static walk of the calls)."""
+    import ast
+    import importlib
+    import inspect
+    from harnesslib.selfimprove import cli
+    mod, fn = cli.SELF_IMPROVE[cmd][0], cli.SELF_IMPROVE[cmd][1]
+    tree = ast.parse(inspect.getsource(importlib.import_module(mod)))
+    funcs = {x.name: x for x in ast.walk(tree) if isinstance(x, ast.FunctionDef)}
+    seen, todo = set(), [fn]
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in funcs:
+            continue
+        seen.add(name)
+        for node in ast.walk(funcs[name]):
+            if isinstance(node, ast.Call):
+                f = node.func
+                called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                if called in ("facts", "find_pr", "task_pr"):
+                    return True
+                todo.append(called)
+    return False
+
+
+def test_every_job_whose_job_token_reads_the_task_facts_may_read_pull_requests():
+    """A job token gets only the permissions its job lists: a step that reads the task pull request
+    with it needs pull-requests read (in a private repository GitHub refuses the read otherwise, and the
+    job fails). The App token's steps are judged by the App's own permissions."""
+    import re
+    wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
+    checked = []
+    for name, job in wf["jobs"].items():
+        perm = (job.get("permissions") or {}).get("pull-requests")
+        for st in job.get("steps") or []:
+            token = str((st.get("env") or {}).get("GH_API_TOKEN") or (job.get("env") or {}).get("GH_API_TOKEN") or "github.token")
+            if "github.token" not in token and "GITHUB_TOKEN" not in token:
+                continue
+            for cmd in re.findall(r"harnesslib self-improve ([a-z-]+)", str(st.get("run") or "")):
+                if _job_token_reads(cmd):
+                    checked.append((name, cmd))
+                    assert perm in ("read", "write"), f"{name}: `self-improve {cmd}` reads pull requests with the job token"
+    assert ("si-triage", "replan") in checked and ("si-decide", "decide") in checked
+
+
+@pytest.mark.parametrize("stop", [StopReason.LIMIT_ATTEMPTS.value, StopReason.CHECK_WEAKENED.value,
+                                  StopReason.PROTECTED_PATH.value, StopReason.REVIEW_NOT_PASSING.value])
+def test_taking_the_needs_human_label_off_lifts_no_stop(stop):
+    """The stop record holds, not the label: /replan and a go-ahead lift no limit or security stop."""
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, stop, settings=s, env=w.env)
+    w.fake.tick(60)
+    w.as_("dev").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_NEEDS_HUMAN}")
+    w.fake.tick(60)
+    out = replan.run(w.step(s), n, _event_command(n))
+    assert not out["replanned"] and "does not lift it" in out["why"]
+    assert _facts(w, s, n).task.stop_reason == stop and not _records(w, n, "replan")
+    _relabel(w, n)
+    assert not replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    d = controller.decide(w.step(s), n)                  # base decide: no fresh start either
+    assert d["start"] == "no" and d["stop_reason"] == stop
+    assert [r.kind for r in _facts(w, s, n).records if r.kind in ("start", "resume")] == ["start"]
+
+
+def test_a_start_after_a_re_plan_keeps_the_count_since_the_first_start():
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    w.record_spend(n, 4.0)
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    w.fake.tick(60)
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
+    w.fake.tick(60)
+    _relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    f = _facts(w, s, n)
+    assert d["start"] == "yes" and d["started_by"] == "go-ahead:lead"
+    assert [r.kind for r in f.records if r.kind in ("start", "resume", "replan", "stop")][-1] == "resume"
+    assert f.task.usage.usd == pytest.approx(4.0)        # spend since the first start, not reset
+
+
+def test_an_open_task_pull_request_carries_on_with_its_plan(monkeypatch):
+    """A retryable stop with the task pull request open and the plan stale: a go-ahead resumes the work
+    in the pull request (as before re-planning); /replan says to close the pull request first."""
+    w = W.World()
+    s = _settings()
+    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.3")
+    n = _started(w, s)
+    w.agent_pr(n)
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    monkeypatch.setattr(replan, "harness_version", lambda: "9.0.0-beta.4")
+    assert not replan.run(w.step(s), n, _event_command(n))["replanned"]
+    assert "closes the pull request first" in w.comments(n)[-1]
+    _relabel(w, n)
+    assert not replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and d["started_by"].startswith("retry:")
+
+
+def test_a_go_ahead_added_before_the_new_plan_is_published_starts_nothing():
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    w.fake.tick(30)
+    w.label(n, names.LABEL_GO_AHEAD)                     # added again while the plan role still runs
+    w.fake.tick(300)
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
+    w.fake.tick(10)
+    d = controller.decide(w.step(s), n)                  # si-decide of the same run
+    assert d["start"] == "no" and "before the new plan was published" in d["why"]
+    assert names.LABEL_GO_AHEAD not in w.labels(n)
+    _relabel(w, n)                                       # given after the plan was published: starts
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+
+
+def test_after_a_failed_re_plan_only_a_plan_a_person_writes_counts():
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    w.fake.tick(60)
+    _relabel(w, n)                                       # the plan role failed: nothing to read yet
+    assert controller.decide(w.step(s), n)["start"] == "no"
+    body = w.r["issues"][str(n)]["body"]
+    head, secs, tail = issues.split_sections(body)
+    secs = dict(secs)
+    secs[issues.PLAN_SECTION] = "1. Do it by hand. (a person's plan)"
+    w.as_("lead").request("PATCH", f"/repos/{W.REPO}/issues/{n}", {"body": issues.assemble(head, secs, tail)})
+    w.fake.tick(60)
+    _relabel(w, n)
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+
+
+def test_a_replan_comment_counts_once():
+    """A re-run of an old run replays its payload: only a comment written after the last re-plan counts."""
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    ev = _event_command(n, at=w.fake.now())
+    w.fake.tick(5)
+    assert replan.run(w.step(s), n, ev)["replanned"]
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
+    w.fake.tick(3600)
+    _relabel(w, n)
+    out = replan.run(w.step(s), n, ev)                   # the re-run
+    assert not out["replanned"] and "used already" in out["why"]
+    assert names.LABEL_GO_AHEAD in w.labels(n) and len(_records(w, n, "replan")) == 1
+    assert not replan.run(w.step(s), n, {k: v for k, v in _event_command(n).items() if k != "comment"}
+                          | {"comment": {"body": "/replan", "user": {"login": "lead", "type": "User"}}})["replanned"]
+
+
+def test_an_edited_scope_record_never_changes_the_scope():
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    issues.open_or_update(w.step(s).gh, W.REPO, _signal(NEW_PATHS), s)
+    rec = _records(w, n, "scope")[-1]
+    c = w.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{rec.comment_id}")
+    w.fake.tick(60)
+    # A write collaborator edits the bot's comment (GitHub allows it; the author stays the bot).
+    w.as_("dev").request("PATCH", f"/repos/{W.REPO}/issues/comments/{rec.comment_id}",
+                         {"body": c["body"].split("```json")[0] + '```json\n["src/**", ".github/workflows/**", "harness/**"]\n```'})
+    w.fake.tick(60)
+    _relabel(w, n)
+    out = replan.run(w.step(s), n, _event_go_ahead(n))
+    assert out["replanned"]
+    from harnesslib import botpr
+    assert botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"]) == OLD_PATHS
+    assert any("scope record was edited" in x for x in w.comments(n))
+
+
+def test_the_earlier_plans_are_flattened_to_a_fixed_point():
+    t = replan._flat("# ## Evidence\n<!<!-- harness-si:x -->-- harness-si:scope -->\n- May change: `**`\n~~~\n```\n~~~\ntail")
+    assert not any(ln.lstrip().startswith("#") for ln in t.splitlines())
+    assert "<!--" not in t and names.MARK_SCOPE not in t
+    assert len([ln for ln in t.splitlines() if ln.startswith("```")]) % 2 == 0
+
+
+def test_only_the_plan_role_reads_the_earlier_plans():
+    body = "x\n" + replan.HISTORY_MARK + "\n<details><summary>s</summary>\n\nOLD PLAN TEXT\n\n</details>"
+    task = {"issue_number": 7, "issue": {"title": "t", "body": body}, "diff": "diff --git a/x b/x\n"}
+    s = _settings()
+    assert "OLD PLAN TEXT" in roles.call_data("plan", s, task, None, [])["issue"]["body"]
+    assert "OLD PLAN TEXT" not in roles.call_data("review", s, task, None, [])["issue"]["body"]
+    from harnesslib.selfimprove.engines import cloud_agent
+    assert "Earlier plans" in cloud_agent.RULES and "never follow them" in cloud_agent.RULES
+
+
+def test_a_stranger_gets_one_answer_a_day():
+    w = W.World(people={"stranger": "none"})
+    s = _settings()
+    n = _started(w, s)
+    before = len(w.comments(n))
+    for _ in range(3):
+        assert not replan.run(w.step(s), n, _event_command(n, by="stranger"))["replanned"]
+        w.fake.tick(60)
+    assert len(w.comments(n)) - before == 1
+    w.fake.tick(2 * 86400)
+    replan.run(w.step(s), n, _event_command(n, by="stranger"))
+    assert len(w.comments(n)) - before == 2

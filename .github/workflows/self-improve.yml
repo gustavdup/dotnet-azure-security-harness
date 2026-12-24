@@ -552,6 +552,7 @@ jobs:
       packages: read         # pull the harness image when its package is private
       actions: read
       issues: write          # open or update one issue per root cause
+      pull-requests: read    # the re-plan step reads the task facts (the task pull request)
     outputs:
       issues: ${{ steps.triage.outputs.issues || steps.replan.outputs.issues }}
     steps:

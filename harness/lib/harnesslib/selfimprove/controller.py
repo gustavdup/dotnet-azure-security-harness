@@ -650,7 +650,10 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
             out["pr_number"] = int(f.pr["number"])
         failure = _last_red_text(step, f)
         if failure:
-            out["failure"] = ("Work resumes after a person raised a limit. The last full gate run was red "
+            why = ("after a person raised a limit" if by.startswith("raise:") else
+                   "on a new plan" if ghfacts.last(f.records, "replan", "start", "resume", "stop") is not None
+                   and ghfacts.last(f.records, "replan", "start", "resume", "stop").kind == "replan" else "after a stop")
+            out["failure"] = (f"Work resumes {why}. The last full gate run was red "
                               "(harness-written summary):\n\n" + failure)
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
@@ -684,7 +687,9 @@ def _decide(step: Step, n: int, out: dict) -> None:
                       if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central()
                       else "issue only: a person makes this change; nothing starts")
         return
-    if task.state == TaskState.NEEDS_HUMAN.value:
+    if task.state == TaskState.NEEDS_HUMAN.value or (task.stop_reason and names.LABEL_WORKING not in f.labels):
+        # Stopped: the stop record decides, not the needs-human label (anyone with triage access can
+        # take a label off; that never turns a stop into a fresh start).
         _maybe_resume(step, f, out)
         return
     if f.started and names.LABEL_WORKING in f.labels:
@@ -812,7 +817,7 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
             return
         if ga.valid:
             step.row(Stage.GO_AHEAD.value, "ok", "", task, actor=ga.by)
-            _start(step, f, f"go-ahead:{ga.by}", out)
+            _start(step, f, f"go-ahead:{ga.by}", out, kind=_again(f))
             return
         goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, ga)
         f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
@@ -828,7 +833,15 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     if reason:
         _wait(step, f, reason, out, c)
         return
-    _start(step, f, "policy", out)
+    _start(step, f, "policy", out, kind=_again(f))
+
+
+def _again(f: ghfacts.Facts) -> str:
+    """"resume" for a task that started before (it was re-planned since, SI-13), else "start". A resume
+    keeps the count since the first start: attempts, review rounds, spend, minutes and wall time, which
+    the engines check before each further fix (as for a retry by a go-ahead)."""
+    return "resume" if ghfacts.last(f.records, "start") is not None else "start"
+
 
 
 def _ignored(f: ghfacts.Facts) -> bool:

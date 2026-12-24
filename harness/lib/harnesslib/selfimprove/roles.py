@@ -192,6 +192,10 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
         data["finding"] = _signal_data(signal, settings, notes)
     if role in ("review_issue", "plan", "review") and (task.get("issue") or task.get("issue_number")):
         data["draft_issue" if role == "review_issue" else "issue"] = _issue(task)
+        if role != "plan" and "issue" in data:
+            # Earlier plans were replaced (SI-13): only the plan role reads them (to do better than they did).
+            from .replan import without_history
+            data["issue"]["body"] = without_history(data["issue"]["body"])
     if role == "review_issue" and "draft_issue" not in data:
         raise ValueError("task: review_issue needs the draft issue (issue.title and issue.body)")
     if role == "review":

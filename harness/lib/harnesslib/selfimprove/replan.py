@@ -48,7 +48,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import ghfacts, goahead, names
-from .model import Stage, StopReason, TaskState
+from .model import Stage, StopReason
 
 COMMAND = "/replan"
 DEFAULT_MAX_AGE_DAYS = 14
@@ -95,9 +95,12 @@ def split_history(section: str) -> tuple[str, list[str]]:
 def without_history(body: str) -> str:
     """The issue body with the earlier plans taken out (what the code role reads)."""
     from . import issues
+    if HISTORY_MARK not in (body or ""):
+        return body or ""
     head, secs, tail = issues.split_sections(body or "")
     if set(secs) != set(issues.SECTIONS) or HISTORY_MARK not in secs.get(issues.PLAN_SECTION, ""):
-        return body or ""
+        # Sections not as the harness wrote them: cut every history block out all the same (fails closed).
+        return re.sub(re.escape(HISTORY_MARK) + r"(?s:.*?)</details>", "", body or "")
     secs = dict(secs)
     secs[issues.PLAN_SECTION] = split_history(secs[issues.PLAN_SECTION])[0]
     return issues.assemble(head, secs, tail)
@@ -120,17 +123,24 @@ def is_ai_plan(section: str) -> bool:
 
 
 def _flat(text: str) -> str:
-    """An earlier plan as inert text inside the block: no section heading, no harness marker."""
-    t = re.sub(r"<!-- harness-si:[^>]*-->", "", text or "")
-    t = re.sub(r"(?m)^[ \t]*#+[ \t]*", "", t)
-    t = t.replace("</details>", "&lt;/details&gt;").strip()
+    """An earlier plan as inert text inside the block: no section heading, no harness marker, no HTML,
+    every fence plain and closed (issues.ai_text, the rules for AI text, also for a plan a person wrote).
+    Repeated to a fixed point, so removing one marker or heading cannot leave another behind."""
+    from . import issues
+    t = str(text or "")
+    for _ in range(10):
+        nxt = re.sub(r"<!--.*?-->", "", t, flags=re.S).replace("<!--", "").replace("-->", "")
+        nxt = issues.ai_text(nxt, MAX_OLD_CHARS + 200)
+        if nxt == t:
+            break
+        t = nxt
+    if "<!--" in t or re.search(r"(?m)^[ \t]*#", t):
+        t = re.sub(r"(?m)^[ \t]*#+", "", t.replace("<!--", "").replace("-->", ""))
     if len(t) > MAX_OLD_CHARS:
         t = t[:MAX_OLD_CHARS].rstrip()
         if len(re.findall(r"(?m)^```", t)) % 2:
             t += "\n```"
         t += f"\n\n(cut at {MAX_OLD_CHARS} characters)"
-    elif len(re.findall(r"(?m)^```", t)) % 2:
-        t += "\n```"
     return t
 
 
@@ -189,25 +199,36 @@ def _plan_made(f: ghfacts.Facts):
     return None, (use[-1].at if use else None)
 
 
-def scope_seen(step, f: ghfacts.Facts) -> tuple[str, list] | None:
-    """(route key, paths) the detector saw on its latest scan of a started task, when that differs
-    from the scope the issue holds (the status comment's Route), else None."""
+def scope_check(step, f: ghfacts.Facts) -> tuple[tuple[str, list] | None, str]:
+    """((route key, paths) the detector saw on its latest scan of a started task, when that differs from
+    the scope the issue holds (the status comment's Route), else None; why a record was not used).
+    The paths are read from the record comment, so the record counts only as the harness wrote it: by
+    a harness login and never edited since (GitHub lets anyone with write access edit a comment, and
+    the author stays the bot). An edited or unreadable record leaves the scope as it is."""
     from . import issues
     rec = ghfacts.last(f.records, "scope")
     if rec is None or not rec.comment_id:
-        return None
+        return None, ""
     key = str(rec.fields.get("key") or "")
     stored = str(issues.status_fields(step.reader, step.repo, f.task.issue_number).get(issues.ROUTE_FIELD) or "").strip()
     if not key or key == stored:
-        return None
+        return None, ""
     try:
         c = step.reader.request("GET", f"/repos/{step.repo}/issues/comments/{int(rec.comment_id)}") or {}
     except Exception:  # noqa: BLE001 - unreadable: the scope stays as it is
-        return None
+        return None, "the detector's scope record could not be read, so the scope stays as it is"
     if str((c.get("user") or {}).get("login", "")) not in step.writers:
-        return None
+        return None, "the detector's scope record is not the harness's, so the scope stays as it is"
+    created, updated = str(c.get("created_at") or ""), str(c.get("updated_at") or "")
+    if not created or updated != created:
+        return None, ("the detector's scope record was edited after the harness wrote it, so the scope stays as it "
+                      "is (the next scan writes a new record)")
     paths = scope_paths(str(c.get("body") or ""))
-    return (key, paths) if paths else None
+    return ((key, paths), "") if paths else (None, "")
+
+
+def scope_seen(step, f: ghfacts.Facts) -> tuple[str, list] | None:
+    return scope_check(step, f)[0]
 
 
 def scope_paths(body: str) -> list:
@@ -297,12 +318,29 @@ def go_ahead_problem(step, f: ghfacts.Facts) -> str:
       other facts only here (the go-ahead's own run re-plans it).
     (A go-ahead run whose re-plan step fails runs no decide at all: si-decide needs si-triage, where
     the step runs, not to have failed.)"""
+    from . import issues
     ev = ghfacts.last_labeled(f.events, names.LABEL_GO_AHEAD)
     at = ghfacts.parse_time((ev or {}).get("created_at"))
     rp = ghfacts.last(f.records, "replan")
-    if rp is not None and (at is None or at <= rp.at):
-        return ("the go-ahead was given for an earlier plan; a person reads the new plan and gives the go-ahead again "
-                f"(remove `{names.LABEL_GO_AHEAD}` first if it is on)")
+    if rp is not None:
+        # The go-ahead counts only for the plan published after the re-plan, given after it was published:
+        # a label added while the plan role still ran is for a plan nobody could read yet.
+        pub = [r for r in f.records if r.kind == "plan" and r.at > rp.at]
+        section = issues.split_sections(f.issue.get("body") or "")[1].get(issues.PLAN_SECTION) or ""
+        if pub:
+            since = pub[-1].at
+        elif issues.has_plan(f.issue.get("body") or "") and not is_ai_plan(section):
+            since = rp.at                    # a person wrote the plan after the re-plan (the plan role failed)
+        else:
+            return (f"the new plan is not published yet; a person reads it and gives the go-ahead again "
+                    f"(remove `{names.LABEL_GO_AHEAD}` first if it is on)")
+        if at is None or at <= since:
+            return ("the go-ahead was given for an earlier plan or before the new plan was published; a person reads "
+                    f"the new plan and gives the go-ahead again (remove `{names.LABEL_GO_AHEAD}` first if it is on)")
+    if f.pr and f.pr.get("state") == "open":
+        # Work carries on in the open task pull request with the plan it has (as before re-planning
+        # existed); to re-plan, a person closes the pull request first.
+        return ""
     reason, words = stale_reason(step, f, legacy_ok=True)
     if reason and reason != "no_plan":
         return (f"the plan is stale ({words}), so no work starts on it; a go-ahead added again makes a new plan "
@@ -321,13 +359,29 @@ def _trigger(event: dict) -> tuple[str, dict]:
     if ev.get("action") == "labeled" and (ev.get("label") or {}).get("name") == names.LABEL_GO_AHEAD:
         return "go-ahead", ev.get("sender") or {}
     c = ev.get("comment") or {}
-    if ev.get("action") == "created" and c and _CMD.match(str(c.get("body") or "").lstrip()):
-        return "command", c.get("user") or {}
+    if ev.get("action") == "created" and c and _CMD.match(str(c.get("body") or "")):
+        return "command", dict(c.get("user") or {}, _at=c.get("created_at"), _id=c.get("id"))
     return "", {}
 
 
 def _say(step, n: int, text: str) -> None:
     step.gh.request("POST", f"/repos/{step.repo}/issues/{n}/comments", {"body": text})
+
+
+def _answered_lately(step, n: int, login: str) -> bool:
+    """True when the harness already told this person, in the last day, that their /replan does not
+    count (one answer a day each: a stranger's comments cannot make the bot write on and on)."""
+    from . import issues
+    since = (step.now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        cs = step.reader.request("GET", f"/repos/{step.repo}/issues/{n}/comments?since={since}&per_page=100") or []
+    except Exception:  # noqa: BLE001 - unknown: answer (the default before this rule)
+        return False
+    who = issues.code_span(login or "unknown", 60)
+    day = step.now - timedelta(days=1)
+    return any(str((c.get("user") or {}).get("login", "")) in step.writers
+               and (ghfacts.parse_time(c.get("created_at")) or day) > day
+               and str(c.get("body") or "").startswith(f"`{COMMAND}` was not applied for {who}:") for c in cs)
 
 
 def run(step, n: int, event: dict) -> dict:
@@ -348,10 +402,19 @@ def run(step, n: int, event: dict) -> dict:
         return out
     login = str(person.get("login") or "")
     if trigger == "command":
+        # One use per comment: a re-run of an old run replays its payload, so only a comment written
+        # after the last re-plan counts.
+        said = ghfacts.parse_time(person.get("_at"))
+        rp = ghfacts.last(f.records, "replan")
+        if said is None or (rp is not None and said <= rp.at):
+            out["why"] = f"this `{COMMAND}` comment was written before the last re-plan: it was used already"
+            return out
         problem = goahead.person_problem(step.reader, step.repo, login, str(person.get("type") or ""), step.settings)
         if problem:
             step.row(Stage.MISUSE.value, "refused", "replan_not_valid", f.task, actor=login or None)
-            _say(step, n, f"`{COMMAND}` was not applied: {problem}. The same people who may give the go-ahead may ask for a new plan.")
+            if not _answered_lately(step, n, login):
+                _say(step, n, f"`{COMMAND}` was not applied for {issues.code_span(login or 'unknown', 60)}: {problem}. "
+                              "The same people who may give the go-ahead may ask for a new plan.")
             out["why"] = problem
             return out
     else:
@@ -363,10 +426,12 @@ def run(step, n: int, event: dict) -> dict:
         stop = ghfacts.last(f.records, "stop")
         ev = ghfacts.last_labeled(f.events, names.LABEL_GO_AHEAD)
         at = ghfacts.parse_time((ev or {}).get("created_at"))
-        if f.task.state == TaskState.NEEDS_HUMAN.value and stop is not None and (at is None or at <= stop.at):
+        if f.task.stop_reason and stop is not None and (at is None or at <= stop.at):
             out["why"] = "the go-ahead was given before the stop; decide says so"
             return out
-    if f.task.state == TaskState.NEEDS_HUMAN.value:
+    if f.task.stop_reason:
+        # Keyed on the stop record, not the needs-human label (anyone with triage access can take a
+        # label off): the stop holds until a resume, a start or a re-plan comes after it.
         from .controller import RETRY_BY_GO_AHEAD
         stop = f.task.stop_reason
         if stop not in RETRY_BY_GO_AHEAD and stop not in PLAN_STOPS:
@@ -381,7 +446,9 @@ def run(step, n: int, event: dict) -> dict:
     if names.LABEL_WORKING in f.labels:
         busy = "work on this task is in progress"
     elif f.pr and f.pr.get("state") == "open":
-        busy = f"the task pull request #{int(f.pr['number'])} is open (a person closes it first)"
+        busy = (f"the task pull request #{int(f.pr['number'])} is open. Work goes on there with the current plan when "
+                f"a person adds `{names.LABEL_GO_AHEAD}`; for a new plan a person closes the pull request first, then "
+                f"comments `{COMMAND}` again")
     reason, words = stale_reason(step, f, forced=trigger == "command")
     if trigger == "go-ahead" and not reason:
         out["why"] = words
@@ -433,8 +500,8 @@ def _replan(step, f: ghfacts.Facts, reason: str, words: str, login: str, trigger
     secs[issues.PLAN_SECTION] = archived(secs.get(issues.PLAN_SECTION) or "", heading)
     new_body = issues.assemble(head, secs, tail)
     fields = {"State": "re-planning", "Stop reason": ""}
-    seen = scope_seen(step, f)
-    scope_line = ""
+    seen, refused = scope_check(step, f)
+    scope_line = f"; {refused}" if refused else ""
     if seen is not None:
         new_body = with_scope(new_body, seen[1])
         fields[issues.ROUTE_FIELD] = seen[0]
