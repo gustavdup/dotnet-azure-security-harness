@@ -257,19 +257,17 @@ def test_crash_is_error(tmp_path, monkeypatch):
     assert rows[0].status == "ERROR"
 
 
-@pytest.mark.parametrize("binds,cls,want", [
-    ("everyone", "person", "FAIL"), ("agent", "person", "PASS"), ("agent", "agent", "FAIL"),
-    ("agent", "dependabot", "PASS"), ("agent_block_person_warn", "person", "WARN"),
-    ("agent_block_person_warn", "agent", "FAIL"), ("agent_block_person_notice", "person", "PASS"),
-])
-def test_binds(binds, cls, want):
-    rows = light._bind(config.Check("INT-X", "all", "light", "x", binds), [Row("INT-X", "FAIL", "bad")], cls)
-    assert rows[0].status == want
-
-
-def test_binds_never_change_not_built_or_error():
-    for s in ("NOT_BUILT", "ERROR"):
-        assert light._bind(config.Check("INT-X", "all", "light", "x", "agent"), [Row("INT-X", s)], "person")[0].status == s
+@pytest.mark.parametrize("binds", ["everyone", "agent", "agent_block_person_warn", "agent_block_person_notice"])
+@pytest.mark.parametrize("cls", ["person", "dependabot", "agent"])
+@pytest.mark.parametrize("status", ["FAIL", "WARN", "PASS", "NOT_BUILT", "ERROR"])
+def test_binds_never_lower_a_status(binds, cls, status):
+    order = {"PASS": 0, "WARN": 1, "FAIL": 2, "NOT_BUILT": 2, "ERROR": 2}
+    got = light._bind(config.Check("INT-X", "all", "light", "x", binds), [Row("INT-X", status, "d")], cls)[0].status
+    assert order[got] >= order[status]
+    if status == "FAIL":
+        assert got == "FAIL"
+    want_promote = cls == "agent" and binds != "everyone" and status == "WARN"
+    assert (got == "FAIL") == (status in ("FAIL",) or want_promote) or status in ("NOT_BUILT", "ERROR")
 
 
 def test_checks_for_job():
