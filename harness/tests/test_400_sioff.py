@@ -81,10 +81,11 @@ def later(w, hours: float):
     w.fake.tick(int(hours * 3600))
 
 
-def si_run(w, conclusion="success", minutes=5, status="completed", wf="self-improve.yml"):
+def si_run(w, conclusion="success", minutes=5, status="completed", wf="self-improve.yml", jobs=None):
     """A self-improvement run created now, ending `minutes` later (skipped: the switch was off)."""
     a = w.r.setdefault("actions", {"runs": {}, "jobs": {}})
     rid = w.fake.new_id()
+    a.setdefault("jobs", {})[str(rid)] = list(jobs or [])
     start = now(w)
     a["runs"][str(rid)] = {"id": rid, "workflow_id": 99 if wf == "self-improve.yml" else 98,
                            "path": f".github/workflows/{wf}", "event": "workflow_run", "status": status,
@@ -177,27 +178,49 @@ def test_a_task_issue_opened_after_the_last_run_that_saw_on_fails(world, job_tok
     assert rc == 1 and r.reason == "activity_while_off" and f"task issue #{n} opened" in r.detail
 
 
-@pytest.mark.parametrize("conclusion", ["startup_failure", "cancelled", "action_required", "skipped"])
-def test_runs_whose_jobs_never_ran_are_not_a_switch_read(world, job_token, conclusion, monkeypatch):
+@pytest.mark.parametrize("conclusion,status", [("startup_failure", "completed"), ("action_required", "completed"),
+                                               ("skipped", "completed"), ("cancelled", "completed"),
+                                               (None, "queued"), (None, "waiting"), (None, "pending")])
+def test_runs_whose_jobs_never_ran_are_not_a_switch_read(world, job_token, conclusion, status, monkeypatch):
+    """Blocked, held, skipped, a pending run replaced in its group (cancelled, no job ran), and a run
+    still queued: none read the switch, so none moves the boundary past the harness's label."""
     n = work_while_on(world)
     later(world, 2)
     off(world)
     monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
     world.label(n, names.LABEL_GO_AHEAD, by=W.APP)
     later(world, 1)
-    si_run(world, conclusion=conclusion, minutes=30)           # after the label: still not "on"
+    si_run(world, conclusion=conclusion, status=status, minutes=30)     # after the label: still not "on"
     later(world, 1)
     rc, r, _ = run(world)
     assert rc == 1 and r.reason == "activity_while_off" and names.LABEL_GO_AHEAD in r.detail
 
 
+def test_a_run_cancelled_by_a_person_after_switching_off_saw_on(world, job_token):
+    """The docs say: switch off, then `gh run cancel` the run in progress. Its switch job succeeded, so
+    what it wrote before the cancel is work done while on, not activity while off."""
+    world.switch("on")
+    si_run(world, conclusion="cancelled", minutes=20,
+           jobs=[{"name": "si-switch", "conclusion": "success"}, {"name": "si-decide", "conclusion": "cancelled"}])
+    n = world.task_issue()
+    controller.decide(world.step(), n)
+    world.label(n, names.LABEL_WORKING, by=W.HARNESS)
+    later(world, 2)
+    off(world)
+    later(world, 6)
+    rc, r, found = run(world)
+    assert rc == 0 and r.reason == health.OFF_REASON and not found
+
+
 class Runs:
     """A job token with workflow runs only (unit tests of last_on_run_end)."""
 
-    def __init__(self, runs: dict):
-        self.runs = runs
+    def __init__(self, runs: dict, jobs: dict | None = None):
+        self.runs, self.jobs = runs, jobs or {}
 
     def request(self, method, path, body=None, params=None, headers=None):
+        if path.endswith("/jobs"):
+            return {"jobs": self.jobs.get(path.rsplit("/", 2)[-2], [])}
         if "/actions/workflows/" not in path:
             raise ghmod.GitHubError(403, "Resource not accessible by integration", path)
         wf = path.rsplit("/", 2)[-2]
@@ -209,8 +232,8 @@ class Runs:
 T = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
 
 
-def _r(created_h, ended_h, conclusion="success", status="completed"):
-    return {"created_at": ghfacts.iso(T + timedelta(hours=created_h)), "updated_at": ghfacts.iso(T + timedelta(hours=ended_h)),
+def _r(created_h, ended_h, conclusion="success", status="completed", rid=1):
+    return {"id": rid, "created_at": ghfacts.iso(T + timedelta(hours=created_h)), "updated_at": ghfacts.iso(T + timedelta(hours=ended_h)),
             "conclusion": conclusion, "status": status}
 
 
@@ -227,12 +250,22 @@ def test_a_run_in_progress_counts_as_ending_now_and_no_run_keeps_the_full_window
     since = T - timedelta(hours=26)
     busy = Runs({"self-improve.yml": [_r(-0.2, -0.1, conclusion=None, status="in_progress")]})
     assert health.last_on_run_end(busy, W.REPO, since, T) == T
+    queued = Runs({"self-improve.yml": [_r(-0.2, -0.1, conclusion=None, status="queued"), _r(-3, -2.5)]})
+    assert health.last_on_run_end(queued, W.REPO, since, T) == T - timedelta(hours=2.5)
     none = Runs({"self-improve.yml": [_r(-1, -1, conclusion="skipped")]})
     assert health.last_on_run_end(none, W.REPO, since, T) is None
     assert health.watch_since(none, W.REPO, T) == since
     assert health.watch_since(Runs({}), W.REPO, T) == since                  # no caller installed (404)
     old = Runs({"self-improve.yml": [_r(-40, -39)]})                        # before the window
     assert health.watch_since(old, W.REPO, T) == since
+
+
+def test_a_cancelled_run_counts_only_when_a_job_succeeded():
+    since = T - timedelta(hours=26)
+    runs = {"self-improve.yml": [_r(-1, -0.5, conclusion="cancelled", rid=7), _r(-3, -2.5, rid=8)]}
+    assert health.last_on_run_end(Runs(runs), W.REPO, since, T) == T - timedelta(hours=2.5)
+    ran = Runs(runs, jobs={"7": [{"name": "si-switch", "conclusion": "success"}]})
+    assert health.last_on_run_end(ran, W.REPO, since, T) == T - timedelta(hours=0.5)
 
 
 def test_a_readable_variable_time_still_wins():
@@ -390,5 +423,6 @@ def test_the_docs_have_the_switch_off_checklist():
                    "Leftover agent pull requests", "`self-improve doctor` exits 0 while off"):
         assert phrase in sec, phrase
     assert "(403)" in doc and "self-improve-pr.yml` that saw the switch on" in doc
+    assert "not before the day after switching off" in sec
     assert f"in the last {health.MERGE_WINDOW_DAYS} days" in doc
     assert "—" not in sec

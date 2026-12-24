@@ -554,8 +554,9 @@ def si_label(name: str) -> bool:
 
 
 # Conclusions of a self-improvement run whose jobs never read the switch as on: skipped (the switch
-# was off), and runs that never started a job (blocked, held, or a pending run replaced in its group).
-NO_SWITCH_READ = ("skipped", "startup_failure", "action_required", "cancelled")
+# was off), and runs that never started a job (blocked or held). A cancelled run is read job by job:
+# a pending run replaced in its group never ran one, a run a person cancelled after switching off did.
+NO_SWITCH_READ = ("skipped", "startup_failure", "action_required")
 # A run that saw the switch on, created this long before the window, can still end inside it.
 RUN_OVERLAP_HOURS = 6
 
@@ -581,11 +582,22 @@ def _runs(client, path: str, floor, pages: int = 10):
             return
 
 
+def _a_job_succeeded(client, repo: str, run: dict) -> bool:
+    """A cancelled run in which a job finished with success (the switch job succeeds first when the
+    switch is on): it saw the switch on. False when its jobs cannot be read."""
+    try:
+        data = client.request("GET", f"/repos/{repo}/actions/runs/{run.get('id')}/jobs", params={"per_page": 100}) or {}
+    except ghmod.GitHubError:
+        return False
+    return any(j.get("conclusion") == "success" for j in data.get("jobs") or [])
+
+
 def last_on_run_end(client, repo: str, since, now):
     """When the newest self-improvement run that saw the switch on ended (B5): the latest end of a run
     of self-improve.yml or self-improve-pr.yml whose jobs ran (every job hangs off the switch, so a run
-    with the switch off is skipped). A run still in progress counts as ending now. Every write the
-    harness makes is made inside such a run, so after it nothing of the harness's own can happen.
+    with the switch off is skipped). A run still in progress counts as ending now; a queued one has read
+    nothing yet. Every write the harness's own jobs make is made inside such a run, so after it nothing
+    of theirs can happen (a cloud agent session works on after its run: its pushes are reported).
     Reads workflow runs (the nightly's actions: read), never the variables API. None when no such run
     is listed after `since` or the runs cannot be read."""
     floor = since - timedelta(hours=RUN_OVERLAP_HOURS)
@@ -596,10 +608,14 @@ def last_on_run_end(client, repo: str, since, now):
                 created = ghfacts.parse_time(run.get("created_at"))
                 if created is None or created < floor:
                     continue
+                status = run.get("status") or "completed"
+                if status not in ("completed", "in_progress"):
+                    continue          # queued, waiting or pending: no job has read the switch yet
                 if run.get("conclusion") in NO_SWITCH_READ:
                     continue
-                end = now if run.get("status") not in (None, "completed") else (
-                    ghfacts.parse_time(run.get("updated_at")) or created)
+                if run.get("conclusion") == "cancelled" and not _a_job_succeeded(client, repo, run):
+                    continue
+                end = now if status == "in_progress" else (ghfacts.parse_time(run.get("updated_at")) or created)
                 best = end if best is None else max(best, end)
         except ghmod.GitHubError:
             continue

@@ -463,8 +463,9 @@ the next run. What was in flight stays as it was, and nothing moves it while off
    switch cannot stop it). A person's own commits or pull requests that fix a task issue are never
    reported as activity while off.
 5. **The callers can stay.** With the switch off every job is skipped. Each event still adds a skipped
-   run to the Actions list; remove `self-improve.yml` and `self-improve-pr.yml` from the repo to stop
-   that.
+   run to the Actions list. To stop that, remove `self-improve.yml` and `self-improve-pr.yml` from the
+   repo, but not before the day after switching off: the nightly finds when the switch went off from
+   their runs.
 
 While off, `python -m harnesslib self-improve status` and the HX-SELFIMPROVE detail count the open task
 issues and the tasks still labelled `harness-working`. `self-improve doctor` exits 0 while off and not
@@ -807,8 +808,9 @@ quarantined test only.
   leftover agent pull request. When the switch went off: the nightly's job token cannot read the
   variables API (403), so the check takes the end of the newest run of `self-improve.yml` or
   `self-improve-pr.yml` that saw the switch on (a run with the switch off is skipped, and every
-  harness write happens inside a run that saw it on); a token that can read the variable gives its
-  time instead. So the first nightly after a switch-off does not report the work done while it was
+  write of the harness's own jobs happens inside a run that saw it on; a cloud agent session works on
+  after its run, and what it pushes after that run is reported); a token that can read the variable
+  gives its time instead. So the first nightly after a switch-off does not report the work done while it was
   still on. With nothing found it shows as not running (`self_improve_off`), never as a pass, and
   its detail lists what is left open (see [Switching off](#switching-off)). While on it also fails
   on `agent_instructions_stale`. Missing credentials (`credentials_missing`) are reported by
