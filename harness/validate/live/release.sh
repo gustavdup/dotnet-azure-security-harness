@@ -47,7 +47,7 @@ section "R1 VERSION and CHANGELOG"
 if [ "$MODE" = dry-run ]; then log "WOULD CHECK harness/VERSION and harness/CHANGELOG.md at $SHA say $VERSION"; else
   v=$(git -C "$ROOT" show "$SHA:harness/VERSION" | tr -d '[:space:]')
   [ "$v" = "$VERSION" ] && result PASS "R1 VERSION $v" || result FAIL "R1 VERSION is $v, not $VERSION"
-  git -C "$ROOT" show "$SHA:harness/CHANGELOG.md" | grep -q "^## .*$VERSION" && result PASS "R1 CHANGELOG has $VERSION" || result FAIL "R1 CHANGELOG has no $VERSION entry"
+  grep -q "^## .*$VERSION" <<< "$(git -C "$ROOT" show "$SHA:harness/CHANGELOG.md")" && result PASS "R1 CHANGELOG has $VERSION" || result FAIL "R1 CHANGELOG has no $VERSION entry"
 fi
 
 section "R2 preflight (what the build step checks first; read-only)"

@@ -64,6 +64,8 @@ Check every query:           python3 harness/azure/dashboards/build_dashboard.py
 after an offline syntax check: balanced brackets and strings, known operators after each pipe, no
 macro left; exit 1 on an error. kind 'la' runs with az monitor log-analytics query, kind 'arg' with
 az graph query).
+Check the files are current: python3 harness/azure/dashboards/build_dashboard.py --check (writes nothing)
+(exit 1 when a dashboard JSON file is not what the builder writes, so a stale file is caught).
 """
 from __future__ import annotations
 
@@ -2431,13 +2433,24 @@ def queries(dashes: dict | None = None):
                 yield key, p["title"], kind, q
 
 
+def rendered(layout_kind: str | None = None) -> dict[Path, str]:
+    """{dashboard file: the text this builder writes}."""
+    return {Path(__file__).with_name(DASHBOARDS[key]["file"]): json.dumps(dash, indent=1) + "\n"
+            for key, dash in build_all(layout_kind).items()}
+
+
 def write_all(layout_kind: str | None = None) -> list[Path]:
     out = []
-    for key, dash in build_all(layout_kind).items():
-        f = Path(__file__).with_name(DASHBOARDS[key]["file"])
-        f.write_text(json.dumps(dash, indent=1) + "\n", encoding="utf-8")
+    for f, text in rendered(layout_kind).items():
+        f.write_text(text, encoding="utf-8")
         out.append(f)
     return out
+
+
+def stale(layout_kind: str | None = None) -> list[Path]:
+    """The dashboard files that differ from what the builder writes (missing ones too); writes nothing."""
+    return [f for f, text in rendered(layout_kind).items()
+            if not f.is_file() or f.read_text(encoding="utf-8") != text]
 
 
 if __name__ == "__main__":
@@ -2449,5 +2462,13 @@ if __name__ == "__main__":
             print(json.dumps({"dashboard": key, "panel": title, "kind": kind, "query": q, **({"errors": errs} if errs else {})}))
         sys.exit(1 if bad else 0)
     kind = sys.argv[sys.argv.index("--layout") + 1] if "--layout" in sys.argv else LAYOUT
+    if "--check" in sys.argv:
+        # Read only (review r13 M6): exit 1 when a dashboard file is not what this builder writes.
+        drift = stale(kind)
+        for f in drift:
+            print(f"stale: {f.name} (run python3 harness/azure/dashboards/build_dashboard.py and commit it)")
+        if not drift:
+            print("dashboards: every file is current")
+        sys.exit(1 if drift else 0)
     for f in write_all(kind):
         print(f"wrote {f} ({f.stat().st_size} bytes)")

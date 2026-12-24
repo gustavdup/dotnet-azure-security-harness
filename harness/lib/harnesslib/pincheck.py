@@ -207,9 +207,13 @@ def gate_caller_problems(head: dict[str, str], base: dict[str, str], source: str
       pinned reusable workflow, no `if:`) and the `verdict` job equals the pinned release's template job
       (a plain job named `harness` whose output says pass would feed it otherwise);
     - the gate's settings-dir is the base commit's (guards.settings_dir_problems).
-    No label excuses them. templates False: a pin is no release (failed already), its template is not read."""
+    No label excuses them. templates False: a pin is no release (failed already), its template is not read.
+    A harness bump (review r13 C1): where the base commit's same caller file pins another release (its job
+    `harness`), the verdict job of that release's template is accepted too; Dependabot moves only the pin.
+    Both templates come from the harness source, never from the pull request."""
     from . import wfregistry
     out = list(guards.settings_dir_problems(guards.gate_settings_dirs(head), guards.gate_settings_dirs(base)))
+    base_pins = guards.base_gate_pins(base, source)
     done = set()
     for path, jname, sha, _c in guards._harness_pins(head, source):
         if path in done or guards._called_workflow(head, path, jname) != "pr-gate.yml" \
@@ -231,10 +235,17 @@ def gate_caller_problems(head: dict[str, str], base: dict[str, str], source: str
             raise CheckFailed(f"the caller template of {source}@{sha[:12]} has no verdict job")
         have = (doc.get("jobs") or {}).get("verdict")
         if have != want:
+            prior_sha = base_pins.get(path.rsplit("/", 1)[-1])
+            if prior_sha and prior_sha != sha:
+                ptpl = yaml.safe_load(_part_at(harness_get, source, prior_sha, TEMPLATE)) or {}
+                prior = (ptpl.get("jobs") or {}).get("verdict") if isinstance(ptpl, dict) else None
+                if isinstance(prior, dict) and have == prior:
+                    continue
             keys = sorted(k for k in set(want) | set(have if isinstance(have, dict) else {})
                           if not isinstance(have, dict) or want.get(k) != have.get(k))
             out.append(guards._P("wf-verdict-template", path, f"{path}: the `verdict` job differs from the release "
-                                 f"template ({TEMPLATE} at {sha[:12]}) in: {', '.join(map(str, keys))}"))
+                                 f"template ({TEMPLATE} at {sha[:12]}) in: {', '.join(map(str, keys))}; run "
+                                 "install-callers --apply from that release (it writes the template's verdict job)"))
     return out
 
 

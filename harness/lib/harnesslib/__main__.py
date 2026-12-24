@@ -1106,13 +1106,16 @@ def cmd_wf_guard(a):
         result.start(RESULTS, cid)
     try:
         base = _base(getattr(a, "base_ref", "") or "")
-        both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
+        base_files = {}
         if base:
-            # The settings folder the gate reads must be the one the base commit's callers pass (G8).
-            base_files = {}
             for f in _git("ls-tree", "--name-only", "-z", base, "--", ".github/workflows/").stdout.decode().split("\0"):
                 if f.lower().endswith((".yml", ".yaml")):
                     base_files[f.split("/", 2)[-1]] = _git_show(base, f) or ""
+        prior = _base_verdict(base_files, files, source) if base and source and not source.startswith("unknown") else None
+        both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template,
+                                                                     base_verdict=prior), sync)
+        if base:
+            # The settings folder the gate reads must be the one the base commit's callers pass (G8).
             used = os.environ.get("HARNESS_SETTINGS_DIR", "").strip()
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
@@ -1142,6 +1145,37 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
     return 0
+
+
+def _base_verdict(base_files: dict, head_files: dict, source: str, get=None):
+    """WF-01's base_verdict (review r13 C1): for a caller file the base commit pins at another harness
+    commit than the pull request, the verdict job of that commit's caller template, read from the harness
+    source (the gate's release lookup, HARNESS_WF_RELEASE_CHECK=1; never the pull request's files).
+    A harness bump that moves only the pin (Dependabot) keeps the old job and still passes. Not readable,
+    or no lookup: None, so only the pinned release's own template is accepted (never looser)."""
+    import yaml
+    from . import pincheck
+    pins = guards.base_gate_pins(base_files, source)
+    heads = guards.base_gate_pins({k.split("/")[-1]: v for k, v in head_files.items()}, source)
+    if get is None:
+        if os.environ.get(guards.RELEASE_CHECK_ENV, "").strip() != "1":
+            return None
+        get = guards._release_lookup()
+    cache: dict = {}
+
+    def job(name: str):
+        sha = pins.get(name)
+        if not sha or heads.get(name) in (None, sha):
+            return None
+        if sha not in cache:
+            try:
+                tpl = yaml.safe_load(pincheck._part_at(get, source, sha, pincheck.TEMPLATE)) or {}
+                v = (tpl.get("jobs") or {}).get("verdict") if isinstance(tpl, dict) else None
+                cache[sha] = v if isinstance(v, dict) else None
+            except Exception:  # not readable: the pinned release's template only
+                cache[sha] = None
+        return cache[sha]
+    return job
 
 
 def cmd_pin_check(a):

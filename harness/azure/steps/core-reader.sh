@@ -138,7 +138,7 @@ core_reader_can_assign_entra() {  # read only: the signed-in user holds Owner or
   me="$(az ad signed-in-user show --query id -o tsv 2>/dev/null)" || return 1
   [ -n "$me" ] || return 1
   roles="$(az role assignment list $(S) --scope "$ER_AADIAM" --include-inherited --query "[?principalId=='$me'].roleDefinitionName" -o tsv 2>/dev/null)" || return 1
-  printf '%s\n' "$roles" | grep -Eqx 'Owner|User Access Administrator'
+  grep -Eqx 'Owner|User Access Administrator' <<< "$roles"   # no pipe: SIGPIPE under pipefail (review r13 I1)
 }
 
 core_reader_subject_ok() {  # core_reader_subject_ok SUBJECT: the subject is ESTATE_REPO's environment ESTATE_ENVIRONMENT

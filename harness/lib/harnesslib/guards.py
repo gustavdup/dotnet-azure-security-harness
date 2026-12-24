@@ -242,7 +242,7 @@ def _norm(v):
 
 
 def harness_source_problems(files: dict[str, str], source: str, verdict_template: dict | None = None,
-                            channel: str | None = None) -> list[str]:
+                            channel: str | None = None, base_verdict=None) -> list[str]:
     """A product repo's run (the harness came from a released image of `source`): every call to the
     harness must be the harness at `source`, pinned to a full commit SHA (a release), and the pull
     request gate must be one of them. A branch, a tag or another repo is refused: it would run
@@ -257,7 +257,12 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     4.0.0: a pin whose version comment names a beta (# vX.Y.Z-beta.N) while the repo's
     updates.yml harness_channel is stable is refused here too (wf-harness-channel), not only by
     WF-02's sync rule, which a dated baseline could hide. `channel` None reads the repo's setting;
-    a setting that cannot be read counts as stable (the stricter channel)."""
+    a setting that cannot be read counts as stable (the stricter channel).
+
+    `base_verdict` (review r13 C1): None, or a function of a caller's file name that gives the verdict
+    job of the release the base commit's caller of that same file pins (from the harness source, never
+    the pull request), or None. A harness bump pull request may keep that job (Dependabot moves only the
+    pin); nothing else but the pinned release's own template is accepted."""
     problems: list[str] = []
     if channel is None:
         channel = repo_channel()
@@ -307,14 +312,22 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     if not gate_calls:
         problems.append(_P("wf-harness-missing", ".github/workflows",
                            f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit"))
-    problems += verdict_problems(gate_calls, verdicts, verdict_template, files)
+    problems += verdict_problems(gate_calls, verdicts, verdict_template, files, base_verdict)
     problems += pin_check_caller_problems(files, source)
     return problems
 
 
+def _verdict_want(template: dict, caller: str) -> dict:
+    """The template's verdict job as it reads in a caller whose gate call job is `caller`."""
+    want = yaml.safe_load(yaml.safe_dump(template).replace("needs.harness.", f"needs.{caller}."))
+    want["needs"] = [caller]
+    return want
+
+
 def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str, str, dict]],
-                     template: dict | None, files: dict[str, str] | None = None) -> list[str]:
-    """The one required check "Final verdict" (job id `verdict`): one job, in the gate caller's workflow, shaped like the template."""
+                     template: dict | None, files: dict[str, str] | None = None, base_verdict=None) -> list[str]:
+    """The one required check "Final verdict" (job id `verdict`): one job, in the gate caller's workflow, shaped like the template.
+    base_verdict: see harness_source_problems (the base pin's template job is accepted too, for the same file only)."""
     out = []
     if not verdicts:
         return [_P("wf-verdict-duplicate", ".github/workflows", ".github/workflows: no `verdict` job (the \"Final verdict\" check); copy it from "
@@ -342,14 +355,20 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
         if f"needs.{caller}.outputs.verdict" not in yaml.safe_dump(job.get("steps") or []):
             out.append(_P("wf-verdict-output", path, f"{path}:{jname}: verdict must read needs.{caller}.outputs.verdict"))
         if template is not None:
-            want = yaml.safe_load(yaml.safe_dump(template).replace("needs.harness.", f"needs.{caller}."))
-            want["needs"] = [caller]
+            want = _verdict_want(template, caller)
             have = dict(job)
             have["needs"] = _norm(have.get("needs"))
             if have != want:
+                # A harness bump (review r13 C1): the job of the release the base commit pins, for this same
+                # caller file, is accepted too. It comes from the harness source at the base pin, never from
+                # the pull request, so a forged job still fails.
+                prior = base_verdict(path.rsplit("/", 1)[-1]) if base_verdict is not None else None
+                if isinstance(prior, dict) and have == _verdict_want(prior, caller):
+                    continue
                 diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
                 out.append(_P("wf-verdict-template", path, f"{path}:{jname}: verdict differs from the template job "
-                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job"))
+                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job "
+                              "(install-callers --apply, run from the pinned release, writes it)"))
     return out
 
 
@@ -466,6 +485,20 @@ def _harness_pins(files: dict[str, str], source: str) -> list[tuple[str, str, st
             if target.lower().startswith(prefix) and re.fullmatch(r"[0-9a-f]{40}", at):
                 out.append((path, str(jname), at, _pin_comment(text, target, at)))
     return out
+
+
+def base_gate_pins(base: dict[str, str], source: str) -> dict[str, str]:
+    """{caller file name: commit} of each base workflow whose job `harness` calls `source`'s pr-gate.yml
+    pinned at a commit (review r13 C1: the release whose verdict job a bump pull request may keep). A file
+    with more than one such pin, or with the call under another job id, gives nothing."""
+    from . import wfregistry
+    seen: dict[str, set] = {}
+    for path, jname, sha, _c in _harness_pins(base, source):
+        if _called_workflow(base, path, jname) != "pr-gate.yml":
+            continue
+        name = path.rsplit("/", 1)[-1]
+        seen.setdefault(name, set()).add(sha if jname == wfregistry.GATE_JOB else "")
+    return {n: next(iter(s)) for n, s in seen.items() if len(s) == 1 and "" not in s}
 
 
 class ReleaseLookupFailed(Exception):
@@ -1098,13 +1131,14 @@ def injection_problems(path: str, doc: dict) -> list:
 
 
 def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
-                       verdict_template: dict | None = None, channel: str | None = None, pin_lookup=None) -> Outcome:
+                       verdict_template: dict | None = None, channel: str | None = None, pin_lookup=None,
+                       base_verdict=None) -> Outcome:
     """WF-01 and WF-02 in one pass. A product repo's run (`harness_source` set) also checks every
     harness pin against the source's releases when `pin_lookup` (gh_get: path -> (status, json)) is
     given, or the environment sets HARNESS_WF_RELEASE_CHECK=1 (TODO row 2: a non-release pin is
     refused at pull request time, not the next night)."""
     if harness_source:
-        problems: list[str] = harness_source_problems(files, harness_source, verdict_template, channel)
+        problems: list[str] = harness_source_problems(files, harness_source, verdict_template, channel, base_verdict)
     else:
         # The harness repo itself: its gate caller (gate.yml) holds the one `verdict` job.
         problems = other_verdict_jobs(files, {("gate.yml", "verdict")})

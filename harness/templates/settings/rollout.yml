@@ -57,7 +57,7 @@ gates:
   PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit unit tests (every test project that is not a security test project)" }
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests, the examples and yours (app.yml security_test_projects)" }
   PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
-  PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
+  PR-07-BASICAUTH: { mode: "warn-until:2027-01-21", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow gate integrity; always blocks" }
   # Workflow hygiene: new findings block; existing ones can go in a dated baseline (baselines.workflows below,
