@@ -1,4 +1,4 @@
-"""Group 2, the integrity checks (4.0.0-beta.5): "Integrity verdict" after the gate, and the harness
+"""Group 2, the integrity checks (4.0.0-beta.5): "Integrity verdict (base checked)" after the gate, and the harness
 repo's Integrity lock. Base code judges the pull request's merge commit (head) against its first
 parent (base); Group 2 never reads Group 1's artifacts or findings. Docs: harness/docs/INTEGRITY.md.
 
