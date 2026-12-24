@@ -106,6 +106,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
 - **INT-BASETESTS** (ready pull requests) blocks an agent pull request that deletes, skips, hides or
   reduces a base test. It is a source check; running the tests stays PR-06's job.
+- **CodeQL analyses JavaScript and TypeScript** (`javascript-typescript`, build-mode none) when the repo
+  holds any `.js`, `.ts` or `.vue` file that CodeQL reads (not in `node_modules` or
+  `bower_components`, not minified). Repos without one skip the job. Script blocks inside `.cshtml` views
+  are not analysed. A product repo gets the job with its caller bump; the caller needs nothing new.
 - **Two new weakening rules**, used by INT-SETTINGS and HX-BOTPR: `ruleset_floor_lowered` (a
   `baseline.toml` ruleset floor lowered: a required check removed, fewer approvals, code-owner review
   off, a bypass added, fewer code owners) and `codeowners_weaker` (a CODEOWNERS line or owner removed, or
@@ -526,6 +530,20 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   (`validate/live/vpn_kql.py`): they plant rows as `PlantedSignin()` and call it in place of
   `HarnessSignin()`, the only change to the deployed rule text. Before, every plant returned SEM0001 or
   SEM0104.
+- **EST-07 holds the existing JavaScript and TypeScript code scanning alerts until 2027-02-22** (56 days
+  from 2026-12-28, `harness/config/scan-holds.yml`, the same date in every repo), then counts them with
+  the normal deadlines. New alerts in changed code are held at once by GitHub's code scanning merge
+  protection.
+- **INT-BASETESTS reads more test-run settings**: a `pytest_plugins` assignment added or changed in any
+  Python file, an edit to a plugin module the base loads, `.pytest.ini`, a `setup.cfg` or
+  `pyproject.toml` `pytest11` entry point, and tox `[testenv]` commands count as changes to the test run.
+- **INT-SETTINGS: a change to a CODEOWNERS line with an escaped space is a hit** (GitHub does not support
+  escaped spaces in a path).
+- **Weakening check: under Gitleaks `[extend]`, a new rule that reuses a default rule id is a hit**: it
+  replaces the default rule.
+- **A draft pull request never reports a required integrity name**: the name is "Draft integrity verdict
+  (base checked)" whenever the pull request is a draft, and a required name passes only after the full
+  integrity suite ran.
 - **Removing `condition = "AND"` from a Gitleaks allowlist is a weakening** (`allowlist_added`; review
   of #318, N1): it widens what the allowlist lets through.
 - **A person's pull request that carries an agent's commits is judged as an agent's** by HX-BOTPR and
@@ -592,6 +610,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Since beta.4
 
+- Harness repo only: its CODEOWNERS integrity block owns the Integrity lock paths, and the
+  `repo-baseline` plants follow the review ruleset and the single owner's bypass (the control is clean
+  again, and the escape and CODEOWNERS plants plant their weakness again).
 - **Round 11 release review fixes** (FIX11):
   - `harness/bin/req-check.sh` no longer has a ShellCheck finding (SC2020) that counted as new against
     `main`, so the release pull request's HX-SHELLCHECK is not blocked (0 new against beta.4).
@@ -741,7 +762,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
-   caller without them. The `verdict` step now names `shell: bash`, and a gate caller with a
+   caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
+   part included: run `install-callers` again, never edit them). The `verdict` step now names `shell: bash`, and a gate caller with a
    workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
    keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
    refuses another id and says what to rename, and the pin check fails an edited `verdict` job.

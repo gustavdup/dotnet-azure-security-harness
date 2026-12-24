@@ -767,7 +767,8 @@ watch). Secret: `ESTATE_WATCH_HEARTBEAT_URL`.
 
 #### `codeql.yml`
 
-CodeQL for C#. Triggers: `pull_request`, `push`, `schedule` and `workflow_call`. Runs only when
+CodeQL for C#, and JavaScript and TypeScript when the repo holds any (not in `node_modules` or
+`bower_components`, not minified; script blocks in `.cshtml` views are not analysed). Triggers: `pull_request`, `push`, `schedule` and `workflow_call`. Runs only when
 `HARNESS_CODE_SECURITY` is `true`; it reports to code scanning, not to the verdict. Since 4.0.0 it
 analyses pull requests into the default branch and into `HARNESS_GATE_BRANCHES` (the caller template
 has no branch filter).
@@ -1994,7 +1995,8 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
-   caller without them. The `verdict` step now names `shell: bash`, and a gate caller with a
+   caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
+   part included: run `install-callers` again, never edit them). The `verdict` step now names `shell: bash`, and a gate caller with a
    workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
    keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
    refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
