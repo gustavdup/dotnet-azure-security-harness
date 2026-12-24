@@ -264,6 +264,12 @@ def _rule_registry(rel, base, head, out):
         for flag in ("optional", "planned"):
             if hc.get(flag) and not c.get(flag):
                 out.append(Weakening("registry_check_optional", rel, f"{cid}: {flag}: true"))
+        # Recheck of #325 (M1): requires, events and job decide where and when a check is expected at all
+        # (requires: central takes it out of every product repo's verdict, events: [push] off every pull
+        # request). Any change to them on an existing check is a person's change.
+        for key in ("requires", "events", "job"):
+            if c.get(key) != hc.get(key):
+                out.append(Weakening("registry_check_optional", rel, f"{cid}: {key} changed ({c.get(key)!r} to {hc.get(key)!r})"))
         if h[cid][0] != wf:
             out.append(Weakening("registry_check_removed", rel, f"{cid}: moved from {wf} to {h[cid][0]}"))
 
@@ -887,7 +893,8 @@ def _rule_net_tests(rel, base, head, out):
 # switch code off, items that leave sources out of the build, implicit global usings and aliases, test
 # filters, and build logic (a target, an import, a task) that can do any of that at build time.
 _BUILD_NAMES = (".csproj", ".fsproj", ".vbproj", ".props", ".targets", ".slnf")
-_TEST_RUN_FILES = (".runsettings", "testconfig.json", "xunit.runner.json")
+# Directory.Build.rsp: MSBuild reads it by itself, so a `-p:VSTestTestCaseFilter=...` there filters the run.
+_TEST_RUN_FILES = (".runsettings", "testconfig.json", "xunit.runner.json", ".rsp")
 _BUILD_MARKERS = re.compile(
     r"<\s*DefineConstants\b|<\s*Compile\s+(?:Remove|Update)\b|\bExclude\s*=|<\s*EnableDefault\w*Items\s*>\s*false|"
     r"<\s*DefaultItemExcludes\b|<\s*Using\b[^>]*\b(?:Alias|Static)\s*=|<\s*Using\s+Remove\b|<\s*ImplicitUsings\b|"
@@ -895,7 +902,10 @@ _BUILD_MARKERS = re.compile(
     r"<\s*IsTestingPlatformApplication\s*>(?!\s*true\s*<)|"
     r"TestCaseFilter|<\s*Filter\b|--filter\b|--treenode-filter\b|TestingPlatformCommandLineArguments|"
     r"<\s*IsTestProject\s*>\s*false|<\s*IsTestingPlatformApplication\s*>\s*false|<\s*Target\b|<\s*Import\b|"
-    r"<\s*UsingTask\b|<\s*Exec\b|<\s*ItemGroup\b[^>]*\bCondition\s*=|<\s*Compile\b[^>]*\bCondition\s*=", re.I)
+    r"<\s*UsingTask\b|<\s*Exec\b|<\s*ItemGroup\b[^>]*\bCondition\s*=|<\s*Compile\b[^>]*\bCondition\s*=|"
+    # Recheck of #325 (M3): a settings file the test run reads, named by a property (any file name), or a
+    # VSTest / Microsoft.Testing.Platform property (filters, run settings, arguments).
+    r"\bRunSettingsFilePath\b|<\s*RunSettings\b|\bVSTest\w*|(?<![\w.])TestingPlatform\w*", re.I)
 
 
 def _xml_clean(text: str | None) -> str:

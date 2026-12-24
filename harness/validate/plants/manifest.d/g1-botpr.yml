@@ -53,5 +53,7 @@ suites:
       - botpr-new-gate-appends-to-existing-code
       - botpr-new-gate-module-patches-import
       - botpr-new-gate-job-images-ok
+      - botpr-new-gate-key-in-existing-check
+      - botpr-new-gate-sitecustomize
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

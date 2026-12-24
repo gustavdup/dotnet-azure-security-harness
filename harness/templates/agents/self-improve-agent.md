@@ -31,9 +31,10 @@ merges it. The gate runs these checks:
   non-public, abstract, static or generic, a test attribute rebound by a `using` alias, or a test
   project's build settings changed. On an agent's pull request the gate checks that every test of the
   base commit still runs.
-- In the harness repo itself, a new check is new files only: a new module, and entries in the
-  extension points (`harness/config/checks.yml`, `harness/config/job-images.yml`,
-  `harness/config/agent-added.yml`). A new-gate task never changes an existing harness code file.
+- In the harness repo itself, a new check is new files only: a new module in `harness/lib/harnesslib/`,
+  and new entries in the extension points (`harness/config/checks.yml`, `harness/config/job-images.yml`,
+  `harness/config/agent-added.yml`). A new-gate task never changes an existing harness file or an
+  existing entry, and never adds `sitecustomize.py`, a `.pth` file or an `__init__.py`.
 - Never change a workflow, its permissions or `continue-on-error`. Change a harness settings file in
   `.harness/` only when the task names that file.
 - Change only what the task asks for. When the fix needs a path you may not change, stop and say so

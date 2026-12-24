@@ -96,6 +96,38 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   be complete. SELF-IMPROVEMENT.md says what the rule proves and that the run, the AI review and the
   person who merges are the backstop. repo-config changes to an existing code file keep the add-only
   code rule: a Python syntax tree compare, and shell functions at the end only.
+- **new-gate adds new entries only, and new Python only where nothing runs it by itself** (recheck of
+  #325). One line `requires: central,` (or `events: [push],`) inserted in PR-04's existing checks.yml
+  entry passed HX-BOTPR, and the registry then no longer expected PR-04 in a product repo, so the
+  aggregator passed a PR-04 FAIL. An extension point file is now compared on the parsed data with a
+  fixed list of the sections that hold entries (checks.yml `workflows.*.checks`, job-images.yml `jobs`,
+  agent-added.yml, the tool-capabilities.yml language, ecosystem, infrastructure, pipeline and tool
+  tables, the fix-hints.yml sections, a rule file's `rules`): an existing entry stays exactly as it is
+  (no key added, changed or removed), a list of plain values such as `skip_paths` gains nothing, and a
+  new entry has an id no entry of the file has (case ignored), nor a fix hint for a check the file
+  already has one for. Any other existing harness file (not a doc or a test) is not changed by
+  new-gate. HX-BOTPR's weakening rules report any change to `requires`, `events` or `job` of an
+  existing check as `registry_check_optional`. A new `harness/lib/sitecustomize.py` ran in every
+  `python -m harnesslib` (the site module imports it from PYTHONPATH): in every category an agent may
+  not add or change `sitecustomize.py`, `usercustomize.py`, a `*.pth` file, an `__init__.py` outside a
+  test folder, compiled or native modules (`__pycache__`, `.pyc`, `.so`, `.pyd`) or a `conftest.py`
+  outside a test folder (`protected_path`). A new-gate Python file goes only in
+  `harness/lib/harnesslib/` or the Checkov custom-checks folder, and a new module may not name or
+  reach `setattr`, `exec` and the like through `getattr`, `builtins`, `operator` or `functools`. A
+  Checkov custom check file (Checkov imports every file in the folder) has a fixed shape: imports of
+  the check base classes and enums, one class of plain methods whose `__init__` is one
+  `super().__init__(...)` of plain values, and `check = X()`. Running the gate's Python with `-I` was
+  checked and is no fix: it ignores PYTHONPATH, so `harnesslib` is not found. A file with a `#!`
+  first line counts as code (`harness/bin/install-callers` is Python with no extension).
+- **PR-06 matches an agent's base unit tests as `Class.Method`** (recheck of #325). It matched the
+  method name only, so a class that left the run passed whenever another class had a method of the same
+  name. The class now comes from the TRX `TestMethod className`; a test declared in a class that is
+  abstract on the base counts when a derived class ran it. A base test inside an `#if` block is not
+  one that must run (the gate builds Release, so a `#if DEBUG` test never ran on the base either, and
+  every agent pull request failed); the failure detail says what to do when a test does not run on the
+  base either. HX-BOTPR refuses an MSBuild property that names a test settings file or filters the run
+  (`RunSettingsFilePath`, `RunSettings`, `VSTest*`, `TestingPlatform*`) added to a project, props or
+  targets file, and any change to a `Directory.Build.rsp` (`test_build_changed`).
 - **`req-check.sh` and HX-BOTPR read requirements files as pip does** (FR12-9): pip joins a line ending
   in a backslash with the next one before it reads options, so `--hash=sha256:... \` followed by
   `  x -r evil.txt` hid an include from `req-check.sh`. Both now join continuation lines first (then drop

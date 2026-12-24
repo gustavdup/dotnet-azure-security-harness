@@ -34,12 +34,15 @@ attempt, fix that failure first.
   check id is `HX_<NAME>` in a check class in the custom-checks folder itself. A new code scanning job
   has one init step whose `languages` is exactly the `matrix.language` expression, a matrix with the
   single key `language`, and scans only languages no workflow scans yet.
-- A new-gate task never changes an existing harness code file (Python, shell or other code), not even
-  by adding a line or a function: the harness refuses it. New code goes in a new module (run as
-  `python -m harnesslib.<module>`); a new check is an entry in harness/config/checks.yml, a new job's
-  scanner images an entry in harness/config/job-images.yml, with the agent-added.yml entry above. A
-  new module never changes what it imports (no attribute or item stores on an imported name, no
-  mutating calls on one, no setattr, exec or globals). A person wires the new module into a workflow.
+- A new-gate task never changes an existing harness file (Python, shell or other code, settings), not
+  even by adding a line, a function or a key: the harness refuses it. New code goes in a new module in
+  harness/lib/harnesslib/ (run as `python -m harnesslib.<module>`); a new check is a new entry in
+  harness/config/checks.yml, a new job's scanner images a new entry in harness/config/job-images.yml,
+  with the agent-added.yml entry above. An existing entry of those files stays exactly as it is, and a
+  new entry has a new id. Never add sitecustomize.py, usercustomize.py, a .pth file, an __init__.py or
+  a conftest.py outside the tests. A new module never changes what it imports (no attribute or item
+  stores on an imported name, no mutating calls on one, no setattr, exec or globals, also not through
+  getattr, builtins or operator). A person wires the new module into a workflow.
 - Never switch an existing test off without a skip word either: no commenting out, no `#if`, no test
   class made non-public, abstract, static or generic, no `using` alias or type named like a test
   attribute, no assembly-level attribute, and no project, `Directory.Build.*` or `.runsettings` change

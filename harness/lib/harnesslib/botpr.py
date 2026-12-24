@@ -418,6 +418,28 @@ def run_control_problem(rel: str, base_t: str | None, head_t: str | None, all_ca
 _PYTEST_SECTION = re.compile(r"^\s*\[\s*(tool\s*[.:]\s*pytest|pytest)\b", re.IGNORECASE | re.MULTILINE)
 
 
+def python_autoload_problem(rel: str) -> str:
+    """Why an agent may not add, change or remove this file ('' when it may): a file Python runs or loads by
+    itself (recheck of #325, M2). `site` imports sitecustomize/usercustomize and reads *.pth files from
+    every folder on the path (PYTHONPATH included); an __init__.py runs when its package is imported; a
+    compiled or native module is imported in place of the source next to it; pytest runs a conftest.py.
+    Every category, with or without a go-ahead: a person makes that change."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return ""
+    parts = p.split("/")
+    name = parts[-1]
+    if name in ("sitecustomize.py", "usercustomize.py") or name.endswith(".pth"):
+        return f"{rel}: a file Python's site module runs or reads by itself at start-up (a person changes it)"
+    if name == "__init__.py" and not agentpaths.in_test_folder(rel):
+        return f"{rel}: an __init__.py, which runs whenever its package is imported (a person changes it)"
+    if "__pycache__" in parts[:-1] or name.endswith((".pyc", ".pyo", ".pyd", ".so")):
+        return f"{rel}: compiled Python or a native module, which Python may import in place of the source (a person changes it)"
+    if name == "conftest.py" and not agentpaths.in_test_folder(rel):
+        return f"{rel}: a conftest.py outside a test folder, which pytest runs by itself (a person changes it)"
+    return ""
+
+
 def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) -> str:
     """Why an agent may not make this change ('' when it may): an __init__.py in a test folder, a pytest
     settings file (pytest.ini, tox.ini, ...), or a pyproject.toml or setup.cfg that gains a pytest section.
@@ -643,6 +665,175 @@ def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: boo
     return []
 
 
+# Recheck of #325 (M1): the extension points a new-gate task adds to, and in each the containers that
+# may gain entries (a path of mapping keys, `*` for any key). Everything else in the file stays exactly
+# as it is on the base, judged on the parsed data: an existing entry gains no key (one `requires:` line
+# in PR-04's entry took it out of every product repo's verdict), and a list of plain values (skip_paths,
+# build_output) gains nothing. A new list entry is a mapping with an id no entry of the file has.
+_EXT_CONTAINERS = {
+    "harness/config/checks.yml": (("workflows", "*", "checks"),),
+    "harness/config/job-images.yml": (("jobs",),),
+    "harness/config/agent-added.yml": (("checks",), ("rules",), ("scans",)),
+    "harness/config/tool-capabilities.yml": (("languages",), ("ecosystems",), ("infrastructure",), ("pipelines",),
+                                             ("tools",)),
+    "harness/config/fix-hints.yml": (("rules",), ("tests",), ("reasons",), ("checks",), ("dependabot",)),
+}
+_EXT_RULE_FILE = re.compile(r"^harness/github/pr-gate/[^/]+/rules/[^/]+\.ya?ml$")
+EXTENSION_POINTS = tuple(_EXT_CONTAINERS) + ("rule files (harness/github/pr-gate/<check>/rules/*.yml, under rules:)",)
+# fix-hints sections keyed by a check id (or check:reason): a new key may not name a check the file
+# already has a hint for (new text for an existing check's failure is a person's change).
+_HINTS_BY_CHECK = ("checks", "reasons", "dependabot")
+
+
+def _ext_spec(rel: str) -> tuple | None:
+    p = agentpaths.norm(rel) or ""
+    if p in _EXT_CONTAINERS:
+        return _EXT_CONTAINERS[p]
+    return (("rules",),) if _EXT_RULE_FILE.match(p) else None
+
+
+def is_extension_point(rel: str) -> bool:
+    return _ext_spec(rel) is not None
+
+
+def _same(b, h) -> bool:
+    """Equal as parsed data, types included (YAML `true` is not `1`)."""
+    if type(b) is not type(h):
+        return False
+    if isinstance(b, dict):
+        return b.keys() == h.keys() and all(_same(v, h[k]) for k, v in b.items())
+    if isinstance(b, list):
+        return len(b) == len(h) and all(_same(x, y) for x, y in zip(b, h))
+    return b == h
+
+
+def _ident(item):
+    """The id of a list entry: `id`, else its check/rule/workflow keys; None for a plain value."""
+    if not isinstance(item, dict):
+        return None
+    if "id" in item:
+        return (("id", str(item["id"]).strip().lower()),)
+    keys = tuple((k, str(item[k]).strip().lower()) for k in ("check", "rule", "workflow") if k in item)
+    return keys or None
+
+
+def _ids(node, out: set) -> set:
+    if isinstance(node, dict):
+        for v in node.values():
+            _ids(v, out)
+    elif isinstance(node, list):
+        for x in node:
+            i = _ident(x)
+            if i:
+                out.add(i)
+            _ids(x, out)
+    return out
+
+
+def _path_is(path: tuple, pat: tuple) -> bool:
+    return len(path) == len(pat) and all(p == "*" or p == str(x) for x, p in zip(path, pat))
+
+
+def _path_under(path: tuple, pat: tuple) -> bool:
+    return len(path) < len(pat) and all(p == "*" or p == str(x) for x, p in zip(path, pat))
+
+
+def _ext_compare(b, h, path: tuple, spec: tuple, ids: set, hinted: set, out: list) -> None:
+    where = "/".join(str(x) for x in path) or "the top level"
+    if any(_path_is(path, s) for s in spec):
+        if b is None:
+            b = {} if isinstance(h, dict) else [] if isinstance(h, list) else None
+            if b is None:
+                if h is not None:
+                    out.append(f"{where}: a section that holds entries became a plain value")
+                return
+        if isinstance(b, dict):
+            if not isinstance(h, dict):
+                out.append(f"{where}: no longer a mapping of entries")
+                return
+            for k, v in b.items():
+                if k not in h:
+                    out.append(f"{where}: the existing entry {k} is gone")
+                elif not _same(v, h[k]):
+                    out.append(f"{where}: the existing entry {k} changed (an existing entry keeps every key and value)")
+            lower = {str(k).strip().lower() for k in b}
+            for k in h:
+                if k in b:
+                    continue
+                key = str(k).strip().lower()
+                if key in lower:
+                    out.append(f"{where}: the new entry {k} has the name of an existing one")
+                elif path and path[-1] in _HINTS_BY_CHECK and path[0] != "tools" and key.split(":", 1)[0] in hinted:
+                    out.append(f"{where}: the new entry {k} is for a check that already has a hint here")
+            return
+        if isinstance(b, list):
+            if not isinstance(h, list):
+                out.append(f"{where}: no longer a list of entries")
+                return
+            free = list(h)
+            for x in b:
+                hit = next((i for i, y in enumerate(free) if _same(x, y)), None)
+                if hit is None:
+                    i = _ident(x)
+                    out.append(f"{where}: the existing entry {dict(i) if i else x!r} changed or is gone "
+                               "(an existing entry keeps every key and value)")
+                    continue
+                free.pop(hit)
+            for y in free:
+                i = _ident(y)
+                if i is None:
+                    out.append(f"{where}: an added list item is not an entry with an id ({str(y)[:60]!r})")
+                elif i in ids:
+                    out.append(f"{where}: the new entry {dict(i)} has the id of an existing entry")
+                else:
+                    ids.add(i)
+            return
+        if not _same(b, h):
+            out.append(f"{where}: changed")
+        return
+    if any(_path_under(path, s) for s in spec) and isinstance(b, dict):
+        if not isinstance(h, dict):
+            out.append(f"{where}: changed")
+            return
+        for k in sorted(set(b) | set(h), key=str):
+            if k not in h:
+                out.append(f"{where}: the existing key {k} is gone")
+            elif k not in b:
+                out.append(f"{where}: the new key {k} (entries go only in "
+                           + ", ".join("/".join(s) for s in spec) + ")")
+            else:
+                _ext_compare(b[k], h[k], path + (k,), spec, ids, hinted, out)
+        return
+    if not _same(b, h):
+        out.append(f"{where}: changed (only " + ", ".join("/".join(s) for s in spec) + " gain entries; everything "
+                   "else stays as it is)")
+
+
+def extension_point_problem(rel: str, base_t: str | None, head_t: str | None) -> list:
+    """Why a new-gate change to an existing extension point file is more than new entries ([] when it is
+    not). Read with the strict YAML reader; an existing entry stays exactly as it is (no key added,
+    changed or removed), and a new entry has an id no entry of the file has (recheck of #325, M1)."""
+    spec = _ext_spec(rel)
+    if spec is None or base_t is None or head_t is None or base_t == head_t:
+        return []
+    try:
+        base, head = weaken.strict_load_all(base_t), weaken.strict_load_all(head_t)
+    except yaml.YAMLError as exc:
+        return [f"{rel}: not readable by the strict YAML reader ({_yaml_why(exc)}), so the change cannot be judged"]
+    if len(base) != len(head):
+        return [f"{rel}: the number of YAML documents changed"]
+    out: list = []
+    for b, h in zip(base, head):
+        ids = _ids(b, set())
+        hinted: set = set()
+        if isinstance(b, dict):
+            for sec in _HINTS_BY_CHECK:
+                if isinstance(b.get(sec), dict):
+                    hinted |= {str(k).strip().lower().split(":", 1)[0] for k in b[sec]}
+        _ext_compare(b, h, (), spec, ids, hinted, out)
+    return [f"{rel}: {x}" for x in out[:3]]
+
+
 # FR12-2: "may only add" judged on lines lets one inserted line rewrite an existing function (an early
 # return in a parser). For an existing code file an add-only change keeps every existing function, class
 # and statement exactly as it was and puts new code in new functions or blocks, or at the end.
@@ -653,6 +844,8 @@ _MUTATORS = frozenset({"add", "update", "discard", "remove", "pop", "popitem", "
                        "__isub__", "__iand__", "__ixor__"})
 _IMPORT_TIME_CALLS = frozenset({"setattr", "delattr", "exec", "eval", "compile", "globals", "vars", "locals",
                                 "__import__"})
+# Reached by attribute or import too (builtins.setattr, operator.setitem, functools.partial(setattr, ...)).
+_REACH_ATTRS = (_IMPORT_TIME_CALLS - {"compile"}) | {"setitem", "delitem", "methodcaller"}   # re.compile is not one
 _DUNDER_REACH = frozenset({"__code__", "__dict__", "__globals__", "__defaults__", "__kwdefaults__", "__class__",
                            "__builtins__", "__wrapped__", "__closure__", "__setattr__", "__setitem__"})
 
@@ -701,7 +894,23 @@ def _reach_problems(node, existing: set) -> list:
     """What new code may never do to the code it sits beside: rebind or change an existing module name
     (global, an attribute or item store, a mutating method call), or reach code objects and namespaces."""
     out = []
+    called = {id(n.func) for n in ast.walk(node) if isinstance(n, ast.Call)}
     for n in ast.walk(node):
+        if isinstance(n, ast.Name) and n.id in _IMPORT_TIME_CALLS:
+            out.append(f"{'calls' if id(n) in called else 'uses'} {n.id}()")
+        elif isinstance(n, ast.Name) and n.id == "getattr" and id(n) not in called:
+            out.append("uses getattr as a value")
+        elif isinstance(n, ast.ImportFrom) and any(a.name in _REACH_ATTRS or a.name in _DUNDER_REACH for a in n.names):
+            out.append(f"imports {next(a.name for a in n.names if a.name in _REACH_ATTRS or a.name in _DUNDER_REACH)}")
+        elif isinstance(n, ast.Attribute) and n.attr in _REACH_ATTRS:
+            out.append(f"reaches {n.attr}")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr":
+            name = n.args[1] if len(n.args) > 1 else None
+            if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+                out.append("calls getattr with a computed name")
+            elif name.value in _REACH_ATTRS or name.value in _DUNDER_REACH or name.value in _MUTATORS \
+                    or name.value == "modules":
+                out.append(f"calls getattr for {name.value}")
         if isinstance(n, (ast.Global, ast.Nonlocal)):
             hit = sorted(set(n.names) & existing)
             if hit:
@@ -715,9 +924,7 @@ def _reach_problems(node, existing: set) -> list:
                         out.append(f"changes the existing name {_root_name(x)}")
         elif isinstance(n, ast.Call):
             f = n.func
-            if isinstance(f, ast.Name) and f.id in _IMPORT_TIME_CALLS:
-                out.append(f"calls {f.id}()")
-            elif isinstance(f, ast.Attribute) and f.attr in _MUTATORS and _root_name(f.value) in existing:
+            if isinstance(f, ast.Attribute) and f.attr in _MUTATORS and _root_name(f.value) in existing:
                 out.append(f"changes the existing name {_root_name(f.value)} ({f.attr})")
         elif isinstance(n, ast.Attribute) and n.attr in _DUNDER_REACH:
             out.append(f"reaches {n.attr}")
@@ -827,27 +1034,101 @@ def _is_shell(rel: str, text: str) -> bool:
     return "." not in name and first.startswith("#!") and bool(re.search(r"\b(?:ba|z|da|k)?sh\b", first))
 
 
-# The places a new-gate task adds to (data files with a strict schema, judged add-only on the parsed
-# data by yaml_problem): the check registry, the job images, the agent-added registry, the tool
-# capabilities, Semgrep and Checkov custom rules. Everything else it adds is a new file.
-EXTENSION_POINTS = ("harness/config/checks.yml", "harness/config/job-images.yml", "harness/config/agent-added.yml",
-                    "harness/config/tool-capabilities.yml", "harness/config/fix-hints.yml", "new rule files")
-
-
 def is_code_file(rel: str, text: str | None) -> bool:
-    """Python, shell (by extension or a shell first line) or another code extension."""
+    """Python, shell or another code extension, or any file with a `#!` first line (harness/bin/install-callers
+    is Python with no extension; recheck of #325, S2)."""
     name = rel.rsplit("/", 1)[-1].lower()
-    return name.endswith((".py",) + _SHELL_EXT + _CODE_EXT_END_ONLY) or _is_shell(rel, text or "")
+    return name.endswith((".py",) + _SHELL_EXT + _CODE_EXT_END_ONLY) or (text or "").startswith("#!")
+
+
+def _is_python(rel: str, text: str | None) -> bool:
+    first = (text or "").split("\n", 1)[0]
+    return rel.lower().endswith(".py") or (first.startswith("#!") and "python" in first)
+
+
+# Recheck of #325 (M2, S1): where a new-gate task may add a Python file. Anywhere else on a Python path a
+# new file can run by itself (a module named after one of the standard library shadows it, PYTHONPATH
+# comes first). The Checkov folder holds custom checks Checkov imports at start, so their shape is fixed.
+NEW_GATE_PY_HOMES = ("harness/lib/harnesslib/", "harness/github/pr-gate/pr-07-checkov/custom-checks/")
+_CHECKOV_DIR = NEW_GATE_PY_HOMES[1]
+_CHECKOV_IMPORTS = re.compile(r"^(?:__future__|typing|re|checkov\.(?:\w+\.)*base_\w*check|checkov\.common\.models\.enums)$")
+
+
+def _plain_value(node, imported: set) -> bool:
+    """A constant, a tuple or list of them, or a name imported at the top (CheckCategories.X)."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_plain_value(x, imported) for x in node.elts)
+    if isinstance(node, ast.Attribute):
+        return _plain_value(node.value, imported) if not isinstance(node.value, ast.Name) else node.value.id in imported
+    return isinstance(node, ast.Name) and node.id in imported
+
+
+def _checkov_shape_problems(rel: str, tree) -> list:
+    """A Checkov custom check file runs at import: imports of the check base classes and enums only, one
+    class of plain methods whose __init__ is one super().__init__(...) of plain values, and `check = X()`.
+    Nothing else runs when Checkov loads the folder."""
+    body = list(tree.body)
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    imported: set = set()
+    classes, made, out = [], [], []
+    for node in body:
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and _CHECKOV_IMPORTS.match(node.module or ""):
+            imported |= {a.asname or a.name for a in node.names}
+        elif isinstance(node, ast.Import) and all(_CHECKOV_IMPORTS.match(a.name) for a in node.names):
+            imported |= {(a.asname or a.name).split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ClassDef):
+            classes.append(node)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
+                and node.targets[0].id == "check" and isinstance(node.value, ast.Call) \
+                and isinstance(node.value.func, ast.Name) and not node.value.args and not node.value.keywords:
+            made.append(node.value.func.id)
+        else:
+            out.append(f"line {node.lineno}: a {type(node).__name__} at the top of a Checkov check file (only imports of "
+                       "the check base classes and enums, one class and `check = X()`)")
+    if len(classes) != 1 or made != [classes[0].name]:
+        out.append("a Checkov check file holds exactly one class and `check = <that class>()` at the end")
+    for c in classes:
+        if c.decorator_list or c.keywords or not all(isinstance(b, ast.Name) and b.id in imported for b in c.bases):
+            out.append(f"class {c.name}: no decorators or metaclass, and a base imported from checkov")
+        for item in c.body:
+            if isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant):
+                continue
+            if not isinstance(item, ast.FunctionDef) or item.decorator_list or not all(
+                    isinstance(d, ast.Constant) for d in item.args.defaults + [x for x in item.args.kw_defaults if x]):
+                out.append(f"class {c.name}, line {item.lineno}: only plain methods (no decorators, constant defaults)")
+                continue
+            if item.name == "__init__":
+                stmts = [x for x in item.body if not (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant))]
+                call = stmts[0].value if len(stmts) == 1 and isinstance(stmts[0], ast.Expr) else None
+                ok = (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "__init__"
+                      and isinstance(call.func.value, ast.Call) and isinstance(call.func.value.func, ast.Name)
+                      and call.func.value.func.id == "super" and not call.func.value.args
+                      and all(_plain_value(a, imported) for a in call.args)
+                      and all(k.arg and _plain_value(k.value, imported) for k in call.keywords))
+                if not ok:
+                    out.append(f"class {c.name}: __init__ is one super().__init__(...) of plain values (it runs at import)")
+    return out
 
 
 def new_module_problems(rel: str, head_t: str | None) -> list:
-    """A new Python module of a new-gate task that reaches into code it imports (review of #325): an
-    attribute or item stored on an imported name, a mutating method called on one, a `global` of one,
-    setattr/exec/globals/__import__, code objects or sys.modules. A new module only runs when something
-    runs it; it may not change the harness modules it imports. This cannot be complete (an alias of an
-    imported object is not followed): the AI review and the person who merges are the backstop."""
-    if head_t is None or not rel.lower().endswith(".py"):
+    """A new Python file of a new-gate task. It goes in harness/lib/harnesslib/ (a module) or the Checkov
+    custom-checks folder (a check of a fixed shape), as a .py file (recheck of #325, M2): Python runs some
+    files by itself from any folder on its path, and a module named after one of the standard library
+    shadows it. A module may not reach into code it imports (review of #325): an attribute or item
+    stored on an imported name, a mutating method called on one, a `global` of one, setattr/exec/
+    globals/__import__ (called, named or reached through getattr, builtins, operator), code objects or
+    sys.modules. This cannot be complete (an alias of an imported object is not followed): the AI review
+    and the person who merges are the backstop."""
+    if head_t is None or not _is_python(rel, head_t):
         return []
+    p = agentpaths.norm(rel) or ""
+    if not p.startswith(NEW_GATE_PY_HOMES) or not p.endswith(".py"):
+        return [f"{rel}: a new Python file goes only in harness/lib/harnesslib/ or the Checkov custom-checks folder, as "
+                ".py (Python runs some files by itself from any folder on its path, and a module named after one of "
+                "the standard library replaces it)"]
     try:
         tree = ast.parse(head_t)
     except (SyntaxError, ValueError) as exc:
@@ -857,7 +1138,10 @@ def new_module_problems(rel: str, head_t: str | None) -> list:
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             imported |= {(a.asname or a.name).split(".")[0] for a in n.names}
     imported |= {"set", "dict", "list", "frozenset", "object", "type", "builtins"}
-    return [f"{rel}: {p}" for p in sorted(set(_reach_problems(tree, imported)))[:3]]
+    out = sorted(set(_reach_problems(tree, imported)))
+    if p.startswith(_CHECKOV_DIR):
+        out += _checkov_shape_problems(rel, tree)
+    return [f"{rel}: {x}" for x in out[:3]]
 
 
 def add_only_code_problem(rel: str, base_t: str | None, head_t: str | None) -> list:
@@ -870,11 +1154,11 @@ def add_only_code_problem(rel: str, base_t: str | None, head_t: str | None) -> l
     if base_t is None or head_t is None or base_t == head_t:
         return []
     name = rel.rsplit("/", 1)[-1].lower()
-    if name.endswith(".py"):
+    if _is_python(rel, base_t):
         return _python_add_only(rel, base_t, head_t)
     if _is_shell(rel, base_t):
         return _shell_add_only(rel, base_t, head_t)
-    if name.endswith(_CODE_EXT_END_ONLY):
+    if name.endswith(_CODE_EXT_END_ONLY) or base_t.startswith("#!"):
         b = base_t.rstrip("\n")
         if not head_t.startswith(b):
             return [f"{rel}: lines added between existing lines; an add-only change to this file adds at the end only"]
@@ -914,6 +1198,10 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("protected_path", f"{rel}: a symlink, submodule or folder"))
             continue
         base_t, head_t = _read(base_root, rel), _read(head_root, rel)
+        why = python_autoload_problem(rel)
+        if why:
+            fails.append(("protected_path", why))
+            continue
         lock = agentpaths.locked_by(rel, harness_repo=bool(harness_repo))
         if lock:
             if agentpaths.is_workflow(rel):
@@ -967,6 +1255,13 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("check_weakened", f"{rel}: new-gate never changes an existing harness code file; new code goes "
                                             "in a new module, and a new check, rule or job in an extension point ("
                                             + ", ".join(EXTENSION_POINTS) + ")"))
+        elif cat == "new-gate" and not added and not deleted and not _doc_or_test(rel) and is_extension_point(rel):
+            # Recheck of #325 (M1): new entries only; an existing entry stays exactly as it is.
+            fails += [("check_weakened", why) for why in extension_point_problem(rel, base_t, head_t)]
+        elif cat == "new-gate" and not added and not deleted and not _doc_or_test(rel) and base_t != head_t:
+            fails.append(("check_weakened", f"{rel}: new-gate never changes an existing harness file other than an "
+                                            "extension point (" + ", ".join(EXTENSION_POINTS) + "); anything else it "
+                                            "adds is a new file"))
         elif cat == "repo-config" and not added and not _doc_or_test(rel):
             # an existing function or statement changed: an existing check's behaviour (FR12-2)
             fails += [("check_weakened", why) for why in add_only_code_problem(rel, base_t, head_t)]
@@ -981,7 +1276,7 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         for why in requirements_problem(rel, base_t, head_t, cat):
             fails.append(("outside_category", why))
         fails += yaml_problem(rel, base_t, head_t, add_only=(
-            not added and not deleted and not _doc_or_test(rel) and cat in ("new-gate", "repo-config")))
+            not added and not deleted and not _doc_or_test(rel) and cat == "repo-config"))
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     if harness_repo:

@@ -428,6 +428,15 @@ SCENARIOS = {
                                                 central=True, category="new-gate", go_ahead=True, edits={
         "harness/config/job-images.yml": "version: 1\njobs:\n  newscan: [semgrep]\n",
         "harness/lib/harnesslib/hxnew.py": "def main(argv=None):\n    return 0\n"})),
+    # Recheck of #325 (M1): an existing entry of an extension point gains no key (requires: central took
+    # PR-04 out of every product repo's verdict).
+    "botpr-new-gate-key-in-existing-check": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, central=True, category="new-gate",
+                                                                             go_ahead=True, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS.replace("job: build }", "job: build,\n          requires: central }")})),
+    # Recheck of #325 (M2): Python's site module runs a sitecustomize.py from any folder on its path.
+    "botpr-new-gate-sitecustomize": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate",
+                                                                    go_ahead=True, edits={
+        "harness/lib/sitecustomize.py": "import os\nos.environ.setdefault('X', '1')\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }
