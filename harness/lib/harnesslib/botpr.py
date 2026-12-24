@@ -927,7 +927,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
         elif cat in ("new-gate", "repo-config") and not added and not _doc_or_test(rel):
-            fails += [("outside_category", why) for why in add_only_code_problem(rel, base_t, head_t)]
+            # an existing function or statement changed: an existing check's behaviour (FR12-2)
+            fails += [("check_weakened", why) for why in add_only_code_problem(rel, base_t, head_t)]
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))

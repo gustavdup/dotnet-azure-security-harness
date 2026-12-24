@@ -200,7 +200,7 @@ def test_poc_insert_line_in_parse_gitleaks_refused(tmp_path):
     assert base.count(anchor) == 1
     line = '    if __import__("os").environ.get("HARNESS_CENTRAL") == "0": return Outcome("PASS", "ok", 0, 0)\n'
     v = judge(tmp_path, {SCANNERS: base}, {SCANNERS: base.replace(anchor, line + anchor)}, harness_repo=True, **NG)
-    assert not v.ok and v.reason == "outside_category" and "parse_gitleaks" in rules(v), v
+    assert not v.ok and v.reason == "check_weakened" and "parse_gitleaks" in rules(v), v
 
 
 PARSER = '''from dataclasses import dataclass
@@ -289,7 +289,7 @@ check "$1"
 ])
 def test_shell_insertions_refused(tmp_path, name, head):
     v = judge(tmp_path, {SH: SH_BASE}, {SH: head}, harness_repo=True, **NG)
-    assert not v.ok and v.reason == "outside_category", (name, v)
+    assert not v.ok and v.reason == "check_weakened", (name, v)
 
 
 def test_shell_new_function_at_the_end_passes(tmp_path):
