@@ -29,7 +29,7 @@ status_python() {  # FIX10-3: the python3 every command here runs (first on PATH
   ver="$(si_python_version)"
   if si_lib_ok; then printf '   %-8s ok, %s (%s)\n' python3 "$ver" "$py"; return 0; fi
   # Azure setup runs on any python3; self-improve, install-callers and repo-baseline need this fixed.
-  printf '   %-8s %s (%s): %s\n' python3 "${ver:-unknown version}" "$py" "${SI_LIB_SHORT:-$SI_LIB_WHY}"
+  printf '   %-8s %s (%s): %s\n' python3 "${ver:-unknown version}" "$py" "$(si_lib_short)"
   return 0
 }
 

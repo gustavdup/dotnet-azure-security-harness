@@ -79,6 +79,10 @@ si_lib_ok() {  # status 0 when python3 can load the harness library; otherwise S
   fi
 }
 
+si_lib_short() {  # the one-line reason for a status line, after si_lib_ok returned 1
+  printf '%s' "${SI_LIB_SHORT:-$SI_LIB_WHY}"
+}
+
 si_stage_dir() {  # where settings writes; a .gitignore inside keeps it out of any commit
   local d; d="$(cd "$(dirname "$CONFIG")" && pwd)/self-improve-staged"
   mkdir -p "$d"; [ -f "$d/.gitignore" ] || printf '*\n' > "$d/.gitignore"
