@@ -15,6 +15,13 @@ Order of evidence, strongest first:
    no affected product, package, CPE, repo or channel at all (3.3.1, K2). When the feed says what is
    affected, that field decides: free text never matches. CVE-2026-146567 (SSSD on Linux, listed by
    MSRC under Azure Linux) matched entra-id only because its title says "Entra ID".
+
+KEV product text often lists several products in one string (".NET Framework, SharePoint, Visual
+Studio", ".NET Core and Visual Studio"). A kev_product_pattern is tried on each listed product on its
+own (split on ",", ";" and " and "), never on the whole string, so an end anchor such as
+'(?! Framework$)' means "this product is not .NET Framework" (4.0.0-beta.5, SI-off D4: the whole
+string matched '.NET' before ', SharePoint' and paged CVE-2020-1147 on dotnet-runtime). Patterns
+written for one product therefore keep working in seed manifests that still carry the old spelling.
 """
 from __future__ import annotations
 
@@ -28,6 +35,15 @@ DEFAULT_SEVERITY_WHEN_MISSING = "medium"
 
 def _norm(text: str | None) -> str:
     return re.sub(r"[\s_]+", " ", (text or "").strip().lower())
+
+
+# The separators between products in one KEV product string.
+_KEV_PRODUCT_SPLIT = re.compile(r"\s*[,;]\s*|\s+and\s+", re.IGNORECASE)
+
+
+def _kev_pattern_hit(pattern: str, text: str) -> bool:
+    """True when the pattern matches one listed product of the KEV product text (see the module notes)."""
+    return any(re.search(pattern, seg, re.IGNORECASE) for seg in _KEV_PRODUCT_SPLIT.split(text or "") if seg)
 
 
 def _identifier_hit(affected: Affected, comp: Component) -> str | None:
@@ -49,7 +65,7 @@ def _identifier_hit(affected: Affected, comp: Component) -> str | None:
             return None
         if affected.kind == "kev_product":
             for pat in comp.kev_product_patterns:
-                if re.search(pat, affected.name or "", re.IGNORECASE):
+                if _kev_pattern_hit(pat, affected.name or ""):
                     label = affected.name if len(affected.name) <= 80 else f"KEV pattern {pat} in vendor text"
                     return f"KEV product '{label}'"
         if _norm(affected.name) in {_norm(p) for p in comp.products}:
