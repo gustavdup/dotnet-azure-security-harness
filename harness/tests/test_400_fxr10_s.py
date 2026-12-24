@@ -139,7 +139,7 @@ def test_prepare_neutralises_attributes_rewrites_the_tree_and_copies_range_blobs
     assert set(copies) == {"lib/S.cs", "lib/Gone.cs"}
     assert copies["lib/S.cs"]["commit"] == c_u and copies["lib/Gone.cs"]["commit"] == c_g
     for rel, v in m["encoded"].items():
-        assert (enc / rel).read_text() == secret_cs() and rel.endswith("/" + v["path"])
+        assert (enc / rel).read_bytes() == scanprep.COPY_PREFIX + secret_cs().encode() and rel.endswith("/" + v["path"])
     assert c_b and m["blocking_unreadable"] == []
 
 
@@ -598,7 +598,7 @@ def test_rv_non_text_names_are_copied_not_rewritten_in_the_tree(tmp_path):
     commit(r, "add")
     m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
     assert (r / "cert.pfx").read_bytes() == data
-    assert m["encoded"]["tree/cert.pfx"] == {"path": "cert.pfx", "commit": "", "encoding": "utf-16-le"}
+    assert m["encoded"]["tree/cert.pfx"] == {"path": "cert.pfx", "commit": "", "encoding": "utf-16-le", "line_offset": 1}
     assert TOKEN in (tmp_path / "enc/tree/cert.pfx").read_text()
     mapped = scanprep.map_encoded([{"File": "/encoded/tree/cert.pfx", "RuleID": "x"}], m)
     assert mapped[0]["File"] == "/repo/cert.pfx"
@@ -735,7 +735,7 @@ def test_rv_m8_evil_merge_plain_utf8_secret_gets_a_copy(tmp_path):
     commit(r, "rm")
     m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
     hits = [(rel, i) for rel, i in m["encoded"].items() if i["path"] == "src/S.cs"]
-    assert hits == [(hits[0][0], {"path": "src/S.cs", "commit": merge, "encoding": "merge"})]
+    assert hits == [(hits[0][0], {"path": "src/S.cs", "commit": merge, "encoding": "merge", "line_offset": 1})]
     assert TOKEN in (tmp_path / "enc" / hits[0][0]).read_text()
     assert not any(i["path"] in ("mine.txt", "b.txt") for i in m["encoded"].values())
 
@@ -786,3 +786,282 @@ def test_rv_a_binary_that_reads_as_cjk_is_binary_outside_source_names():
     data = b"%PDF-1.4\r\n" + ("中文" * 400 + "\u00e9" * 50).encode("utf-16-le")
     assert scanprep.classify(data, "art/bullet.pdf") == ("binary", None)
     assert scanprep.classify(data, "src/S.cs")[0] == "utf-16-le"
+
+
+# ---------------------------------------------------------------- recheck of #307: NUL-stripped copies of binaries
+# The recheck's residual misses (n1', n2, n3, n7): each one left as "binary" and so never scanned. A
+# binary with NUL bytes now gets a copy without them in the encoded folder (as the pre-commit hook
+# scans staged binaries); real binaries give no finding.
+
+
+def _u16pad(ch: str, n: int) -> bytes:
+    return (ch * n + "\n").encode("utf-16-le")
+
+
+def _secret_line() -> bytes:
+    return f'T="{TOKEN}";\n'.encode("utf-16-le")
+
+
+def _recheck_cases() -> dict[str, tuple[str, bytes]]:
+    """case -> (path, bytes), as atk4.sh / atk5.sh build them."""
+    return {
+        "n1'-ri-pem": ("src/k.pem", _u16pad("日", 200) + _secret_line()),
+        "n1'-ri-log": ("src/notes.log", _u16pad("日", 200) + _secret_line()),
+        "n1'-ri-credentials": ("src/credentials", _u16pad("日", 200) + _secret_line()),
+        "n2-tt-controls": ("src/Gen.tt", b"\xff\xfe" + _secret_line() + _u16pad("\x01", 8)),
+        "n3-pem-both-sides": ("src/k.pem", _secret_line() + _u16pad("Ā", 12) + _u16pad("é", 1)),
+        "mz-pem": ("src/k.pem", "MZ".encode("utf-16-le") + _u16pad("日", 200) + _secret_line()),
+        "mz-cs": ("src/S.cs", ("MZ\n" + secret_cs()).encode("utf-16-le")),
+        # Signatures Gitleaks' type sniffing finds past the start, where they land in a copy: DICM at
+        # 128, ustar at 257, CD001 at 32769 (review of #316).
+        "sig-pem-dicm": ("src/k.pem", _u16pad("日", 63) + "DICM".encode("utf-16-le") + _u16pad("日", 200) + _secret_line()),
+        "sig-cs-tar-dicm": ("src/S.cs", ("a" * 127 + "DICM" + "a" * 126 + "ustar\n" + secret_cs()).encode("utf-16-le")),
+    }
+
+
+def _n7_bytes() -> bytes:
+    return f'T="{TOKEN}"; // '.encode() + b"\x00 caf\xe9\n"
+
+
+def test_recheck_cases_are_binary_or_transcoded_as_before():
+    # The fix is in prepare(), not classify(): these are still what they were.
+    for case, (path, data) in _recheck_cases().items():
+        kind = scanprep.classify(data, path)[0]
+        assert kind == ("utf-16-le" if path.endswith(".cs") else "binary"), (case, kind)
+    assert scanprep.classify(_n7_bytes(), "src/x.dat")[0] == "binary"
+
+
+@pytest.mark.parametrize("case", sorted(_recheck_cases()))
+def test_recheck_tree_binary_gets_a_nul_stripped_copy(tmp_path, case):
+    path, data = _recheck_cases()[case]
+    r, base = new_repo(tmp_path)
+    (r / path).parent.mkdir(parents=True, exist_ok=True)
+    (r / path).write_bytes(data)
+    c = commit(r, "add")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    copies = {rel: i for rel, i in m["encoded"].items() if i["path"] == path}
+    assert copies and all(TOKEN.encode() in (tmp_path / "enc" / rel).read_bytes() for rel in copies), (case, copies)
+    if not path.endswith(".cs"):
+        assert {i["encoding"] for i in copies.values()} == {"nul-stripped"}
+        assert copies[f"tree/{path}"]["commit"] == "" and {i["commit"] for i in copies.values()} == {"", c}
+    if not path.endswith(".cs"):
+        assert (r / path).read_bytes() == data                       # the file itself is left as it is
+    assert m["blocking_unreadable"] == [] and m["too_large"] == []
+
+
+def test_recheck_n7_binary_added_then_deleted_gets_a_copy(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/x.dat").write_bytes(_n7_bytes())
+    c = commit(r, "add")
+    git(r, "rm", "-q", "src/x.dat")
+    commit(r, "rm")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    [(rel, info)] = list(m["encoded"].items())
+    assert info == {"path": "src/x.dat", "commit": c, "encoding": "nul-stripped", "line_offset": 1}
+    assert (tmp_path / "enc" / rel).read_bytes() == scanprep.COPY_PREFIX + _n7_bytes().replace(b"\0", b"")
+
+
+def test_a_binary_without_nul_bytes_gets_no_copy_and_local_mode_copies_to_encoded(tmp_path):
+    r, base = new_repo(tmp_path)
+    (r / "a.dat").write_bytes(bytes(range(1, 256)) * 4)              # no NUL: git mode reads it itself
+    (r / "b.dat").write_bytes(_n7_bytes())
+    commit(r, "add")
+    before = git(r, "status", "--porcelain")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc", copies_out=tmp_path / "co", attributes_out=tmp_path / "attr")
+    assert sorted(i["path"] for i in m["encoded"].values()) == ["b.dat", "b.dat"]
+    assert not (tmp_path / "co" / "b.dat").exists() and git(r, "status", "--porcelain") == before
+
+
+def test_encoded_copy_line_numbers_are_mapped_back():
+    m = {"encoded": {"tree/k.pem": {"path": "k.pem", "commit": "", "encoding": "nul-stripped", "line_offset": 1},
+                     "old/x.cs": {"path": "x.cs", "commit": "c1", "encoding": "utf-16-le"}}}
+    out = scanprep.map_encoded([{"File": "/encoded/tree/k.pem", "StartLine": 3, "EndLine": 4},
+                                {"File": "/encoded/old/x.cs", "StartLine": 3}], m)
+    assert [(f["File"], f["StartLine"]) for f in out] == [("/repo/k.pem", 2), ("/repo/x.cs", 3)]
+    assert out[0]["EndLine"] == 3
+
+
+def test_nul_stripped_copies_stay_out_of_the_pass_note_and_print_one_line(tmp_path, capsys):
+    r, base = new_repo(tmp_path)
+    for n in range(3):
+        (r / f"img{n}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4)
+    (r / "db").mkdir()
+    (r / "db/q.sql").write_bytes("SELECT 1;\n".encode("utf-16"))
+    commit(r, "add")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert sum(i["encoding"] == "nul-stripped" for i in m["encoded"].values()) == 6
+    note = scanners._prep_note(m)
+    assert "db/q.sql" in note and "img0.png" not in note
+    from types import SimpleNamespace
+    a = SimpleNamespace(dir=str(r), range=f"{base}..HEAD", all_refs=False, encoded_out=str(tmp_path / "enc2"),
+                        scope_all=False, copies_out=None, attributes_out=None, manifest=str(tmp_path / "m.json"))
+    assert scanprep.cmd_scan_prep(a) == 0
+    out = capsys.readouterr().out
+    assert "6 binary file(s) or blob(s) with NUL bytes" in out and "img0.png" not in out
+
+
+def test_nul_stripped_over_the_limit_keeps_printable_runs(monkeypatch):
+    monkeypatch.setattr(scanprep, "NUL_STRIP_MAX", 4096)
+    noise = bytes((i * 37 + 11) % 256 for i in range(20000))        # NULs and short runs only
+    data = noise + b"\0" + secret_cs().encode("utf-16-le") + noise
+    out = scanprep.nul_stripped(data)
+    assert out is not None and len(out) <= 4096 and TOKEN.encode() in out
+    assert scanprep.nul_stripped(b"A" * 5000 + b"\0") is None        # printable text alone over the limit
+    small = b"ab\0cd"
+    assert scanprep.nul_stripped(small) == b"abcd"                     # under the limit: as the hook (tr -d)
+
+
+def test_a_binary_too_large_to_scan_is_error_in_the_range_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(scanprep, "NUL_STRIP_MAX", 2048)
+    r, _ = new_repo(tmp_path)
+    git(r, "checkout", "-q", "main")
+    (r / "old.bin").write_bytes(b"\0\xff" + b"x" * 3000)                 # before the range
+    base = commit(r, "old")
+    git(r, "checkout", "-q", "-B", "pr")
+    (r / "big.dat").write_bytes(b"\0\xff" + b"y" * 3000)
+    commit(r, "big")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert m["too_large"] == ["big.dat"] and not any(i["path"] == "big.dat" for i in m["encoded"].values())
+    o, _ = scanners.scan_prep_problem(_manifest(tmp_path, too_large=m["too_large"]))
+    assert (o.status, o.reason) == ("ERROR", "file_not_scannable") and "too large" in o.detail
+    assert o.findings == [{"file": "big.dat", "line": None, "rule": "file-too-large", "message": scanprep.TOO_LARGE_ADVICE}]
+    full = scanprep.prepare(r, "--all", tmp_path / "enc-all")
+    assert full["too_large"] == ["big.dat", "old.bin"]
+
+
+def _real_binaries(tmp_path: Path) -> dict[str, bytes]:
+    """Real binary formats, made here (no binary is committed to this repo): png, pdf, zip, a PE with
+    a .NET-style UTF-16 string heap, a pfx when openssl is there, and binaries on this machine."""
+    import random
+    import struct
+    import zipfile
+    import zlib
+    rnd = random.Random(7)
+    raw = bytes(rnd.randrange(256) for _ in range(30000))
+    out: dict[str, bytes] = {}
+    rows = b"".join(b"\0" + bytes((x * y) % 256 for x in range(64 * 3)) for y in range(64))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    out["art/logo.png"] = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    stream = zlib.compress(raw)
+    out["docs/manual.pdf"] = (b"%PDF-1.4\n1 0 obj << /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\n"
+                              b"stream\n" + stream + b"\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n")
+    zp = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.bin", raw)
+        z.writestr("readme.txt", "hello\n" * 50)
+    out["dist/bundle.zip"] = zp.read_bytes()
+    us = "".join(f"\x00{s}" for s in ("Server=localhost;Database=App;Trusted_Connection=True", "Hello world",
+                                         "Password", "The value must not be empty", "api/v1/token"))
+    out["lib/App.dll"] = (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00" + b"\0" * 44 + b"PE\0\0"
+                          + raw[:4000] + b"#Strings\0" + b"Main\0System.Runtime\0" + b"#US\0" + us.encode("utf-16-le")
+                          + raw[4000:9000])
+    if shutil.which("openssl"):
+        k, c, p = tmp_path / "k.pem", tmp_path / "c.pem", tmp_path / "x.pfx"
+        ok = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(k), "-out", str(c),
+                             "-subj", "/CN=fixture", "-days", "1"], capture_output=True).returncode == 0
+        ok = ok and subprocess.run(["openssl", "pkcs12", "-export", "-inkey", str(k), "-in", str(c), "-out", str(p),
+                                    "-passout", "pass:fixture"], capture_output=True).returncode == 0
+        if ok:
+            out["certs/site.pfx"] = p.read_bytes()
+    exe = Path(sys.executable).resolve()
+    if exe.stat().st_size <= scanprep.NUL_STRIP_MAX:
+        out["tools/python-exe"] = exe.read_bytes()
+    import pip  # noqa: F401  (pip ships real Windows launchers, PE files, with distlib)
+    for f in sorted((Path(pip.__file__).parent / "_vendor/distlib").glob("*.exe"))[:3]:
+        out[f"tools/{f.name}"] = f.read_bytes()
+    return {name: data for name, data in out.items() if b"\0" in data}
+
+
+def test_real_binaries_get_nul_stripped_copies(tmp_path):
+    bins = _real_binaries(tmp_path)
+    assert {"art/logo.png", "docs/manual.pdf", "dist/bundle.zip", "lib/App.dll"} <= set(bins)
+    r, base = new_repo(tmp_path)
+    for name, data in bins.items():
+        (r / name).parent.mkdir(parents=True, exist_ok=True)
+        (r / name).write_bytes(data)
+        assert scanprep.classify(data, name)[0] == "binary", name
+    commit(r, "add")
+    m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
+    assert {i["path"] for i in m["encoded"].values() if i["encoding"] == "nul-stripped"} == set(bins)
+    assert all((r / n).read_bytes() == d for n, d in bins.items())
+
+
+@docker
+@pytest.mark.parametrize("case", sorted(_recheck_cases()) + ["n7"])
+def test_recheck_cases_block_through_the_gate(tmp_path, case):
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    if case == "n7":
+        (r / "src/x.dat").write_bytes(_n7_bytes())
+        commit(r, "add")
+        git(r, "rm", "-q", "src/x.dat")
+        commit(r, "rm")
+    else:
+        path, data = _recheck_cases()[case]
+        (r / path).write_bytes(data)
+        commit(r, "add")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert (o.status, o.reason) == ("FAIL", "secrets_found") and len(o.findings) == 1, (case, counts, o)
+
+
+@docker
+def test_a_binary_at_head_with_a_plain_secret_counts_once_through_the_gate(tmp_path):
+    # Tree copy, blob copy and whatever dir mode reads from the file itself: one finding.
+    r, base = new_repo(tmp_path)
+    (r / "src").mkdir()
+    (r / "src/x.dat").write_bytes(_n7_bytes())
+    commit(r, "add")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert counts["encoded"] == 2, counts
+    assert (o.status, o.reason) == ("FAIL", "secrets_found") and len(o.findings) == 1, (counts, o.findings)
+    assert o.findings[0]["file"] == "src/x.dat"
+
+
+@docker
+def test_real_binaries_give_no_finding_through_the_gate(tmp_path):
+    # No false positive: every copy is scanned (the empty first line keeps Gitleaks from skipping
+    # it as a binary signature) and none gives a finding.
+    bins = _real_binaries(tmp_path)
+    r, base = new_repo(tmp_path)
+    for name, data in bins.items():
+        (r / name).parent.mkdir(parents=True, exist_ok=True)
+        (r / name).write_bytes(data)
+    commit(r, "add")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    # A .pfx is a PR-04 finding by its name alone (Gitleaks' pkcs12-file and the harness's key
+    # container rule), as before: once per rule, never again for its copies. Nothing else is found.
+    pfx = {("certs/site.pfx", "pkcs12-file"), ("certs/site.pfx", "abp-key-container-file")} if "certs/site.pfx" in bins else set()
+    assert sorted((f["file"], f["rule"]) for f in o.findings) == sorted(pfx), (counts, o.findings)
+    assert o.status == ("FAIL" if pfx else "PASS")
+
+
+@docker
+def test_a_pfx_added_then_deleted_is_found_once_by_its_name(tmp_path):
+    bins = _real_binaries(tmp_path)
+    if "certs/site.pfx" not in bins:
+        pytest.skip("no openssl")
+    r, base = new_repo(tmp_path)
+    (r / "certs").mkdir()
+    (r / "certs/site.pfx").write_bytes(bins["certs/site.pfx"])
+    commit(r, "add")
+    git(r, "rm", "-q", "certs/site.pfx")
+    commit(r, "rm")
+    counts, o = gate_pr04(r, f"{base}..HEAD", tmp_path)
+    assert sorted(f["rule"] for f in o.findings) == ["abp-key-container-file", "pkcs12-file"], (counts, o.findings)
+
+
+def test_a_file_name_finding_counts_once_across_the_scans_and_copies(tmp_path):
+    m = {"transcoded": [], "encoded": {
+        "tree/certs/site.pfx": {"path": "certs/site.pfx", "commit": "", "encoding": "nul-stripped", "line_offset": 1},
+        "abcd/certs/site.pfx": {"path": "certs/site.pfx", "commit": "c1", "encoding": "nul-stripped", "line_offset": 1}}}
+    mp = _manifest(tmp_path, **m)
+    name = lambda f, match: {"File": f, "RuleID": "pkcs12-file", "StartLine": 0, "EndLine": 0, "Match": match,
+                             "Secret": "REDACTED", "Commit": ""}
+    dir_r = _report(tmp_path, "dir", [name("/repo/certs/site.pfx", "REDACTEDfREDACTEDi")])
+    enc = _report(tmp_path, "encoded", [name("/encoded/tree/certs/site.pfx", "x"), name("/encoded/abcd/certs/site.pfx", "y")])
+    o = scanners.parse_gitleaks({"git": _report(tmp_path, "git", []), "dir": dir_r, "encoded": enc}, mp, require_prep=True)
+    assert [(f["file"], f["rule"], f["line"]) for f in o.findings] == [("certs/site.pfx", "pkcs12-file", 0)]
+    mapped = scanprep.map_encoded([name("/encoded/abcd/certs/site.pfx", "y")], m)
+    assert mapped[0]["Match"] == "file detected: /repo/certs/site.pfx" and mapped[0]["StartLine"] == 0

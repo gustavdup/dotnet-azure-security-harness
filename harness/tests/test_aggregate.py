@@ -29,6 +29,16 @@ def _baselines(config_dir):
     return root
 
 
+def _fresh_baselines(config_dir, today):
+    """FIX10-1: give the copy's dated baselines an expiry 30 days after `today`, so a test that judges the
+    copy with the real clock never depends on the day the suite runs."""
+    import re
+    from datetime import timedelta
+    f = config_dir / "rollout.yml"
+    f.write_text(re.sub(r"(?m)^(\s+expires:\s*)\d{4}-\d{2}-\d{2}", lambda m: m.group(1) + (today + timedelta(days=30)).isoformat(),
+                        f.read_text()))
+
+
 def run(tmp_path, config_dir, workflow="pr-gate", event="pull_request", tiers=None, now=NOW):
     root = _baselines(config_dir)
     return A.aggregate(tmp_path / "res", config_dir, workflow, event, tiers or {}, now=now, repo_root=root)
@@ -306,6 +316,8 @@ def test_a_digest_value_cannot_re_key_regroup_or_replace_seals(tmp_path, config_
     jobs = sorted({owners[c] for c in PR_IDS})
     digs = [f"{j}={R.results_digest(res / f'harness-results-{j}')}" for j in jobs if j != "build-test"] + [f"build-test={good}"]
     import json
+    from datetime import date
+    _fresh_baselines(config_dir, date.today())   # M.main judges with the real clock
     old = (M.SETTINGS, M.CENTRAL, M.REPO)
     M.SETTINGS, M.CENTRAL, M.REPO = config_dir, config_dir, root
     try:

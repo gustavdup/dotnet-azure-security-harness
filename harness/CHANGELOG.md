@@ -53,6 +53,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769); a file-name finding (a `.pfx`) counts once across the scans and copies.
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
   `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
   commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from
@@ -138,6 +139,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Breaking changes
 
+- **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
+  key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
+  scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
+  (a copy of the 4.0.0-beta.4 template has them); until then EST-07 in the nightly is ERROR
+  `configuration_error` with that message (no pull request check reads these keys). Any other unknown key under `github_alerts` is refused the same way.
 - **PR-04, PR-02, PR-02-HX and PR-05 need the scan-prep manifest** (FR10-1): without it they are
   ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
   is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
@@ -152,29 +158,62 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
   policy `never`). A plan a person wrote is still retried as it is.
 
+### Since beta.4
+
+- **No test of the harness depends on the day it runs** (FIX10-1). HX-SELFTEST would have gone red in the
+  harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
+  that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set
+  the baselines' `expires` from the day they judge by (the shipped dates are unchanged), and a new test
+  (`tests/test_400_fxr10_clock.py`) runs, with the clock 60 and 400 days ahead, every test file and quick
+  planted suite whose code reads the clock (found by searching for `date.today()`, `datetime.now(`,
+  `utcnow(` and `time.time()`) plus the listed ones whose clock is read inside harnesslib, so a new fixed
+  date fails on the pull request that adds it.
+- **SETUP-GUIDE 1.6 step 2 names the baselines' `expires`** (FIX10-2): every date in the template is an
+  example to set, and an expired baseline is a configuration error that blocks every pull request.
+- **`setup.sh self-improve` names the real python problem** (FIX10-3): a `python3` older than 3.11 (a
+  stock macOS has 3.9) is named with its version and path and the virtual environment of SETUP-GUIDE 0.4,
+  instead of "pip install pyyaml", which could never help; a `python3` without PyYAML is told to install
+  it into that Python. `setup.sh doctor` and `status` show the version and path of the `python3` they
+  use. The guide's `agents-md` lines use the Python of 0.4.
+- **`HARNESS_RELEASE_TOKEN` in every private harness list** (FIX10-4): USING "Private harness checklist"
+  step 5, the README "Private harness repo" paragraph, SETUP-GUIDE 0.4 and Appendix B. Set it in each
+  product repo, as an Actions and a Dependabot secret, before the harness repo goes private.
+- **Weekly self-improve scan: no red "Artifact not found"** (FIX10-6) when `missed_secrets.enabled:
+  false` or `si-secret-alerts` failed: si-detect downloads the facts only when that job succeeded. The
+  `not_enabled` and `no_app` notices name `missed_secrets.enabled: false` as the way to switch the detector off.
+- **PR-09, EST-02 and HX-VERSIONS read `global.json` as the .NET SDK does** (FIX10-7): a UTF-8 byte order
+  mark ("UTF-8 with signature" in Visual Studio) and `//` or `/* */` comments are fine. A file that is
+  still unreadable gets a fix hint (`global_json_unreadable`).
+- **The annotation next to the red X names the job** (FIX10-8): "Open the Build, vulnerable packages
+  and unit tests job log ...", no longer "Open the  log".
+- Test hygiene (FIX10-9): `test_no_hardcoded_repo` takes the repo from a github.com remote only, so a clone
+  of a local mirror no longer fails it.
+
 ### Upgrading from 4.0.0-beta.4
 
-1. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
+1. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in `.harness/estate.yml`.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
    `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
    now has `**/.gitattributes`, `**/.git/**`, `harness/config/coverage-exclusions.yml` and
    `harness/lib/harnesslib/shellscan.py`. Without it the nightly HX-SELFIMPROVE fails
    `agent_instructions_stale`.
-2. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+3. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
    test fixture), give it a name that is not a text or source extension.
-3. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+4. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
    binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
    did at the pull request. Remove the file from the commit, or keep it out of the repo.
-4. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
+5. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
    repeated key.
-5. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
+6. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
    revisions are raised): the check names table lists HX-SHELLCHECK.
-6. Every plan written before this release counts as made for another harness version, so the next
+7. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
    records the scope the detector names now (for a new scan workflow, with its agent-added registry
    entry), and the re-plan applies it. Without it the new plan keeps the old scope.
-7. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
+8. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
    plan may be.
+9. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

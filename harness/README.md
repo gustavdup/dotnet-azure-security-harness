@@ -396,13 +396,24 @@ changing the repo) does this in the scanner's own throwaway checkout:
 - writes a UTF-8 copy of every UTF-16, UTF-32 or NUL-holding text blob the commits in the range add or
   change (merge commits included), and Gitleaks scans those copies in a third run (`encoded`), mapped
   back to path and commit. Git mode reads no patch for a merge commit, so a file only a merge commit
-  has (an evil merge) is copied as it is too.
+  has (an evil merge) is copied as it is too;
+- writes a copy without its NUL bytes of every tree file and range blob left as binary that holds
+  NUL bytes (as the pre-commit hook scans staged binaries), so an ASCII secret in UTF-16 or UTF-32
+  text padded to read as neither is still found. Real binaries give no finding (none in 666 tried:
+  .NET and native dlls, executables, fonts, png, pdf, zip); a `.pfx` is found by its name, as before,
+  once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
+  alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
+  scan). Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
+  type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
+  skipped as a binary for what it holds; the lines reported are the file's own.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
 it is binary, give it a name that is not a text or source extension). A known limit: EBCDIC and other
 code pages whose letters are not ASCII bytes hold no NUL, so scan-prep cannot tell them from text and
-no scanner reads them. .NET source and config files are not saved that way in practice.
+no scanner reads them. .NET source and config files are not saved that way in practice. Gitleaks'
+default rules skip some file names in every scan, whatever the bytes (images, fonts and PDFs, a
+`.png` for one): a secret in a file with such a name is not found.
 Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
 one.
 
@@ -1558,7 +1569,10 @@ with Read (the callers grant `packages: read`); and in the organisation settings
 Dependabot, "Grant Dependabot access to private repositories": add this repo. The product repos'
 harness-bump pull requests come from their `github-actions` Dependabot job, which must read this
 repo's tags; Actions access and package access do not cover it, and without it no bump pull request
-arrives. While this repo is public the package can be public and none of these steps is needed.
+arrives. Each product repo also needs the secret `HARNESS_RELEASE_TOKEN` (Contents: read on this
+repo only), as an Actions secret and as a Dependabot secret, set before this repo goes private: WF-01
+reads this repo's releases with it and is ERROR on every pull request without it (USING, "Private
+harness checklist"). While this repo is public the package can be public and none of these steps is needed.
 
 <a id="ghcr-housekeeping"></a>
 **Package roles and housekeeping.** In the harness package settings, Manage Actions access, give

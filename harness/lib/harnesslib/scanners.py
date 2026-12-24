@@ -726,17 +726,23 @@ def scan_prep_problem(prep) -> tuple[Outcome | None, dict]:
     except scanprep.ManifestError as exc:
         return Outcome("ERROR", "scan_prep_missing", detail=str(exc)), {}
     bad = [str(p) for p in m.get("blocking_unreadable") or []]
-    if bad:
-        msg = scanprep.UNREADABLE_ADVICE
-        return Outcome("ERROR", "file_not_scannable",
-                       detail="not scannable (text: save as UTF-8; binary: a non-text name): " + _short(bad),
-                       findings=[{"file": p, "line": None, "rule": "file-not-scannable", "message": msg} for p in bad]), m
+    big = [str(p) for p in m.get("too_large") or []]
+    if bad or big:
+        detail = "; ".join(x for x in (
+            ("not scannable (text: save as UTF-8; binary: a non-text name): " + _short(bad)) if bad else "",
+            ("binary too large to scan for secrets: " + _short(big)) if big else "") if x)
+        return Outcome("ERROR", "file_not_scannable", detail=detail,
+                       findings=[{"file": p, "line": None, "rule": "file-not-scannable", "message": scanprep.UNREADABLE_ADVICE}
+                                 for p in bad]
+                       + [{"file": p, "line": None, "rule": "file-too-large", "message": scanprep.TOO_LARGE_ADVICE}
+                          for p in big]), m
     return None, m
 
 
 def _prep_note(m: dict) -> str:
     names = [f"{t['path']} ({t['encoding']})" for t in m.get("transcoded") or []]
-    names += [f"{v['path']}@{str(v.get('commit') or '')[:12]} ({v['encoding']})" for v in (m.get("encoded") or {}).values()]
+    names += [f"{v['path']}@{str(v.get('commit') or '')[:12]} ({v['encoding']})" for v in (m.get("encoded") or {}).values()
+              if v.get("encoding") != "nul-stripped"]
     return ("; scanned as UTF-8 copies: " + _short(names)) if names else ""
 
 
@@ -752,6 +758,7 @@ def parse_gitleaks(reports: dict[str, Path], prep=None, require_prep: bool = Fal
         if problem:
             return problem
     seen: dict[str, dict] = {}
+    names: set[tuple[str, str]] = set()
     clean_modes = 0
     for mode, path in reports.items():
         try:
@@ -777,6 +784,17 @@ def parse_gitleaks(reports: dict[str, Path], prep=None, require_prep: bool = Fal
             for f in data:
                 once.setdefault((f.get("File"), f.get("RuleID"), f.get("Match"), f.get("StartLine")), f)
             data = list(once.values())
+        # A file-name rule (line 0: a .pfx, a key container) counts once per rule and file, whichever
+        # scan saw it: the file itself in the dir scan, its copies in the encoded one.
+        kept = []
+        for f in data:
+            if f.get("StartLine") == 0 and not f.get("EndLine"):
+                k = (str(f.get("RuleID") or ""), str(f.get("File", "")).removeprefix("/repo/"))
+                if k in names:
+                    continue
+                names.add(k)
+            kept.append(f)
+        data = kept
         for f, fp in zip(data, gitleaks_fingerprints(data)):
             file = str(f.get("File", "")).removeprefix("/repo/")
             entry = {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],

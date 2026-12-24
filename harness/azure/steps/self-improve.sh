@@ -52,8 +52,35 @@ si_py() {  # si_py ARGS...: harness/azure/lib/selfimprove_setup.py with the self
   env "${envs[@]}" PYTHONPATH="$ROOT/harness/lib${PYTHONPATH:+:$PYTHONPATH}" python3 -P "$HERE/lib/selfimprove_setup.py" "$@"
 }
 
-si_lib_ok() {  # status 0 when python3 can load the harness library (pyyaml)
-  PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import yaml, harnesslib.selfimprove.config' >/dev/null 2>&1
+si_python_version() {  # the version of the python3 on PATH (the one every self-improve command runs), e.g. 3.9.6
+  python3 --version 2>&1 | awk '/^Python [0-9]/ { print $2; exit }'
+}
+
+si_lib_ok() {  # status 0 when python3 can load the harness library; otherwise SI_LIB_WHY says what to do (FIX10-3)
+  local py ver
+  SI_LIB_WHY="" SI_LIB_SHORT=""
+  py="$(command -v python3 2>/dev/null)" || { SI_LIB_WHY="python3 is not installed (harness/docs/SETUP-GUIDE.md 0.4)"; return 1; }
+  ver="$(si_python_version)"
+  case "$ver" in
+    3.1[1-9]*|3.[2-9][0-9]*|[4-9].*) ;;
+    *) SI_LIB_WHY="python3 is ${ver:-of an unknown version} ($py); this command needs Python 3.11 or later: activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4 (or put a python3 of 3.11 or later first on PATH), then run this again"
+       SI_LIB_SHORT="too old for self-improve, install-callers and repo-baseline (they need 3.11 or later: SETUP-GUIDE 0.4)"
+       return 1 ;;
+  esac
+  if ! python3 -P -c 'import yaml' >/dev/null 2>&1; then
+    SI_LIB_WHY="python3 $ver ($py) has no PyYAML: install the packages of harness/requirements.txt into that Python (its own pip), or activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4, then run this again"
+    SI_LIB_SHORT="no PyYAML: install harness/requirements.txt into this Python, or the virtual environment of SETUP-GUIDE 0.4"
+    return 1
+  fi
+  if ! PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import harnesslib.selfimprove.config' >/dev/null 2>&1; then
+    SI_LIB_WHY="python3 $ver ($py) cannot load the harness library from $ROOT/harness/lib (run this from a full harness checkout)"
+    SI_LIB_SHORT="cannot load the harness library from $ROOT/harness/lib"
+    return 1
+  fi
+}
+
+si_lib_short() {  # the one-line reason for a status line, after si_lib_ok returned 1
+  printf '%s' "${SI_LIB_SHORT:-$SI_LIB_WHY}"
 }
 
 si_stage_dir() {  # where settings writes; a .gitignore inside keeps it out of any commit
@@ -69,7 +96,7 @@ si_settings() {
   ask_step_keys self-improve
   validate_keys
   [ "$DRY" = 1 ] || save_config
-  si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml), then run this again"
+  si_lib_ok || die "$SI_LIB_WHY"
   local r out rc bad=0 stage repos
   repos="$(si_repos)" || exit 1
   if [ "$DRY" = 1 ]; then stage="$RUNTMP/self-improve-staged"; else stage="$(si_stage_dir)"; fi
@@ -110,7 +137,7 @@ si_env_ok() {  # si_env_ok OWNER/REPO: the environment harness-self-improve exis
 
 si_switch_on() {  # all or nothing: refused for every repo when one is not ready
   local r rc cur why plan="" d n=0 repos
-  si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"
+  si_lib_ok || die "$SI_LIB_WHY"
   repos="$(si_repos)" || exit 1
   REFUSED=""
   step "Self-improvement on: repo variable $SI_SWITCH_VAR"
@@ -190,7 +217,7 @@ si_off_note() {
 si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 when a counted problem exists
   local mode="$1" r d n=0 rc fail=0 repos
   si_load
-  if ! si_lib_ok; then say "Self-improvement: not shown (python3 cannot load the harness library: pip install -r harness/requirements.txt)"; return 0; fi
+  if ! si_lib_ok; then say "Self-improvement: not shown ($SI_LIB_WHY)"; return 0; fi
   repos="$(si_repos)" || exit 1
   for r in $repos; do
     n=$((n + 1)); d="$RUNTMP/si-report-$n"

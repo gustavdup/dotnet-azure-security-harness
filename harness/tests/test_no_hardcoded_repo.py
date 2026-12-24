@@ -22,6 +22,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = (".github", "harness")
 SUFFIXES = {".py", ".yml", ".yaml", ".json", ".sh", ".bicep", ".toml", ".html", ".in", ".txt", ".example", ".kql"}
@@ -109,10 +111,29 @@ def _this_repo() -> tuple[str, str] | None:
                                  capture_output=True, text=True, timeout=10).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             url = ""
-        m = re.search(r"[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$", url)
-        slug = f"{m.group(1)}/{m.group(2)}" if m else ""
+        slug = _slug_from_remote(url)
     owner, _, repo = slug.partition("/")
     return (owner, repo) if owner and repo else None
+
+
+# FIX10-9: only a github.com remote names the repo. A clone of a local mirror (origin ../harness) or
+# another host gives nothing to compare against, never owner "..".
+_GITHUB_REMOTE = re.compile(r"^(?:https://|ssh://git@|git@)github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+def _slug_from_remote(url: str) -> str:
+    m = _GITHUB_REMOTE.match(url.strip())
+    return f"{m.group(1)}/{m.group(2)}" if m and m.group(1) not in (".", "..") else ""
+
+
+@pytest.mark.parametrize("url, slug", [
+    ("https://github.com/acme/harness.git", "acme/harness"), ("https://github.com/acme/harness", "acme/harness"),
+    ("git@github.com:acme/harness.git", "acme/harness"), ("ssh://git@github.com/acme/harness.git", "acme/harness"),
+    ("../harness", ""), ("/srv/mirror/acme/harness.git", ""), ("file:///srv/acme/harness", ""),
+    ("https://example.org/acme/harness.git", ""), ("", ""),
+])
+def test_the_repo_slug_comes_from_a_github_remote_only(url, slug):
+    assert _slug_from_remote(url) == slug
 
 
 def test_no_github_owner_repo_urls():

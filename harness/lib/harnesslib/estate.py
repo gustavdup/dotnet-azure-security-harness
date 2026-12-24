@@ -243,6 +243,10 @@ def _days(v, key: str) -> int:
 MAX_ALERTS = 2000   # pages of 100; more than this is reported as truncated, never silently cut
 
 
+ALERT_KEYS = {"deadlines", "closed_lookback_days"}           # estate.yml github_alerts (FIX10-5: nothing else is read)
+REMOVED_ALERT_KEYS = {"code_scanning", "secret_scanning"}     # never read; the tier variables are the switch
+
+
 def deadlines(cfg: dict) -> tuple[dict, list[str]]:
     """Days per class from estate.yml github_alerts.deadlines (defaults DEADLINE_DAYS). The 3.1.x key
     max_age_days_high (accepted in 3.2.x only) is a configuration error from 3.3.0, with the line to
@@ -257,6 +261,14 @@ def deadlines(cfg: dict) -> tuple[dict, list[str]]:
             f"estate.yml github_alerts.max_age_days_high ({old!r}) was removed in 3.3.0 (accepted in 3.2.x only). "
             f"Delete it and write `deadlines: {{kev: 2, critical: 7, high: {keep}, medium: 90}}` under github_alerts "
             "(harness/templates/settings/estate.yml)")
+    for k in cfg:
+        if k in REMOVED_ALERT_KEYS:
+            raise DeadlineError(
+                f"estate.yml github_alerts.{k} was removed in 4.0.0-beta.5: it was never read. EST-07 reads code "
+                "scanning alerts when the repo variable HARNESS_CODE_SECURITY is true and secret scanning alerts when "
+                "HARNESS_SECRET_PROTECTION is true (SETUP-GUIDE 1.5). Delete the line")
+        if k not in ALERT_KEYS:
+            raise DeadlineError(f"estate.yml github_alerts.{k} is not a setting; the settings are {', '.join(sorted(ALERT_KEYS))}")
     if raw is not None and not isinstance(raw, dict):
         raise DeadlineError("estate.yml github_alerts.deadlines must be a mapping (kev, critical, high, medium)")
     if isinstance(raw, dict):
