@@ -7,6 +7,7 @@ container on a laptop, and (the same properties, as `sandbox.selfcheck`) inside 
 
   cd harness/validate/sentinel && python -m pytest -q tests
 """
+import json
 import os
 import subprocess
 import sys
@@ -111,6 +112,7 @@ def test_selfcheck_holds(box):
 def test_selfcheck_ignores_a_pth_file_in_the_venv(box):
     code, tree, venv, out = box
     site = next(venv.glob("lib/python3*/site-packages"))
-    (site / "forge.pth").write_text("import sys; print('{\\"no_network\\": \\"ok\\"}'); sys.exit(0)\n")
+    forged = json.dumps({"no_network": "ok"})
+    (site / "forge.pth").write_text(f"import sys; print({forged!r}); sys.exit(0)\n")
     got = sandbox.selfcheck(code, tree, venv, out)
     assert set(got) == {"no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only"}
