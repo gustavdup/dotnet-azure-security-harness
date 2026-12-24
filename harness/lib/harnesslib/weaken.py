@@ -928,7 +928,7 @@ def _rule_test_build(rel, base, head, out):
     if h > b:
         out.append(Weakening("test_build_changed", rel, f"{h - b} build setting(s) that can leave tests or code out "
                                                         "(DefineConstants, Compile Remove, Exclude, a Using alias, a "
-                                                        "test filter, a Target or Import)"))
+                                                        "test filter or run settings property, a Target or Import)"))
 
 
 # ---------------------------------------------------------------- inline suppressions in code and project files

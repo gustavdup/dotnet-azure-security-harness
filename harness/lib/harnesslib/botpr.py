@@ -775,7 +775,8 @@ def _ext_compare(b, h, path: tuple, spec: tuple, ids: set, hinted: set, out: lis
                 hit = next((i for i, y in enumerate(free) if _same(x, y)), None)
                 if hit is None:
                     i = _ident(x)
-                    out.append(f"{where}: the existing entry {dict(i) if i else x!r} changed or is gone "
+                    name = (x.get("id") or ", ".join(str(v) for _, v in i)) if i else repr(x)[:60]
+                    out.append(f"{where}: the existing entry {name} changed or is gone "
                                "(an existing entry keeps every key and value)")
                     continue
                 free.pop(hit)
@@ -784,7 +785,8 @@ def _ext_compare(b, h, path: tuple, spec: tuple, ids: set, hinted: set, out: lis
                 if i is None:
                     out.append(f"{where}: an added list item is not an entry with an id ({str(y)[:60]!r})")
                 elif i in ids:
-                    out.append(f"{where}: the new entry {dict(i)} has the id of an existing entry")
+                    out.append(f"{where}: the new entry {y.get('id') or ', '.join(str(v) for _, v in i)} has the id of an "
+                               "existing entry")
                 else:
                     ids.add(i)
             return
