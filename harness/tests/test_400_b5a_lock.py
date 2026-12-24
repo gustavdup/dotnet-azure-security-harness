@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from b5a_fakes import AGENT, BASE, HEAD, MERGE, REPO, FakeGh, accept_routes, commit, commits_route, event, lock_routes, rules_route
+from test_400_b5a_fakes import (AGENT, BASE, HEAD, MERGE, REPO, FakeGh, accept_routes, commit, commits_route, event,
+                                lock_routes, rules_route)
 from harnesslib.integrity import config, lock
 
 CFG = config.load()

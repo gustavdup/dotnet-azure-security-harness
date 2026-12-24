@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from b5a_fakes import AGENT, HEAD, REPO, FakeGh, accept_routes, commit, commits_route, event, rules_route
+from test_400_b5a_fakes import AGENT, HEAD, REPO, FakeGh, accept_routes, commit, commits_route, event, rules_route
 from harnesslib import botpr
 from harnesslib import prclass as agentpr
 from harnesslib.integrity import accept

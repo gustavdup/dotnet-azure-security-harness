@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from b5a_fakes import AGENT, FakeGh, commit, commits_route, event, merge_repo, rules_route
+from test_400_b5a_fakes import AGENT, FakeGh, commit, commits_route, event, merge_repo, rules_route
 from harnesslib.integrity import config, light, locks, result, workflow
 from harnesslib.integrity.result import Row
 
