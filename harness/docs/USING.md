@@ -108,7 +108,7 @@ Which checks run on a pull request, and which verdict it reports:
 | **full gate** | A pull request that is not a draft, into the default branch or a branch in `HARNESS_GATE_BRANCHES`; every push to the default branch; every agent pull request (author of type Bot, or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_FULL_DRAFT_AUTHORS`), draft or not, whatever its base | Every check of the pull request gate | **Final verdict** (into the default branch, or a push); **Branch verdict** (into another listed branch: same checks and report, but it can never satisfy the default branch's ruleset) |
 
 After the gate, the caller's `integrity-verdict` job reports the second required check: **Integrity
-verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a draft). It
+verdict (base checked)** (**Branch integrity verdict (base checked)** into another branch, **Draft integrity verdict (base checked)** on a draft). It
 fails with "not run: fix the gate first" when the gate did not pass
 ([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
 
@@ -681,8 +681,8 @@ jobs come from the add-on's caller part (`harness/templates/caller/parts/addon-i
 `settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and `table` (the check
 table). It runs the harness code of the base commit on both commits of the pull request (the merge commit
 and its first parent) and never runs the pull request's code. The caller job `integrity-verdict` reads
-the result and is the second required check: "Integrity verdict" ("Branch integrity verdict" into another
-base branch, "Draft integrity verdict" on a draft). When the gate did not pass it fails with "not run: fix
+the result and is the second required check: "Integrity verdict (base checked)" ("Branch integrity verdict (base checked)" into another
+base branch, "Draft integrity verdict (base checked)" on a draft). When the gate did not pass it fails with "not run: fix
 the gate first"; it is never skipped. What each check does, who it binds and how a change is accepted:
 [INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5 on that does not run it at
 the same pin with the part's jobs (no label excuses this). The add-on registers this through two
@@ -703,7 +703,7 @@ changes count as docs only), `phrases_exempt` and `labels` (the `change` and `lo
 
 The Integrity lock (harness repo only; never copied to a product repo). Triggers: `pull_request_target`
 (opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review) and nothing else; it
-refuses any other event. Its check "Integrity files unchanged (base branch)" runs the base branch's code,
+refuses any other event. Its check "Integrity files unchanged (base checked)" runs the base branch's code,
 reads the pull request through the API with a read-only token and never checks out its code. It fails
 when the pull request changes the integrity files (`lock_paths` in `harness/config/integrity.yml`) and
 the label `harness-integrity-change` was not added by a person with write access after the newest gate

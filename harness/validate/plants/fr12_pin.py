@@ -75,7 +75,7 @@ def fake(head, extra=(), approver=None, approved_commit=HEAD, role="write", labe
             return (200, {"draft": False, "prerelease": True}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {}
-        if p.startswith(f"/repos/{SRC}/contents/harness/templates/caller/parts/"):   # 4.0.0-beta.5 companion_called
+        if p.startswith(f"/repos/{SRC}/contents/harness/templates/caller/"):   # 4.0.0-beta.5 companion_called, the gate caller rules
             if ref not in TAGS.values():
                 return 404, None
             text = (TREE / p.split("/contents/", 1)[1]).read_text()
