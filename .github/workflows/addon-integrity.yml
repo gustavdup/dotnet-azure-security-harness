@@ -200,7 +200,7 @@ jobs:
           SOURCE: ${{ github.repository }}
         run: |
           set -uo pipefail
-          # As setup-job.sh: the harness mirror on ghcr.io (a private package with the job token, in a
+          # As the gate's job setup does: the harness mirror on ghcr.io (a private package with the job token, in a
           # throwaway Docker config), then Docker Hub by the same digest. Never the pull request's pins.
           pull() {
             local i
