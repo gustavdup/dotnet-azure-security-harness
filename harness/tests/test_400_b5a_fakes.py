@@ -49,9 +49,10 @@ def event(author="alice", atype="User", head_ref="fix/thing", number=7, draft=Fa
                              "base": {"ref": base_ref, "sha": BASE}}}
 
 
-def commit(sha="1" * 40, author="alice", committer="web-flow"):
+def commit(sha="1" * 40, author="alice", committer="web-flow", verified=True):
     return {"sha": sha, "author": {"login": author} if author else None,
-            "committer": {"login": committer} if committer else None}
+            "committer": {"login": committer} if committer else None,
+            "commit": {"verification": {"verified": verified, "reason": "valid" if verified else "unsigned"}}}
 
 
 def commits_route(gh: FakeGh, commits: list, number=7, repo=REPO):

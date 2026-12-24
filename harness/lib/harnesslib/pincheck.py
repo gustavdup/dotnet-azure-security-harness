@@ -176,9 +176,24 @@ def companion_called(files: dict[str, str], source: str, harness_get, companions
             if v is None or v < floor:
                 continue
             part = _part_at(harness_get, source, sha, comp.part)
-            for fid, msg in wfregistry.companion_problems(files[path], part, comp):
+            for fid, msg in wfregistry.companion_problems(files[path], part, comp, source=source, sha=sha):
                 out.append(guards._P("wf-companion-caller", path, f"{path}: {msg} ({fid}); copy the {comp.id} jobs "
                                      f"from harness/{comp.part} of v{v} (no label excuses this)"))
+    return out
+
+
+def caller_shape_problems(files: dict[str, str], source: str) -> list:
+    """Core (review of #330, M4): a workflow that calls the harness gate holds no workflow-level key that
+    changes how its jobs run (`env`, `defaults` and the like): the verdict job equals the template and
+    would still exit 0 under them. No label excuses it."""
+    from . import wfregistry
+    out, seen = [], set()
+    for path, jname, _sha, _c in guards._harness_pins(files, source):
+        if path in seen or guards._called_workflow(files, path, jname) != "pr-gate.yml":
+            continue
+        seen.add(path)
+        out += [guards._P("wf-verdict-template", path, f"{path}: {msg}")
+                for msg in wfregistry.caller_shape_problems(files[path])]
     return out
 
 
@@ -227,7 +242,7 @@ def check(event: dict, repo: str, base_sha: str, source: str, repo_get, harness_
     except (CheckFailed, guards.ReleaseLookupFailed) as exc:
         return 3, [f"could not check: {exc}"]
     # Never excused: a pin with no readable version, the gate dropped, a job posing as this check.
-    hard = list(problems) + unpinned_harness_calls(head, source)
+    hard = list(problems) + unpinned_harness_calls(head, source) + caller_shape_problems(head, source)
     try:
         hard += companion_called(head, source, harness_get)
     except CheckFailed as exc:

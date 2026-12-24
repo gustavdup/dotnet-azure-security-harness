@@ -41,12 +41,14 @@ def _agents(monkeypatch):
 # ------------------------------------------------------------------ the gate's two jobs
 
 
-def render(expr: str, draft: bool, base: str, default: str = "main") -> str:
-    """The name expression evaluated (&&, ||, != and string literals, as GitHub does)."""
+def render(expr: str, draft: bool, base: str, default: str = "main", event: str = "pull_request") -> str:
+    """The name expression evaluated (&&, ||, != and string literals, as GitHub does). draft: the gate's
+    own answer is a draft one (draft-pass or draft-fail)."""
     inner = expr.strip()
     assert inner.startswith("${{") and inner.endswith("}}")
     py = inner[3:-2].replace("&&", " and ").replace("||", " or ")
-    py = py.replace("github.event.pull_request.draft", repr(draft))
+    py = py.replace("startsWith(needs.harness.outputs.verdict, 'draft-')", repr(draft))
+    py = py.replace("github.event_name", repr(event))
     py = py.replace("github.event.pull_request.base.ref", repr(base))
     py = py.replace("github.event.repository.default_branch", repr(default))
     return eval(py, {"__builtins__": {}})  # noqa: S307 - our own workflow text, three literals substituted
@@ -60,6 +62,8 @@ def test_name_expression_gives_three_names(path):
     assert render(job["name"], True, "feature/v4") == "Draft integrity verdict"
     assert render(job["name"], False, "feature/v4") == "Branch integrity verdict"
     assert render(job["name"], False, "main") == "Integrity verdict"
+    # S8 (review of #330): on push the skipped job carries a name no ruleset requires
+    assert render(job["name"], False, "", event="push") == "Integrity checks (pull requests only)"
 
 
 @pytest.mark.parametrize("path", [GATE, PART])
@@ -67,13 +71,13 @@ def test_integrity_verdict_never_skippable_on_pull_requests(path):
     jobs = load(path)["jobs"]
     v = jobs["integrity-verdict"]
     assert v["if"].replace(" ", "") == "${{always()&&github.event_name=='pull_request'}}"
-    assert v["needs"] == ["verdict", "integrity"] and "continue-on-error" not in v
+    assert v["needs"] == ["harness", "verdict", "integrity"] and "continue-on-error" not in v
     i = jobs["integrity"]
     assert i["needs"] == ["verdict"] and "needs.verdict.result == 'success'" in i["if"]
 
 
 def run_verdict_step(tmp_path, gate: str, res: str) -> subprocess.CompletedProcess:
-    script = load(GATE)["jobs"]["integrity-verdict"]["steps"][0]["run"]
+    script = next(x for x in load(GATE)["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["run"]
     env = {"PATH": os.environ["PATH"], "GATE": gate, "RESULT": res, "TABLE": "| t |",
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
     return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
@@ -92,7 +96,10 @@ def test_integrity_verdict_reads_result(tmp_path, res, code):
 
 def test_gate_and_template_bodies_equal_except_uses():
     g, t = load(GATE)["jobs"], load(PART)["jobs"]
-    assert g["integrity-verdict"] == t["integrity-verdict"]
+    gv = dict(g["integrity-verdict"])
+    first, *rest = gv.pop("steps")
+    assert first["name"] == "Base branch (exact names only)"      # the harness repo only (M6)
+    assert {**gv, "steps": rest} == t["integrity-verdict"]
     gi, ti = dict(g["integrity"]), dict(t["integrity"])
     assert gi.pop("uses") == "./.github/workflows/addon-integrity.yml"
     assert re.fullmatch(r"OWNER/HARNESS/\.github/workflows/addon-integrity\.yml@CHANGE-ME-40-char-commit-sha", ti.pop("uses"))
@@ -488,33 +495,22 @@ def test_wf01_product_caller_with_the_template_integrity_jobs_passes_and_an_edit
 # ---------------------------------------------------------------- PR-06 (PR325b-S4, review A4)
 
 
-def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_token(monkeypatch, tmp_path):
-    import json as _json
-
+def test_pr06_the_class_from_the_earlier_step_decides(monkeypatch):
     from harnesslib import __main__ as M
-    from harnesslib import prclass as agentpr
-    from harnesslib.selfimprove import gh as ghmod
-    ev = tmp_path / "event.json"
-    ev.write_text(_json.dumps({"pull_request": {"number": 1, "user": {"login": "alice", "type": "User"}}}))
     for k, v in {"HARNESS_PR_AUTHOR": "alice", "HARNESS_PR_AUTHOR_TYPE": "User", "HARNESS_PR_HEAD_REF": "fix/deps",
-                 "HARNESS_AGENT_LOGINS": "", "GITHUB_EVENT_PATH": str(ev), "GH_TOKEN": "x"}.items():
+                 "HARNESS_AGENT_LOGINS": ""}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(M, "_base", lambda: "b" * 40)
-    monkeypatch.setattr(ghmod, "client", lambda **k: object())
-    monkeypatch.setattr(agentpr, "classify", lambda event, gh, *a: (agentpr.AGENT, ["agent commit"]))
-    assert M._agent_pr() is True
-    monkeypatch.setattr(agentpr, "classify", lambda event, gh, *a: (agentpr.PERSON, []))
-    assert M._agent_pr() is False
-    monkeypatch.delenv("GH_TOKEN")                       # no token: the env rule alone (a person)
-    monkeypatch.setattr(agentpr, "classify", lambda *a: pytest.fail("no read without a token"))
-    assert M._agent_pr() is False
+    monkeypatch.delenv("HARNESS_PR_CLASS", raising=False)
+    assert M._agent_pr() is False                           # no class passed: the env rule alone
+    for cls, want in (("agent", True), ("person", False), ("dependabot", False), ("", True), ("odd", True)):
+        monkeypatch.setenv("HARNESS_PR_CLASS", cls)
+        assert M._agent_pr() is want, cls
 
 
-
-
-def test_pr06_review_a4_is_an_agent_pr_through_the_real_rule(monkeypatch, tmp_path):
-    """Review A4: a person opens a pull request of an agent's commits from a plain branch. With the
-    step's token, PR-06 judges it as an agent's (the real classify, a fake read-only API)."""
+def test_pr06_review_a4_is_an_agent_pr_through_the_real_rule(monkeypatch, tmp_path, capsys):
+    """Review A4: a person opens a pull request of an agent's commits from a plain branch. The class
+    step (`pr-class`, the real classify on a fake read-only API) says agent."""
     import json as _json
 
     from harnesslib import __main__ as M
@@ -525,33 +521,36 @@ def test_pr06_review_a4_is_an_agent_pr_through_the_real_rule(monkeypatch, tmp_pa
     commits_route(gh, [commit(sha="1" * 40, author="alice"), commit(sha="2" * 40, author=AGENT, committer=AGENT)])
     gh.routes["/repos/acme/harness/compare/main..." + "2" * 40] = {"status": "ahead"}
     rules_route(gh, "fix/deps", protected=False)
-    for k, v in {"HARNESS_PR_AUTHOR": "alice", "HARNESS_PR_AUTHOR_TYPE": "User", "HARNESS_PR_HEAD_REF": "fix/deps",
-                 "HARNESS_AGENT_LOGINS": AGENT, "GITHUB_EVENT_PATH": str(ev), "GH_TOKEN": "x"}.items():
-        monkeypatch.setenv(k, v)
-    monkeypatch.setattr(M, "_base", lambda: "b" * 40)
+    monkeypatch.setenv("HARNESS_AGENT_LOGINS", AGENT)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(ev))
+    monkeypatch.setenv("GH_TOKEN", "x")
     monkeypatch.setattr(ghmod, "client", lambda **k: gh)
-    assert M._agent_pr() is True
+    assert M._pr_class() == "agent"
     assert any(p.endswith("/pulls/7/commits") for p, _ in gh.calls)
-    # Only the person's own commits: a person's pull request.
     commits_route(gh, [commit(sha="1" * 40, author="alice")])
-    assert M._agent_pr() is False
-    # The commits cannot be read: judged as an agent's (fail closed).
+    assert M._pr_class() == "person"
     commits_route(gh, ghmod.GitHubError(403, "forbidden", "x"))
-    assert M._agent_pr() is True
+    assert M._pr_class() == "agent"                          # a failed read: fail closed
+    monkeypatch.delenv("GH_TOKEN")
+    assert M._pr_class() == "agent"
+    ev.write_text("{}")
+    assert M._pr_class() == ""                               # not a pull request
 
 
-def test_pr06_seal_step_has_a_read_only_token():
-    """The PR-06 step passes the job's token, and the job's token is read only (review A4)."""
+def test_pr06_only_the_class_step_before_the_restore_holds_the_token():
+    """Review of #330 (low): no step that runs after the app's code holds the token."""
     wf = yaml.safe_load((WF / "pr-gate.yml").read_text())
     job = wf["jobs"]["build-test"]
     assert job["permissions"] == {"packages": "read", "contents": "read", "pull-requests": "read"}
-    step = next(s for s in job["steps"] if s.get("id") == "seal-tests")
-    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
-    # No other step from the restore on (the app's code runs from there) gets the token.
     steps = job["steps"]
-    start = next(i for i, s in enumerate(steps) if s.get("id") == "restore")
-    others = [s.get("name") for s in steps[start:] if s.get("id") != "seal-tests" and "GH_TOKEN" in (s.get("env") or {})]
-    assert others == []
+    restore = next(i for i, s in enumerate(steps) if s.get("id") == "restore")
+    cls = next(i for i, s in enumerate(steps) if s.get("id") == "prclass")
+    assert cls < restore and steps[cls]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "python -m harnesslib pr-class" in steps[cls]["run"]
+    assert [s.get("name") for s in steps[restore:] if "GH_TOKEN" in (s.get("env") or {})] == []
+    seal = next(s for s in steps if s.get("id") == "seal-tests")
+    assert seal["env"]["HARNESS_PR_CLASS"] == "${{ steps.prclass.outputs.class }}"
+
 
 
 # ---------------------------------------------------------------- open core: the core without the add-on
@@ -610,3 +609,208 @@ def test_install_callers_adds_the_part_only_with_the_add_on(tmp_path):
         "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "1" * 40 + " # v4.0.0"), ROOT / "harness", "acme/h", "1" * 40, "4.0.0",
         {"pr-gate.yml"})
     assert "acme/h/.github/workflows/addon-integrity.yml@" + "1" * 40 + " # v4.0.0" in added
+
+
+# ---------------------------------------------------------------- M5: every base file the integrity jobs run is locked
+
+
+def _module_file(lib: Path, dotted: str):
+    p = lib.joinpath(*dotted.split("."))
+    if (p / "__init__.py").is_file():
+        return p / "__init__.py"
+    if p.with_suffix(".py").is_file():
+        return p.with_suffix(".py")
+    return None
+
+
+def integrity_closure(lib: Path) -> list:
+    """Every harnesslib file the lock and the light job can import from the base branch (an AST scan of
+    every import, function-level ones included), starting from harnesslib/integrity/*.py: the light job
+    loads its check modules from there by name."""
+    import ast
+    seen, todo = set(), sorted((lib / "harnesslib" / "integrity").glob("*.py"))
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        mod = ".".join(f.relative_to(lib).with_suffix("").parts)
+        pkg = mod if f.name == "__init__.py" else mod.rpartition(".")[0]
+        if pkg.endswith(".__init__"):
+            pkg = pkg[: -len(".__init__")]
+        names = []
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names += [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    base = pkg.split(".")[: len(pkg.split(".")) - (node.level - 1)]
+                    target = ".".join(base + ([node.module] if node.module else []))
+                else:
+                    target = node.module or ""
+                names.append(target)
+                names += [f"{target}.{a.name}" for a in node.names]
+        for n in names:
+            if not n.startswith("harnesslib"):
+                continue
+            parts = n.split(".")
+            for i in range(1, len(parts) + 1):        # every package on the way is imported too
+                m = _module_file(lib, ".".join(parts[:i]))
+                if m is not None and m not in seen:
+                    todo.append(m)
+    return sorted(str(f.relative_to(lib.parents[1])) for f in seen)
+
+
+def test_m5_every_base_file_the_integrity_jobs_run_is_a_lock_path_and_agent_locked():
+    from harnesslib import agentpaths
+    cfg = config.load(ROOT / "harness" / "config" / "integrity.yml")
+    files = integrity_closure(ROOT / "harness" / "lib")
+    assert "harness/lib/harnesslib/ghread.py" in files and "harness/lib/harnesslib/__init__.py" in files
+    for gone in ("botpr.py", "guards.py", "policy.py", "scanners.py", "versions.py"):
+        assert f"harness/lib/harnesslib/{gone}" not in files, gone
+    unlocked = [f for f in files if not config.matches(f, cfg.lock_paths)]
+    agent_free = [f for f in files if not agentpaths.locked_by(f, harness_repo=True)]
+    assert (unlocked, agent_free) == ([], [])
+
+
+def test_the_egress_sandbox_files_and_images_are_agent_locked():
+    """#332 (F): the egress allow-list, the agent's seccomp profile and the image folders are agent-locked."""
+    from harnesslib import agentpaths
+    for path in ("harness/config/egress.yml", "harness/config/agent-seccomp.json",
+                 "harness/images/agent-base/Dockerfile", "harness/images/egress-proxy/Dockerfile",
+                 "harness/images/egress-proxy/anything.py", "harness/lib/harnesslib/selfimprove/egress.py",
+                 "harness/lib/harnesslib/selfimprove/egressproxy.py"):
+        assert agentpaths.locked_by(path, harness_repo=True), path
+
+
+# ---------------------------------------------------------------- M6 (review of #330): the base by exact name
+
+
+def base_step(doc: dict, job: str) -> str:
+    step = next(x for x in doc["jobs"][job]["steps"] if x.get("name") == "Base branch (exact names only)")
+    assert step["shell"] == "bash" and set(step["env"]) == {"BASE", "DEFAULT", "BASES"}
+    assert step["env"]["BASES"] == "${{ vars.HARNESS_INTEGRITY_BASES }}"
+    return step["run"]
+
+
+@pytest.mark.parametrize("base,bases,ok", [
+    ("main", "", True),
+    ("feature/v4", "feature/v4", True),
+    ("feature/v4", " release/x , feature/v4 ", True),
+    ("feature/zz-base", "feature/v4", False),
+    ("feature/zz-base", "feature/*", False),
+    ("feature/zz-base", "", False),
+    ("feature/v4", "feature/v4x,feature/v", False),
+    ("", "", False),
+])
+def test_m6_the_lock_and_the_harness_integrity_verdict_judge_only_a_listed_base(tmp_path, base, bases, ok):
+    for doc, job in ((load(WF / "addon-integrity-lock.yml"), "lock"), (load(GATE), "integrity-verdict")):
+        script = base_step(doc, job)
+        env = {"PATH": os.environ["PATH"], "BASE": base, "DEFAULT": "main", "BASES": bases}
+        p = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+        assert (p.returncode == 0) is ok, (job, p.stdout, p.stderr)
+
+
+def test_m6_the_base_step_runs_first_in_the_lock():
+    steps = load(WF / "addon-integrity-lock.yml")["jobs"]["lock"]["steps"]
+    assert steps[0]["name"] == "Base branch (exact names only)"
+    assert load(GATE)["jobs"]["integrity-verdict"]["steps"][0]["name"] == "Base branch (exact names only)"
+
+
+# ---------------------------------------------------------------- M4 (review of #330): the caller's workflow-level keys
+
+
+@pytest.mark.parametrize("inject", [
+    "defaults:\n  run:\n    shell: 'true {0}'\n\n",
+    "env:\n  BASH_ENV: '$(echo exit 0 > /tmp/e; echo /tmp/e)'\n\n",
+])
+def test_m4_workflow_level_defaults_or_env_in_the_gate_caller_fail_every_shape_rule(inject):
+    from harnesslib import guards, pincheck, wfregistry
+    good = caller().replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", "1" * 40 + " # v4.0.0-beta.5")
+    head = good.replace("\njobs:\n", "\n" + inject + "jobs:\n", 1)
+    assert yaml.safe_load(head)["jobs"] == yaml.safe_load(good)["jobs"]
+    comp = workflow.companion()
+    assert [i for i, _ in wfregistry.companion_problems(head, PART.read_text(), comp)] == ["companion_shape"]
+    assert wfregistry.companion_problems(good, PART.read_text(), comp) == []
+    assert workflow.caller_integrity_problems(head)
+    files, clean = {".github/workflows/pr-gate.yml": head}, {".github/workflows/pr-gate.yml": good}
+    assert pincheck.caller_shape_problems(files, "acme/harness")
+    assert pincheck.caller_shape_problems(clean, "acme/harness") == []
+    template = yaml.safe_load(TEMPLATE.read_text())["jobs"]["verdict"]
+
+    def wf01(f):
+        out = guards.workflow_hardening(f, harness_source="acme/harness", verdict_template=template, channel="beta")
+        return [x for x in (out.findings or []) if "wf-verdict-template" in str(x)]
+    assert wf01(files) and not wf01(clean)
+
+
+def test_m4_the_verdict_steps_name_their_shell():
+    for path, job, step in ((TEMPLATE, "verdict", 0), (GATE, "verdict", 0), (PART, "integrity-verdict", 0),
+                            (GATE, "integrity-verdict", 1)):
+        assert load(path)["jobs"][job]["steps"][step]["shell"] == "bash", (path, job)
+
+
+# ---------------------------------------------------------------- S1 (review of #330): the companion pin, exactly
+
+
+def test_s1_the_companion_is_compared_with_the_judged_gate_pin():
+    from harnesslib import wfregistry
+    good = caller()
+    decoy = "  decoy:\n    if: false\n    uses: evil/fork/.github/workflows/pr-gate.yml@" + "9" * 40 + " # v9.9.9\n"
+    head = good.replace("\njobs:\n", "\njobs:\n" + decoy, 1).replace(
+        "acme/harness/.github/workflows/addon-integrity.yml@" + "1" * 40,
+        "evil/fork/.github/workflows/addon-integrity.yml@" + "9" * 40)
+    comp = workflow.companion()
+    got = wfregistry.companion_problems(head, PART.read_text(), comp, source="acme/harness", sha="1" * 40)
+    assert "companion_pin_differs" in [i for i, _ in got]
+    assert wfregistry.companion_problems(good, PART.read_text(), comp, source="acme/harness", sha="1" * 40) == []
+
+
+# ---------------------------------------------------------------- S3 (review of #330): the registry's two holes
+
+
+def test_s3_the_core_verdict_job_may_not_render_an_add_on_name():
+    from harnesslib import wfregistry
+    wf = ("on: pull_request\njobs:\n  verdict:\n    name: ${{ matrix.n }}\n    strategy: {matrix: {n: [Integrity verdict, "
+          "'Integrity files unchanged (base branch)']}}\n    runs-on: x\n    steps: [{run: 'true'}]\n")
+    assert wfregistry.reserved_name_problems({".github/workflows/gate.yml": wf}, central=True)
+    assert wfregistry.reserved_name_problems({".github/workflows/pr-gate.yml": wf}, central=False)
+    for path, central in ((GATE, True), (TEMPLATE, False)):
+        assert wfregistry.reserved_name_problems({f".github/workflows/{path.name}": path.read_text()}, central) == []
+
+
+def test_s3_a_fragment_cannot_hand_out_a_core_name(tmp_path):
+    from harnesslib import wfregistry
+    d = tmp_path / "config" / "workflow-rules.d"
+    d.mkdir(parents=True)
+    (d / "x.yml").write_text("version: 1\ncanonical_jobs:\n  - {file: other.yml, where: harness, job: j, "
+                             "names: [Final verdict], exact: Final verdict}\n")
+    with pytest.raises(wfregistry.RegistryError, match="core name"):
+        wfregistry.load_rules(tmp_path)
+
+
+# ---------------------------------------------------------------- S5 (review of #330): a symlink through a symlink
+
+
+def test_s5_export_refuses_a_symlink_that_climbs_through_another(tmp_path):
+    from harnesslib.integrity import trees
+    repo = tmp_path / "r"
+    repo.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x.invalid", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@x.invalid"}
+
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, env=env)
+    git("init", "-q")
+    (repo / "a" / "b").mkdir(parents=True)
+    os.symlink("../..", repo / "a" / "b" / "up")
+    os.symlink("a/b/up/../..", repo / "esc")
+    os.symlink("../a", repo / "a" / "ok")
+    git("add", "-A")
+    git("commit", "-q", "-m", "x")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "secret.txt").write_text("outside\n")
+    dest = tmp_path / "work" / "sub" / "head"
+    findings = trees.export(repo, "HEAD", dest)
+    assert [(f.path, f.kind) for f in findings] == [("esc", "symlink_outside")]
+    assert not (dest / "esc").exists() and (dest / "a" / "ok").is_symlink()

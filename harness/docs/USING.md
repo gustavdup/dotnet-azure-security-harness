@@ -629,9 +629,12 @@ reads an agent pull request's task issue; without the grant GitHub refuses the w
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
 (with the SBOM artefact), HX-BOTPR in the policy job and the unit test results kept as the artefact
 `harness-trx-build-test`. It reads the variables `HARNESS_AGENT_LOGINS` and
-`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate). Since 4.0.0-beta.5 PR-06's
-step reads the pull request's commits with the job's read-only token (`pull-requests: read`, inside the
-caller's grant), so a person's pull request of an agent's commits gets the agent rule too.
+`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate). Since 4.0.0-beta.5 a step of the
+unit test job reads the pull request's commits with the job's read-only token (`pull-requests: read`,
+inside the caller's grant) before any app code runs, and PR-06 gets its answer, so a person's pull
+request of an agent's commits gets the agent rule too. The caller may hold only `name`, `run-name`,
+`on`, `permissions`, `concurrency` and `jobs` at the top (a workflow-level `env` or `defaults` fails
+WF-01 and the pin check), and the `verdict` step names `shell: bash`: re-run `install-callers`.
 
 #### `pin-check.yml`
 

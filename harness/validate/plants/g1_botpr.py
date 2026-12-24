@@ -154,7 +154,9 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     n = pr["number"]
     for lbl in pr_labels:
         r["issues"][str(n)]["labels"].append(lbl)
-    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"}}
+    # GitHub's verified signature (web-flow commits are signed): the Dependabot class needs it (#330 M3).
+    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"},
+                                      "commit": {"verification": {"verified": True, "reason": "valid"}}}
                                      for a in (commit_authors or [author])]
     f.path = state_path
     f.save()

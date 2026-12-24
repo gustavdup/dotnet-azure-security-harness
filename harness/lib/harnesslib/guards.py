@@ -307,13 +307,13 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     if not gate_calls:
         problems.append(_P("wf-harness-missing", ".github/workflows",
                            f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit"))
-    problems += verdict_problems(gate_calls, verdicts, verdict_template)
+    problems += verdict_problems(gate_calls, verdicts, verdict_template, files)
     problems += pin_check_caller_problems(files, source)
     return problems
 
 
 def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str, str, dict]],
-                     template: dict | None) -> list[str]:
+                     template: dict | None, files: dict[str, str] | None = None) -> list[str]:
     """The one required check "Final verdict" (job id `verdict`): one job, in the gate caller's workflow, shaped like the template."""
     out = []
     if not verdicts:
@@ -330,6 +330,9 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
                 out.append(_P("wf-verdict-placement", path, f"{path}:{jname}: the `verdict` job is not in the workflow that calls the harness pr-gate"))
             continue
         caller = gate_files[path]
+        from . import wfregistry
+        out += [_P("wf-verdict-template", path, f"{path}: {msg}")
+                for msg in wfregistry.caller_shape_problems((files or {}).get(path) or "")] if files is not None else []
         if caller not in _norm(job.get("needs")):
             out.append(_P("wf-verdict-needs", path, f"{path}:{jname}: verdict must need the harness call ({caller})"))
         if str(job.get("if", "")).replace("${{", "").replace("}}", "").strip() != "always()":
@@ -910,16 +913,8 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
 # Scopes that let a job report a check run or a commit status, so a check named "Final verdict"
 # (the required check) without a job of that name: through the API, with the job token, which
 # belongs to the same GitHub Actions app the ruleset binds the check to (3.3.0 fix I2).
-CHECK_WRITE_SCOPES = ("checks", "statuses")
-
-
-def _check_write_scopes(perms) -> str:
-    """The check-reporting scopes a permissions value grants, as text; "" when none."""
-    if isinstance(perms, str) and perms.strip().lower() == "write-all":
-        return "permissions: write-all"
-    if isinstance(perms, dict):
-        return ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
-    return ""
+from .wfregistry import CHECK_WRITE_SCOPES  # noqa: E402,F401 - one rule, kept in wfregistry (core)
+from .wfregistry import check_write_scopes as _check_write_scopes  # noqa: E402
 
 
 def _check_write_problems(path: str, jname, perms) -> list:

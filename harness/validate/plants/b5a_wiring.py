@@ -82,8 +82,9 @@ def gh_for(commits, base_files, head_files, labeled_at="2026-12-24T10:05:00Z", r
     return gh
 
 
-def commit(author="alice", committer="web-flow"):
-    return {"sha": "1" * 40, "author": {"login": author}, "committer": {"login": committer}}
+def commit(author="alice", committer="web-flow", verified=True):
+    return {"sha": "1" * 40, "author": {"login": author}, "committer": {"login": committer},
+            "commit": {"verification": {"verified": verified}}}
 
 
 def lock_result(gh, ev=None) -> str:
@@ -93,13 +94,13 @@ def lock_result(gh, ev=None) -> str:
 
 
 WF = "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
-PIN = ("name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
+PIN_WF = ("name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n")
 
 
 def s_gate_failed():
     gate = yaml.safe_load((TREE / ".github" / "workflows" / "gate.yml").read_text())
-    script = gate["jobs"]["integrity-verdict"]["steps"][0]["run"]
+    script = next(x for x in gate["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["run"]
     with tempfile.TemporaryDirectory() as d:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GATE": "failure", "RESULT": "pass", "TABLE": "",
                "GITHUB_STEP_SUMMARY": str(Path(d) / "s.md")}
@@ -147,8 +148,8 @@ def s_promotion():
 
 
 def s_dependabot_pin():
-    head = PIN.replace("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "e" * 40 + " # v7.0.2")
-    gh = gh_for([commit("dependabot[bot]", "web-flow")], {".github/workflows/x.yml": PIN}, {".github/workflows/x.yml": head})
+    head = PIN_WF.replace("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "e" * 40 + " # v7.0.2")
+    gh = gh_for([commit("dependabot[bot]", "web-flow")], {".github/workflows/x.yml": PIN_WF}, {".github/workflows/x.yml": head})
     res, why = lock_result(gh, event("dependabot[bot]", "Bot", "dependabot/github_actions/x"))
     rec("int-dependabot-pin-labeled", "OK" if res == "pass" else "WRONG", why)
 

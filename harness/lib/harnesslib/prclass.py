@@ -5,7 +5,7 @@ classify(event, gh) is the one rule. HX-BOTPR (botpr.applies), PR-06's agent-PR 
 light checks and the sentinel all use it.
 
 agent when any of these holds:
-  - the author is an agent login (HARNESS_AGENT_LOGINS plus botpr.KNOWN_AGENT_LOGINS, with and without
+  - the author is an agent login (HARNESS_AGENT_LOGINS plus KNOWN_AGENT_LOGINS, with and without
     "[bot]");
   - the author is a Bot other than dependabot[bot];
   - any commit in pulls/{n}/commits has an agent login as author or committer (a commit the API proves
@@ -29,6 +29,10 @@ import urllib.parse
 
 from .ghread import ApiError, get, pages
 
+# The cloud agents' own logins (more in HARNESS_AGENT_LOGINS). Here, not in botpr, so the integrity jobs
+# that run base code import no more than they must (review of #330, M5); botpr re-exports it.
+KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
+
 AGENT, PERSON, DEPENDABOT = "agent", "person", "dependabot"
 DEPENDABOT_LOGIN = "dependabot[bot]"
 DEPENDABOT_COMMITTERS = ("dependabot[bot]", "web-flow")
@@ -48,8 +52,7 @@ def _both(login: str) -> set:
 
 def agent_logins(extra=None) -> set:
     """Every agent login, lower case, in both spellings (x and x[bot]): HARNESS_AGENT_LOGINS (or extra)
-    plus botpr.KNOWN_AGENT_LOGINS."""
-    from .botpr import KNOWN_AGENT_LOGINS
+    plus KNOWN_AGENT_LOGINS."""
     raw = os.environ.get(AGENT_LOGINS_ENV, "") if extra is None else extra
     if isinstance(raw, str):
         raw = re.split(r"[\s,]+", raw)
@@ -153,6 +156,10 @@ def classify(event: dict, gh, agent_logins_extra=None) -> tuple:
                 if a != DEPENDABOT_LOGIN or cm not in DEPENDABOT_COMMITTERS:
                     reasons.append(f"commit {sha} by {a or 'an unknown author'} (committer {cm or 'unknown'}) "
                                    "is not Dependabot's")
+                elif ((c.get("commit") or {}).get("verification") or {}).get("verified") is not True:
+                    # The logins come from the commit's e-mail, which anyone can set; GitHub's signature
+                    # check cannot be forged (as updates.py for the auto-merge; review of #330, M3).
+                    reasons.append(f"commit {sha} carries Dependabot's name but not GitHub's verified signature")
             else:
                 hits = sorted({x for x in (a, cm) if x in agents})
                 if hits and on_default_branch(gh, event, str(c.get("sha") or "")):

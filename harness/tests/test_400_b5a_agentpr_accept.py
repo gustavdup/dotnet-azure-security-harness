@@ -99,6 +99,17 @@ def test_dependabot_rules():
     assert agentpr.classify(event(**dep), gh)[0] == "agent"
 
 
+
+def test_m3_dependabots_name_without_githubs_signature_is_not_dependabot():
+    """Review of #330, M3: the logins come from the commit e-mail; only the verified signature counts."""
+    dep = dict(author="dependabot[bot]", atype="Bot", head_ref="dependabot/pip/x")
+    spoofed = commit("2" * 40, "dependabot[bot]", "dependabot[bot]", verified=False)
+    cls, why = agentpr.classify(event(**dep), gh_with([commit(author="dependabot[bot]", committer="web-flow"), spoofed]))
+    assert cls == "agent" and any("verified signature" in w for w in why)
+    no_field = {k: v for k, v in spoofed.items() if k != "commit"}
+    assert agentpr.classify(event(**dep), gh_with([no_field]))[0] == "agent"
+
+
 def test_other_bot_author_is_agent():
     assert agentpr.classify(event(author="renovate[bot]", atype="Bot"), FakeGh())[0] == "agent"
 
@@ -244,3 +255,24 @@ def test_a_label_by_a_full_draft_author_or_agent_login_is_not_a_persons(monkeypa
     monkeypatch.setenv(env, "bob")
     a = accept.accepted(LABEL, HEAD, person_gh(), event())
     assert not a.ok and "not a person" in a.reason
+
+
+def test_s6_a_base_move_after_the_label_needs_it_again():
+    moved = {"id": 9, "event": "base_ref_changed", "created_at": "2026-12-24T11:00:00Z",
+             "actor": {"login": "alice", "type": "User"}}
+    gh = person_gh()
+    accept_routes(gh, LABEL, extra_events=[moved])
+    a = accept.accepted(LABEL, HEAD, gh, event(base_ref="main"))
+    assert not a.ok and "another base" in a.reason
+    earlier = dict(moved, created_at="2026-12-24T10:01:00Z")
+    gh = person_gh()
+    accept_routes(gh, LABEL, extra_events=[earlier])
+    assert accept.accepted(LABEL, HEAD, gh, event(base_ref="main")).ok
+
+
+def test_s6_write_access_reads_the_permission_field():
+    gh = person_gh()
+    gh.routes[f"/repos/{REPO}/collaborators/bob/permission"] = {"permission": "write", "role_name": "custom-release"}
+    assert accept.writer(gh, REPO, "bob")
+    gh.routes[f"/repos/{REPO}/collaborators/bob/permission"] = {"permission": "read", "role_name": "triage"}
+    assert not accept.writer(gh, REPO, "bob")
