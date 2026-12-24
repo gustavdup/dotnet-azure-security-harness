@@ -56,6 +56,20 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
+  dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
+  `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,
+  `App.Browser.cs`, `a.gz.txt`), or ends in `.lz` or `.mz`, whatever it holds; every scan-prep copy kept
+  the file's name. A UTF-16 text file with a token named `deploy/settings.gz` that a pull request added
+  passed PR-04 (git, dir and encoded scans all found nothing). The copy of such a file now gets a name
+  dir mode reads (`deploy/settings_gz.txt`, mapped back to the file's own path; every other copy keeps
+  its path), and a plain text tree file with such a name gets a copy too. Git mode reads every name (it
+  reads patches), so a plain text secret is found when a commit adds it.
+- **The strict YAML reader fails closed without a crash** (review of #320, M1): `!!map` on a scalar or
+  a list, nesting past the recursion limit and an integer over Python's digit limit are "not valid
+  YAML" in the guard and the loaders (before: a ValueError, TypeError or RecursionError, which stopped
+  the guard with a crash, still a refusal). Android `dex`/`dey` files are in the sniff list (M2). A
+  changed Python file saved with a UTF-8 byte order mark is no longer refused as not parsing (M3).
 - **HX-BOTPR refuses an agent YAML change it cannot read strictly** (review 11 SEC11-1): a
   self-referencing anchor (`_n: &x {self: *x}`) made the strict reader fail with an error other than
   "written twice", and the YAML guard then reported no problem, so one added line could write a key
@@ -74,9 +88,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257), so a secret in an `.env` whose
   first line is `MZ_BUILD=1` was not found in the tree. scan-prep now writes such a file to the
   encoded folder too (with the 64 KiB blank first line); a secret both scans find counts once. The
-  README says which scan covers what: git mode finds a secret when a commit adds it, dir mode one
-  already in the tree.
-- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769); a file-name finding (a `.pfx`) counts once across the scans and copies.
+  README says which scan covers what: git mode finds a text secret when a commit adds it, dir mode
+  and the copies one already in the tree.
+- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769), and a copy of a file whose name dir mode skips gets a name it reads; a file-name finding (a `.pfx`) counts once across the scans and copies.
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
   `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
   commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from

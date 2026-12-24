@@ -34,7 +34,11 @@ scan-prep, run in the scanner's own checkout before any scanner:
 6. A tree file that is plain text but starts like a binary (`MZ`, `%PDF`, `PK`, `BZh`, `{\rtf`, a
    control byte, ...: SNIFFED_PREFIXES, sniffed_binary) gets a copy with the blank first line in the
    encoded folder too: Gitleaks dir mode would skip the file itself (review 11 SEC11-2). A finding in
-   both scans has one identity, so it counts once.
+   both scans has one identity, so it counts once. So does a plain text tree file whose NAME Gitleaks
+   dir mode skips (an archive name: dir_skipped_name, review of #320 N1).
+   A copy of a file with such a name gets a name dir mode reads (copy_name): Gitleaks dir mode skips a
+   file by its name whatever it holds, so a copy never keeps that name. Every other copy keeps the
+   file's path. The manifest maps each copy back to the file's own path (map_encoded).
 7. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
    text or source file that holds NUL bytes but cannot be read as text is ERROR naming the file (in the
    pull request's own commits; everywhere on a full scan).
@@ -68,10 +72,44 @@ COPY_PREFIX = b" " * 65535 + b"\n"
 # which covers the other signatures (ELF, gzip, 7z, Mach-O, zstd, OLE, PK, Rar, NES) and future ones.
 # A copy for a file Gitleaks would not have skipped costs one more read, never a second finding.
 SNIFFED_PREFIXES = (b"MZ", b"%PDF", b"%!", b"{\\rtf", b"CWS", b"FWS", b"ZWS", b"BZh", b"PK", b"SQLi", b"Cr24",
-                    b"MSCF", b"ISc(", b"!<arch>", b"LZIP", b"Rar!", b"NES", b"7z")
+                    b"MSCF", b"ISc(", b"!<arch>", b"LZIP", b"Rar!", b"NES", b"7z", b"dex\n", b"dey\n")
 # Signatures Gitleaks reads further in: (offset, bytes).
 SNIFFED_AT = ((128, b"DICM"), (257, b"ustar"), (32769, b"CD001"))
 _UTF8_BOM = b"\xef\xbb\xbf"
+
+# File names Gitleaks dir mode does not read at all: it treats them as archives (the gate scans with
+# archive depth 0) and returns before reading a byte. Measured with the pinned Gitleaks 8.30.1 (review
+# of #320, N1), on the file name only (not its folders), case-insensitive: a name that holds one of
+# DIR_SKIPPED_TOKENS anywhere (`a.gz`, `a.gz.txt`, `Directory.Build.targets`, `App.Browser.cs`), or ends
+# in one of DIR_SKIPPED_ENDINGS. Git mode reads every name (it reads patches). `.tgz`, `.lzma`, `.Z`,
+# `.jar`, `.nupkg` are read.
+DIR_SKIPPED_TOKENS = (".zip", ".gz", ".tar", ".bz2", ".xz", ".zst", ".br", ".lz4", ".sz", ".s2", ".7z", ".rar", ".zz")
+DIR_SKIPPED_ENDINGS = (".lz", ".mz")
+# Added to a copy's name when its own last extension is one dir mode skips.
+COPY_SUFFIX = ".txt"
+
+
+def dir_skipped_name(path: str) -> bool:
+    """True when Gitleaks dir mode would skip the file for its name, whatever it holds."""
+    name = PurePosixPath(str(path)).name.lower()
+    return any(t in name for t in DIR_SKIPPED_TOKENS) or name.endswith(DIR_SKIPPED_ENDINGS)
+
+
+def copy_name(rel: str) -> str:
+    """The name of a copy in the encoded folder: the file's own path (path-scoped rules and allowlists
+    read it as they read the file), except a file name dir mode skips: its dots before the last one
+    become `_`, and when the last extension is still one dir mode skips it becomes `_` too, with
+    COPY_SUFFIX added (`deploy/settings.gz` -> `deploy/settings_gz.txt`, `Directory.Build.targets` ->
+    `Directory_Build_targets.txt`, `app.br.json` -> `app_br.json`). The folders stay as they are."""
+    folder, _, name = str(rel).rpartition("/")
+    if not dir_skipped_name(name):
+        return rel
+    stem, dot, ext = name.rpartition(".")
+    name = (stem.replace(".", "_") + dot + ext) if dot else name
+    if dir_skipped_name(name):
+        name = name.replace(".", "_") + COPY_SUFFIX
+    return f"{folder}/{name}" if folder else name
+
 
 # Every attribute that changes what git shows or writes for a path. Unset (`!attr`), never set:
 # an unset diff attribute lets git decide binary or text by the content, as for any file.
@@ -365,6 +403,12 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
     encoded: dict[str, dict] = {}
 
     def copy(rel: str, data: bytes, path: str, commit: str, kind: str) -> None:
+        rel = base = copy_name(rel)           # never a name dir mode skips (N1)
+        n = 1
+        while rel in encoded or (Path(encoded_out) / rel).exists():
+            n += 1                            # a renamed copy never overwrites another one
+            stem, dot, ext = base.rpartition(".")
+            rel = f"{stem}~{n}{dot}{ext}" if dot and "/" not in ext else f"{base}~{n}"
         dest = Path(encoded_out) / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(COPY_PREFIX + data)
@@ -397,6 +441,9 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
             if encoded_out is not None and sniffed_binary(data):
                 # Step 6 (SEC11-2): dir mode would skip it for its first bytes; the copy is read.
                 copy(f"tree/{path}", data, path, "", "sniffed")
+            elif encoded_out is not None and dir_skipped_name(path):
+                # Step 6 (N1): dir mode would skip it for its name; the copy is read.
+                copy(f"tree/{path}", data, path, "", "skipped-name")
             continue
         if kind == "unreadable":
             unreadable.append(path)
@@ -544,6 +591,7 @@ def cmd_scan_prep(a) -> int:
         where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
         how = "only a merge commit has it: scanned from a copy" if info["encoding"] == "merge" \
             else "starts like a binary file (dir mode would skip it): scanned from a copy" if info["encoding"] == "sniffed" \
+            else "has a name Gitleaks dir mode skips (an archive name): scanned from a copy" if info["encoding"] == "skipped-name" \
             else f"is {info['encoding']}: its UTF-8 copy is scanned"
         print(f"scan-prep: {safe_name(info['path'])} {where} {how}")
     for p in m["blocking_unreadable"]:
