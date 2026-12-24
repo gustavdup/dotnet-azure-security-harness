@@ -280,7 +280,7 @@ def test_mf2_per_role_engine_is_refused_with_one_owner(tmp_path, monkeypatch, ca
     assert "second owner" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("owners", [["gustavdup", "GustavDup"], ["lead", "@lead"], ["lead", "CHANGE-ME-owner"]])
+@pytest.mark.parametrize("owners", [["someone", "SomeOne"], ["lead", "@lead"], ["lead", "CHANGE-ME-owner"]])
 def test_mf2_duplicate_or_placeholder_owners_count_once(owners, tmp_path, monkeypatch):
     assert _gate(tmp_path, monkeypatch, "cloud-agent", baseline(owners)) == 1
 
