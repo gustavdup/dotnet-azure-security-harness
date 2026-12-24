@@ -202,6 +202,20 @@ def test_dependabot_bump_keeps_the_base_release_job_and_passes_wf01_and_the_pin_
     assert not any(f"ref={OLD}" in c for c in calls), calls
 
 
+def test_dependabot_bump_passes_the_whole_of_wf01_not_only_the_verdict_rule():
+    """Every WF-01 rule, unfiltered, on a caller where only the pin and its comment moved."""
+    from harnesslib import __main__ as M
+    base = _caller(_tpl_old(), OLD, "4.0.0-beta.4")
+    head = _bump(base)
+    get = _get({OLD: _tpl_old(), NEW: _tpl_new()})
+    prior = M._base_verdict({"pr-gate.yml": base}, {P: head}, SRC, get=get)
+    o = guards.workflow_hardening({P: head}, harness_source=SRC, verdict_template=_job(_tpl_new()), channel="beta",
+                                  base_verdict=prior)
+    assert o.status == "PASS", (o.detail, o.findings)
+    o = guards.workflow_hardening({P: head}, harness_source=SRC, verdict_template=_job(_tpl_new()), channel="beta")
+    assert o.status == "FAIL" and [f["rule"] for f in o.findings] == ["wf-verdict-template"], o.findings
+
+
 def test_the_base_verdict_is_read_only_in_the_gate_lookup(monkeypatch):
     """No get: only with HARNESS_WF_RELEASE_CHECK=1 (the gate sets it), through the release lookup."""
     from harnesslib import __main__ as M

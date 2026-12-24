@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 HARNESS = Path(__file__).resolve().parents[1]
-BIG = 6000          # names: about 200 KB, three times a 64 KB pipe buffer
+BIG = 60000         # names: about 800 KB, far past a 64 KB pipe buffer (the old form cannot finish in time)
 
 
 def _bash(script: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
