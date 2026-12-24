@@ -547,6 +547,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   setup or a team's own CodeQL, and any alert created before that date, keep their normal deadlines. A
   `/language:` category in `harness/config/scan-holds.yml` is a configuration error. New alerts in
   changed code are held at once by GitHub's code scanning merge protection.
+- **The harness's requirements files are locked**: `harness/requirements.txt` and
+  `harness/requirements-dev.txt` are Integrity lock paths, agent-locked and in the generated CODEOWNERS
+  block. The Integrity lock, light, sentinel and pin check installs take hash-pinned wheels only
+  (`--require-hashes --only-binary :all:`), and `harness/requirements.txt` is fully hash-pinned.
 - **HX-BOTPR no longer fails a person's pull request with more than 250 commits.** GitHub lists only
   250, so the rest are read through the compare API, and an agent's commit past the 250th is still
   found. A list that still falls short is a clear ERROR, never a judgement on part of it (GATE-9, SI-off
@@ -621,7 +625,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **Self-improvement tasks cannot add plant rows or plant scripts**: `harness/validate/plants/**` is
   agent-locked and under the Integrity lock. A person adds the plant row for an agent's new check.
 - **Dependabot pull requests that touch `.github/workflows/` are no longer auto-merged**: a person
-  reviews them (in the harness repo, the Integrity lock also asks for `harness-integrity-change`).
+  reviews them (in the harness repo, the Integrity lock also asks for `harness-integrity-change`). The
+  same holds in the harness repo for a change to `harness/requirements*.txt`.
+- **Agents can no longer change `harness/requirements.txt` or `harness/requirements-dev.txt`** (the
+  dependency-fix, harness-fix and new-gate roles included): a person makes those changes.
 - **The gate caller's shape is fixed**: a workflow-level `env` or `defaults` in `pr-gate.yml` fails WF-01
   and the pin check, the `verdict` step names `shell: bash`, the gate job's id must be `harness`, and an
   edited `verdict` job fails the pin check. `install-callers` refuses a caller whose gate job has another
