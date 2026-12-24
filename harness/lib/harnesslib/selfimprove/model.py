@@ -122,6 +122,7 @@ class StopReason(str, Enum):
     RECORD_UNVERIFIED = "record_unverified"    # GitHub could not confirm whether a record comment was edited: retried, never written
     WORKING_LABEL_NOT_HARNESS = "working_label_not_harness"   # a person put harness-working on (FR12-4): a go-ahead or /replan retries
     PR_CLOSED = "pr_closed"                    # the task's pull request was closed without merging: a go-ahead or /replan retries
+    INJECTION_SUSPECTED = "injection_suspected"  # outside content for an AI holds hidden bidi or tag characters or AI-addressing text (beta.5)
 
 
 class WaitReason(str, Enum):

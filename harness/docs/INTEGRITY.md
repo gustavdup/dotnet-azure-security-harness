@@ -163,7 +163,63 @@ is back.
 
 ## B. Hidden characters, injection phrases and the outside-content stop
 
-(Written by PR B.)
+INT-UNICODE and INT-PHRASES run in the light job on every pull request, drafts included. A third
+part screens the outside content that self-improvement gives an AI. The code, the exact sets and
+the phrase list live in the add-on (`harnesslib/integrity/pinject.py` and `phrases.py`).
+
+**INT-UNICODE: hidden characters (binds everyone).** The check is default deny: every invisible or
+format character counts, not a hand list. Three classes:
+
+| Class | What | Blocks in | Elsewhere |
+|---|---|---|---|
+| Always | bidi embeddings, overrides and isolates, tag characters, a run of variation selectors | every file, path, commit message, branch name, title and body | n/a |
+| Contextual | every other invisible or format character (zero-width characters, joiners, direction marks, a BOM not at the start, fillers and the rest) | code files, agent-read files and new paths | WARN |
+| Soft | the soft hyphen, and one variation selector right after a base that takes it (an emoji, a keycap, a CJK ideograph) | never | WARN in code and agent-read files, ignored elsewhere |
+
+- Code files are known by extension (`.cs`, `.py`, `.yml`, `.bicep`, `.sql`, `.razor`, `.config`
+  and the rest), any `Dockerfile*`, and anything under `.github/workflows/` or `.github/actions/`.
+- Agent-read files are the instruction files agents read (`AGENTS.md`, `CLAUDE.md`, `.claude/**`,
+  the Copilot, Cursor and other agent instruction and MCP files, the self-improvement prompts and
+  the agent templates).
+- Commit messages, the branch name, the title and the body block on the Always class only.
+
+**What "added" means.** Only the lines a change adds count; a new file counts everything, and a path
+counts only when it is new. Files are read as raw blobs, never as diff text, so `.gitattributes
+-diff` hides nothing. Code, agent-read and text files are read in each encoding they could be, and
+the worst reading counts. Binary files (by extension, or by content for an unknown kind) are skipped
+with a WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person
+looks at it.
+
+**Right-to-left text and emoji.** In code files, the joiners and direction marks that Arabic, Hebrew,
+Persian and other right-to-left scripts need between two letters only warn, and so does a ZWJ inside
+an emoji sequence. Localised strings and emoji in C# therefore never block. Zero-width characters
+between Latin letters still do. Outside code files there is no exception.
+
+**INT-PHRASES: text that addresses an AI.** It looks at added lines, new paths, commit messages, the
+branch name, the title and the body, after normalising the text, for a short list of phrase
+families kept in the add-on. An agent pull request fails on a hit; a person's or Dependabot's warns. `phrases_exempt` in `harness/config/integrity.yml` lists files
+whose content is skipped for a person's or Dependabot's pull request (exact paths); it never applies
+to an agent's pull request, a path, a commit message, the title or the body. A phrase list slows an
+attacker down; it is not the control. The Integrity verdict and the people who review are.
+
+**The report command.** `python -m harnesslib.integrity unicode-report --tree DIR [--format md]`
+scans a whole folder as if every file were new and lists what would block, what would warn and what
+was skipped as binary. It changes nothing. Run it over a product repo before making Integrity
+verdict required, and fix or accept each blocking line.
+
+**The stop record.** Before self-improvement sends anything to an AI, it screens the outside
+content: the finding's text and evidence (tool output, advisory and changelog text), the issue, the
+gate output and, for the code role, the failure output. An Always-class character or a phrase
+refuses the call with `injection_suspected`. The task stops with an `injection_suspected` stop
+record, gets `harness-needs-human`, and a person takes over. Before the start (the issue roles), the
+text roles are not asked again while that stop is in effect. Other hidden characters are removed
+before any text reaches an AI. The AI-written parts of the issue and the plan are screened too, for
+Always-class characters and for the phrase families that normal prose never hits. The agent's own diff
+is judged by the pull request's Integrity verdict.
+
+**Break glass.** INT-UNICODE binds everyone and no label accepts it. If a legitimate change must
+merge with a blocking character, the owner removes **Integrity verdict** from the required checks for
+that merge and adds it back after. GH-BASELINE reports the ruleset drift nightly until then.
 
 ## C. The sentinel
 
@@ -255,7 +311,58 @@ Docker). It is present only when the add-on folder `harness/validate/sentinel/` 
 
 ## D. Settings and base tests
 
-(Written by PR D.)
+Two checks run in every repo, on ready pull requests only (`mode: full`). They read files and never run code from the pull request.
+
+### INT-SETTINGS: settings no weaker than the base
+
+The check reads these files from the **base** branch. A pull request cannot move them by editing its own caller.
+- every file in the settings folder. That is the `settings-dir` of the base caller's gate call and `addon-integrity.yml` job, or `.harness` when the base has neither. The harness repo also uses `harness/config/` and `.harness/`;
+- `CODEOWNERS` in `.github/`, at the top of the repo and in `docs/`;
+- `baseline.toml`, wherever the base's `config_path_in_repo` points.
+
+For each changed file in that list:
+- **A weakening rule reads the file:** every weakening it finds is a hit. Examples: a suppression added, a gate's rollout mode lowered, the ruleset floor in `baseline.toml` lowered, a CODEOWNERS line or owner removed.
+- **No rule reads the file** (for example `estate.yml`): the change "needs a person".
+- **The file is deleted:** that is always a hit, because the harness then reads its own default, which the base did not choose.
+
+| Pull request | A weakening | "Needs a person" |
+|---|---|---|
+| agent | FAIL | FAIL |
+| person | WARN: code-owner review applies | PASS, with a notice |
+| Dependabot | FAIL: Dependabot never changes settings (any change to these files) | FAIL |
+
+Two weakening rules are new in beta.5:
+- `ruleset_floor_lowered` (`baseline.toml`) compares the parsed values, never the line text. It fires on any of these:
+  - a value the base sets is gone. A removed or commented-out line, or a removed table, falls back to repo-baseline's default;
+  - a value the base sets is changed, except the floor values below, where a stricter change is fine;
+  - a required status check removed;
+  - fewer required approvals (`required_approvals`);
+  - code-owner review turned off;
+  - a bypass added;
+  - an owner removed from `[code_owners]` or from `[codeowners]`. The two tables are compared separately.
+- `codeowners_weaker` (CODEOWNERS) reads the file as GitHub does: the last matching line wins, an owner is `@user`, `@org/team` or an e-mail address, and a line with any other token owns nothing. It fires on any of these:
+  - a pattern removed, which is also how a pattern gets narrowed;
+  - an owner removed from a pattern's last line;
+  - the remaining lines in another order;
+  - a new line that does not name every owner of the base (it may override an earlier line);
+  - the file deleted, or 3 MB or more (GitHub does not load it);
+  - a new CODEOWNERS where GitHub looks first, if it is weaker than the file it replaces.
+
+Analyser files, `NuGet.Config`, `.npmrc` and the other build settings are not on the list yet (beta.6).
+
+### INT-BASETESTS: an agent keeps every base test
+
+An agent pull request fails when the test rules of the weakening check find any of these:
+- a test file deleted (`test_deleted`);
+- fewer tests in a file (`tests_fewer`);
+- a skip added (`skip_added`);
+- a test attribute rebound or qualified with another namespace (`test_alias_added`, `test_attribute_changed`);
+- an `#if` or `#define` added to a test source (`conditional_added`);
+- a project or test-run setting that can leave tests out (`test_build_changed`). This covers a `.sln` or `.slnx` that loses a line, any change to a `conftest.py`, and any change to the pytest settings (`pytest.ini`, `[tool.pytest*]` in `pyproject.toml`, `[tool:pytest]` in `setup.cfg`, `[pytest]` in `tox.ini`).
+
+This is a pattern scan of the source. Group 2 never runs, collects or imports tests (Q6), so a test can still be hidden in ways a scan cannot see, for example a parameter list emptied through a name. Only PR-06's run catches those. Whether the tests pass is still PR-06's job. A person's or Dependabot's pull request passes this check: PR-06 and review cover them.
+
+The check can also hold the head to a list of the base's tests: every listed test must still be in the head source. In beta.5 the integrity jobs pass no such list, because the gate makes it in its own job and Group 2 never reads Group 1's files.
 
 ## E. Code owners and the agent identity
 

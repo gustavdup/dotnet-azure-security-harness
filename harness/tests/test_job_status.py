@@ -351,7 +351,7 @@ def test_findings_at_the_same_place_share_one_annotation(tmp_path, config_dir):
     assert lines[1] == "::error file=src/M.cs,line=99,title=PR-06-SEC::2 findings here: test failed: T04a; test failed: T04b"
 
 
-SLNX = '''﻿<Solution>
+SLNX = '''\ufeff<Solution>
   <Folder Name="/src/">
     <Project Path="src/App.Core/App.Core.csproj" />
   </Folder>

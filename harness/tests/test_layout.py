@@ -77,6 +77,13 @@ def test_every_codeowners_pattern_matches_a_tracked_file():
     rb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rb)
     optional |= {p for p, _ in rb.AGENT_LOCKED_PATTERNS}
+    # 4.0.0-beta.5: the generated integrity block owns every Integrity lock path, also one a later pull
+    # request adds (the sentinel folder, local actions). Only the lines inside that block.
+    text = (ROOT / ".github/CODEOWNERS").read_text()
+    begin, end = "# BEGIN harness integrity owners", "# END harness integrity owners"
+    if begin in text and end in text:
+        block = text.split(begin, 1)[1].split(end, 1)[0]
+        optional |= {ln.split()[0] for ln in block.splitlines() if ln.strip() and not ln.startswith("#")}
     dead = [p for p in patterns if p not in optional and not _codeowners_matches(p, files)]
     assert not dead, f"CODEOWNERS patterns that match no file: {dead}"
 
