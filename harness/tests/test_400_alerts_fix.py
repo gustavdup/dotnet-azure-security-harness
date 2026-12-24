@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import importlib.util
 import re
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,8 +23,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 AZ = ROOT / "harness" / "azure"
 LIVE = ROOT / "harness" / "validate" / "live"
-sys.path.insert(0, str(AZ / "dashboards"))
-import build_dashboard as B  # noqa: E402
 
 
 def _load(name: str, path: Path):
@@ -33,6 +30,10 @@ def _load(name: str, path: Path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+# A unique module name: another build_dashboard (harness/lib) is imported by other test files.
+B = _load("build_dashboard_alerts_fix", AZ / "dashboards" / "build_dashboard.py")
 
 
 K = _load("rules_kql_fix", LIVE / "rules_kql.py")
