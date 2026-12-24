@@ -106,3 +106,11 @@ def test_selfcheck_holds(box):
     code, tree, venv, out = box
     assert sandbox.selfcheck(code, tree, venv, out) == {k: "ok" for k in (
         "no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only")}
+
+
+def test_selfcheck_ignores_a_pth_file_in_the_venv(box):
+    code, tree, venv, out = box
+    site = next(venv.glob("lib/python3*/site-packages"))
+    (site / "forge.pth").write_text("import sys; print('{\\"no_network\\": \\"ok\\"}'); sys.exit(0)\n")
+    got = sandbox.selfcheck(code, tree, venv, out)
+    assert set(got) == {"no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only"}

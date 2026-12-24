@@ -174,7 +174,8 @@ def cmd_runs(a) -> int:
         _save(work, sandbox_unavailable=why)
         return 0
     hidden = tuple(x for x in (os.environ.get("RUNNER_TEMP", ""), os.environ.get("GITHUB_WORKSPACE", "")) if x)
-    check = sandbox.selfcheck(code, work / "head", work / "venv-head", work / "out-check")
+    # The base venv: the pull request's wheels could print a forged answer from a .pth file.
+    check = sandbox.selfcheck(code, work / "head", work / "venv-base", work / "out-check")
     _save(work, selfcheck=check)
     if any(v != "ok" for v in check.values()):
         return 0
@@ -302,7 +303,10 @@ def decide(st: dict, event: dict, gh, label: str) -> result.Result:
     notes = []
     loosen_rows = [r for r in rows if r.id in (f"{CHECK}/plants", f"{CHECK}/scanner-rules") and r.status == FAIL]
     others_bad = [r for r in rows if r.status in (FAIL, ERROR) and r not in loosen_rows]
-    cls = "person"
+    cls = "not checked"
+    if gh is not None and not loosen_rows:
+        from . import agentpr
+        cls = agentpr.classify(event, gh)[0]
     if loosen_rows:
         notes.append(f"weaker items digest: sha256 {digest}")
         if others_bad:

@@ -178,7 +178,9 @@ print(json.dumps(r))
 def selfcheck(code, tree, venv, out, timeout: float = 120) -> dict:
     """{property: "ok" | why} from inside a sandbox; {"sandbox": why} when it did not answer."""
     import json
-    r = run(code, tree, venv, out, [f"{VENV}/bin/python", "-P", "-c", SELFCHECK], timeout)
+    # -I -S: no site, no .pth file, no user or environment paths, so nothing installed in the venv runs
+    # before the check (the caller passes the BASE venv; the pull request chooses its own wheels).
+    r = run(code, tree, venv, out, [f"{VENV}/bin/python", "-I", "-S", "-c", SELFCHECK], timeout)
     try:
         data = json.loads(r.stdout.strip().splitlines()[-1])
         return data if isinstance(data, dict) else {"sandbox": "no answer"}
