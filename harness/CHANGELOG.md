@@ -178,6 +178,23 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **An added Dependabot entry with its job passes the harness's own tests**: `test_updates.py` and
   `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
   a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
+- **No file is skipped by the secret scan for its name** (review of #316). `[extend] useDefault = true`
+  brought Gitleaks' default path allowlist (24 patterns) into every PR-04 scan: a plain secret passed in
+  `a.svg`, `a.pdf`, `a.bin`, `a.exe`, `a.docx`, fonts, `src/node_modules/appsettings.json`,
+  `wwwroot/js/bootstrapper.js`, `package-lock.json`, `yarn.lock`, any path holding `gitleaks.toml` and
+  more (19 of 21 names tried), and the NUL-free copies of png, font, pdf and exe files were written, then
+  skipped. The harness config now extends `PR-04-gitleaks/default/gitleaks.toml`, a vendored copy of
+  Gitleaks v8.30.1's default config (source and sha256 in its header, a test rebuilds the upstream bytes)
+  whose path allowlist keeps only `.git`, in the gate's git, dir and encoded scans, the Full security
+  scan, the self-improvement secret-alert match, `run-local.sh` and the local hook. False positives
+  measured on real files (about 3,200 binaries, 503 npm packages with their `package-lock.json`, real
+  `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock` and `go.sum` files, the fixture app, the
+  harness repo and its history) are allowlisted for one rule each, by the exact shape of
+  the whole line or match, never by path alone: a Gitleaks config's own rule lines (in `gitleaks.toml`),
+  go.sum checksum lines (in `go.sum`), Babel's `name = _refN.name;` temporaries (no quoted value,
+  identifiers of up to 40), and an npm dependency whose name holds "passwd" with a semver version (in
+  `package.json` or `package-lock.json`). Both config files are agent-locked; HX-BOTPR also flags a
+  changed or removed `extend.path` and a Gitleaks rule changed under the same id.
 
 ### Breaking changes
 
@@ -195,6 +212,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
   refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
   the file reports ERROR until the repeated key is removed.
+- **PR-04 reads every file name** (review of #316): images, fonts, office files, `.bin`, `.exe`, lock
+  files, library-style `.js` names and any committed `node_modules`, `bower_components` or vendor
+  folder are scanned now, in the tree on every pull request, not only in its commits. A secret there
+  now fails PR-04; a third-party file in a committed `node_modules` can give a finding of its own (two
+  seen in 503 packages: key pins in a `.d.ts` comment, a key fingerprint in a README).
+- **The local hook needs Gitleaks 8.25 or later** (was 8.19): its rules use `[[allowlists]]` and the
+  vendored default rules ask for 8.25. An older Gitleaks prints the loud "not checked" warning and lets
+  the commit through, as before for a version the hook cannot drive.
 - **A go-ahead on a stale plan makes a new plan instead of starting work** (SI-13). Before, a go-ahead
   after a `no_change` stop ran the code role again on the same plan, which the AI could not follow.
   Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
@@ -261,7 +286,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    entry), and the re-plan applies it. Without it the new plan keeps the old scope.
 9. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
    plan may be.
-10. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
+10. Run `harness/bin/install-hooks.sh --target .` from the beta.5 release tree and commit `.githooks/`:
+   `.githooks/gitleaks.toml` is now one merged file (the old copy extends the default rules with
+   their path skips). Developers update Gitleaks to 8.25 or later. Then check the first pull request
+   for PR-04 findings in files that were skipped by name before: remove a committed `node_modules`
+   from git (`npm ci` restores it), and move a real secret out; a false positive in a library or lock
+   file goes to the harness owner.
+11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

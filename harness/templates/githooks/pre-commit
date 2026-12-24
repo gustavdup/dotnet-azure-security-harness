@@ -22,7 +22,7 @@ say() { printf '%s\n' "harness pre-commit: $*" >&2; }
 
 hint() {
   say "$1"
-  say "  install Gitleaks 8 (8.19 or later):"
+  say "  install Gitleaks 8 (8.25 or later):"
   say "    macOS:   brew install gitleaks"
   say "    Windows: winget install --id Gitleaks.Gitleaks"
   say "    Linux:   download a release binary from the gitleaks project on GitHub"
@@ -58,21 +58,22 @@ version=$(printf '%s\n' "$version_out" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9]
 if [ "$version_code" -ne 0 ] || [ -z "$version" ]; then
   loud "Gitleaks at $gitleaks_path does not run: 'gitleaks version' exited $version_code" \
        "and said: $(printf '%s' "$version_out" | tr '\n' ' ' | cut -c1-200)"
-  hint "Fix or reinstall Gitleaks (8.19 or later)."
+  hint "Fix or reinstall Gitleaks (8.25 or later)."
   exit 0
 fi
 major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}
 
-# `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command).
-if [ "$major" -lt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -lt 19 ]; }; then
-  loud "Gitleaks $version at $gitleaks_path is too old: the hook needs 8.19 or later (the 'git' command)."
+# `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command),
+# and the rules need 8.25 (4.0.0-beta.5): `[[allowlists]]`, and the vendored default rules' minVersion.
+if [ "$major" -lt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -lt 25 ]; }; then
+  loud "Gitleaks $version at $gitleaks_path is too old: the hook needs 8.25 or later (the 'git' command and the rules)."
   hint "Upgrade Gitleaks."
   exit 0
 fi
 if ! git_help=$("$gitleaks_bin" git --help 2>&1) \
    || ! printf '%s' "$git_help" | grep -q -- '--pre-commit' || ! printf '%s' "$git_help" | grep -q -- '--staged'; then
   loud "Gitleaks $version at $gitleaks_path does not offer 'git --pre-commit --staged', which this hook drives." \
-       "This version cannot be driven by the hook: tell the harness owner (8.19 to 8.30 are tested)."
+       "This version cannot be driven by the hook: tell the harness owner (8.25 to 8.30 are supported)."
   hint "Install a supported Gitleaks."
   exit 0
 fi

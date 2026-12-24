@@ -399,9 +399,10 @@ changing the repo) does this in the scanner's own throwaway checkout:
   has (an evil merge) is copied as it is too;
 - writes a copy without its NUL bytes of every tree file and range blob left as binary that holds
   NUL bytes (as the pre-commit hook scans staged binaries), so an ASCII secret in UTF-16 or UTF-32
-  text padded to read as neither is still found. Real binaries give no finding (none in 666 tried:
-  .NET and native dlls, executables, fonts, png, pdf, zip); a `.pfx` is found by its name, as before,
-  once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
+  text padded to read as neither is still found. Real binaries give no finding: none in about 3,200
+  tried with no name skipped (4.0.0-beta.5: fonts, Mach-O executables and libraries, png, jpg, gif,
+  bmp, tiff, svg, pdf, woff, dll, exe, bin), tree and copies alike; a `.pfx` is found by its name, as
+  before, once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
   alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
   scan). Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
   type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
@@ -418,9 +419,19 @@ PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR namin
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
 it is binary, give it a name that is not a text or source extension). A known limit: EBCDIC and other
 code pages whose letters are not ASCII bytes hold no NUL, so scan-prep cannot tell them from text and
-no scanner reads them. .NET source and config files are not saved that way in practice. Gitleaks'
-default rules skip some file names in every scan, whatever the bytes (images, fonts and PDFs, a
-`.png` for one): a secret in a file with such a name is not found.
+no scanner reads them. .NET source and config files are not saved that way in practice.
+
+**No file is skipped for its name** (4.0.0-beta.5). Gitleaks' own default config skips 24 path
+patterns in every scan: images (`.svg` too), fonts, office files, `.pdf`, `.bin`, `.exe`, any
+`node_modules`, `bower_components` or vendor folder at any depth, lock files (`package-lock.json`,
+`yarn.lock`, ...), library-style names (`bootstrap*.js`, `angular*.js`, ...) and any path holding
+`gitleaks.toml`, so an `appsettings.json` under a folder named `node_modules` passed with a real secret.
+The harness config (`PR-04-gitleaks/gitleaks.toml`) extends a vendored copy of the pinned version's
+default rules (`PR-04-gitleaks/default/gitleaks.toml`, source and sha256 in its header) whose path
+allowlist keeps only `.git`, in git, dir and encoded scans, the Full security scan, `run-local.sh` and
+the local hook. A committed `node_modules`, library or lock file is scanned like any other file; a
+false positive measured on real files is allowlisted in the harness config by rule and line shape,
+never by path.
 Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
 one.
 
@@ -1676,8 +1687,8 @@ pull request gate stays the enforcement.
   ../dotnet-azure-security-harness/harness/bin/install-hooks.sh --target . --msbuild
   ```
   It writes `.githooks/` in the product repo: `pre-commit` (POSIX sh, runs under Git for Windows),
-  `gitleaks.toml` (a copy of the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml`
-  with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
+  `gitleaks.toml` (the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml` merged with the
+  default rules it extends, `default/gitleaks.toml`, one self-contained file with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
   endings. It turns the hook on in that clone (`git config core.hooksPath .githooks`), and with
   `--msbuild` adds the import below to `Directory.Build.targets` (or prints it when the file exists).
   Commit `.githooks/` in a pull request. Re-run the script after each harness upgrade, so the copied
@@ -1695,7 +1706,7 @@ pull request gate stays the enforcement.
   gate it ignores `gitleaks:allow` comments. A staged file git shows as binary (UTF-16, UTF-32, NUL
   bytes, or a `-diff` attribute) is copied with its NUL bytes removed and scanned too (4.0.0-beta.5). Gitleaks 8 still reads a `.gitleaksignore` at the top of
   the repo, so the hook warns about one (the gate fails HX-SUPPRESS on it).
-- **Each developer** needs Gitleaks 8.19 or later: `brew install gitleaks`, `winget install --id
+- **Each developer** needs Gitleaks 8.25 or later: `brew install gitleaks`, `winget install --id
   Gitleaks.Gitleaks`, or a release binary. The hook prints a Docker one-liner as well.
 - **Skipping:** `git commit --no-verify` skips it for one commit, and `-p:HarnessGitHooks=false` keeps a
   build from turning it on. To keep it off in one clone: `git config core.hooksPath .git/hooks`. The
