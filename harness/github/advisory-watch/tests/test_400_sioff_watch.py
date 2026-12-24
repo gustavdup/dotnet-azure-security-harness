@@ -243,3 +243,21 @@ def test_vendor_item_that_needs_action_stays_open_without_the_unknown_note(tmp_p
     _old_item(tmp_path, customer_action=True)
     _, _, items = _go(tmp_path, components, rules)
     assert [i["state"] for i in items] == ["Open"] and "Customer Action Required" not in items[0]["summary"]
+
+
+# --------------------------------------------------------------------------- review of #335, S3
+
+
+@pytest.mark.parametrize("pattern, product, want", [
+    (r"\bSQL Server and Azure\b", "SQL Server and Azure SQL Database", True),   # spans " and "
+    (r"\bSharePoint, Visual Studio\b", ".NET Framework, SharePoint, Visual Studio", True),   # spans ", "
+    (r"Exchange.*Outlook", "Exchange Server, Outlook", True),   # spans a separator through a wildcard
+    (r"\bSharePoint\b", ".NET Framework, SharePoint, Visual Studio", True),   # one product
+    (r"(?<![\w.])\.NET\b(?! Framework$)", ".NET Framework, SharePoint, Visual Studio", False),   # the old pattern: no span
+    (r"\bAzure SQL\b", "SQL Server and Azure Kubernetes", False),
+])
+def test_a_team_pattern_that_spans_products_still_matches(components, pattern, product, want):
+    rt = next(c for c in components if c.id == "dotnet-runtime")
+    rt.kev_product_patterns = [pattern]
+    advs = _kev_advisories([_kev_entry("CVE-2026-90020", product)])
+    assert bool(_dotnet_hits(advs, [rt])) is want

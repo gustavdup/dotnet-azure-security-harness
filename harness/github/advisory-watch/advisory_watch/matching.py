@@ -21,7 +21,9 @@ Studio", ".NET Core and Visual Studio"). A kev_product_pattern is tried on each 
 own (split on ",", ";" and " and "), never on the whole string, so an end anchor such as
 '(?! Framework$)' means "this product is not .NET Framework" (4.0.0-beta.5, SI-off D4: the whole
 string matched '.NET' before ', SharePoint' and paged CVE-2020-1147 on dotnet-runtime). Patterns
-written for one product therefore keep working in seed manifests that still carry the old spelling.
+written for one product therefore keep working on the KEV product field in seed manifests that still
+carry the old spelling (not on "Multiple Products" free text: replace the pattern there, see the
+CHANGELOG). A pattern that itself spans a separator still matches the whole text.
 """
 from __future__ import annotations
 
@@ -42,8 +44,13 @@ _KEV_PRODUCT_SPLIT = re.compile(r"\s*[,;]\s*|\s+and\s+", re.IGNORECASE)
 
 
 def _kev_pattern_hit(pattern: str, text: str) -> bool:
-    """True when the pattern matches one listed product of the KEV product text (see the module notes)."""
-    return any(re.search(pattern, seg, re.IGNORECASE) for seg in _KEV_PRODUCT_SPLIT.split(text or "") if seg)
+    """True when the pattern matches one listed product of the KEV product text (see the module notes),
+    or matches the whole text across a separator: a team pattern written to span products, such as
+    'SQL Server and Azure', keeps matching (review of #335, S3)."""
+    text = text or ""
+    if any(re.search(pattern, seg, re.IGNORECASE) for seg in _KEV_PRODUCT_SPLIT.split(text) if seg):
+        return True
+    return any(_KEV_PRODUCT_SPLIT.search(m.group(0)) for m in re.finditer(pattern, text, re.IGNORECASE))
 
 
 def _identifier_hit(affected: Affected, comp: Component) -> str | None:
