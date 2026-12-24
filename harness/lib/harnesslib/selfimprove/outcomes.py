@@ -266,6 +266,23 @@ def clear_state_labels(run, issue: int) -> list:
     return out
 
 
+def _end_attempt(run, issue: int, pr: int) -> bool:
+    """A task pull request closed without merging ends the attempt: while the records say work is going on
+    (working, or done and waiting for a review), write a pr_closed stop (handoff), so a person's go-ahead or
+    /replan starts it again the usual way instead of the task holding its slot with no way forward. True
+    when it stopped the task."""
+    from . import controller
+    from .model import StopReason
+    f = run.step.facts(int(issue))
+    if not f.is_task or f.issue.get("state") != "open" or ghfacts.stop_record(f.records) is not None \
+            or f.task.stop_reason or not ghfacts.working_now(f.records):
+        return False
+    if f.pr is not None and int(f.pr.get("number") or 0) != int(pr) and f.pr.get("state") == "open":
+        return False                     # another pull request of the task carries the work on
+    controller.handoff(run.step, f, StopReason.PR_CLOSED.value, f"pull request #{int(pr)}")
+    return True
+
+
 @_guarded
 def cmd_outcome(a) -> int:
     run = _Run(a)
@@ -289,6 +306,8 @@ def cmd_outcome(a) -> int:
             _comment(run.gh, run.repo, issue, "rejected", f"Agent pull request #{n} was closed without merging.", pr=n)
             run.row(Stage.OUTCOME.value, "rejected", "closed_unmerged")
             done.append("rejected")
+        if _end_attempt(run, issue, n):
+            done.append("stopped")
         result = "rejected"
     else:
         result = "open"

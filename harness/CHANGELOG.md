@@ -325,6 +325,34 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   identifiers of up to 40), and an npm dependency whose name holds "passwd" with a semver version (in
   `package.json` or `package-lock.json`). Both config files are agent-locked; HX-BOTPR also flags a
   changed or removed `extend.path` and a Gitleaks rule changed under the same id.
+- **A label change never moves a stopped task on** (FR12-4; SELF-IMPROVEMENT.md "Re-planning" and
+  section 7): someone with Triage access could take `harness-needs-human` off, put `harness-working` on and
+  reopen the draft task pull request; the judge then read the task as working from its labels and took it
+  through the AI review (spend past the limit) to ready, done and reviewers requested, although the stop
+  in effect was a limit or `record_edited`. A task's state now comes from the harness's records: a stop in
+  effect is needs-human whatever the labels say, and work is going on when the newest start, resume, stop
+  or re-plan record is a start or resume. Every step that moves a task on (the judge, apply-review,
+  marking ready, done, the push, the code role, the cloud-agent hand-off and its run approval) first asks
+  the same check, and refuses while a stop stands with no start, resume or re-plan written after it for a
+  person allowed to give it, after a re-plan until work starts again, or while `harness-working` was put
+  on by someone other than the harness. A refusal writes no comment (a misuse row when the labels say
+  working). The review's usage is still recorded. Taking `harness-working` off a running task no longer
+  frees a slot in the open-work count, lets decide start it a second time, or lets `/replan` replace the
+  plan under running work; the judge, the code role and the push all go on by the records then (the
+  code role asks the push job's rule before its AI call, so no paid call is thrown away). A
+  `harness-working` label a person put on stops the task with the new reason `working_label_not_harness`,
+  naming who and when, and a go-ahead or `/replan` lifts it. A task pull request closed without merging
+  stops a working or done task with the new reason `pr_closed`, so a go-ahead or `/replan` starts it again
+  (before, it held its slot with no way forward). `si-approve-runs` gets `issues: read` for the stop
+  check's reads in a private repo. The Harness health dashboard knows both new reasons.
+- **A start comment deleted after a stranded-run recovery is found** (FR12-5): the recovery writes a stop
+  and a resume while `harness-working` stays on, so the label timeline showed one record more than its
+  labels and deleting the start comment went unseen; the next decide wrote a fresh start and every limit
+  counted from zero. A resume, attempt, review, ready, confirm or done record with no start before it now
+  stops the task as `record_missing`, and the counts stay.
+- **One reply a day to a refused `/replan`, however busy the issue** (FR12-10): the check read only the
+  first 100 comments of the last day, so after 100 other comments the harness answered the same person
+  again. It now reads every page (up to 3,000 comments a day; more than that, it stays quiet).
 
 ### Breaking changes
 
