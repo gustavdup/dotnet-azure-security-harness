@@ -61,7 +61,12 @@ COPILOT_ONLY_ENV = ("GITHUB_TOKEN",)
 
 # git with nothing from the checkout's own config able to run a command
 _GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "diff.external=",
-             "-c", "core.pager=cat", "-c", "credential.helper="]
+             "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.attributesFile=/dev/null"]
+# ... and no system or user config or attributes either (a filter, textconv or diff driver is a command).
+_GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ATTR_NOSYSTEM": "1"}
+# Files that can name a filter, diff or merge driver, or another repository: never in an AI patch.
+_GIT_META_FILES = (".gitattributes", ".gitmodules")
 _DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
 _PLAIN_PATH = re.compile(r"^[A-Za-z0-9._@+\-][A-Za-z0-9._@+\-/]*$")
 
@@ -79,7 +84,7 @@ class Refusal(Exception):
 
 def _git(workdir, *args, check=True, input_=None, env=None) -> str:
     p = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), *args], capture_output=True, input=input_,
-                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, check=False)
+                       env={**os.environ, **_GIT_ENV, **(env or {})}, check=False)
     if check and p.returncode != 0:
         raise EngineError(f"git {args[0]} failed: {p.stderr.decode(errors='replace').strip()[:200]}")
     return p.stdout.decode(errors="replace")
@@ -131,18 +136,65 @@ def ai_job_problems(env: dict, workdir, provider: str) -> list:
     return sorted(set(out))
 
 
-def extract_patch(workdir, base_sha: str, out_patch, keep=()) -> dict:
+def clean_git_dir(workdir) -> Path:
+    """A copy of the checkout's .git, taken before the AI call, in a folder the agent container never sees.
+    extract_patch reads the working tree with it, never with the .git the AI's commands could reach."""
+    src = Path(workdir) / ".git"
+    if src.is_symlink() or not src.is_dir():
+        raise EngineError(f"{src} is not a plain git folder")
+    dst = Path(tempfile.mkdtemp(prefix="si-git-")) / "git"
+    shutil.copytree(src, dst, symlinks=True)
+    return dst
+
+
+# Empty files Claude Code's command sandbox (bubblewrap) creates at the top of a writable working folder, to
+# mount over (its deny list); they stay after the call. Never part of a change: removed when new and empty.
+_SANDBOX_PLACEHOLDERS = re.compile(r"^(\.env(\..+)?|\.gitmodules|\.npmrc|\.yarnrc(\.yml)?|bunfig\.toml|package\.json|"
+                                   r"package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$")
+
+
+def drop_sandbox_placeholders(workdir, before: set) -> list:
+    """Remove the command sandbox's empty placeholder files that were not there before the call."""
+    out = []
+    for f in Path(workdir).iterdir():
+        if (f.name not in before and _SANDBOX_PLACEHOLDERS.match(f.name) and not f.is_symlink() and f.is_file()
+                and f.stat().st_size == 0):
+            f.unlink()
+            out.append(f.name)
+    return sorted(out)
+
+
+def _nested_git(workdir: Path) -> list:
+    """Paths below the work tree named .git (another repository), the top one excepted. Symlinks not followed."""
+    out = []
+    for root, dirs, files in os.walk(workdir, followlinks=False):
+        here = Path(root)
+        for n in [*dirs, *files]:
+            if n.lower() == ".git" and here != workdir:
+                out.append(str((here / n).relative_to(workdir)))
+        dirs[:] = [d for d in dirs if not (here == workdir and d == ".git")]
+    return out
+
+
+def extract_patch(workdir, base_sha: str, out_patch, keep=(), git_dir=None) -> dict:
     """The change in the working tree (committed or not) against base_sha, as one text patch.
-    keep: paths put back to base_sha first (files withheld from the AI, never part of a change)."""
+    keep: paths put back to base_sha first (files withheld from the AI, never part of a change).
+    git_dir: the clean copy of .git (clean_git_dir); git runs with it, with no hook, fsmonitor, filter,
+    textconv or external diff, and no system or user config."""
     workdir = Path(workdir)
-    present = set(_git(workdir, "ls-tree", "-r", "--name-only", base_sha).splitlines())
+    nested = _nested_git(workdir)
+    if nested:
+        raise EngineError(f"the working tree holds another git repository ({', '.join(nested[:3])}): refused")
+    gd = Path(git_dir) if git_dir else workdir / ".git"
+    pin = [f"--git-dir={gd}", f"--work-tree={workdir}"]
+    present = set(_git(workdir, *pin, "ls-tree", "-r", "--name-only", base_sha).splitlines())
     restore = [p for p in keep if p in present]
     if restore:
-        _git(workdir, "checkout", base_sha, "--", *restore)
-    _git(workdir, "add", "-A")
-    raw = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), "diff", "--cached", "--binary", "--full-index",
+        _git(workdir, *pin, "checkout", base_sha, "--", *restore)
+    _git(workdir, *pin, "add", "-A")
+    raw = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), *pin, "diff", "--cached", "--binary", "--full-index",
                           "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base_sha],
-                         capture_output=True, check=False)
+                         capture_output=True, check=False, env={**os.environ, **_GIT_ENV})
     if raw.returncode != 0:
         raise EngineError(f"git diff failed: {raw.stderr.decode(errors='replace')[:200]}")
     Path(out_patch).write_bytes(raw.stdout)
@@ -216,6 +268,8 @@ def parse_patch(raw: bytes, never_send=None) -> list:
         if (not _PLAIN_PATH.match(p) or p.startswith("/") or p.endswith("/") or "//" in p
                 or any(x in ("", ".", "..") for x in parts) or any(x.lower() == ".git" for x in parts)):
             bad.append(f"{p!r}: not a plain repo path")
+        if parts[-1].lower() in _GIT_META_FILES:
+            bad.append(f"{p}: git attributes or submodules (can name a filter or driver): a person changes it")
         if p in seen:
             bad.append(f"{p}: named twice")
         seen.add(p)
@@ -262,8 +316,11 @@ def new_contents(workdir, patch_path, files: list) -> dict:
     """path -> bytes (None: deleted) after the patch, applied to a copy of the changed files only."""
     work = Path(tempfile.mkdtemp(prefix="runner-apply-"))
     try:
+        top = Path(workdir).resolve()
         for f in files:
             src = Path(workdir) / f.path
+            if not src.resolve().is_relative_to(top) and (src.exists() or src.is_symlink()):
+                raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: leads outside the checkout (a symlink)"])
             if f.action != "add":
                 if src.is_symlink() or not src.is_file():
                     raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: not a plain file in the checkout"])
@@ -273,7 +330,8 @@ def new_contents(workdir, patch_path, files: list) -> dict:
                 raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: added but already in the checkout"])
         subprocess.run(["git", "init", "-q", str(work)], capture_output=True, check=True)
         p = subprocess.run(["git", *_GIT_SAFE, "-C", str(work), "apply", "--whitespace=nowarn",
-                            str(Path(patch_path).resolve())], capture_output=True, check=False)
+                            str(Path(patch_path).resolve())], capture_output=True, check=False,
+                           env={**os.environ, **_GIT_ENV})
         if p.returncode != 0:
             raise Refusal(StopReason.PATCH_REFUSED.value,
                           [f"the patch does not apply to the checkout: {p.stderr.decode(errors='replace')[:200]}"])
@@ -624,6 +682,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the checkout is not clean before the AI runs")
     base_sha = _git(workdir, "rev-parse", "HEAD").strip()
+    clean = clean_git_dir(workdir)
     meta_base = {"version": PATCH_VERSION, "issue": int(task.get("issue_number") or 0),
                  "attempt": int(task.get("attempt") or 1), "base_sha": base_sha, "provider": spec.provider,
                  "model": spec.model, "effort": spec.effort}
@@ -648,6 +707,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         _git(workdir, "checkout", "--", ".", check=False)
         return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
             "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
+    before = {f.name for f in workdir.iterdir()}
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
                     workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS,
                     timeout_s=CODE_TIMEOUT_S)
@@ -661,7 +721,8 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         # With a change, it is pushed as this attempt and the gate judges it (a red gate asks for a fix
         # as usual); with none, the task stops as before. The spend is not reported: it is estimated at
         # the call's whole cap where the provider counts USD, never as nothing.
-        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+        drop_sandbox_placeholders(workdir, before)
+        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
         if not meta.get("files"):
             raise EngineError(f"provider {spec.provider}: {str(exc)[:200]} (no file changed)") from None
         from ..providers.base import RoleOutput
@@ -671,7 +732,8 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
                          notes=[f"the code call reached its {limit} limit ({one_line_reason(exc)}): the edits made up "
                                 "to then are pushed as this attempt and the full gate judges them"])
         print(f"code: {out.notes[0]}", file=sys.stderr)
-    meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+    drop_sandbox_placeholders(workdir, before)
+    meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
     if not meta.get("files"):
         # No file changed: keep why, from the role's own final words (one line, made safe, no secret),
