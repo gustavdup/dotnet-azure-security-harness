@@ -116,8 +116,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   reach `setattr`, `exec` and the like through `getattr`, `builtins`, `operator` or `functools`. A
   Checkov custom check file (Checkov imports every file in the folder) has a fixed shape: imports of
   the check base classes and enums, one class of plain methods whose `__init__` is one
-  `super().__init__(...)` of plain values, and `check = X()`. Running the gate's Python with `-I` was
-  checked and is no fix: it ignores PYTHONPATH, so `harnesslib` is not found. A file with a `#!`
+  `super().__init__(...)` of plain values, and `check = X()`. These syntax rules are early warnings; the locked
+  sentinel gate (planned for this release) is the backstop, as SELF-IMPROVEMENT.md says. A file with a `#!`
   first line counts as code (`harness/bin/install-callers` is Python with no extension).
 - **PR-06 matches an agent's base unit tests as `Class.Method`** (recheck of #325). It matched the
   method name only, so a class that left the run passed whenever another class had a method of the same

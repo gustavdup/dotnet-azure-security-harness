@@ -16,9 +16,6 @@
 from __future__ import annotations
 
 import argparse
-import os
-import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -264,15 +261,6 @@ def test_m2_setattr_reached_another_way_refused(text):
 def test_m2_poc_sitecustomize_refused(tmp_path):
     v = judge(tmp_path, {}, {"harness/lib/sitecustomize.py": SITE})
     assert v.reason == "protected_path" and "site module" in details(v)
-
-
-def test_m2_python_isolated_mode_is_no_cheap_fix(tmp_path):
-    """Why the gate does not run `python -I`: it ignores PYTHONPATH, so harnesslib is not found (and -S,
-    which skips site, drops site-packages and PyYAML with it). The file rules above are the fix."""
-    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(HARNESS / "lib")}
-    p = subprocess.run([sys.executable, "-I", "-c", "import harnesslib"], env=env, cwd=str(tmp_path),
-                       capture_output=True, text=True)
-    assert p.returncode != 0 and "harnesslib" in p.stderr
 
 
 # ================================================================ M3: PR-06 matches Class.Method

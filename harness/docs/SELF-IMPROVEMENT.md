@@ -820,6 +820,12 @@ already has) fails the same way: a person adds it to suppressions.yml. In the ha
 from the event, plus `HARNESS_AGENT_LOGINS`; a person's pull request that carries agent commits is
 judged by HX-BOTPR, not by this rule. What no count sees: a test body emptied or replaced by `pass`.
 
+**These rules are early warnings, not the defence.** HX-BOTPR's and the weakening detector's rules
+read syntax: they refuse the forms found so far, early and with a clear reason, and like every word
+list they cannot be complete. The backstop for a harness change is the run (PR-06, HX-SELFTEST), and
+the locked sentinel gate planned for 4.0.0-beta.5 (run from the base branch, testing the base and head
+harness against each other and against known attacks), then the AI review and the person who merges.
+
 **What new-gate's add-only rule proves, and what it does not.** It proves that no existing harness
 file changed other than the extension points, and that each extension point file only gained new
 entries: every existing entry is the same on the parsed data (no key added, changed or removed), only
@@ -837,8 +843,7 @@ replaces it, and pytest runs `conftest.py`. An agent never adds or changes those
 and a new-gate Python file goes only in `harness/lib/harnesslib/` or the Checkov custom-checks folder.
 Checkov imports every file in that folder, so a check file has a fixed shape (imports of the check
 base classes and enums, one class whose `__init__` is one `super().__init__(...)` of plain values, and
-`check = X()`). Running the gate's Python with `-I` would make the start-up files moot, but it ignores
-PYTHONPATH too, so the gate would not find `harnesslib`; the file rules are the fix. The backstop is the run (PR-06, HX-SELFTEST), the AI review and
+`check = X()`). The backstop is the run (PR-06, HX-SELFTEST), the AI review and
 the person who reviews and merges the pull request, who reads every new module.
 
 Residual risk, stated plainly: for a pull request that changes harness code or existing tests (a
