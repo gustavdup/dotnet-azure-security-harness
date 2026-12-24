@@ -63,7 +63,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -94,7 +94,7 @@
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
       "revision": 4,
-      "template_hash": "141d0586de2b8b80",
+      "template_hash": "8bf166b69f3a333d",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -107,7 +107,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
         "Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers."
       ],
       "pages_w4": true,
@@ -157,7 +157,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
         "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there).",
         "A rerun writes the Activity Log export only when it differs (missing, another workspace, a category off); the plan says which. When it is written and W-4c (estate-alerts, export changed) exists, W-4c pages at call level (voice, SMS and e-mail)."
       ],
@@ -187,7 +187,7 @@
         "harness/azure/github/alerts.bicep"
       ],
       "revision": 4,
-      "template_hash": "ee6ba61b556d25bd",
+      "template_hash": "5b59151160323a4f",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -200,7 +200,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -286,7 +286,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -355,7 +355,7 @@
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
       "revision": 6,
-      "template_hash": "1fa613e62f285875",
+      "template_hash": "8573a8eb858d5314",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -368,7 +368,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -419,7 +419,7 @@
         }
       ],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
         "Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing."
       ],
       "pages_w4": true,
@@ -453,7 +453,7 @@
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner through W-4 (monitoring changed), once per kind of change it writes: this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
+        "Pages the on-call owner through W-4 (monitoring changed), once per resource it writes: this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -486,7 +486,7 @@
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner through W-4, once per kind of change: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
+        "Pages the on-call owner through W-4, once per resource it writes: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
       ],
       "pages_w4": true,
       "tools": [

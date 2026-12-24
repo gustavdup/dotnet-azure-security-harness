@@ -114,8 +114,8 @@ def test_the_rule_filters_are_the_ones_this_test_models():
         import pytest
         pytest.skip("github/alerts.bicep arrives with the github-alerts step")
     text = rules.read_text(encoding="utf-8")
-    assert "query: '${overdueBase} | where kev == true ${capKeys}'" in text
-    assert "query: '${overdueBase} | where isnull(kev) or kev == false ${capKeys}'" in text
+    assert "query: '${overdueBase} | where kev == true ${capKeysHourly}'" in text
+    assert "query: '${overdueBase} | where isnull(kev) or kev == false ${capKeysHourly}'" in text
     assert re.search(r"summarize arg_max\(TimeGenerated, state, due, kev,", text)
 
 

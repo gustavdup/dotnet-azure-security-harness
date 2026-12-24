@@ -9,7 +9,7 @@
 // harness/azure/setup.sh notify deploys it (after step core: the escalation needs the harness DCR).
 // Each NEW e-mail receiver gets a message from Azure with a one-time confirmation code that must be
 // entered within 30 minutes, or that address gets no alerts. Writing action groups, Logic Apps and
-// rules is an operation rule W-4 watches: a deploy pages the on-call owner (once per kind of change).
+// rules is an operation rule W-4 watches: a deploy pages the on-call owner (once per resource it writes).
 //
 // Build only here: az bicep build -f harness/azure/notify/notify.bicep
 
@@ -584,7 +584,7 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     criteria: {
       allOf: [
         {
-          query: 'HarnessResults_CL | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, check_id) by dedup_key | where first_seen > ago(${holdMinutes}m) and first_seen <= ago(${lagMinutes}m) | order by first_seen asc | extend n = row_number() | extend Key = iff(n <= 250, dedup_key, "more than 250 alerts, see the query results") | project TimeGenerated, Key, check_id, dedup_key, first_seen'
+          query: 'HarnessResults_CL | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, check_id) by dedup_key | where first_seen > ago(${holdMinutes}m) and first_seen <= ago(${lagMinutes}m) | order by first_seen asc | extend n = row_number() | extend Key = iff(n <= 250, dedup_key, strcat("more than 250 alerts, first seen from ", tostring(bin(first_seen, ${evaluationFrequencyMinutes}m)), ", see the query results")) | project TimeGenerated, Key, check_id, dedup_key, first_seen'
           timeAggregation: 'Count'
           dimensions: [
             {

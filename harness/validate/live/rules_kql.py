@@ -309,10 +309,10 @@ def plants(t):
 
     # 3.4.0 (group V): W-4 pages on a write that can blind the alerts, never on a Tags API write
     # (which also logs the resource's own write, with Authorization.action tags/write).
-    def act(op, action, minutes=FRESH_AGE_MIN, change="c1", caller="someone"):
+    def act(op, action, minutes=FRESH_AGE_MIN, change="c1", caller="someone", res="z"):
         return dict(TimeGenerated=ago(minutes=minutes), ActivityStatusValue="Success", OperationNameValue=op,
                     Authorization=json.dumps({"action": action, "scope": "/subscriptions/x"}),
-                    _ResourceId="/subscriptions/x/resourcegroups/rg/providers/x/y/z", Caller=caller,
+                    _ResourceId=f"/subscriptions/x/resourcegroups/rg/providers/x/y/{res}", Caller=caller,
                     CallerIpAddress="192.0.2.1", CorrelationId=change, _ItemId=f"i-{op}-{minutes}")
     rule_w = "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE"
     if "w4-monitoring-changed" in t.rules:
@@ -330,6 +330,17 @@ def plants(t):
                        act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=HELD_OUT_MIN, change="c1"),
                        act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
                            change="c1", caller="other")]))
+        # Recheck of #328 (S-R1): the resource is part of the key. A second delete by the same caller
+        # under the same CorrelationId, on another resource, pages on its own.
+        judge_rows("P-W4c W-4: a second diagnostic setting deleted, same caller and CorrelationId, another resource",
+                   "w4-monitoring-changed", [], [("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
+                                                  "/subscriptions/x/resourcegroups/rg/providers/x/y/b")],
+                   key=("Operation", "Resource"),
+                   prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
+                       act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
+                           minutes=HELD_OUT_MIN, change="c1", res="a"),
+                       act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
+                           change="c1", res="b")]))
         # A key first seen before the hold is not returned again for a later row of it; a row ingested
         # in the last lagMinutes waits for a later run.
         judge_rows("C-W4 control: a later row of a key first seen before the hold, and a row ingested 2 minutes ago",

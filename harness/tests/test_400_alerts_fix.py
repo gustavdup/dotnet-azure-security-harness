@@ -44,7 +44,7 @@ ABSENCE = {"w4b-entra-audit-log-silent", "w4c-activity-log-silent", "v0-vpn-sour
 CONDITION = {                                         # one alert per key while the condition holds
     "repo-watch-missed": "repo", "repo-nightly-missed": "repo", "collector-missed": "repo",
     "estate-jobs-missed": "workflow", "si3-stops-this-week": "repo", "si4-weekly-run-missed": "repo",
-    "v2-vpn-impossible-travel": "User", "v3-vpn-repeated-failures": "Key",
+    "v2-vpn-impossible-travel": "Key", "v3-vpn-repeated-failures": "Key",
 }
 # Every other rule is an event rule: Slot (row rules) or Key (keyed rules).
 KEYED = {"w4-monitoring-changed", "page-not-acknowledged", "item-overdue", "exploited-vulnerability-overdue",
@@ -182,13 +182,30 @@ def test_event_rule_holds_its_rows_and_keys_them(rule):
         assert not re.search(r"(?<!\w)" + re.escape(col) + r" > ago\((\d+)m\)(?! and bin\()", q), (name, col)
 
 
-def test_w4_key_is_change_operation_and_caller():
+def test_w4_key_is_change_operation_caller_and_resource():
+    """Recheck of #328 (S-R1): the resource is part of the key, so a second delete of another resource
+    with the same operation, caller and CorrelationId pages on its own."""
     q = next(r[6] for r in RULES if r[1] == "w4-monitoring-changed")
     assert "Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)" in q
-    assert "by Change, Operation, Caller" in q and 'Key = strcat(Operation, " by ", Caller, " (", Change, ")")' in q
-    assert "Resources = make_set(_ResourceId, 20), Rows = count()" in q       # every resource of the change is shown
+    assert "by Change, Operation, Caller, Resource = _ResourceId" in q
+    assert 'Key = strcat(Operation, " by ", Caller, " on ", Resource, " (", Change, ")")' in q
     q = next(r[6] for r in RULES if r[1] == "page-not-acknowledged")
     assert "by dedup_key" in q and "iff(n <= 250, dedup_key," in q
+
+
+def test_v2_key_is_the_user_and_the_sorted_country_set():
+    """Recheck of #328 (S-R2): a third country while the two-country alert is fired is a new key."""
+    q = next(r[6] for r in RULES if r[1] == "v2-vpn-impossible-travel")
+    assert 'extend Key = strcat(User, " ", strcat_array(array_sort_asc(Countries), ","))' in q
+
+
+@pytest.mark.parametrize("rule", [r for r in RULES if r[1] in KEYED], ids=lambda r: r[1])
+def test_overflow_key_is_per_period_of_first_seen(rule):
+    """Recheck of #328 (S-R3): keys past the cap share one overflow key per period of first_seen, so a
+    new item that arrives while an older overflow key is fired still alerts within a period."""
+    f, name, period, *_x, q = rule
+    assert f'"more than 250 items, first seen from ", tostring(bin(first_seen, {period}m))' in q \
+        or f'"more than 250 alerts, first seen from ", tostring(bin(first_seen, {period}m))' in q, name
 
 
 def test_vpn_v2_and_v3_read_rows_still_coming_in():
@@ -222,15 +239,18 @@ def returned(kind, rows, t, period, hold, lag):
     return {k for k, f in first.items() if t - timedelta(minutes=hold) < f <= t - timedelta(minutes=lag)}
 
 
-def azure_stateful(runs, keys_at, resolve_after):
+def azure_stateful(runs, keys_at, resolve_after, log=None):
     """Azure's stateful alert, modelled: a key fires when a run returns it and it is not fired; it
-    resolves after resolve_after runs in a row without it. Returns {key: number of Fired}."""
+    resolves after resolve_after runs in a row without it. Returns {key: number of Fired}; log gets
+    (time, key) for each Fired."""
     state, absent, fired = {}, {}, {}
     for t in runs:
         got = keys_at(t)
         for k in got:
             if not state.get(k):
                 fired[k] = fired.get(k, 0) + 1
+                if log is not None:
+                    log.append((t, k))
                 state[k] = True
             absent[k] = 0
         for k in list(state):
@@ -308,6 +328,79 @@ def test_model_tolerance_is_the_hold_minus_a_period_and_the_lag():
     s = _slot(T0, period) + timedelta(minutes=60)
     ok = [T0, s + timedelta(minutes=hold - 1)]
     assert azure_stateful(ok, lambda t: returned("slot", srows, t, period, hold, lag), 2) == {s: 1}
+
+
+def test_model_w4_second_resource_under_one_change_pages():
+    """S-R1: two DIAGNOSTICSETTINGS/DELETE by one caller under one CorrelationId, 40 minutes apart, on
+    two resources. Keyed with the resource: two pages; without it the second hid behind the first."""
+    period, hold, lag = 15, 120, 5
+    events = [(("c1", "DELETE", "u", "/r/a"), T0 + timedelta(minutes=3)),
+              (("c1", "DELETE", "u", "/r/b"), T0 + timedelta(minutes=43))]
+    runs = _runs(period, "even")
+    with_res = azure_stateful(runs, lambda t: returned("key", events, t, period, hold, lag), 2)
+    assert sorted(with_res.values()) == [1, 1]
+    without = [(k[:3], x) for k, x in events]
+    assert azure_stateful(runs, lambda t: returned("key", without, t, period, hold, lag), 2) == {("c1", "DELETE", "u"): 1}
+
+
+def _v2_keys(signins, t, travel_h, lag):
+    """V-2 as the rule reads it: per user, the countries of successes in travelHours up to the cut-off;
+    two or more countries give the key user plus the sorted country set."""
+    by = {}
+    for user, country, x in signins:
+        if t - timedelta(hours=travel_h) < x <= t - timedelta(minutes=lag):
+            by.setdefault(user, set()).add(country)
+    return {(u, ",".join(sorted(c))) for u, c in by.items() if len(c) > 1}
+
+
+def test_model_v2_third_country_alerts_again():
+    """S-R2: NL then DE (alert), then RU 70 minutes later while the first alert is still fired: the new
+    country set is a new key and alerts."""
+    lag, period = 5, 5
+    sign = [("al", "NL", T0), ("al", "DE", T0 + timedelta(minutes=20)), ("al", "RU", T0 + timedelta(minutes=90))]
+    runs = [T0 + timedelta(minutes=period * k) for k in range(80)]
+    log = []
+    fired = azure_stateful(runs, lambda t: _v2_keys(sign, t, 2, lag), 3, log)
+    assert fired[("al", "DE,NL")] == 1 and fired[("al", "DE,NL,RU")] == 1
+    assert set(fired.values()) == {1}            # (DE,RU once NL leaves travelHours: a new set, one alert)
+    assert next(t for t, k in log if k == ("al", "DE,NL,RU")) <= T0 + timedelta(minutes=90 + lag + period)
+
+
+def _capped(rows, t, period, hold, lag, cap, per_period):
+    """A keyed rule with the cap: keys oldest first; past the cap one overflow key, per period of
+    first_seen (4.0.0-beta.5 recheck) or one for all (before). Returns {returned key: its items}."""
+    first = {}
+    for k, x in rows:
+        if x <= t:
+            first[k] = min(first.get(k, x), x)
+    held = sorted((f, k) for k, f in first.items() if t - timedelta(minutes=hold) < f <= t - timedelta(minutes=lag))
+    out = {}
+    for n, (f, k) in enumerate(held, 1):
+        key = k if n <= cap else (("over", _slot(f, period)) if per_period else ("over",))
+        out.setdefault(key, set()).add(k)
+    return out
+
+
+@pytest.mark.parametrize("per_period", [True, False])
+def test_model_overflow_does_not_delay_a_new_item(per_period):
+    """S-R3: 300 noise keys, then a real item 30 minutes later. With an overflow key per period the real
+    item alerts within a period plus the lag; with one overflow key for all it waited about 1.7 hours."""
+    period, hold, lag, cap = 15, 120, 5, 250
+    rows = [(f"n{i}", T0 + timedelta(seconds=i)) for i in range(300)] + [("real", T0 + timedelta(minutes=30))]
+    runs = _runs(period, "even")
+    log = []
+    azure_stateful(runs, lambda t: set(_capped(rows, t, period, hold, lag, cap, per_period)), 2, log)
+    first_alert = None
+    for t, k in log:
+        if "real" in _capped(rows, t, period, hold, lag, cap, per_period).get(k, ()):
+            first_alert = t
+            break
+    delay = first_alert - (T0 + timedelta(minutes=30))
+    if per_period:
+        assert delay <= timedelta(minutes=period + lag + period)
+    else:
+        assert delay > timedelta(hours=1)
+    assert len(set(_capped(rows, runs[10], period, hold, lag, cap, True))) <= 300     # Azure's limit per run
 
 
 def test_model_the_hold_outlasts_the_escalation_wait():

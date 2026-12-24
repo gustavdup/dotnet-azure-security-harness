@@ -199,7 +199,7 @@ else
   if [ "$MODE" = execute ]; then "$SETUP" plan all --config "$DRILL"; else log "WOULD RUN (plan, read-only): $SETUP plan all --config $DRILL"; fi
   # setup.sh also writes the GitHub environment and HARNESS_AZURE_* variables on GITHUB_REPO of the drill
   # config: that must be a throwaway repo, never one whose install is in use.
-  rw "create the throwaway install in $DRG (about USD 0.25 a day), point the GitHub variables of $DREPO at it; pages the drill contact through W-4 (once per kind of change)" \
+  rw "create the throwaway install in $DRG (about USD 0.25 a day), point the GitHub variables of $DREPO at it; pages the drill contact through W-4 (once per resource it writes)" \
      "$SETUP" all --config "$DRILL" --yes
   manual "A6 missed run: send no rows to $DRG for 26 hours; the missed-run alert e-mails the contact (check the alert's fired history in the portal)"
   rw "rewrite the throwaway subscription export of $DRG (setup.sh estate-logs); W-4c pages once, W-4 pages once" \

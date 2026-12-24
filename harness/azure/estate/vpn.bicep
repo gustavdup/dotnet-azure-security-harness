@@ -202,14 +202,15 @@ HarnessSignin()
     frequency: frequency
     window: 'PT${travelHours + 1}H'
     stateful: true
-    dimension: 'User'
+    dimension: 'Key'
     query: replace(replace(replace('''
 HarnessSignin()
 | where __CUTOFF__ and TimeGenerated > ago(__TRAVELH__h)
 | where Service in __PEOPLE__ and Result == "success" and isnotempty(Country)
 | summarize Countries = make_set(Country), Addresses = make_set(SrcIp), First = min(TimeGenerated), Last = max(TimeGenerated) by User
 | where array_length(Countries) > 1
-| project User, Countries, Addresses, First, Last
+| extend Key = strcat(User, " ", strcat_array(array_sort_asc(Countries), ","))
+| project User, Key, Countries, Addresses, First, Last
 ''', '__TRAVELH__', string(travelHours)), '__PEOPLE__', people), '__CUTOFF__', cutoff)
   }
   {

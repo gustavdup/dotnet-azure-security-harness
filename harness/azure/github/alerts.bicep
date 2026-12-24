@@ -10,7 +10,7 @@
 //   az deployment group create -g <rg> -n harness-github-alerts -f harness/azure/github/alerts.bicep \
 //     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=ag-<stem>-page pageTextActionGroupName=ag-<stem>-page-text \
 //        notifyActionGroupName=ag-<stem>-notify pageLevels="$(python3 harness/azure/lib/paging_levels.py --json)"
-// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner (once per kind of change).
+// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner (once per resource it writes).
 
 targetScope = 'resourceGroup'
 
@@ -123,7 +123,8 @@ var levelGroup = {
 //   the lag, so a key never resolves before the backup page (the escalation cancels on Resolved).
 // - At most keyCap keys per run: Azure evaluates at most 300 alerts per run of a stateful rule and
 //   keeps at most 5,000 fired (what happens beyond is not documented). The keys past keyCap, oldest
-//   first, share one overflow key, so they still alert (one alert for all of them).
+//   first, share one overflow key per period of first_seen, so they still alert, and an item that
+//   arrives while an older overflow key is fired gets a new overflow key and alerts within a period.
 // 3.3.0 (M29) looked back the period plus 5 minutes with stateless rules: a row in that overlap paged
 // twice (W-4 after setup core, every live run) and a run more than 5 minutes late lost rows.
 var freq = 'PT${evaluationFrequencyMinutes}M'
@@ -133,7 +134,8 @@ var holdHourlyMinutes = 240
 var keyCap = 250
 var fresh = 'ingestion_time() > ago(${holdMinutes}m) and bin(ingestion_time(), ${evaluationFrequencyMinutes}m) + ${evaluationFrequencyMinutes}m <= ago(${lagMinutes}m) | extend Slot = tostring(bin(ingestion_time(), ${evaluationFrequencyMinutes}m))'
 var firstSeenHeld = 'first_seen > ago(${holdMinutes}m) and first_seen <= ago(${lagMinutes}m)'
-var capKeys = '| order by first_seen asc | extend n = row_number() | extend Key = iff(n <= ${keyCap}, Key, "more than ${keyCap} items, see the query results") | project-away n'
+var capKeys = '| order by first_seen asc | extend n = row_number() | extend Key = iff(n <= ${keyCap}, Key, strcat("more than ${keyCap} items, first seen from ", tostring(bin(first_seen, ${evaluationFrequencyMinutes}m)), ", see the query results")) | project-away n'
+var capKeysHourly = '| order by first_seen asc | extend n = row_number() | extend Key = iff(n <= ${keyCap}, Key, strcat("more than ${keyCap} items, first seen from ", tostring(bin(first_seen, 60m)), ", see the query results")) | project-away n'
 
 // Overdue items carry a due date and a stable dedup_key and are sent again as a fresh snapshot row
 // while open. The rule looks at the latest row per item, keeps it only when it is still Open and past
@@ -223,7 +225,7 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
-    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${holdHourlyMinutes}m) and first_seen <= ago(${lagMinutes}m) | extend Key = strcat(repo, " run ", run_id) ${capKeys}'
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${holdHourlyMinutes}m) and first_seen <= ago(${lagMinutes}m) | extend Key = strcat(repo, " run ", run_id) ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -266,7 +268,7 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: security item past its due date (notify)'
     severity: 2
-    query: '${overdueBase} | where isnull(kev) or kev == false ${capKeys}'
+    query: '${overdueBase} | where isnull(kev) or kev == false ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -279,7 +281,7 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: actively exploited vulnerability past its due date (page)'
     severity: 0
-    query: '${overdueBase} | where kev == true ${capKeys}'
+    query: '${overdueBase} | where kev == true ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -294,10 +296,10 @@ var rules = [
     // says so first. 3.4.0 (group V): a Tags API write logs Microsoft.Resources/tags/write and also the
     // resource's own write (with that authorization action); a tag-only change is not a blinding
     // change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
-    // 4.0.0-beta.5: one page per change, keyed by its CorrelationId (the row's own _ItemId when it has
-    // none), its operation and its caller: one deployment that writes several rules of one kind pages
-    // once, a different operation or caller under the same CorrelationId pages on its own (a reused
-    // correlation id cannot hide a later change). The alert lists the resources and the row count.
+    // 4.0.0-beta.5: one page per changed resource, keyed by its CorrelationId (the row's own _ItemId
+    // when it has none), its operation, its caller and the resource: a different operation, caller or
+    // resource under the same CorrelationId pages on its own (a reused correlation id cannot hide a
+    // later change). The alert shows the row count.
     suffix: 'w4-monitoring-changed'
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
@@ -320,11 +322,11 @@ AzureActivity
     "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
 | where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"
 | extend Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)
-| summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, CallerIpAddress), Resources = make_set(_ResourceId, 20), Rows = count() by Change, Operation, Caller
+| summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, CallerIpAddress), Rows = count() by Change, Operation, Caller, Resource = _ResourceId
 | where __HELD__
-| extend Key = strcat(Operation, " by ", Caller, " (", Change, ")")
+| extend Key = strcat(Operation, " by ", Caller, " on ", Resource, " (", Change, ")")
 __CAP__
-| project TimeGenerated, Key, Operation, Resources, Rows, Caller, CallerIpAddress, CorrelationId = Change, first_seen
+| project TimeGenerated, Key, Operation, Resource, Rows, Caller, CallerIpAddress, CorrelationId = Change, first_seen
 ''', '__HELD__', firstSeenHeld), '__CAP__', capKeys)
     window: 'PT3H'
     frequency: freq

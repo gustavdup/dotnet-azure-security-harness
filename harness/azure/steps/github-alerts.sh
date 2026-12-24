@@ -3,7 +3,7 @@
 # harness-github-alerts. The rules on the harness's own rows and W-4 (monitoring changed); rule names
 # alert-<stem>-<suffix>, suffixes from setup-questions.json rules.github (RULES_GITHUB). Harness-owned:
 # every upgrade redeploys it; a rule changed outside setup is drift (lib/drift.sh), refused until
-# --overwrite-drift. Writing alert rules pages the on-call owner through W-4, once per kind of change (the plan says so).
+# --overwrite-drift. Writing alert rules pages the on-call owner through W-4, once per resource it writes (the plan says so).
 #
 # W-4 reads AzureActivity. Group V: whether the Activity Log reaches the workspace is the value the
 # estate-logs step records, ACTIVITY_LOG_IN_WORKSPACE, so this step never reads the subscription's
