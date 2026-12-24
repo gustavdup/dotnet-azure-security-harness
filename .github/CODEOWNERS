@@ -64,6 +64,7 @@ action.yaml                              @gustavdup  # TEST REPO
 /harness/lib/harnesslib/selfimprove/model.py @gustavdup  # TEST REPO
 /harness/lib/harnesslib/selfimprove/names.py @gustavdup  # TEST REPO
 /harness/lib/harnesslib/selfimprove/sanitize.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/weaken.py        @gustavdup  # TEST REPO
 /harness/config/egress.yml               @gustavdup  # TEST REPO
 /harness/config/agent-seccomp.json       @gustavdup  # TEST REPO
 /harness/validate/sentinel/              @gustavdup  # TEST REPO
@@ -78,5 +79,7 @@ action.yaml                              @gustavdup  # TEST REPO
 /harness/lib/harnesslib/scanholds.py     @gustavdup  # TEST REPO
 /harness/config/scan-holds.yml           @gustavdup  # TEST REPO
 /.harness/baseline.toml                  @gustavdup  # TEST REPO
+/harness/requirements.txt                @gustavdup  # TEST REPO
+/harness/requirements-dev.txt            @gustavdup  # TEST REPO
 /harness/config/                         @gustavdup  # TEST REPO
 # END harness integrity owners

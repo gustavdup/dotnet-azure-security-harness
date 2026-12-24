@@ -386,7 +386,8 @@ SCENARIOS = {
                                                                                 go_ahead=True, edits={
         "harness/config/checks.yml": HX_SCOPE["harness/config/checks.yml"]
         + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
-    "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
+    # Round 13, I4: the harness's own requirements decide what the Group 2 venvs install; agent-locked.
+    "botpr-dependency-fix-harness-requirements-locked": ("BLOCKED:protected_path", dict(base_files=HX_SCOPE, central=True, edits={
         "harness/requirements.txt": "pyyaml==6.0.2\n"})),
     "botpr-additive-new-workflow-ok": ("OK", dict(ADD_KW, edits={ADD_WF: ADDITIVE, REGISTRY: registry(scans=[(ADD_WF, ["ruby"])])})),
     "botpr-additive-run-step": ("BLOCKED:protected_path", dict(ADD_KW, edits={
