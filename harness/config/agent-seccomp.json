@@ -875,7 +875,7 @@
     "unshare"
    ],
    "action": "SCMP_ACT_ALLOW",
-   "comment": "harness agent-seccomp: Docker's default profile (moby docker-v29.9.3, vendor/github.com/moby/profiles/seccomp/default.json) plus this rule, for bubblewrap inside the agent container: user namespaces, and mount only inside them (the kernel's rules). The two clone rules that hold namespace flags back and clone3's ENOSYS are dropped. Nothing else differs."
+   "comment": "harness agent-seccomp: Docker's default profile (moby docker-v29.9.3, the vendored moby profiles package, seccomp/default.json) plus this rule, for bubblewrap inside the agent container: user namespaces, and mount only inside them (the kernel's rules). The two clone rules that hold namespace flags back and clone3's ENOSYS are dropped. Nothing else differs."
   }
  ]
 }

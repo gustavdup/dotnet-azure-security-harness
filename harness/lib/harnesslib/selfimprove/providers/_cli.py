@@ -131,7 +131,11 @@ class Cli:
             name, cwd = cmd[cmd.index("--name") + 1], ""
         elif mode:
             raise ProviderError(f"HARNESS_SI_EGRESS={mode[:20]!r}: only container is known")
-        elif str(os.environ.get("GITHUB_ACTIONS", "")).strip().lower() == "true":
+        elif (str(os.environ.get("GITHUB_ACTIONS", "")).strip().lower() == "true"
+              and str(os.environ.get("GITHUB_JOB", "")).startswith("si-")):
+            # A self-improvement job (every job of self-improve.yml is si-*) never runs the AI outside the
+            # agent container. Other Actions jobs (the harness self-test with its fake command lines) are not
+            # self-improvement runs.
             raise ProviderError(f"{self.binary}: HARNESS_SI_EGRESS is not set in this GitHub Actions job: the AI runs only "
                                 "in the agent container (HARNESS_SI_EGRESS: container in the job env); nothing was called")
         else:

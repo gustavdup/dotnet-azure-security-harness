@@ -150,7 +150,7 @@ def test_up_refuses_a_release_mismatch_before_anything(tmp_path, monkeypatch):
                         "--os-release", str(rel)]) == 3
 
 
-# Docker's default profile (moby docker-v29.9.3, vendor/github.com/moby/profiles/seccomp/default.json, file
+# Docker's default profile (moby docker-v29.9.3, the vendored moby profiles package, seccomp/default.json, file
 # sha256 785b2429264afba4d594320337cb17f144f3c7d51585f9805eef72e28f4f9334): the sha256 of its canonical JSON.
 MOBY_CANONICAL = "20ef2b6bfd980e7dd56a971d9ec0d71bc0f2d1184415f2d968a19bbcff9ee2b2"
 DROPPED = [
@@ -309,12 +309,21 @@ def _call(tools="none"):
 
 def test_cli_run_in_actions_without_the_egress_mode_is_refused(monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_JOB", "si-roles")
     monkeypatch.delenv(egress.MODE_ENV, raising=False)
-    ran = []
-    c = _cli.Cli("claude", runner=lambda *a, **k: ran.append(a), which=lambda b: "/x/bin/claude")
+    # The real runner (subprocess.run): refused before any process starts (the binary does not exist anyway).
+    c = _cli.Cli("claude", which=lambda b: "/nonexistent/bin/claude")
     with pytest.raises(base.ProviderError, match="HARNESS_SI_EGRESS is not set"):
         c.run(["claude", "-p"], "prompt", {}, "", 60)
-    assert ran == []
+
+
+def test_cli_run_outside_a_self_improvement_job_runs_on_the_host(monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_JOB", "selftest")
+    monkeypatch.delenv(egress.MODE_ENV, raising=False)
+    c = _cli.Cli("claude", runner=lambda cmd, **k: SimpleNamespace(returncode=0, stdout="ok", stderr=""),
+                 which=lambda b: "/x/bin/claude")
+    assert c.run(["claude", "-p"], "prompt", {}, "", 60) == "ok"
 
 
 def test_cli_run_unknown_mode_is_refused(monkeypatch):
