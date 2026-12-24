@@ -223,7 +223,8 @@ def test_si4_folder_names_are_read_case_aware():
 @pytest.mark.parametrize("rel,ok", [
     ("harness/lib/harnesslib/__main__.py", False), ("harness/lib/harnesslib/scanners.py", False),
     ("harness/azure/setup.sh", False), ("harness/bin/repo-nightly.sh", False),
-    ("harness/requirements.txt", True), ("harness/requirements-dev.txt", True), ("package-lock.json", True),
+    ("harness/requirements.txt", False), ("harness/requirements-dev.txt", False),   # agent-locked (round 13, I4)
+    ("package-lock.json", True),
     ("fixture-app/src/App/App.csproj", True), ("fixture-app/Directory.Packages.props", True),
     ("harness/tests/test_thing.py", False), ("harness/config/tools.yml", False),
 ])

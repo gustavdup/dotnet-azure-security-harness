@@ -1037,3 +1037,39 @@ def test_m2_the_result_job_writes_full_only_for_a_full_run(tmp_path, mode, want)
            "SENTINEL_JOB": "skipped", "GITHUB_OUTPUT": str(out)}
     subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True, text=True)
     assert f"mode={want}\n" in out.read_text()
+
+
+# ------------------------------------------------------------------ round 13, I4: what the Group 2 venvs install
+
+def test_i4_every_harness_requirements_file_is_locked_and_hash_pinned():
+    from harnesslib import agentpaths
+    cfg = yaml.safe_load((ROOT / "harness/config/integrity.yml").read_text())
+    reqs = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "harness").glob("requirements*.txt"))
+    assert "harness/requirements.txt" in reqs
+    for r in reqs:
+        assert r in cfg["lock_paths"], r
+        assert agentpaths.locked_by(r, harness_repo=True), r
+        assert f"/{r} " in (ROOT / ".github/CODEOWNERS").read_text(), r
+    # every requirement line of what the jobs install is pinned (==) and hashed
+    text = (ROOT / "harness/requirements.txt").read_text()
+    reqs_ = [b.split("\\")[0].strip() for b in re.split(r"\n(?=\S)", text) if b.strip() and not b.startswith("#")]
+    assert reqs_ and all("==" in r for r in reqs_), reqs_
+    assert all("--hash=sha256:" in b for b in re.split(r"\n(?=\S)", text) if b.strip() and not b.startswith("#"))
+
+
+@pytest.mark.parametrize("wf,count", [("addon-integrity-lock.yml", 1), ("addon-integrity.yml", 2), ("pin-check.yml", 1)])
+def test_i4_group2_installs_take_wheels_only(wf, count):
+    text = (WF / wf).read_text()
+    installs = [ln for ln in text.splitlines() if "pip install" in ln and "requirements" in ln]
+    assert len(installs) == count, installs
+    assert all("--require-hashes" in ln and "--only-binary :all:" in ln for ln in installs), installs
+
+
+def test_i4_dependabot_does_not_auto_merge_the_harness_requirements():
+    step = next(s for s in load(WF / "dependabot-auto-merge.yml")["jobs"]["merge"]["steps"] if s.get("id") == "workflows")
+    pattern = re.search(r"grep -qE '([^']+)'", step["run"]).group(1)
+    for files, held in (("harness/requirements.txt", True), ("harness/requirements-dev.txt", True),
+                        ("a.txt\nharness/requirements.txt", True), (".github/workflows/x.yml", True),
+                        ("harness/lib/x.py", False), ("app/requirements.txt", False), ("harness/x/requirements.txt", False)):
+        p = subprocess.run(["grep", "-qE", pattern], input=files + "\n", text=True)
+        assert (p.returncode == 0) is held, files

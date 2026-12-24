@@ -89,6 +89,8 @@ LOCKED_PATTERNS = (
     "harness/config/companion-calls.d/**",
     "harness/config/egress.yml",
     "harness/config/agent-seccomp.json",
+    # what the Group 2 venvs install (round 13, I4): a person changes the harness's own pins
+    "harness/requirements*.txt",
     "harness/validate/sentinel/**",
     "harness/validate/plants/**",
     "harness/validate/release-suite.sh",

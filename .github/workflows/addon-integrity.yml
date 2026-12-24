@@ -103,7 +103,7 @@ jobs:
           fi
           python -P -m venv "$RUNNER_TEMP/int-venv"
           bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
-          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes --only-binary :all: -r "$home/requirements.txt"
           { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
       - name: Integrity checks
         id: run
@@ -179,7 +179,7 @@ jobs:
           fi
           python -P -m venv "$RUNNER_TEMP/int-venv"
           bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
-          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes --only-binary :all: -r "$home/requirements.txt"
           { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
           # bubblewrap: Ubuntu 24.04 limits unprivileged user namespaces; this throwaway runner allows them
           # (as self-improve.yml does). A sandbox that still does not start is sandbox_unavailable (FAIL).

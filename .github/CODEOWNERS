@@ -82,5 +82,7 @@ action.yaml                              @gustavdup  # TEST REPO
 /harness/images/gitleaks/                @gustavdup  # TEST REPO
 /harness/images/semgrep/                 @gustavdup  # TEST REPO
 /harness/images/checkov/                 @gustavdup  # TEST REPO
+/harness/requirements.txt                @gustavdup  # TEST REPO
+/harness/requirements-dev.txt            @gustavdup  # TEST REPO
 /harness/config/                         @gustavdup  # TEST REPO
 # END harness integrity owners

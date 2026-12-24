@@ -145,9 +145,11 @@ changed fragment, a changed script, `run.py`, `manifest.yml`, **any `known_issue
 that runs an existing script and any script that could shadow a module still need the label.
 
 `lock_paths` also covers every base file the lock and the light job import (a test derives that set
-from the imports). One file stays outside on purpose: `harness/requirements.txt`, which the jobs
-install from with `--require-hashes`. Locking it would stop Dependabot's pip updates from merging on
-their own; a change to it is still a person's pull request with code-owner review.
+from the imports), and `harness/requirements.txt` and `harness/requirements-dev.txt`, which decide
+what the lock, light, sentinel and pin-check venvs install. Those installs use `--require-hashes
+--only-binary :all:`: no source package runs its own setup code before the check. So Dependabot's
+pip updates of the harness's own requirements are not auto-merged: a person reviews them and adds
+`harness-integrity-change` (agents cannot change them at all).
 
 ### Dependabot
 
