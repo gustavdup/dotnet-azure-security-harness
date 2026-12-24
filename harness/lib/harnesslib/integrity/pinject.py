@@ -7,8 +7,9 @@ separators. A test checks the set against the running Python's Unicode data.
 Three classes:
 - always: bidi embeddings, overrides and isolates, tag characters, and a run of two or more
   variation selectors. FAIL in every file, path, commit message, branch name, title and body.
-- soft: the soft hyphen, an emoji ZWJ in a code file or event text, and one variation selector right after a base that takes one (an emoji or
-  a keycap digit for U+FE0E/U+FE0F, a CJK ideograph for U+E0100 on). Never FAIL; WARN in code and
+- soft: the soft hyphen, an emoji ZWJ in a code file or event text, and one variation selector right
+  after a base that takes one (an emoji or a keycap for U+FE0E/U+FE0F, a CJK ideograph for U+E0100
+  on). Never FAIL; WARN in code and
   agent-read files, ignored elsewhere.
 - contextual: everything else in the set. FAIL in code files, agent-read files and new paths; WARN
   elsewhere.
@@ -20,9 +21,11 @@ Only what the change adds counts: the head lines that the base does not have (a 
 a character moved within a file is a new line and counts. A new file counts everything. A path
 counts only when it is new.
 
-Every blob is read as UTF-8 (invalid bytes replaced). A BOM adds the reading it names, and a blob
-whose NUL bytes fall on alternate positions adds the UTF-16 reading; the worst reading counts. Only
-files with a known binary extension are skipped. This file holds no raw hidden character.
+Code, agent-read and plain-text files are read whatever their bytes: as UTF-8 (invalid bytes
+replaced), in the codec a BOM names, and as UTF-16 when the NUL bytes fall on alternate positions
+and that reading is text; the worst reading counts. A file with a known binary extension is skipped,
+and a file of any other kind is sniffed: binary when it holds a NUL (and is not UTF-16 text) or its
+UTF-8 reading is not text. A skipped file gives a WARN line. This file holds no raw hidden character.
 """
 from __future__ import annotations
 
@@ -120,8 +123,6 @@ def classify(text: str, i: int) -> tuple[str, str]:
             return "soft", "vs"
         if o >= 0xE0100 and _in(_CJK_RANGES, prev):
             return "soft", "vs"
-        if o <= 0xFE0D and prev and ord(prev) > 0x7F and not HIDDEN_RX.match(prev):
-            return "soft", "vs"
         return "contextual", ""
     cls = code_point_class(ch)
     if ch in _RTL_MARKS and _rtl_letter(prev) and _rtl_letter(nxt):
@@ -170,8 +171,20 @@ def file_kind(path: str) -> str:
     return "code" if _ext(p) in CODE_EXTENSIONS else "other"
 
 
+TEXT_EXTENSIONS = frozenset((
+    ".md", ".markdown", ".txt", ".rst", ".adoc", ".json", ".jsonc", ".xml", ".resx", ".xaml", ".html", ".htm",
+    ".css", ".scss", ".less", ".csv", ".tsv", ".svg", ".ini", ".cfg", ".conf", ".env", ".properties", ".editorconfig",
+    ".gitattributes", ".gitignore", ".lock", ".log", ".http", ".graphql", ".proto", ".tpl", ".j2", ".liquid"))
+
+
 def is_binary_path(path: str) -> bool:
     return _ext(path) in BINARY_EXTENSIONS and file_kind(path) == "other"
+
+
+def always_text(path: str) -> bool:
+    """Code, agent-read and plain-text files are scanned in every reading, whatever their bytes."""
+    return file_kind(path) != "other" or _ext(path) in TEXT_EXTENSIONS or "." not in str(path).rsplit("/", 1)[-1][1:] \
+        and str(path).rsplit("/", 1)[-1].lower() in ("readme", "license", "notice", "codeowners", "makefile")
 
 
 # ------------------------------------------------------------------ hits
@@ -279,28 +292,48 @@ def codecs_for(blob: bytes, path: str = "") -> list[str]:
     if is_binary_path(path):
         return []
     out = []
+    if not always_text(path) and not any(blob.startswith(b) for b, _c in _BOMS):
+        # an unknown kind: sniffed. A NUL that is not UTF-16 text, or a UTF-8 reading that is not
+        # text, is binary (skipped with a WARN line; INT-PHRASES counts it as a hit for an agent).
+        utf16 = _utf16_codecs(blob)
+        if utf16:
+            return utf16
+        if b"\x00" in blob or not _text_like(blob.decode("utf-8", errors="replace")):
+            return []
+        return ["utf-8"]
     for bom, codec in _BOMS:
         if blob.startswith(bom):
             out.append(codec)
             break
     if "utf-8" not in out:
         out.append("utf-8")
-    if b"\x00" in blob and not any(c.startswith(("utf-16", "utf-32")) for c in out):
-        half = max(1, len(blob) // 2)
-        for codec, zeros in (("utf-16-le", blob[1::2].count(0)), ("utf-16-be", blob[0::2].count(0))):
-            if zeros * 10 >= half * 3 and _text_like(blob.decode(codec, errors="replace")):
-                out.append(codec)
+    if not any(c.startswith("utf-16") for c in out):
+        out += _utf16_codecs(blob)
+    return out
+
+
+def _utf16_codecs(blob: bytes) -> list[str]:
+    """utf-16-le and/or utf-16-be when the NUL bytes fall on alternate positions and the reading is
+    text (a UTF-32 BOM is no reason to skip this: FF FE 00 00 also starts UTF-16-LE text)."""
+    out = []
+    if b"\x00" not in blob:
+        return out
+    half = max(1, len(blob) // 2)
+    for codec, zeros in (("utf-16-le", blob[1::2].count(0)), ("utf-16-be", blob[0::2].count(0))):
+        if zeros * 10 >= half * 3 and _text_like(_strip_bom(blob, codec).decode(codec, errors="replace")):
+            out.append(codec)
     return out
 
 
 def _text_like(text: str) -> bool:
-    """A reading that is text: at most 5 in 100 characters are controls, unassigned, private use,
-    surrogates or replacement characters (a binary read as UTF-16 is mostly those)."""
+    """A reading that is text: at most 5 in 100 characters (of the first 64k) are controls,
+    unassigned, private use, surrogates or replacement characters (a binary is mostly those)."""
+    text = (text or "")[:65536]                     # a sample is enough to tell
     if not text:
         return False
     bad = sum(1 for c in text if (c == chr(0xFFFD) or unicodedata.category(c) in ("Cn", "Co", "Cs")
                                   or (unicodedata.category(c) == "Cc" and c not in "\t\n\r")))
-    return bad * 20 <= len(text)
+    return bad <= max(1, len(text) // 20)
 
 
 def readings(blob: bytes, path: str = "") -> list[tuple[str, str]]:

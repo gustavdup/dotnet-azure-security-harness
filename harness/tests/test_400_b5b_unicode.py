@@ -50,7 +50,7 @@ def test_the_contextual_class_blocks_in_code_and_agent_read_files_and_warns_else
         assert status(path, text)[0] == "WARN", path
 
 
-@pytest.mark.parametrize("base,ch", [("word", SHY), (chr(0x2229), VS1), (chr(0x2764), VS16), ("1", VS16),
+@pytest.mark.parametrize("base,ch", [("word", SHY), (chr(0x2764), VS16), ("1", VS16),
                                      (chr(0x845B), chr(0xE0100)), (chr(0x845B), chr(0xE01EF))])
 def test_the_soft_class_never_blocks(base, ch):
     """The soft hyphen, and one variation selector right after a base that takes one."""
@@ -60,9 +60,10 @@ def test_the_soft_class_never_blocks(base, ch):
     assert status("docs/a.md", text)[0] == "PASS"
 
 
-@pytest.mark.parametrize("ch", [VS1, VS16, chr(0xE0100), chr(0xE01EF)])
-def test_a_variation_selector_without_its_base_is_contextual(ch):
-    text = enc("word" + ch + "x\n")
+@pytest.mark.parametrize("base,ch", [("word", VS1), ("word", VS16), ("word", chr(0xE0100)), ("word", chr(0xE01EF)),
+                                     (chr(0xE9), VS1), (chr(0x2229), VS1)])
+def test_a_variation_selector_without_its_base_is_contextual(base, ch):
+    text = enc(base + ch + "x\n")
     assert status("src/A.cs", text)[0] == "FAIL"
     assert status("AGENTS.md", text)[0] == "FAIL"
     assert status("docs/a.md", text)[0] == "WARN"

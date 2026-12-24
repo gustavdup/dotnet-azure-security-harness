@@ -80,6 +80,21 @@ def test_m3_utf16_without_a_bom_is_read_as_utf16():
     assert pinject.evaluate([("docs/notes.txt", None, blob)], [], [])[0] == "FAIL"
 
 
+def test_m3_a_utf32_bom_does_not_hide_utf16_text():
+    blob = b"\xff\xfe\x00\x00" + ("int a; //" + RLO + "x\n").encode("utf-16-le")
+    assert pinject.evaluate([("src/A.cs", None, blob)], [], [])[0] == "FAIL"
+
+
+def test_m3_an_unknown_binary_kind_is_sniffed_and_skipped():
+    import random
+    blob = random.Random(0).randbytes(400_000)
+    st, _d, items = pinject.evaluate([("db/x.dacpac", None, blob)], [], [])
+    assert st == "WARN" and items == ["WARN binary file skipped: db/x.dacpac"]
+    assert phrases.evaluate([("db/x.dacpac", None, blob)], [], [], "agent")[0] == "FAIL"
+    # a text file of an unknown kind is still read
+    assert pinject.evaluate([("data/x.unknownext", None, ("a" + RLO + "b\n").encode())], [], [])[0] == "FAIL"
+
+
 def test_m3_a_known_binary_extension_is_skipped_but_is_a_hit_for_an_agent_phrase_check():
     png = b"\x89PNG\r\n\x1a\n\x00\x00" + PHRASE.encode()
     assert pinject.evaluate([("img/logo.png", None, png)], [], [])[0] == "WARN"

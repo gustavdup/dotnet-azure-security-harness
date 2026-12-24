@@ -185,9 +185,10 @@ format character counts, not a hand list. Three classes:
 
 **What "added" means.** Only the lines a change adds count; a new file counts everything, and a path
 counts only when it is new. Files are read as raw blobs, never as diff text, so `.gitattributes
--diff` hides nothing. Every file is read in each encoding it could be, and the worst reading counts.
-Only files with a known binary extension (images, archives, fonts and the like) are skipped, with a
-WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person looks at it.
+-diff` hides nothing. Code, agent-read and text files are read in each encoding they could be, and
+the worst reading counts. Binary files (by extension, or by content for an unknown kind) are skipped
+with a WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person
+looks at it.
 
 **Right-to-left text and emoji.** In code files, the joiners and direction marks that Arabic, Hebrew,
 Persian and other right-to-left scripts need between two letters only warn, and so does a ZWJ inside
@@ -195,9 +196,8 @@ an emoji sequence. Localised strings and emoji in C# therefore never block. Zero
 between Latin letters still do. Outside code files there is no exception.
 
 **INT-PHRASES: text that addresses an AI.** It looks at added lines, new paths, commit messages, the
-branch name, the title and the body, after normalising the text. Its ids are `ignore-previous`,
-`you-are-now`, `ai-approve`, `system-prompt` and `chat-tokens`. An agent pull request fails on a
-hit; a person's or Dependabot's warns. `phrases_exempt` in `harness/config/integrity.yml` lists files
+branch name, the title and the body, after normalising the text, for a short list of phrase
+families kept in the add-on. An agent pull request fails on a hit; a person's or Dependabot's warns. `phrases_exempt` in `harness/config/integrity.yml` lists files
 whose content is skipped for a person's or Dependabot's pull request (exact paths); it never applies
 to an agent's pull request, a path, a commit message, the title or the body. A phrase list slows an
 attacker down; it is not the control. The Integrity verdict and the people who review are.
@@ -214,7 +214,7 @@ refuses the call with `injection_suspected`. The task stops with an `injection_s
 record, gets `harness-needs-human`, and a person takes over. Before the start (the issue roles), the
 text roles are not asked again while that stop is in effect. Other hidden characters are removed
 before any text reaches an AI. The AI-written parts of the issue and the plan are screened too, for
-Always-class characters and for the phrase ids that normal prose never hits. The agent's own diff
+Always-class characters and for the phrase families that normal prose never hits. The agent's own diff
 is judged by the pull request's Integrity verdict.
 
 **Break glass.** INT-UNICODE binds everyone and no label accepts it. If a legitimate change must
