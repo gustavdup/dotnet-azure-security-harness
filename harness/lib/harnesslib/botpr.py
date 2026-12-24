@@ -112,8 +112,9 @@ def applies(facts: PrFacts, agent_logins: list) -> bool:
     agent-authored commit, or a head branch in names.RESERVED_BRANCH_PREFIXES). Labels never count.
     4.0.0-beta.5: when gather asked prclass.classify (agent_class set), its answer decides:
     an agent as author or committer of any commit, or a commit list that cannot be read in full (past
-    the 250-commit cap it is read through the compare API: prclass.commits) is an agent pull request, and a promotion from a protected branch of the same repo is a person's
-    (PR325b-S4, MF3). A reserved head branch is always an agent's."""
+    the 250-commit cap it is read through the compare API: prclass.commits) is an agent pull request
+    (gather makes an unreadable list a FactsError), and a promotion from a protected branch of the
+    same repo is a person's (PR325b-S4, MF3). A reserved head branch is always an agent's."""
     from .selfimprove import names
     if facts.agent_class:
         head = str(facts.head_ref or "").lower()
