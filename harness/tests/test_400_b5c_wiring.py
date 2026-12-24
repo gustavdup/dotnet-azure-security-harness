@@ -201,3 +201,58 @@ def test_result_job_passes_without_the_sentinel_only_for_light_or_a_product_repo
            "LIGHT": "pass", "LIGHT_JOB": "success", "MODE": mode, "CENTRAL": central, "SENTINEL_JOB": "skipped"}
     subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
     assert re.search(r"^result=(\w+)$", out.read_text(), re.M).group(1) == want
+
+
+# ------------------------------------------------------------------ round 13 I1: the sentinel's own pin reader
+
+
+def test_the_sentinel_pin_reader_agrees_with_the_core_on_this_tree():
+    from harnesslib import versions
+    from harnesslib.integrity import images
+    core = {v: (h, m) for v, h, m in versions.image_sources(HARNESS / "images", versions.mirror_base("Owner/Repo"), None)}
+    own = images.sources(ROOT, "Owner/Repo")
+    assert [v for v, _, _ in own] == ["GITLEAKS_IMAGE", "SEMGREP_IMAGE", "CHECKOV_IMAGE"]
+    for var, hub, mirror in own:
+        assert core[var] == (hub, mirror), var
+    assert all(m == "" for _, _, m in images.sources(ROOT, ""))
+
+
+@pytest.mark.parametrize("text", ["FROM gitleaks/gitleaks:v8", "FROM a:b@sha256:" + "0" * 64 + "\nRUN true", "", "FROM a@sha256:" + "0" * 64])
+def test_the_sentinel_pin_reader_refuses_a_pin_that_is_not_one_digest_line(tmp_path, text):
+    from harnesslib.integrity import images
+    for tool in images.TOOLS:
+        (tmp_path / "harness/images" / tool).mkdir(parents=True)
+        (tmp_path / "harness/images" / tool / "Dockerfile").write_text("FROM a/b:1@sha256:" + "1" * 64 + "\n")
+    (tmp_path / "harness/images/semgrep/Dockerfile").write_text(text)
+    with pytest.raises(images.ImageError):
+        images.sources(tmp_path, "o/r")
+
+
+def test_the_sentinel_pin_reader_refuses_a_linked_dockerfile(tmp_path):
+    import os
+    from harnesslib.integrity import images
+    for tool in images.TOOLS:
+        (tmp_path / "harness/images" / tool).mkdir(parents=True)
+        (tmp_path / "harness/images" / tool / "Dockerfile").write_text("FROM a/b:1@sha256:" + "1" * 64 + "\n")
+    (tmp_path / "x").write_text("FROM evil/img:1@sha256:" + "2" * 64 + "\n")
+    (tmp_path / "harness/images/checkov/Dockerfile").unlink()
+    os.symlink(tmp_path / "x", tmp_path / "harness/images/checkov/Dockerfile")
+    with pytest.raises(images.ImageError):
+        images.sources(tmp_path, "o/r")
+
+
+def test_no_python_runs_while_the_sentinel_holds_a_token():
+    """GH_TOKEN only on the image pull (shell and docker) and the decision (integrity code only)."""
+    steps = yaml.safe_load(WF.read_text())["jobs"]["sentinel"]["steps"]
+    with_token = [s for s in steps if "GH_TOKEN" in (s.get("env") or {})]
+    assert [s["name"] for s in with_token] == ["Scanner images (the base branch's pins)", "Sentinel verdict"]
+    pull, decide = with_token[0]["run"], with_token[1]["run"]
+    assert "INT_PY" not in pull and "python" not in pull.lower()
+    assert re.findall(r"-m\s+(\S+)", decide) == ["harnesslib.integrity"]
+    assert "harnesslib image-" not in WF.read_text()
+
+
+def test_the_scanner_pins_are_lock_paths():
+    cfg = config.load(HARNESS / "config" / "integrity.yml")
+    for tool in ("gitleaks", "semgrep", "checkov"):
+        assert config.matches(f"harness/images/{tool}/Dockerfile", cfg.lock_paths), tool

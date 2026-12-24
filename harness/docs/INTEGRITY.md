@@ -278,7 +278,9 @@ reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.
 - Before the runs, the job checks these properties from inside a sandbox. If one does not hold, the
   result is `sandbox_unsafe` (FAIL).
 - No step that runs a sandbox holds `GH_TOKEN`. The token is used only to pull the scanner images,
-  and to read the acceptance after every sandbox has ended.
+  and to read the acceptance after every sandbox has ended. The pull step runs only shell and
+  Docker. The image list comes from the sentinel's own reader of the base's three scanner
+  Dockerfiles (`harness/images/{gitleaks,semgrep,checkov}/`, lock paths), in a step with no token.
 - If bubblewrap cannot start, the result is `sandbox_unavailable` (FAIL).
 - The scanners run in Docker with `--network none`, a read-only root, no capabilities and the runner's own non-root user.
 

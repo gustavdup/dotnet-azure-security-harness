@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import accept, config, docsonly, result, sandbox, scanrules, sentinel_compare, trees
+from . import accept, config, docsonly, images, result, sandbox, scanrules, sentinel_compare, trees
 from .result import ERROR, FAIL, PASS, WARN, Row
 
 CHECK = "INT-SENTINEL"
@@ -494,6 +494,18 @@ def cmd_decide(a) -> int:
 
 # --------------------------------------------------------------------------- CLI
 
+def cmd_images(a) -> int:
+    """No token in this step: the pull step that holds GH_TOKEN runs only shell over this file."""
+    try:
+        images.write(Path(a.code), a.source, Path(a.out))
+    except (images.ImageError, OSError) as exc:
+        print(f"sentinel images: {exc}")
+        Path(a.out).write_text("", encoding="utf-8")
+        return 3
+    print(Path(a.out).read_text(encoding="utf-8"), end="")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib.integrity sentinel", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -506,6 +518,9 @@ def main(argv=None) -> int:
     p.add_argument("--code", required=True); p.add_argument("--work", required=True)
     p.add_argument("--images", default=""); p.add_argument("--timeout", type=float, default=sandbox.QUICK_TIMEOUT_S)
     p.set_defaults(fn=cmd_runs)
+    p = sub.add_parser("images", help="the base's three scanner pins and mirror refs, for the image step (round 13 I1)")
+    p.add_argument("--code", required=True); p.add_argument("--source", default=""); p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_images)
     p = sub.add_parser("decide")
     p.add_argument("--work", required=True); p.add_argument("--event", required=True)
     p.add_argument("--code", default=""); p.add_argument("--out", default="")

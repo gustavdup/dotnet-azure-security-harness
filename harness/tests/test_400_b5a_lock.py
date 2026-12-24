@@ -60,6 +60,10 @@ EXAMPLES = {
     "harness/lib/harnesslib/selfimprove/sanitize.py": ("harness/lib/harnesslib/selfimprove/sanitize.py",
                                                       "harness/lib/harnesslib/selfimprove/sanitizer.py"),
     "harness/lib/harnesslib/weaken.py": ("harness/lib/harnesslib/weaken.py", "harness/lib/harnesslib/weakened.py"),
+    # round 13 I1: the sentinel's scanner pins
+    "harness/images/gitleaks/**": ("harness/images/gitleaks/Dockerfile", "harness/images/syft/Dockerfile"),
+    "harness/images/semgrep/**": ("harness/images/semgrep/Dockerfile", "harness/images/semgrep.md"),
+    "harness/images/checkov/**": ("harness/images/checkov/Dockerfile", "harness/images/azure-cli/Dockerfile"),
 }
 
 

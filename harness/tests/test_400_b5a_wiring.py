@@ -640,12 +640,26 @@ def _module_file(lib: Path, dotted: str):
     return None
 
 
+def workflow_modules(lib: Path) -> list:
+    """The module files every `-m harnesslib...` in the integrity workflows runs (round 13 I1: the
+    sentinel job ran the core CLI, harnesslib/__main__.py, with GH_TOKEN set)."""
+    found = []
+    for wf in sorted((lib.parents[1] / ".github" / "workflows").glob("addon-integrity*.yml")):
+        for mod in re.findall(r"-m\s+(harnesslib(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", wf.read_text(encoding="utf-8")):
+            p = lib.joinpath(*mod.split("."))
+            for f in (p / "__main__.py", p / "__init__.py", p.with_suffix(".py")):
+                if f.is_file():
+                    found.append(f)
+    return sorted(set(found))
+
+
 def integrity_closure(lib: Path) -> list:
-    """Every harnesslib file the lock and the light job can import from the base branch (an AST scan of
-    every import, function-level ones included), starting from harnesslib/integrity/*.py: the light job
-    loads its check modules from there by name."""
+    """Every harnesslib file the lock, the light job and the sentinel can import from the base branch (an
+    AST scan of every import, function-level ones included), starting from harnesslib/integrity/*.py (the
+    light job loads its check modules from there by name) and from every module the integrity workflows
+    run with -m."""
     import ast
-    seen, todo = set(), sorted((lib / "harnesslib" / "integrity").glob("*.py"))
+    seen, todo = set(), sorted((lib / "harnesslib" / "integrity").glob("*.py")) + workflow_modules(lib)
     while todo:
         f = todo.pop()
         if f in seen:
@@ -683,11 +697,19 @@ def test_m5_every_base_file_the_integrity_jobs_run_is_a_lock_path_and_agent_lock
     cfg = config.load(ROOT / "harness" / "config" / "integrity.yml")
     files = integrity_closure(ROOT / "harness" / "lib")
     assert "harness/lib/harnesslib/ghread.py" in files and "harness/lib/harnesslib/__init__.py" in files
-    for gone in ("botpr.py", "guards.py", "policy.py", "scanners.py", "versions.py"):
+    # The core CLI and what only it imports stay out: no integrity job runs them (round 13 I1).
+    for gone in ("__main__.py", "botpr.py", "guards.py", "policy.py", "scanners.py", "versions.py"):
         assert f"harness/lib/harnesslib/{gone}" not in files, gone
+    assert "harness/lib/harnesslib/integrity/__main__.py" in files
     unlocked = [f for f in files if not config.matches(f, cfg.lock_paths)]
     agent_free = [f for f in files if not agentpaths.locked_by(f, harness_repo=True)]
     assert (unlocked, agent_free) == ([], [])
+
+
+def test_workflow_modules_are_found():
+    mods = [str(f.relative_to(ROOT)) for f in workflow_modules(ROOT / "harness" / "lib")]
+    assert "harness/lib/harnesslib/integrity/__main__.py" in mods
+    assert not any(m in mods for m in ("harness/lib/harnesslib/__main__.py", "harness/lib/harnesslib/__init__.py"))
 
 
 def test_the_egress_sandbox_files_and_images_are_agent_locked():
