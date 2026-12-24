@@ -33,6 +33,7 @@ merges it. The gate runs these checks:
 - `PR-06-SEC` Security tests
 - `PR-07` Azure infrastructure settings
 - `PR-07-BASICAUTH` Basic-auth publishing on web apps
+- `PR-07-DOCKER` Container files
 - `PR-09` .NET SDK version
 - `WF-01` Security gate wiring
 - `WF-02` Workflow hygiene

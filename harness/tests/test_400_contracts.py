@@ -137,7 +137,7 @@ def test_schemas_accept_good_and_refuse_bad_ai_output():
 
 def test_defaults_are_off_runner_low_risk_and_the_d4_limits(tmp_path):
     s = config.load(today=TODAY)
-    assert not s.enabled and s.provider == "copilot" and s.code_engine == "runner" and s.start == "low-risk"
+    assert not s.enabled and s.provider == "claude-subscription" and s.code_engine == "runner" and s.start == "low-risk"
     assert s.issue_limits("dependency-fix") == model.IssueLimits(3, 5.0, 90, 24, 2)
     assert s.limits == {"auto_starts_per_day": 3, "auto_starts_per_week": 8, "open_agent_prs": 2, "spend_usd_per_day": 10,
                         "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30,
@@ -448,7 +448,8 @@ SI_COMMANDS = {"switch", "detect", "triage", "role", "publish", "decide", "code"
                "secret-alerts", "secret-alerts-match",
                # 4.0.0-beta.5 (SI-13): a go-ahead or /replan on a stale plan makes it again
                "replan"}
-CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md"}
+CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md",
+                  "container-scan"}   # beta.5 (SI-off C2): PR-07-DOCKER
 
 
 def test_command_names_are_frozen_and_every_target_exists():

@@ -2733,11 +2733,11 @@
       "id": "SI_PROVIDER",
       "step": "self-improve",
       "ask": "always",
-      "question": "AI provider for every role: copilot, claude, claude-subscription or foundry",
+      "question": "AI provider for every role: claude-subscription (default), claude, copilot or foundry",
       "help": "copilot: Copilot CLI (and the Copilot cloud agent with engine cloud-agent). claude: Claude Code with an Anthropic API key in environment harness-self-improve. claude-subscription: Claude Code with a Claude subscription token (claude setup-token, secret HARNESS_SI_CLAUDE_OAUTH_TOKEN): tied to the person who made it and their plan's limits, one year life, engine runner only; an API key is recommended for a secret shared across repos. foundry: Claude in Microsoft Foundry on Azure, no stored key.",
       "pattern": "^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
-      "default": "copilot",
+      "default": "claude-subscription",
       "sensitive": "no",
       "saved": true,
       "valid": [
@@ -2750,9 +2750,9 @@
         "fake",
         "openai"
       ],
-      "example": "copilot",
+      "example": "claude-subscription",
       "comment": [
-        "# copilot | claude | claude-subscription | foundry: the provider of every role (a role may name its own below)."
+        "# claude-subscription | claude | copilot | foundry: the provider of every role (a role may name its own below)."
       ],
       "targets": [
         {

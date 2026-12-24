@@ -178,7 +178,7 @@ def test_question_defaults_follow_the_template_and_the_decisions():
     assert KEYS["SI_SWITCH"]["default"] == "off" and tpl["enabled"] is False          # off by default
     assert KEYS["SI_START"]["default"] == "never" == tpl["start"]                      # first week never
     assert KEYS["SI_CODE_ENGINE"]["default"] == "runner" == tpl["code_engine"]         # D1
-    assert KEYS["SI_PROVIDER"]["default"] == "copilot" == tpl["provider"]              # D2
+    assert KEYS["SI_PROVIDER"]["default"] == "claude-subscription" == tpl["provider"] == central["provider"]   # D2
     assert KEYS["SI_STARTUP_SMOKE"]["default"] == "dependency-and-agent"               # D7
     assert KEYS["SI_DATA_APPROVALS"]["default"] == "" and KEYS["SI_DATA_APPROVALS"]["ask"] == "always"   # never prefilled
     assert KEYS["HARNESS_CHANNEL"]["default"] == "stable"
