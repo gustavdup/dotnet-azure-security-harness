@@ -165,4 +165,6 @@ jobs:
           queries: security-extended
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          category: /language:javascript-typescript
+          # The harness's own category (not /language:...): EST-07's 56-day hold (harness/config/scan-holds.yml)
+          # matches it exactly, so default setup's or a team's own JavaScript alerts are never held.
+          category: harness-codeql/javascript-typescript
