@@ -132,3 +132,36 @@ jobs:
           esac
           echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
           exit 1
+
+  integrity:
+    # Group 2 (4.0.0-beta.5): the integrity checks, after the gate passed, from base code. Never on
+    # push. WF-01 and the pin check accept exactly this job (harness/docs/INTEGRITY.md).
+    name: Integrity checks
+    needs: [verdict]
+    if: ${{ github.event_name == 'pull_request' && needs.verdict.result == 'success' }}
+    permissions: {contents: read, pull-requests: read, issues: read, actions: read, packages: read}   # ceiling for every job in integrity.yml
+    uses: ./.github/workflows/integrity.yml
+    with:
+      settings-dir: .harness
+
+  integrity-verdict:
+    # The second required check: "Integrity verdict" ("Branch integrity verdict" into another base,
+    # "Draft integrity verdict" on a draft). When the gate did not pass it FAILS ("not run: fix the
+    # gate first"); it is never skipped on a pull request.
+    name: "${{ github.event.pull_request.draft && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [verdict, integrity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Integrity verdict
+        env:
+          GATE: ${{ needs.verdict.result }}
+          RESULT: ${{ needs.integrity.outputs.result }}
+          TABLE: ${{ needs.integrity.outputs.table }}
+        run: |
+          printf '%s\n' "$TABLE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GATE" != "success" ]; then echo "::error title=Integrity verdict::not run: fix the gate first"; exit 1; fi
+          [ "$RESULT" = "pass" ] && { echo "integrity: pass"; exit 0; }
+          echo "::error title=Integrity verdict::integrity: ${RESULT:-did not finish}"; exit 1

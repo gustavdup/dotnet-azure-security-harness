@@ -1,0 +1,224 @@
+# integrity (4.0.0-beta.5): Group 2, the integrity checks, after the gate. Called by the gate caller's
+# `integrity` job (gate.yml here; harness/templates/caller/pr-gate.yml in a product repo, at the same
+# release sha as pr-gate.yml) only when the gate verdict passed. The caller's `integrity-verdict` job
+# reports "Integrity verdict" ("Branch integrity verdict", "Draft integrity verdict") from `result`.
+# It judges the merge commit the gate tested (head) against its first parent (base), with BASE code:
+# the base branch's harness here, the pinned harness image in a product repo. It never runs code from
+# the pull request, reads no Group 1 artifact, and holds no secret. harness/docs/INTEGRITY.md.
+name: Integrity checks
+run-name: "Integrity checks (${{ github.event_name }})"
+
+on:
+  workflow_call:
+    inputs:
+      settings-dir:
+        description: The repo's harness settings folder (the same as the gate's).
+        type: string
+        required: false
+        default: .harness
+    outputs:
+      result:
+        description: pass or fail
+        value: ${{ jobs.result.outputs.result }}
+      table:
+        description: The integrity table (markdown).
+        value: ${{ jobs.result.outputs.table }}
+
+permissions: {}
+
+env:
+  # The harness image, pinned by digest by the release (harness/bin/pin-image.sh). Empty here: the
+  # harness repo runs its base branch's code; a product repo calls a release, which pins this line.
+  HARNESS_IMAGE: '' # harness-image
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+jobs:
+  light:
+    name: Integrity checks (light)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read           # the merge commit
+      pull-requests: read      # the pull request's commits (agent or person)
+      packages: read           # pull the harness image when its package is private
+    outputs:
+      result: ${{ steps.run.outputs.result || steps.code.outputs.result }}
+      table: ${{ steps.run.outputs.table || steps.code.outputs.table }}
+      mode: ${{ steps.run.outputs.mode || steps.code.outputs.mode }}
+      central: ${{ steps.code.outputs.central }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: repo
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness code (base branch here, the pinned image in a product repo)
+        id: code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$SAME_REPO" = "true" ]; then
+            echo "central=1" >> "$GITHUB_OUTPUT"
+            git -C repo worktree add --quiet --detach "$RUNNER_TEMP/base" HEAD^1
+            home="$RUNNER_TEMP/base/harness"
+            if [ ! -d "$home/lib/harnesslib/integrity" ]; then
+              # Bootstrap: the base branch has no integrity code. Never a pass (spec 2.2).
+              d="EOF_$(openssl rand -hex 12)"
+              { echo "result=fail"; echo "mode=light"
+                echo "table<<$d"
+                echo "### Integrity checks: fail"
+                echo
+                echo "| Check | Status | Detail |"
+                echo "|---|---|---|"
+                echo "| base_predates_integrity | FAIL | the base branch has no integrity code; this PR is judged by people (bootstrap) |"
+                echo "$d"; } >> "$GITHUB_OUTPUT"
+              echo "bootstrap=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "central=0" >> "$GITHUB_OUTPUT"
+            if [ -z "$HARNESS_IMAGE" ]; then
+              echo "::error title=Integrity checks::this harness commit has no pinned image: call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+            fi
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+            test -f "$home/VERSION" || { echo "::error title=Integrity checks::no harness tree in the image"; exit 3; }
+          fi
+          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
+          python -P -m venv "$RUNNER_TEMP/int-venv"
+          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
+      - name: Integrity checks
+        id: run
+        if: steps.code.outputs.bootstrap != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          SETTINGS: ${{ inputs.settings-dir }}
+          CENTRAL: ${{ steps.code.outputs.central }}
+        run: |
+          "$INT_PY" -P -m harnesslib integrity light --repo repo --base-ref HEAD^1 --head-ref HEAD \
+            --event "$GITHUB_EVENT_PATH" --settings-dir "$SETTINGS" --central "$CENTRAL" \
+            --out "$RUNNER_TEMP/int-light.json" || true
+          test -s "$RUNNER_TEMP/int-light.json" || echo "result=fail" >> "$GITHUB_OUTPUT"
+      - name: Keep the result
+        if: always() && steps.run.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integrity-light
+          path: ${{ runner.temp }}/int-light.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Fail when the light checks failed
+        env:
+          RESULT: ${{ steps.run.outputs.result || steps.code.outputs.result }}
+        run: |
+          [ "$RESULT" = "pass" ] && { echo "integrity (light): pass"; exit 0; }
+          echo "::error title=Integrity checks::integrity (light): ${RESULT:-did not finish}"; exit 1
+
+  sentinel:
+    # B5C owns the steps of this job.
+    name: Integrity sentinel (harness repo, ready pull requests)
+    needs: [light]
+    if: needs.light.outputs.central == '1' && needs.light.outputs.mode == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read             # who added harness-integrity-loosen (acceptance)
+      actions: read            # the gate runs for the head commit (acceptance clock)
+    outputs:
+      result: ${{ steps.run.outputs.result }}
+      table: ${{ steps.run.outputs.table }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: repo
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness code (base branch)
+        run: |
+          set -euo pipefail
+          git -C repo worktree add --quiet --detach "$RUNNER_TEMP/base" HEAD^1
+          home="$RUNNER_TEMP/base/harness"
+          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
+          python -P -m venv "$RUNNER_TEMP/int-venv"
+          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
+      - name: Sentinel
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+        run: |
+          rc=0
+          "$INT_PY" -P -m harnesslib integrity sentinel --repo repo --event "$GITHUB_EVENT_PATH" \
+            --out "$RUNNER_TEMP/int-sentinel.json" || rc=$?
+          if [ "$rc" = 4 ]; then
+            d="EOF_$(openssl rand -hex 12)"
+            { echo "result=fail"; echo "table<<$d"; echo "| INT-SENTINEL | NOT_BUILT | the sentinel is not in this harness release |"; echo "$d"; } >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
+
+  result:
+    name: Integrity result
+    if: always()
+    needs: [light, sentinel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      result: ${{ steps.r.outputs.result }}
+      table: ${{ steps.r.outputs.table }}
+    steps:
+      - name: Light checks and sentinel
+        id: r
+        env:
+          LIGHT: ${{ needs.light.outputs.result }}
+          LIGHT_JOB: ${{ needs.light.result }}
+          LIGHT_TABLE: ${{ needs.light.outputs.table }}
+          MODE: ${{ needs.light.outputs.mode }}
+          CENTRAL: ${{ needs.light.outputs.central }}
+          SENTINEL: ${{ needs.sentinel.outputs.result }}
+          SENTINEL_JOB: ${{ needs.sentinel.result }}
+          SENTINEL_TABLE: ${{ needs.sentinel.outputs.table }}
+        run: |
+          res=fail
+          why=""
+          if [ "$LIGHT" = "pass" ] && [ "$LIGHT_JOB" = "success" ]; then
+            if [ "$CENTRAL" = "1" ] && [ "$MODE" = "full" ]; then
+              if [ "$SENTINEL" = "pass" ] && [ "$SENTINEL_JOB" = "success" ]; then res=pass; else why="sentinel did not run or did not pass (${SENTINEL_JOB:-not run})"; fi
+            elif [ "$SENTINEL_JOB" = "skipped" ]; then
+              res=pass
+            else
+              why="the sentinel ran where it should not ($SENTINEL_JOB)"
+            fi
+          else
+            why="light checks: ${LIGHT:-did not finish} (${LIGHT_JOB:-not run})"
+          fi
+          d="EOF_$(openssl rand -hex 12)"
+          { echo "result=$res"
+            echo "table<<$d"
+            printf '%s\n' "$LIGHT_TABLE"
+            [ -n "$SENTINEL_TABLE" ] && { echo; printf '%s\n' "$SENTINEL_TABLE"; }
+            [ -n "$why" ] && { echo; echo "**Integrity: $why**"; }
+            echo "$d"; } >> "$GITHUB_OUTPUT"
+          echo "integrity: $res${why:+ ($why)}"
