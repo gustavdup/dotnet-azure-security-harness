@@ -816,3 +816,19 @@ def test_proxy_malformed_target_is_answered_and_logged(proxy, head):
 def test_down_counts_a_malformed_request_as_refused():
     _table, bad = egress.summarize([{"host": "api.anthropic.com:?", "allowed": False, "status": 400}])
     assert bad == ["api.anthropic.com:?"]
+
+
+def test_the_sandbox_placeholders_are_never_part_of_the_change(tmp_path):
+    """Claude Code's bubblewrap leaves empty files to mount over (seen in the agent container); new and empty,
+    they are removed before the patch. A real (non-empty) file of the same name, or one there before, stays."""
+    from harnesslib.selfimprove.engines import runner as R
+    w = tmp_path / "w"
+    w.mkdir()
+    (w / "package.json").write_text("{}\n")
+    before = {f.name for f in w.iterdir()}
+    for n in (".env", ".env.local", ".gitmodules", ".npmrc", ".yarnrc.yml", "bunfig.toml", "yarn.lock", "notes.txt"):
+        (w / n).write_text("")
+    (w / "package-lock.json").write_text("{}")
+    assert R.drop_sandbox_placeholders(w, before) == [".env", ".env.local", ".gitmodules", ".npmrc", ".yarnrc.yml",
+                                                      "bunfig.toml", "yarn.lock"]
+    assert sorted(f.name for f in w.iterdir()) == ["notes.txt", "package-lock.json", "package.json"]

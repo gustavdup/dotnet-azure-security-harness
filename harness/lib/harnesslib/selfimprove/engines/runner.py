@@ -147,6 +147,23 @@ def clean_git_dir(workdir) -> Path:
     return dst
 
 
+# Empty files Claude Code's command sandbox (bubblewrap) creates at the top of a writable working folder, to
+# mount over (its deny list); they stay after the call. Never part of a change: removed when new and empty.
+_SANDBOX_PLACEHOLDERS = re.compile(r"^(\.env(\..+)?|\.gitmodules|\.npmrc|\.yarnrc(\.yml)?|bunfig\.toml|package\.json|"
+                                   r"package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$")
+
+
+def drop_sandbox_placeholders(workdir, before: set) -> list:
+    """Remove the command sandbox's empty placeholder files that were not there before the call."""
+    out = []
+    for f in Path(workdir).iterdir():
+        if (f.name not in before and _SANDBOX_PLACEHOLDERS.match(f.name) and not f.is_symlink() and f.is_file()
+                and f.stat().st_size == 0):
+            f.unlink()
+            out.append(f.name)
+    return sorted(out)
+
+
 def _nested_git(workdir: Path) -> list:
     """Paths below the work tree named .git (another repository), the top one excepted. Symlinks not followed."""
     out = []
@@ -690,6 +707,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         _git(workdir, "checkout", "--", ".", check=False)
         return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
             "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
+    before = {f.name for f in workdir.iterdir()}
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
                     workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS,
                     timeout_s=CODE_TIMEOUT_S)
@@ -703,6 +721,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         # With a change, it is pushed as this attempt and the gate judges it (a red gate asks for a fix
         # as usual); with none, the task stops as before. The spend is not reported: it is estimated at
         # the call's whole cap where the provider counts USD, never as nothing.
+        drop_sandbox_placeholders(workdir, before)
         meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
         if not meta.get("files"):
             raise EngineError(f"provider {spec.provider}: {str(exc)[:200]} (no file changed)") from None
@@ -713,6 +732,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
                          notes=[f"the code call reached its {limit} limit ({one_line_reason(exc)}): the edits made up "
                                 "to then are pushed as this attempt and the full gate judges them"])
         print(f"code: {out.notes[0]}", file=sys.stderr)
+    drop_sandbox_placeholders(workdir, before)
     meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
     if not meta.get("files"):
