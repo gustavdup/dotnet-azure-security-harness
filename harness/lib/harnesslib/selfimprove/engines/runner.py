@@ -407,9 +407,15 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
     from .. import ghfacts
     labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
     recs = ghfacts.records(gh, repo, int(issue_number), _writers(env))
-    if ghfacts.unacked(recs):
-        # A harness record comment was edited after it was written (R2): not trusted, nothing is pushed.
-        raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written")
+    if ghfacts.unacked(recs) or ghfacts.unverified(recs):
+        # A harness record comment was edited after it was written, or GitHub could not say (R2): not
+        # trusted, nothing is pushed.
+        raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written "
+                             "(or whether it was could not be read)")
+    working = ghfacts.last_labeled(ghfacts.label_events(gh, repo, int(issue_number)), names.LABEL_WORKING)
+    if names.LABEL_WORKING in labels and str(((working or {}).get("actor") or {}).get("login", "")) not in _writers(env):
+        # Only the harness puts harness-working on (with its start or resume record; R2).
+        raise TaskNotWorking(f"#{issue_number}: {names.LABEL_WORKING} was put on by someone other than the harness")
     newest = ghfacts.last(recs, "start", "resume", "stop", "done")
     if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
         state = newest.kind if newest else "no start record"

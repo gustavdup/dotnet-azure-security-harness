@@ -118,6 +118,8 @@ class StopReason(str, Enum):
     WORKFLOW_NOT_GREEN = "workflow_not_green"  # a workflow the pull request changes has no green run of its own on the head (SEC6-3 B3)
     NO_PLAN = "no_plan"                        # before the start: the issue has no plan (the plan role gave none, or its job failed; SI-8)
     RECORD_EDITED = "record_edited"            # a harness record comment was edited after the harness wrote it (R2): not trusted
+    RECORD_MISSING = "record_missing"          # the label timeline shows a record the comments no longer hold (deleted; R2)
+    RECORD_UNVERIFIED = "record_unverified"    # GitHub could not confirm whether a record comment was edited: retried, never written
 
 
 class WaitReason(str, Enum):

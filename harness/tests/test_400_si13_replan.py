@@ -259,10 +259,11 @@ def test_the_command_needs_the_go_ahead_rules(monkeypatch, who, why):
 def test_no_re_plan_while_work_runs_or_without_budget(monkeypatch):
     w = W.World()
     n, s = _old_task(monkeypatch, w)
-    w.as_(W.HARNESS).request("POST", f"/repos/{W.REPO}/issues/{n}/labels", {"labels": [names.LABEL_WORKING]})
+    # The label alone (a harness working label with no start record would be a deleted record, R2).
+    w.as_("lead").request("POST", f"/repos/{W.REPO}/issues/{n}/labels", {"labels": [names.LABEL_WORKING]})
     out = replan.run(w.step(s), n, _event_command(n))
     assert not out["replanned"] and "in progress" in out["why"]
-    w.as_(W.HARNESS).request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
     w.record_spend(n, 50.0)
     _relabel(w, n)
     out = replan.run(w.step(s), n, _event_go_ahead(n))

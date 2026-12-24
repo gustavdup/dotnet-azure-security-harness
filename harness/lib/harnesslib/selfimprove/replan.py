@@ -219,8 +219,7 @@ def scope_check(step, f: ghfacts.Facts) -> tuple[tuple[str, list] | None, str]:
         return None, "the detector's scope record could not be read, so the scope stays as it is"
     if str((c.get("user") or {}).get("login", "")) not in step.writers:
         return None, "the detector's scope record is not the harness's, so the scope stays as it is"
-    created, updated = str(c.get("created_at") or ""), str(c.get("updated_at") or "")
-    if not created or updated != created:
+    if rec.edited:
         return None, ("the detector's scope record was edited after the harness wrote it, so the scope stays as it "
                       "is (the next scan writes a new record)")
     paths = scope_paths(str(c.get("body") or ""))

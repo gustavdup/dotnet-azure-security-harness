@@ -287,20 +287,6 @@ def test_an_edited_resume_never_brings_back_an_older_retryable_stop():
     assert d["start"] == "no" and _facts(w, s, n).task.stop_reason == EDITED
 
 
-def test_an_edit_older_than_a_later_stop_leaves_that_stop_to_its_own_lift():
-    """Every edited record was written before the limit stop: after the record_edited stop, the limit
-    stop is in effect again and a raise label lifts it as usual."""
-    w = W.World()
-    s = T._settings()
-    n = T._started(w, s)
-    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_ATTEMPTS.value, settings=s, env=w.env)
-    w.fake.tick(60)
-    start = [r for r in _facts(w, s, n).records if r.kind == "start"][-1]
-    _edit(w, start.comment_id, _body(w, start.comment_id) + " (edited)")
-    assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
-    assert _facts(w, s, n).task.stop_reason == StopReason.LIMIT_ATTEMPTS.value
-
-
 def test_an_edited_usage_record_stops_the_task_for_good():
     w = W.World()
     s = T._settings()
@@ -392,3 +378,196 @@ def test_r5_r8_guards_still_hold():
     out = replan.run(w.step(s), n, ev)
     assert not out["replanned"] and names.LABEL_GO_AHEAD in w.labels(n)
     assert "harness/**" not in botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"])
+
+
+# ------------------------------------------------------------------ review 319: hidden, unverified, deleted
+
+MISSING = StopReason.RECORD_MISSING.value
+_HIDE = ("mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) "
+         "{ minimizedComment { isMinimized } } }")
+
+
+def _delete(w, n, kind, which=slice(None)) -> int:
+    """A write collaborator deletes record comments (GitHub keeps no trace of them in the comments API)."""
+    recs = [r for r in ghfacts.records(w.fake, W.REPO, n, w.step().writers) if r.kind == kind][which]
+    for r in recs:
+        w.as_("dev").request("DELETE", f"/repos/{W.REPO}/issues/comments/{r.comment_id}")
+    return len(recs)
+
+
+def test_h1_a_hidden_record_comment_is_not_an_edit():
+    """GitHub moves updated_at when a comment is hidden (Triage access, no text change); lastEditedAt
+    stays null, so nothing stops."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 0.5)
+    w.fake.tick(600)
+    u = [r for r in _facts(w, s, n).records if r.kind == "usage"][-1]
+    c = w.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{u.comment_id}")
+    w.as_("dev").request("POST", "/graphql", {"query": _HIDE, "variables": {"id": c["node_id"]}})
+    c = w.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{u.comment_id}")
+    assert c["updated_at"] != c["created_at"]
+    f = _facts(w, s, n)
+    assert f.edited == [] and f.unverified == [] and f.task.stop_reason == ""
+    assert controller.decide(w.step(s), n)["stop_reason"] == ""
+
+
+def test_an_unreadable_edit_time_fails_closed_and_retries(monkeypatch):
+    """GraphQL gives no answer: nothing runs and nothing is written (record_unverified); once it answers
+    (a hidden comment), work goes on."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 0.5)
+    w.fake.tick(600)
+    u = [r for r in _facts(w, s, n).records if r.kind == "usage"][-1]
+    c = w.fake.request("GET", f"/repos/{W.REPO}/issues/comments/{u.comment_id}")
+    w.as_("dev").request("POST", "/graphql", {"query": _HIDE, "variables": {"id": c["node_id"]}})
+    monkeypatch.setattr(ghfacts, "_EDITED_Q", "query { nothingTheFakeKnows }")
+    before = len(w.comments(n))
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and d["stop_reason"] == StopReason.RECORD_UNVERIFIED.value
+    assert len(w.comments(n)) == before and names.LABEL_NEEDS_HUMAN not in w.labels(n)
+    issue = w.fake.request("GET", f"/repos/{W.REPO}/issues/{n}")
+    with pytest.raises(runner.TaskNotWorking):
+        runner.require_working(w.fake, W.REPO, n, issue, w.env)
+    monkeypatch.undo()
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
+    assert _facts(w, s, n).task.stop_reason == ""
+    runner.require_working(w.fake, W.REPO, n, issue, w.env)
+
+
+@pytest.mark.parametrize("how", ["figure", "kind"])
+def test_e1_an_edited_usage_record_after_a_limit_stop_never_gives_the_budget_back(how):
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 4.9)
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_BUDGET.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    u = [r for r in _facts(w, s, n).records if r.kind == "usage"][-1]
+    if how == "figure":
+        _edit_marker(w, u.comment_id, lambda first: re.sub(r"usd=[0-9.]+", "usd=0.0000", re.sub(r"cum=[0-9.]+", "cum=0.0000", first)))
+    else:
+        _edit_marker(w, u.comment_id, lambda first: "<!-- harness-si:c1 kind=wait reason=start_policy_never -->")
+    assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
+    assert _facts(w, s, n).task.stop_reason == EDITED
+    w.label(n, names.LABEL_RAISE_BUDGET, by="lead")
+    w.fake.tick(60)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and _facts(w, s, n).task.stop_reason == EDITED
+
+
+@pytest.mark.parametrize("stop", [StopReason.LIMIT_BUDGET.value, StopReason.PROTECTED_PATH.value,
+                                  StopReason.CHECK_WEAKENED.value])
+@pytest.mark.parametrize("start", ["never", "always"])
+def test_d1_a_deleted_stop_record_is_found_from_the_label_timeline(stop, start):
+    w = W.World()
+    n = T._started(w, T._settings())
+    s = W.settings(start=start)
+    w.record_spend(n, 4.0)
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, stop, settings=s, env=w.env)
+    w.fake.tick(60)
+    assert _delete(w, n, "stop") == 1
+    w.as_("dev").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_NEEDS_HUMAN}")
+    w.fake.tick(60)
+    if names.LABEL_GO_AHEAD in w.labels(n):
+        w.as_("dev").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_GO_AHEAD}")
+    w.label(n, names.LABEL_GO_AHEAD, by="dev")
+    w.fake.tick(60)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and d["stop_reason"] == MISSING
+    assert names.LABEL_NEEDS_HUMAN in w.labels(n)
+    # Acknowledged by its own stop: said once; no go-ahead or raise lifts it.
+    T._relabel(w, n)
+    w.label(n, names.LABEL_RAISE_BUDGET, by="lead")
+    w.fake.tick(60)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and _facts(w, s, n).task.stop_reason == MISSING
+    assert sum("no stop record is there" in c for c in w.comments(n)) == 1
+
+
+def test_d2_deleted_usage_records_lower_no_spend():
+    """Each usage record carries the running total (cum=): deleting the older ones lowers nothing."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 2.0)
+    w.fake.tick(60)
+    w.record_spend(n, 2.9)
+    w.fake.tick(60)
+    w.record_spend(n, 0.1)
+    w.fake.tick(60)
+    assert _facts(w, s, n).task.usage.usd == pytest.approx(5.0)
+    assert _delete(w, n, "usage", slice(0, 2)) == 2
+    assert _facts(w, s, n).task.usage.usd == pytest.approx(5.0)
+    today = limits.counters(w.fake, W.REPO, w.fake.now(), w.step(s).writers).spend_today_usd
+    assert today == pytest.approx(5.0)
+
+
+def test_d3_deleted_start_and_stop_records_give_no_fresh_start():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 4.9)
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_BUDGET.value, settings=s, env=w.env)
+    w.fake.tick(3 * 86400)
+    _delete(w, n, "stop")
+    _delete(w, n, "start")
+    w.as_("dev").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_NEEDS_HUMAN}")
+    w.fake.tick(60)
+    T._relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and d["stop_reason"] == MISSING
+    assert not [r for r in _facts(w, s, n).records if r.kind == "start"]
+
+
+def test_a_deleted_start_alone_is_found_by_the_working_label_count():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    _delete(w, n, "start")
+    f = _facts(w, s, n)
+    assert f.task.stop_reason == MISSING and any("gap 1" in x for x in f.missing)
+    assert controller.decide(w.step(s), n)["stop_reason"] == MISSING
+    assert _facts(w, s, n).missing == []                      # acknowledged (gap=1 on the stop)
+
+
+def test_a_working_label_a_person_put_on_pushes_nothing():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    _delete(w, n, "stop")
+    w.as_("dev").request("POST", f"/repos/{W.REPO}/issues/{n}/labels", {"labels": [names.LABEL_WORKING]})
+    issue = w.fake.request("GET", f"/repos/{W.REPO}/issues/{n}")
+    with pytest.raises(runner.TaskNotWorking, match="someone other than the harness"):
+        runner.require_working(w.fake, W.REPO, n, issue, w.env)
+
+
+def test_deleted_review_records_lower_no_review_rounds():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    for rnd in (1, 2):
+        ghfacts.record(w.as_(W.HARNESS), W.REPO, n, "review", "r", round=rnd, verdict="changes")
+        w.fake.tick(60)
+    assert _facts(w, s, n).task.review_rounds == 2
+    _delete(w, n, "review", slice(0, 1))
+    assert _facts(w, s, n).task.review_rounds == 2
+
+
+def test_usage_records_carry_the_running_totals():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.record_spend(n, 1.25)
+    w.fake.tick(60)
+    w.record_spend(n, 0.5)
+    u = [r for r in _facts(w, s, n).records if r.kind == "usage"]
+    assert [r.fields.get("cum") for r in u][-2:] == ["1.2500", "1.7500"]

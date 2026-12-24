@@ -303,12 +303,20 @@ STOP_WORDS = {
                                      "records are not trusted for the limits; no label restarts it (to start again, a "
                                      "person closes the issue as completed, and the detector opens a new issue if it "
                                      "still finds the problem); the edited comments are named below"),
+    StopReason.RECORD_MISSING.value: ("the label timeline shows a harness record that the issue's comments no longer hold "
+                                      "(a record comment was deleted), so the records are not trusted for the limits; no "
+                                      "label restarts it (to start again, a person closes the issue as completed, and the "
+                                      "detector opens a new issue if it still finds the problem)"),
+    StopReason.RECORD_UNVERIFIED.value: ("GitHub could not say whether a harness record comment was edited (its update "
+                                         "time moved, as it also does when a comment is hidden); nothing runs now and the "
+                                         "next run asks again"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
 }
 
 
-def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", details: list | None = None) -> None:
+def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", details: list | None = None,
+            extra: dict | None = None) -> None:
     """Stop the task: label, record, one pull request comment, assignment, status, audit row."""
     task, n = f.task, f.task.issue_number
     StopReason(reason)
@@ -323,7 +331,7 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
                  f"`{names.LABEL_GO_AHEAD}` (remove it first if it is on).")
     body = text + ("\n\n" + "\n".join(details[:MAX_FAILURE_LINES]) if details else "")
     _labels(step, n, add=[names.LABEL_NEEDS_HUMAN], remove=[names.LABEL_WORKING, names.LABEL_WAITING])
-    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason)
+    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason, **(extra or {}))
     if f.pr and f.pr.get("state") == "open":
         if not f.pr.get("draft"):
             try:
@@ -346,11 +354,28 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
 
 
 def edited_stop(step: Step, f: ghfacts.Facts, out: dict) -> bool:
-    """True (and stopped) when a harness record comment on the task was edited after the harness wrote it
-    and no record_edited stop came after the edit (R2, ghfacts.trusted): the stop names each comment."""
-    if not f.is_task or not f.edited:
+    """True when the records cannot be trusted (R2), and then:
+    - a record comment was edited after the harness wrote it and no record_edited stop came after the
+      edit (ghfacts.trusted): stop record_edited, naming each comment;
+    - the label timeline shows a record the comments no longer hold (ghfacts.missing): stop record_missing;
+    - GitHub could not say whether a record comment was edited (ghfacts.edit_times): nothing runs and
+      nothing is written; the next run asks again (record_unverified)."""
+    if not f.is_task:
         return False
     n = f.task.issue_number
+    if not f.edited and f.missing:
+        _, _, gap = ghfacts.start_gap(f.records, f.events, step.writers)
+        _stop(step, f, out, StopReason.RECORD_MISSING.value, "a record comment was deleted",
+              [f"- {x}" for x in f.missing], extra={"gap": max(gap, 0)})
+        return True
+    if not f.edited and f.unverified:
+        ids = ", ".join(str(r.comment_id) for r in f.unverified[:10])
+        out.update(start="no", next="none", stop_reason=StopReason.RECORD_UNVERIFIED.value,
+                   why=f"{STOP_WORDS[StopReason.RECORD_UNVERIFIED.value]} (comments {ids})")
+        step.notes.append(f"record comments {ids}: whether they were edited could not be read; nothing ran")
+        return True
+    if not f.edited:
+        return False
     details = []
     for r in f.edited[:MAX_FAILURE_LINES]:
         when = ghfacts.iso(r.updated) if r.updated else "unknown"
@@ -1166,9 +1191,9 @@ def _run_pr(step: Step, run: dict) -> dict | None:
     return None
 
 
-def _stop(step, f, out, reason, numbers="", details=None):
+def _stop(step, f, out, reason, numbers="", details=None, extra=None):
     out.update(next="stop", stop_reason=reason, why=STOP_WORDS.get(reason, reason) + (f" ({numbers})" if numbers else ""))
-    handoff(step, f, reason, numbers, details)
+    handoff(step, f, reason, numbers, details, extra)
 
 
 def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
@@ -1475,7 +1500,7 @@ def head_green(step: Step, f: ghfacts.Facts) -> bool:
 def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     f = step.facts(n)
     task = f.task
-    if f.is_task and f.edited:
+    if f.is_task and (f.edited or f.missing or f.unverified):
         # What the review used is recorded all the same (it was spent), then the task stops (R2).
         _review, usage = parse_review(raw)
         if usage is not None:

@@ -63,12 +63,22 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   edited after the harness wrote it now never lowers a limit or lifts a stop: an edited start, resume,
   re-plan, ready, plan or Dependabot record resets and unlocks nothing, an edited stop stays a stop, and
   the task stops with the new reason `record_edited` (the stop links each edited comment, the push job
-  pushes nothing). No go-ahead, raise label or `/replan` lifts it: a person takes the task over, or
-  closes the issue as completed so that the detector opens a new one. An edited start still counts as an
+  pushes nothing). No go-ahead, raise label or `/replan` lifts it, and no stop before it comes back: a
+  person takes the task over, or closes the issue as completed so that the detector opens a new one.
+  "Edited" is GitHub's GraphQL `lastEditedAt`; `updated_at` is only the hint to ask, since hiding a
+  comment (Triage access) moves it too, and a hidden record is not an edit. When GitHub gives no answer,
+  the step does nothing and writes nothing (`record_unverified`) and the next run asks again. An edited start still counts as an
   automatic start in the global counters, and an edited outcome record does not count. A re-plan
   because a started task's plan section was emptied (`no_plan`) never resets the wall time, and the
   wall reset compares the new plan with the last `plan` record's hash. The Harness health dashboard
   knows the new reason (the dashboard redeploy of upgrade step 6 carries it).
+- **A deleted harness record comment is found from the label timeline** (R2): when the harness put
+  `harness-needs-human` on and no stop record is there for it, or put `harness-working` on more often
+  than there are start and resume records, the task stops with the new reason `record_missing` (no
+  label lifts it). Usage records now carry running totals of spend and minutes (`cum=`, `cmin=`) and
+  review rounds count the `round=` each review record carries, the largest winning, so deleting older
+  usage or review comments no longer zeroes spend or rounds. The push job refuses a `harness-working`
+  label that someone other than the harness put on.
 - **The self-improve permissions test follows every pull request read**: it now walks the calls of each
   self-improve command across the harness modules it calls into (and the detectors), and reads the
   `bin/si-*.sh` scripts a job runs, so a job that reads `/pulls` with its job token without
