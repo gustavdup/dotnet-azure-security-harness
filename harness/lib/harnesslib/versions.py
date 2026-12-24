@@ -146,10 +146,18 @@ def fallback_ref(mirror: str, hub: str) -> str:
     return hub
 
 
-def image_sources(images_dir: Path, base: str, job: str | None) -> list[tuple[str, str, str]]:
-    """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all)."""
+# Images a job pulls in the harness repo only, on top of JOB_IMAGES (the step that runs them is
+# `if: env.HARNESS_CENTRAL == '1'`): full-scan repo runs HX-SHELLCHECK with the actionlint image.
+CENTRAL_JOB_IMAGES: dict[str, tuple[str, ...]] = {"repo": ("actionlint",)}
+
+
+def image_sources(images_dir: Path, base: str, job: str | None, central: bool = False) -> list[tuple[str, str, str]]:
+    """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all).
+    central: the harness repo, where CENTRAL_JOB_IMAGES are pulled too."""
     pins = image_pins(images_dir)
     tools = None if job is None or job not in JOB_IMAGES else set(JOB_IMAGES[job])
+    if tools is not None and central:
+        tools |= set(CENTRAL_JOB_IMAGES.get(job, ()))
     out = []
     for f in sorted(Path(images_dir).glob("*/Dockerfile")):
         tool = f.parent.name
@@ -939,8 +947,9 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
 
 def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
               prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str],
-              present: set[str] | None = None) -> list[dict]:
-    """present: the app ecosystems with a manifest in the repo (None: unknown, treat all as present)."""
+              present: set[str] | None = None, idle: set[str] | None = None) -> list[dict]:
+    """present: the app ecosystems with a manifest in the repo (None: unknown, treat all as present).
+    idle: the job ids with nothing Dependabot could update (updates.nothing_to_update)."""
     parsed, unparsed = [], 0
     for r in runs or []:
         p = parse_run_title(r.get("display_title") or r.get("name") or "")
@@ -972,7 +981,7 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
                "last_success": last_ok[:16].replace("T", " "), "open_prs": len(my_prs) if prs is not None else None,
                "oldest_pr_days": max(ages) if ages else None,
                "open_pr_kinds": ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())),
-               "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
+               "auto_merge": "Off: never (docker images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
                {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
                "kind": j.kind, "version_updates": j.version_updates,
                "state": "PASS", "note": ""}
@@ -987,6 +996,10 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             # package.json): Dependabot has nothing to update, so no run is expected.
             if not ok:
                 row.update(state="NOT_TRACKED", note=f"no {j.ecosystem} manifest in this repo (nothing to update)")
+        elif idle and j.id in idle and runs is not None and not mine and not unparsed:
+            # A docker job whose Dockerfiles are all FROM scratch: no image reference to update, so no
+            # run is expected. A run that exists is judged as usual (a failed one still fails).
+            row.update(state="NOT_TRACKED", note="nothing to update (every FROM is scratch); no run expected")
         elif runs is None:
             row.update(state="ERROR", note=runs_error)
         elif not ok:
@@ -1218,8 +1231,9 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         for p in prs:
             p["_waiting_since"] = waiting_since(p, closed)
     present = {eco for eco, _ in U.find_manifests(repo)}
+    idle = {j.id for j in upd.jobs if U.nothing_to_update(repo, j)}
     rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd),
-                         present)
+                         present, idle)
 
     usage = scan_usage(repo)
     cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd), "harness_channel": upd.harness_channel}

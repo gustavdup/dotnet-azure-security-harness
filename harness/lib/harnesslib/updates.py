@@ -473,12 +473,13 @@ def sync_problems(updates_yml: Path, dependabot_yml: Path, source: str | None = 
 # --------------------------------------------------------------------------- manifest coverage
 
 # Files that mean "this directory has dependencies Dependabot should update", per ecosystem.
-# Scanner images are only the harness's own (harness/images); app Dockerfiles are not checked.
+# Docker: only the harness's own images (the scanner pins in harness/images and the harness image);
+# app Dockerfiles are not checked.
 MANIFESTS = {
     "npm": ("package.json", "yarn.lock", "package-lock.json", "pnpm-lock.yaml"),
     "nuget": ("*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "packages.config"),
     "pip": ("requirements*.txt",),
-    "docker": ("harness/images/*/Dockerfile",),
+    "docker": ("harness/images/*/Dockerfile", "harness/Dockerfile"),
 }
 # Never walked: generated, installed or vendored trees, and the harness's own output.
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", "harness-out", "harness-state", ".venv", "venv", "__pycache__",
@@ -535,6 +536,29 @@ def find_manifests(repo: Path) -> list[tuple[str, str]]:
                     found.append((eco, rel))
                     break
     return sorted(found, key=lambda x: x[1])
+
+
+_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.I | re.M)
+
+
+def nothing_to_update(repo: Path, job) -> bool:
+    """True for a docker job whose Dockerfiles all build FROM scratch only: no image reference that
+    Dependabot could update, so no run is expected (a run for it may never be logged). False when the job
+    covers no Dockerfile, any other ecosystem, or any FROM names an image."""
+    if job.ecosystem != "docker":
+        return False
+    refs, seen = [], False
+    for eco, rel in find_manifests(Path(repo)):
+        d = norm_dir("/" + rel.rsplit("/", 1)[0]) if "/" in rel else "/"
+        if eco != "docker" or not any(_dir_matches(x, d) for x in job.directories):
+            continue
+        seen = True
+        try:
+            text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        refs += _FROM.findall(text)
+    return seen and bool(refs) and all(r.lower() == "scratch" for r in refs)
 
 
 def manifest_coverage(repo: Path, dependabot_yml: Path) -> list[str]:

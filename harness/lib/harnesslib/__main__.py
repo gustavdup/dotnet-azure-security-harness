@@ -1306,6 +1306,17 @@ def _tracked_files() -> list[str]:
     return [f for f in out.split("\0") if f]
 
 
+def cmd_shellcheck(a):
+    """HX-SHELLCHECK (harness repo only): ShellCheck on the repo's shell scripts, block-new (shellscan.py)."""
+    from . import shellscan
+    if not paths.is_central():
+        result.start(RESULTS, shellscan.CHECK_ID)
+        return _finish(shellscan.CHECK_ID, scanners.Outcome("NOT_RUN", "not_central",
+                                                            detail="HX-SHELLCHECK runs in the harness repo only"))
+    return _with_start(shellscan.CHECK_ID,
+                       lambda: shellscan.scan(REPO, HOME, a.image or shellscan.image_from_env(), _base(a.base_ref)))
+
+
 def cmd_suppression_audit(a):
     """HX-SUPPRESS: scanner ignore files and other ways around a check outside suppressions.yml."""
     def run():
@@ -1523,7 +1534,7 @@ def cmd_image_sources(a):
     if not base:
         print("::warning title=harness::the harness repo is not known (no SOURCE): scanner images come from Docker Hub", file=sys.stderr)
         return 0
-    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job):
+    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job, central=paths.is_central()):
         print(f"{var} {hub} {mirror}")
     return 0
 
@@ -2036,6 +2047,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_locked_findings)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
+    s = sub.add_parser("shellcheck", help="HX-SHELLCHECK (harness repo only): ShellCheck on the shell scripts, new findings block")
+    s.add_argument("--image", default="", help="the image that ships shellcheck [$ACTIONLINT_IMAGE]")
+    s.add_argument("--base-ref", default="", help="pull request base commit: findings it already has are backlog "
+                                                  "(else HARNESS_BASE_REF; none: all backlog)")
+    s.set_defaults(fn=cmd_shellcheck)
     s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")
     s.add_argument("dir")
     s.add_argument("--seal", help="comma-separated checks: print a seal (checks:sha256) over just their files")

@@ -172,6 +172,7 @@ merges it. The gate runs these checks:
 - `HX-SUPPRESS` Switched-off or ignored scanners
 - `HX-SELFTEST` Harness self-test (the harness repo only)
 - `HX-ACTIONLINT` Workflow file errors (the harness repo only)
+- `HX-SHELLCHECK` Shell script problems (the harness repo only)
 - `HX-BOTPR` Agent pull requests cannot weaken the gate
 - `PR-01-JS` Vulnerable npm packages
 - `PR-10` The app starts
@@ -235,6 +236,8 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/botpr.py`
 - `harness/lib/harnesslib/agentworkflows.py`
 - `harness/config/agent-workflow-actions.yml`
+- `harness/config/coverage-exclusions.yml`
+- `harness/lib/harnesslib/shellscan.py`
 - `harness/lib/harnesslib/weaken.py`
 - `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`

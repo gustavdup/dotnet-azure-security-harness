@@ -141,6 +141,18 @@ file types, the same way for every language the tool supports. Anything in the f
 nothing in the second is a gap: for example a repo that gains Go source or Terraform files with no
 check that reads them. A test fails if the detector code names a particular language, tool or repo.
 
+**Paths the harness repo never reports as a build or Dependabot gap.** `harness/config/coverage-exclusions.yml`
+lists the harness repo's templates (what a product repo copies), its fixture app and its test fixtures,
+each with why. In the harness repo only (`HARNESS_CENTRAL`, or the detector's harness repo flag), paths
+there are left out of two areas: build scope (a project or solution outside the `app.yml` solution) and
+package ecosystems (a manifest folder with no Dependabot entry, an ecosystem no gate checks). Every
+other area still reads them. The file is read from the harness tree, never from a repo's settings,
+and is agent-locked: a self-improvement task cannot add an entry to close its own finding; a person
+changes it in a reviewed pull request. A product repo has no such list: what it leaves out is
+`app.yml` `coverage.exclude`, a scan scope change that HX-BOTPR reports. A job or step that runs only
+in the harness repo (`if: ... env.HARNESS_CENTRAL == '1'`) counts as coverage for the harness repo
+only, never for a product repo that calls the same reusable workflow.
+
 Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the push guard apply:
 
 - **A missing Dependabot entry** names two files: `.github/dependabot.yml` and the update settings

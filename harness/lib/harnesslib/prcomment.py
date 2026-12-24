@@ -55,6 +55,7 @@ CHECK_JOB = {
     "PR-03": "New dependencies review (needs GitHub Code Security)",
     "HX-SELFTEST": "Harness self-test (this repo only)",
     "HX-ACTIONLINT": "Harness self-test (this repo only)",
+    "HX-SHELLCHECK": "Harness self-test (this repo only)",
     "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
     # 4.0.0
     "PR-01-JS": "npm and yarn audit (PR-01-JS)", "PR-10": "App starts (PR-10)",
@@ -80,7 +81,7 @@ DEFAULT_TITLE = {"HX-POLICY": "Harness settings valid", "HX-RESULTS": "Result fi
 DEFAULT_PROTECTS = {"HX-POLICY": "Expired or invalid suppressions, baselines and rollout settings",
                     "HX-RESULTS": "Scan results lost or changed between the scan jobs and the verdict"}
 # Harness internals (checks.yml `internal`; this set when it is absent): collapsed unless one fails.
-DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "AW-HEARTBEAT", "HX-VERSIONS"})
+DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK", "AW-HEARTBEAT", "HX-VERSIONS"})
 # Checks whose mode cannot be changed (policy.LOCKED and the aggregator's own checks).
 ALWAYS_BLOCKS = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-POLICY", "HX-RESULTS"})
 WARN_LABEL = "harness: warnings"

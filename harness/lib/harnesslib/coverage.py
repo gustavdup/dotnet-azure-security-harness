@@ -29,6 +29,10 @@ CHECK_ID = "HX-COVERAGE"
 AREAS = ("language", "ecosystem", "infrastructure", "pipeline", "files", "build-scope", "critical-path",
          "entry-point", "harness")
 CAPABILITIES_FILE = "tool-capabilities.yml"
+# The harness repo's own paths that are never a build-scope or ecosystem gap (templates a product repo
+# copies, the fixture app, test fixtures). Harness tree only, agent-locked (agentpaths.LOCKED_PATTERNS).
+EXCLUSIONS_FILE = "coverage-exclusions.yml"
+EXCLUDED_AREAS = ("build-scope", "ecosystem")
 MAX_PATHS = 20
 MAX_FILES = 200_000             # a checkout larger than this is cut off (the detail says so)
 HEAD_BYTES = 4096               # signatures and `#!` lines are read from the start of a file
@@ -152,6 +156,30 @@ def load_capabilities(harness_home: Path) -> Capabilities:
                         skip_paths=list(data.get("skip_paths") or []), cloud_logins=list(data.get("cloud_logins") or []),
                         build_output=list(data.get("build_output") or []),
                         container_runners=list(data.get("container_runners") or []))
+
+
+def load_exclusions(harness_home: Path) -> list[str]:
+    """config/coverage-exclusions.yml: the harness repo's path globs (harness_repo:) that are never a
+    build-scope or ecosystem gap. Every entry needs a path and a why; any other key is refused, so the
+    file stays one reviewed list. A missing file excludes nothing (every gap is reported: the safe side)."""
+    path = Path(harness_home) / "config" / EXCLUSIONS_FILE
+    if not path.is_file():
+        return []
+    data = load_yaml(path)
+    if not isinstance(data, dict) or data.get("version") != 1 or set(data) != {"version", "harness_repo"}:
+        raise PolicyError(f"{path}: must hold exactly version: 1 and harness_repo:")
+    entries = data.get("harness_repo")
+    if not isinstance(entries, list):
+        raise PolicyError(f"{path}: harness_repo must be a list")
+    out = []
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict) or set(e) != {"path", "why"} or not all(isinstance(e[k], str) and e[k].strip() for k in e):
+            raise PolicyError(f"{path}: harness_repo[{i}] must have exactly a non-empty path and why")
+        pat = e["path"].strip()
+        if pat.startswith("/") or ".." in PurePosixPath(pat).parts or "\\" in pat or pat.strip("*/") == "":
+            raise PolicyError(f"{path}: harness_repo[{i}].path {pat!r} must be a repo-relative folder or file glob")
+        out.append(pat)
+    return out
 
 
 # ---------------------------------------------------------------------------------- path helpers
@@ -653,10 +681,20 @@ def _split_list(value: str) -> list[str]:
     return [x for x in re.split(r"[\s,]+", str(value or "").strip()) if x]
 
 
+# A job or step that runs only in the harness repo itself (`if: ... env.HARNESS_CENTRAL == '1'`, set
+# from GitHub's own contexts): what it runs covers nothing in any other repo that calls the workflow.
+_CENTRAL_ONLY = re.compile(r"""\bHARNESS_CENTRAL\s*==\s*['"]1['"]""")
+
+
+def _central_only(node: dict) -> bool:
+    return bool(_CENTRAL_ONLY.search(str(node.get("if") or "")))
+
+
 class _Reader:
-    def __init__(self, repo_root: Path, harness_home: Path, caps: Capabilities, app_env: dict, harness_repo: str):
+    def __init__(self, repo_root: Path, harness_home: Path, caps: Capabilities, app_env: dict, harness_repo: str,
+                 central: bool = False):
         self.repo_root, self.harness_home, self.caps = Path(repo_root), Path(harness_home), caps
-        self.app_env, self.harness_repo = app_env, harness_repo.lower()
+        self.app_env, self.harness_repo, self.central = app_env, harness_repo.lower(), bool(central)
         self.cov = Coverage()
         self.hdirs = harness_workflow_dirs(harness_home)
         self.cov.harness_dirs = [str(d) for d in self.hdirs]
@@ -701,7 +739,7 @@ class _Reader:
         wenv = _env_of(wf.get("env"), ctx=base)
         calls_harness = False
         for job in (wf.get("jobs") or {}).values():
-            if not isinstance(job, dict):
+            if not isinstance(job, dict) or (_central_only(job) and not self.central):
                 continue
             matrix = _matrix(job)
             jctx = _Ctx(wenv, inputs, matrix)
@@ -723,7 +761,7 @@ class _Reader:
                 self.walk(doc, w, "harness" if howner == "harness" or owner == "harness" else "repo", with_, depth + 1)
                 continue
             for step in job.get("steps") or []:
-                if not isinstance(step, dict):
+                if not isinstance(step, dict) or (_central_only(step) and not self.central):
                     continue
                 sctx = _Ctx(_env_of(step.get("env"), ctx=_Ctx(jenv, inputs, matrix)), inputs, matrix)
                 if step.get("uses"):
@@ -817,9 +855,10 @@ class _Reader:
 
 
 def coverage(repo_root: Path, harness_home: Path, caps: Capabilities, app_env: dict | None = None,
-             default_setup=None, harness_repo: str = "") -> Coverage:
-    """Inventory 2. default_setup: the code scanning default setup's languages (None: not read)."""
-    r = _Reader(repo_root, harness_home, caps, dict(app_env or {}), harness_repo)
+             default_setup=None, harness_repo: str = "", central: bool = False) -> Coverage:
+    """Inventory 2. default_setup: the code scanning default setup's languages (None: not read).
+    central: the repo is the harness repo, so its central-only jobs and steps count."""
+    r = _Reader(repo_root, harness_home, caps, dict(app_env or {}), harness_repo, central)
     wdir = Path(repo_root) / ".github" / "workflows"
     for f in sorted(list(wdir.glob("*.yml")) + list(wdir.glob("*.yaml"))) if wdir.is_dir() else []:
         rel = f.relative_to(repo_root).as_posix()
@@ -880,8 +919,13 @@ def _dependabot_covers(specs: list, folder: str, recursive: bool) -> bool:
     return False
 
 
-def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=None) -> Report:
+def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=None, excluded=()) -> Report:
+    """excluded: path globs that are never a build-scope or ecosystem gap (load_exclusions, harness repo only)."""
     rep = Report(holdings=h, coverage=c)
+    excluded = tuple(excluded or ())
+
+    def kept(path: str) -> bool:
+        return not any(glob_match(path, x) for x in excluded)
     gaps = rep.gaps
     min_files = getattr(getattr(app, "coverage", None), "min_files", 3) if app is not None else 3
     code_uses = [u for u in c.uses if u.kind == "code-scanning"]
@@ -916,7 +960,10 @@ def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=N
     # ecosystem with known-vulnerability data.
     gate_uses = [u for u in c.uses if u.kind in ("dependency-gate", "infrastructure")]
     for eco in sorted(h.ecosystems):
-        folders = h.ecosystems[eco]
+        folders = {d: [p for p in ps if kept(p)] for d, ps in h.ecosystems[eco].items()}
+        folders = {d: ps for d, ps in folders.items() if ps}
+        if not folders:
+            continue
         e = caps.ecosystems[eco]
         rep.items += 1
         specs = c.dependabot.get(eco, [])
@@ -971,7 +1018,7 @@ def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=N
         gaps.append(Gap("pipeline", clean_item(ptype), NEEDS["pipeline"], open_[:MAX_PATHS], len(open_), tools, bool(where),
                         where, f"{len(open_)} {ptype} files that no pipeline scan reads"))
     if app is not None:
-        rep.items += _build_scope(gaps, h, repo_root, app)
+        rep.items += _build_scope(gaps, h, repo_root, app, kept)
         rep.items += _critical_paths(gaps, h, repo_root, app, caps)
         rep.items += _entry_points(gaps, h, repo_root, app)
     gaps.sort(key=lambda g: (AREAS.index(g.area), g.item, g.needs))
@@ -988,8 +1035,9 @@ def _workflow_holds_secrets(repo_root: Path, path: str, caps: Capabilities) -> b
     return False
 
 
-def _build_scope(gaps: list, h: Holdings, repo_root: Path, app) -> int:
-    """Projects and solutions the build never sees (app.yml solution and projects_not_built)."""
+def _build_scope(gaps: list, h: Holdings, repo_root: Path, app, kept=lambda p: True) -> int:
+    """Projects and solutions the build never sees (app.yml solution and projects_not_built). kept(path)
+    False: an excluded path (coverage-exclusions.yml), never reported here."""
     from . import scanners
     sln = getattr(app, "solution", "")
     if not sln or not (Path(repo_root) / sln).is_file():
@@ -998,11 +1046,11 @@ def _build_scope(gaps: list, h: Holdings, repo_root: Path, app) -> int:
         return _read(repo_root, p)
     files = h.files
     outside = scanners.projects_outside_solution(files, sln, read_text, getattr(app, "projects_not_built", ()))
-    for p in outside:
+    for p in [p for p in outside if kept(p)]:
         gaps.append(Gap("build-scope", clean_item(p), NEEDS["build-scope"], [p], 1, [], True, [],
                         "a project outside the app.yml solution: never restored, audited, analysed or tested"))
     for p in files:
-        if p.lower().endswith(_SOLUTION_EXT) and p != sln:
+        if p.lower().endswith(_SOLUTION_EXT) and p != sln and kept(p):
             gaps.append(Gap("build-scope", clean_item(p), NEEDS["build-scope"], [p], 1, [], True, [],
                             "a solution app.yml does not name: nothing builds or tests it"))
     # Test projects of the solution that no app.yml test_globs pattern matches: their tests never run.
@@ -1081,9 +1129,12 @@ def _entry_points(gaps: list, h: Holdings, repo_root: Path, app) -> int:
 # ------------------------------------------------------------------------------------ entry points
 
 
-def inventory(repo_root: Path, harness_home: Path, app=None, *, default_setup=None, harness_repo: str = "") -> Report:
-    """Both inventories and their comparison."""
+def inventory(repo_root: Path, harness_home: Path, app=None, *, default_setup=None, harness_repo: str = "",
+              central: bool = False) -> Report:
+    """Both inventories and their comparison. central: the repo is the harness repo itself (its
+    coverage-exclusions.yml paths apply, and its central-only workflow steps count)."""
     caps = load_capabilities(harness_home)
+    excluded = load_exclusions(harness_home) if central else []
     exclude = getattr(getattr(app, "coverage", None), "exclude", ()) if app is not None else ()
     h = holdings(repo_root, caps, exclude)
     app_env = {}
@@ -1092,13 +1143,15 @@ def inventory(repo_root: Path, harness_home: Path, app=None, *, default_setup=No
         for line in app_mod.env_lines(app):
             k, _, v = line.partition("=")
             app_env[k] = v
-    c = coverage(repo_root, harness_home, caps, app_env, default_setup, harness_repo)
-    return compare(h, c, caps, repo_root, app)
+    c = coverage(repo_root, harness_home, caps, app_env, default_setup, harness_repo, central=central)
+    return compare(h, c, caps, repo_root, app, excluded)
 
 
-def find_gaps(repo_root: Path, harness_home: Path, app=None, *, default_setup=None, harness_repo: str = "") -> list:
+def find_gaps(repo_root: Path, harness_home: Path, app=None, *, default_setup=None, harness_repo: str = "",
+              central: bool = False) -> list:
     """Every Gap in the checkout at repo_root against the coverage it configures."""
-    return inventory(repo_root, harness_home, app, default_setup=default_setup, harness_repo=harness_repo).gaps
+    return inventory(repo_root, harness_home, app, default_setup=default_setup, harness_repo=harness_repo,
+                     central=central).gaps
 
 
 HARNESS_UNREADABLE = "harness_workflows_unreadable"
@@ -1135,7 +1188,7 @@ def main(a) -> int:
         app = None             # no .NET solution here, or app.yml is broken (the gate reports that)
         print(f"{CHECK_ID}: app.yml not used: {exc}")
     try:
-        rep = inventory(repo, paths.home(), app, harness_repo=paths.source())
+        rep = inventory(repo, paths.home(), app, harness_repo=paths.source(), central=paths.is_central())
     except (PolicyError, OSError, ValueError) as exc:
         result.finish(results, CHECK_ID, "ERROR", "inventory_failed", detail=str(exc)[:300])
         print(f"{CHECK_ID}: the inventory could not be made: {exc}")

@@ -128,3 +128,10 @@ jobs:
     ecosystem: docker
     directories: ["/harness/images/*"]
     auto_merge: "off"          # must stay off: any other value is a configuration error
+  docker-harness:
+    name: Docker (harness image)
+    covers: The harness image (harness/Dockerfile; FROM scratch today, so nothing to update yet)
+    kind: harness
+    ecosystem: docker
+    directories: ["/harness"]
+    auto_merge: "off"          # must stay off: any other value is a configuration error
