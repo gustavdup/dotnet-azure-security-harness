@@ -74,6 +74,11 @@ def fake(head, extra=(), approver=None, approved_commit=HEAD, role="write", labe
             return (200, {"draft": False, "prerelease": True}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {}
+        if p == f"/repos/{SRC}/contents/harness/templates/caller/pr-gate.yml":   # 4.0.0-beta.5 integrity_called
+            if ref not in TAGS.values():
+                return 404, None
+            text = (TREE / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
+            return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
         if p.startswith(f"{r}/commits/"):
             return (200, {}) if p.rsplit("/", 1)[-1] in trees else (404, None)
         if p == f"{r}/contents/.github/workflows":

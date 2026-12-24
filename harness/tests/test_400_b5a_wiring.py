@@ -499,3 +499,4 @@ def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_
     monkeypatch.delenv("GH_TOKEN")                       # no token: the env rule alone (a person)
     monkeypatch.setattr(agentpr, "classify", lambda *a: pytest.fail("no read without a token"))
     assert M._agent_pr() is False
+

@@ -107,6 +107,11 @@ Which checks run on a pull request, and which verdict it reports:
 | **light gate** | A draft pull request (the caller passes `draft-quick-checks: true`), or a pull request into a branch that is not the default branch and is not listed in `HARNESS_GATE_BRANCHES`; never an agent pull request | The quick checks only: secrets and key files (PR-04, PR-04-KEYS), Semgrep (PR-02, PR-02-HX, PR-05), the workflow and policy guards (PR-09, WF-01, WF-02, HX-SUPPRESS, HX-BOTPR, HX-POLICY, HX-RESULTS). Other rows read "not run: draft" or "not run: light" | **Draft verdict** (green or red), never a pass |
 | **full gate** | A pull request that is not a draft, into the default branch or a branch in `HARNESS_GATE_BRANCHES`; every push to the default branch; every agent pull request (author of type Bot, or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_FULL_DRAFT_AUTHORS`), draft or not, whatever its base | Every check of the pull request gate | **Final verdict** (into the default branch, or a push); **Branch verdict** (into another listed branch: same checks and report, but it can never satisfy the default branch's ruleset) |
 
+After the gate, the caller's `integrity-verdict` job reports the second required check: **Integrity
+verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a draft). It
+fails with "not run: fix the gate first" when the gate did not pass
+([`integrity.yml`](#integrityyml), [INTEGRITY.md](INTEGRITY.md)).
+
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
 any branch gets at least the secret check. The mode comes from GitHub's event payload (the author's
@@ -671,7 +676,11 @@ request (the merge commit and its first parent) and never runs the pull request'
 `integrity-verdict` reads the result and is the second required check: "Integrity verdict" ("Branch
 integrity verdict" into another base branch, "Draft integrity verdict" on a draft). When the gate did not
 pass it fails with "not run: fix the gate first"; it is never skipped. What each check does, who it binds
-and how a change is accepted: [INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5
+and how a change is accepted: [INTEGRITY.md](INTEGRITY.md). Its settings are in
+`harness/config/integrity.yml` (harness-owned): `version`, `checks` (each with `runs_in`, `mode`, `module`
+and `binds`), `budget_s` (time limits), `lock_paths` (what the Integrity lock guards),
+`new_fragment_paths` (a person's new plant fragment and script), `docs_only` and `docs_never` (which
+changes count as docs only), `phrases_exempt` and `labels` (the `change` and `loosen` label names). The pin check refuses a caller from 4.0.0-beta.5
 on that does not run it at the same pin, with the template's two jobs (no label excuses this).
 
 #### `integrity-lock.yml`

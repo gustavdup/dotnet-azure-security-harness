@@ -2058,7 +2058,13 @@ def main(argv=None) -> int:
     if args and args[0] == "integrity":
         # 4.0.0-beta.5: `integrity light|lock|sentinel|unicode-report ...` (Group 2). Its own parser:
         # harnesslib/integrity/__main__.py (exit 4 NOT_BUILT for a part this release does not have).
-        from .integrity import __main__ as integrity_main
+        try:
+            from .integrity import __main__ as integrity_main
+        except ModuleNotFoundError as exc:      # a harness without the integrity package (a later split)
+            if exc.name not in (f"{__package__}.integrity", f"{__package__}.integrity.__main__"):
+                raise
+            print("::error title=Integrity::NOT_BUILT: this harness has no integrity package")
+            return 4
         return integrity_main.main(args[1:])
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
