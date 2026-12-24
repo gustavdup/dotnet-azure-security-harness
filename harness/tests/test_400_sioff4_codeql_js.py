@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import subprocess
@@ -49,6 +50,11 @@ def _w(root: Path, rel: str, text: str = "x\n") -> Path:
 
 def _find(tmp_path: Path, files: list[str]) -> str:
     """Run the find step on a git repo holding these files; its GITHUB_OUTPUT line."""
+    return _run_find(tmp_path, files)[0]
+
+
+def _run_find(tmp_path: Path, files: list[str]) -> tuple[str, str]:
+    """(GITHUB_OUTPUT text, stdout) of the find step, run with the step's own shell line."""
     repo = tmp_path / "repo"
     repo.mkdir()
     for f in files:
@@ -63,13 +69,23 @@ def _find(tmp_path: Path, files: list[str]) -> str:
     out = tmp_path / "out"
     out.write_text("")
     env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}
-    subprocess.run([sys.executable, "-I", str(script)], env=env, cwd=repo, check=True, capture_output=True, text=True)
-    return out.read_text().strip()
+    assert step["shell"] == "python3 -I {0}"
+    r = subprocess.run([sys.executable, "-I", str(script)], env=env, cwd=repo, check=True, capture_output=True, text=True)
+    return out.read_text().strip(), r.stdout
 
 
 @pytest.mark.parametrize("files,found", [
     (["src/Web/wwwroot/js/app.js"], "true"),
-    (["src/Web/Views/Home/Index.cshtml", "src/Web/wwwroot/view-resources/Home/Index.min.js"], "true"),
+    (["src/Web/wwwroot/view-resources/Home/Index.js"], "true"),
+    # CodeQL leaves minified files out and fails with no source seen: a minified-only repo skips.
+    (["src/Web/Views/Home/Index.cshtml", "src/Web/wwwroot/view-resources/Home/Index.min.js"], "false"),
+    (["src/Web/wwwroot/lib/jquery/jquery.MIN.js", "src/Web/wwwroot/lib/x/x-min.js"], "false"),
+    (["src/Web/wwwroot/lib/jquery/jquery.min.js", "src/Web/wwwroot/js/app.js"], "true"),
+    # Folders that look vendored are still analysed (CodeQL reads them).
+    (["src/lib/app.js"], "true"),
+    (["vendor/x.js"], "true"),
+    (["dist/x.js"], "true"),
+    (["test/x.spec.ts"], "true"),
     (["client/main.ts"], "true"),
     (["client/App.vue"], "true"),
     (["tools/build.MJS"], "true"),
@@ -87,8 +103,36 @@ def test_the_find_step_uses_the_capability_table_extensions():
     covered = caps["tools"]["codeql"]["values"]["javascript-typescript"]["languages"]
     exts = {e for lang in covered for e in caps["languages"][lang]["extensions"]}
     step = next(s for s in _jobs()["javascript"]["steps"] if s.get("id") == "find")
-    line = next(ln for ln in step["run"].splitlines() if ln.startswith("EXTENSIONS = "))
-    assert set(eval(line.split("=", 1)[1])) == exts   # noqa: S307 - a literal tuple from our own workflow
+    assert set(_literal(step, "EXTENSIONS")) == exts
+
+
+def _literal(step: dict, name: str):
+    line = next(ln for ln in step["run"].splitlines() if ln.startswith(f"{name} = "))
+    return ast.literal_eval(line.split("=", 1)[1].strip())
+
+
+def test_the_find_step_skips_what_codeql_skips_and_nothing_else():
+    step = next(s for s in _jobs()["javascript"]["steps"] if s.get("id") == "find")
+    assert _literal(step, "SKIP") == {"node_modules", "bower_components"}
+    assert set(_literal(step, "MINIFIED")) == {".min.js", "-min.js"}
+    caps = yaml.safe_load(CAPS.read_text())
+    assert "**/*.min.js" in caps["skip_paths"]
+
+
+@pytest.mark.parametrize("name", [
+    "!a\n::add-mask::true\n.js",
+    "!a\r::add-mask::true\r.js",
+    "!a\r\n::set-output name=found::false\n.js",
+    "a $(touch pwned) `id`.js",
+])
+def test_a_file_name_never_reaches_the_log(tmp_path, name):
+    """A name with a line break could start a workflow command (::add-mask::true would drop the found
+    output and skip the analysis). Only the count is printed."""
+    out, stdout = _run_find(tmp_path, [name, "src/b.js"])
+    assert out == "found=true"
+    assert stdout.count("\n") == 1 and "::" not in stdout and "add-mask" not in stdout, stdout
+    assert stdout.strip() == "2 JavaScript or TypeScript file(s): CodeQL analyses them"
+    assert not (tmp_path / "repo" / "pwned").exists()
 
 
 # -------------------------------------------------------------------------------- the job shape
@@ -101,12 +145,15 @@ def test_the_javascript_analysis_runs_only_when_the_repo_holds_javascript():
     assert "vars.HARNESS_CODE_SECURITY == 'true'" in find["if"]
     assert find["permissions"] == {"contents": "read"}
     assert find["outputs"]["found"] == "${{ steps.find.outputs.found }}"
-    co = find["steps"][0]["with"]
-    assert co["persist-credentials"] is False and co["filter"] == "blob:none"
+    assert find["steps"][0]["with"] == {"persist-credentials": False, "filter": "blob:none", "sparse-checkout": ".github"}
+    assert find["if"] == "vars.HARNESS_CODE_SECURITY == 'true' && needs.scope.outputs.run == 'true'"
     assert an["needs"] == ["scope", "javascript"]
-    for cond in ("vars.HARNESS_CODE_SECURITY == 'true'", "needs.scope.outputs.run == 'true'",
-                 "needs.javascript.outputs.found == 'true'"):
-        assert cond in an["if"]
+    # Fails closed: only an explicit found=false skips; a missing output runs the analysis.
+    assert an["if"] == ("vars.HARNESS_CODE_SECURITY == 'true' && needs.scope.outputs.run == 'true' && "
+                        "needs.javascript.outputs.found != 'false'")
+    for job in (find, an):
+        assert "continue-on-error" not in job
+        assert not any("continue-on-error" in s for s in job["steps"])
 
 
 def test_the_javascript_analysis_matches_the_csharp_job():
@@ -151,3 +198,95 @@ def test_a_repo_with_javascript_calling_the_harness_codeql_has_no_javascript_gap
     js = [u for u in rep.coverage.uses if u.tool == "codeql" and "javascript" in u.covers["languages"]]
     assert js and {"javascript", "typescript"} <= js[0].covers["languages"]
     assert not rep.coverage.unresolved
+
+
+# ------------------------------------------------------------------- EST-07 hold (scan-holds.yml)
+
+from datetime import date, datetime, timezone  # noqa: E402
+
+from harnesslib import agentadded, estate, scanholds  # noqa: E402
+from harnesslib.policy import PolicyError  # noqa: E402
+
+JS_CAT = "/language:javascript-typescript"
+
+
+def _alert(n, cat=JS_CAT, key=".github/workflows/codeql.yml:harness/analyze-javascript", created="2026-12-28T08:00:00Z",
+           sev="high"):
+    return {"number": n, "created_at": created, "rule": {"id": "js/x", "security_severity_level": sev},
+            "most_recent_instance": {"analysis_key": key, "category": cat}}
+
+
+def _est07(alerts, now, windows):
+    def gh_get(path):
+        if "code-scanning/alerts?state=open" in path:
+            return 200, alerts
+        return 200, []
+    return estate.github_alerts(gh_get, "o/r", {"code_security": True}, now, {}, set(), gh_pages=None,
+                                scan_windows=windows, today=now.date())
+
+
+def _product_windows():
+    return scanholds.Windows(scanholds.load_central(HARNESS / "config"), None)
+
+
+def test_the_shipped_hold_covers_the_javascript_analysis_for_56_days():
+    h = scanholds.load_central(HARNESS / "config")
+    (hold,) = h.holds
+    js = _jobs()["analyze-javascript"]["steps"][2]["with"]["category"]
+    assert hold.category == js == JS_CAT
+    assert hold.start == date(2026, 12, 28) and hold.until == date(2027, 2, 22)
+    assert h.until(JS_CAT, date(2027, 2, 21)) == date(2027, 2, 22) and h.until(JS_CAT, date(2027, 2, 22)) is None
+    assert h.until("/language:csharp", date(2027, 1, 1)) is None
+
+
+def test_est07_holds_existing_javascript_alerts_in_a_product_repo_then_counts_them():
+    w = _product_windows()
+    alerts = [_alert(1), _alert(2, sev="critical")]
+    o = _est07(alerts, datetime(2027, 2, 1, tzinfo=timezone.utc), w)   # both overdue without the hold
+    assert o.status == "PASS", o
+    assert "held until 2027-02-22 (new code scanning language" in o.detail and "#1 overdue" in o.detail
+    assert any(n.startswith("held until 2027-02-22") for n in o.notice)
+    o = _est07(alerts, datetime(2027, 2, 10, tzinfo=timezone.utc), w)
+    assert o.status == "PASS" and "new code scanning language: in 12 days (2027-02-22) its 2 open" in o.detail
+    assert any(n.startswith("new code scanning language: in 12 days") for n in o.notice)
+    o = _est07(alerts, datetime(2027, 2, 22, 1, tzinfo=timezone.utc), w)
+    assert o.status == "FAIL" and "code scanning #1 high" in o.detail and "#2 critical" in o.detail
+
+
+def test_est07_other_categories_keep_their_deadlines():
+    w = _product_windows()
+    now = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    for cat in ("/language:csharp", "/language:javascript", ".github/workflows/x.yml:scan/language:javascript-typescript"):
+        o = _est07([_alert(5, cat=cat)], now, w)
+        assert o.status == "FAIL" and "#5" in o.detail, cat
+
+
+def test_without_the_file_nothing_is_held(tmp_path):
+    w = scanholds.Windows(scanholds.load_central(tmp_path), None)
+    o = _est07([_alert(1)], datetime(2027, 2, 1, tzinfo=timezone.utc), w)
+    assert o.status == "FAIL"
+
+
+def test_the_harness_repo_keeps_the_agent_added_hold_too():
+    w = scanholds.Windows(scanholds.load_central(HARNESS / "config"), agentadded.load_central(HARNESS / "config"))
+    py = _alert(3, cat=".github/workflows/code-scan-extra.yml:scan/language:python",
+                key=".github/workflows/code-scan-extra.yml:scan", created="2026-12-23T08:00:00Z")
+    o = _est07([_alert(1), py], datetime(2027, 2, 10, tzinfo=timezone.utc), w)
+    assert o.status == "PASS", o
+    assert "held until 2027-02-17 (agent-added code scanning job, D14): 1 alert (#3" in o.detail
+    assert "held until 2027-02-22 (new code scanning language" in o.detail
+
+
+@pytest.mark.parametrize("text", [
+    "version: 2\nholds: []\n",
+    "version: 1\nholds: []\nextra: 1\n",
+    "version: 1\nholds:\n  - {category: /language:javascript-typescript}\n",
+    "version: 1\nholds:\n  - {category: javascript, start: 2026-12-28}\n",
+    "version: 1\nholds:\n  - {category: /language:x, start: soon}\n",
+    "version: 1\nholds:\n  - {category: /language:x, start: 2026-12-28, until: 2030-01-01}\n",
+    "version: 1\nholds:\n  - {category: /language:x, start: 2026-12-28}\n  - {category: /language:x, start: 2026-12-29}\n",
+])
+def test_a_malformed_holds_file_is_a_configuration_error(tmp_path, text):
+    (tmp_path / scanholds.FILE_NAME).write_text(text)
+    with pytest.raises(PolicyError):
+        scanholds.load_central(tmp_path)
