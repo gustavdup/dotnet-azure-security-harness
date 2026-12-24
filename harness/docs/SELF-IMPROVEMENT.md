@@ -770,8 +770,9 @@ quarantined test only.
   and the App key never enter the container: checkout, push, issue reads and comments run in harness
   steps outside it. Packages are fetched before the AI call and mounted read only; a code task that adds
   a package needs a mirror a person lists (`egress.package_mirrors`). The code role's commands run in
-  Claude Code's own sandbox (bubblewrap) inside the container, so a build or test command does not see
-  the AI credential. The Copilot CLI provider is refused for the AI roles (it needs `api.github.com`).
+  Claude Code's own sandbox (bubblewrap, its own process namespace) inside the container, so a build or
+  test command sees the AI credential neither in its environment nor in the AI process's
+  `/proc/<pid>/environ`. The Copilot CLI provider is refused for the AI roles (it needs `api.github.com`).
   The runner is the repo variable `HARNESS_AGENT_RUNNER`. Setup and limits: USING, "Outbound limit of
   the AI jobs".
 - **Remaining risk.** The AI provider's own host is still an exit. With `claude-subscription` the
