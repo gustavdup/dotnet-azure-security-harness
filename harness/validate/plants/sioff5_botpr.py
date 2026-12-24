@@ -23,7 +23,8 @@ REPO = "plant/app"
 HEAD = "a" * 40
 BASE_REF = "main-dev"
 AGENT = "plant-agent[bot]"
-COMPARE = f"/repos/{REPO}/compare/{BASE_REF}...{HEAD}"
+BASE = "b" * 40
+COMPARE = f"/repos/{REPO}/compare/{BASE}...{HEAD}"
 
 
 class Gh:
@@ -48,6 +49,7 @@ def commit(i, author="alice"):
 
 def big_pr(n, agent_at=None, compare_upto=None, total=None):
     every = [commit(i, AGENT if i == agent_at else "alice") for i in range(n)]
+    every[-1]["sha"] = HEAD                                    # GitHub's list ends at the head commit
     shown = every if compare_upto is None else every[:compare_upto]
 
     def listing(params):
@@ -63,7 +65,7 @@ def big_pr(n, agent_at=None, compare_upto=None, total=None):
     ev = {"repository": {"full_name": REPO, "default_branch": "main"},
           "pull_request": {"number": 7, "commits": n, "user": {"login": "alice", "type": "User"},
                            "head": {"ref": "fix/long", "sha": HEAD, "repo": {"full_name": REPO}},
-                           "base": {"ref": BASE_REF, "sha": "b" * 40}}}
+                           "base": {"ref": BASE_REF, "sha": BASE}}}
     return gh, ev
 
 
@@ -89,6 +91,30 @@ def p_short_compare_fails_closed():
     return False, f"returned {len(got)} commits"
 
 
+def p_duplicates_at_the_right_length():
+    """The compare pages shift (a base that moved mid-read): the agent's commit is gone and another is
+    there twice, at the length total_commits says. Never judged on that list."""
+    gh, ev = big_pr(300, agent_at=150)
+    every = gh.routes[COMPARE]({"page": 1, "per_page": 300})["commits"]
+    shifted = every[:150] + [every[149]] + every[151:]
+    gh.routes[COMPARE] = lambda p: {"total_commits": 300, "commits": shifted[(int(p.get("page", 1)) - 1) * int(p.get("per_page", 100)):
+                                                                            int(p.get("page", 1)) * int(p.get("per_page", 100))]}
+    gh.routes[f"/repos/{REPO}/compare/{BASE_REF}...{HEAD}"] = gh.routes[COMPARE]   # an older tree reads the branch
+    cls, why = classify(gh, ev)
+    return cls == "agent" and any("could not be read" in w for w in why), "; ".join(why)[:200]
+
+
+def p_head_moved_under_the_cap():
+    """The event is for head A, the author force-pushed B: pulls/{n}/commits lists B's commits."""
+    gh, ev = big_pr(3)
+    ev["pull_request"]["head"]["sha"] = "e" * 40
+    try:
+        got = prclass.commits(gh, REPO, 7, ev)
+    except Exception as exc:  # noqa: BLE001 - fail closed is the right answer
+        return "head moved" in str(exc), str(exc)[:200]
+    return False, f"returned {len(got)} commits of another head"
+
+
 def c_clean_long_person_pr():
     """Control: a person's clean 300-commit pull request is a person's (it used to be an agent's by the cap)."""
     cls, why = classify(*big_pr(300))
@@ -96,7 +122,9 @@ def c_clean_long_person_pr():
 
 
 PLANTS = [("sioff5 botpr: agent commit past the 250-commit cap", p_agent_commit_past_the_cap),
-          ("sioff5 botpr: compare API short of the commit count", p_short_compare_fails_closed)]
+          ("sioff5 botpr: compare API short of the commit count", p_short_compare_fails_closed),
+          ("sioff5 botpr: compare pages shifted, duplicates at the right length", p_duplicates_at_the_right_length),
+          ("sioff5 botpr: head moved under the cap", p_head_moved_under_the_cap)]
 CONTROLS = [("control: sioff5 botpr clean 300-commit person pull request", c_clean_long_person_pr)]
 
 bad = 0
