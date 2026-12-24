@@ -738,7 +738,7 @@ one job that calls it. **Nothing runs unless the repo variable `HARNESS_SELF_IMP
   `harness-improve`, `si:snooze`, `si:wontfix`. A person can only add a label that exists:
   `repo-baseline plan --apply` creates them all, and so does the first scan that finds something
   (the triage job, missing ones only); `doctor` and the health check name the missing ones;
-- `issue_comment` (created): `/snooze` and `/wontfix`;
+- `issue_comment` (created): `/snooze`, `/wontfix` and `/replan`;
 - `pull_request_target` (opened, synchronize, reopened, closed, labeled) on agent heads only
   (`harness-si/`, `copilot/`): approving the agent's held workflow runs after the guard passes (engine
   `cloud-agent`), recording the outcome, and `si-rollback`. It checks out the default branch only,
@@ -2473,13 +2473,25 @@ is assigned (SI-3). To give it more, a person in `go_ahead_by` adds `harness-rai
 attempts, never past 6) or `harness-raise:budget` (doubles the budget and the minutes).
 
 Overall (`limits`): `auto_starts_per_day` 3, `auto_starts_per_week` 8, `open_agent_prs` 2,
-`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30.
+`spend_usd_per_day` 10, `spend_usd_per_month` 50, `issues_per_run` 3, `reopen_cooldown_days` 30,
+`plan_max_age_days` 14 (a go-ahead on an older plan makes the plan again first, SELF-IMPROVEMENT.md "Re-planning").
 Signals an agent task may act on take the `issues_per_run` slots first; issue-only ones (a person
 makes the change, for example a `new-gate` gap found in a product repo) come after them. Missed
 secrets are raised before both and count only against `missed_secrets.issues_per_scan`. When
 one is reached new tasks wait for a person's go-ahead, and the status comment says which limit (for
 example "automatic starts today: 3 of 3"). A day is the UTC calendar day, a week the last 7 days, a
 month the UTC calendar month.
+
+### Ask for a new plan
+
+A go-ahead on a stale plan makes a new plan first instead of starting work: a plan made for another
+harness version, older than `plan_max_age_days` (14), one the task stopped on because the AI changed
+nothing or the guard refused the change, or one whose scope the detector has since changed. The old
+plan stays on the issue under "Earlier plans", the go-ahead is taken off, and once the new plan is
+written a person reads it and gives the go-ahead again (start policy `never`). To ask for a new plan
+at any time, also for a plan a person wrote, comment `/replan` on the task issue; the same people who
+may give the go-ahead may ask. While the task pull request is open, a go-ahead carries on there with
+the current plan: close it first for a new plan. SELF-IMPROVEMENT.md, "Re-planning", has the details.
 
 ### Snooze and dismiss a suggestion
 

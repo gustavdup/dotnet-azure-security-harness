@@ -140,7 +140,8 @@ def test_defaults_are_off_runner_low_risk_and_the_d4_limits(tmp_path):
     assert not s.enabled and s.provider == "copilot" and s.code_engine == "runner" and s.start == "low-risk"
     assert s.issue_limits("dependency-fix") == model.IssueLimits(3, 5.0, 90, 24, 2)
     assert s.limits == {"auto_starts_per_day": 3, "auto_starts_per_week": 8, "open_agent_prs": 2, "spend_usd_per_day": 10,
-                        "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30}
+                        "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30,
+                        "plan_max_age_days": 14}
     assert s.agent_editable_workflows == ("code-scanning", "additive") and not s.data_approved
     assert s.role("code") == model.RoleSpec("code", "copilot", "auto", "high", engine="runner")
     assert s.role("review").copilot_code_review == "off" and s.role("plan").engine == ""
@@ -444,7 +445,9 @@ SI_COMMANDS = {"switch", "detect", "triage", "role", "publish", "decide", "code"
                "apply-review", "outcome", "rollback", "lessons", "ignore", "backlog-report", "finding-issues", "status",
                "doctor", "health",
                # 4.0.0-beta.4 (group L): the missed-secret detector's input (si-secret-alerts)
-               "secret-alerts", "secret-alerts-match"}
+               "secret-alerts", "secret-alerts-match",
+               # 4.0.0-beta.5 (SI-13): a go-ahead or /replan on a stale plan makes it again
+               "replan"}
 CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md"}
 
 

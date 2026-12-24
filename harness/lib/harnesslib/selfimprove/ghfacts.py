@@ -22,6 +22,11 @@ harness App's bot login). A person or an agent writing the same marker changes n
     ready   sha                                           the controller marked the PR ready
     done    sha                                           final gate green, reviewers asked
     stop    reason=<StopReason>                           the loop stopped; handed to a person
+    plan    version, base, hash                           a plan was published (replan.py: the harness version
+                                                          and base commit it was made for)
+    replan  reason, by                                    a person's go-ahead or /replan made the plan again;
+                                                          it clears the stop before it
+    scope   key (paths in the text)                       the detector's scope for a task that already started
 
 Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
 pull request with a finished gate run, minutes are run durations, wall time starts at the start
@@ -42,7 +47,8 @@ DEFAULT_WRITERS = ("github-actions[bot]",)
 WRITERS_ENV = names.VAR_WRITER_LOGINS            # extra harness bot logins (the harness App), comma separated
 GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templates/caller/pr-gate.yml); gate.yml in the harness repo
 MARK_PREFIX = "<!-- harness-si:c1 "
-KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot")
+KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot",
+         "plan", "replan", "scope")
 _MARK = re.compile(r"^<!-- harness-si:c1 kind=([a-z]+)((?: [a-z_]+=[A-Za-z0-9._:/@+\-\[\]]*)*) -->$")
 _FIELD = re.compile(r" ([a-z_]+)=([A-Za-z0-9._:/@+\-\[\]]*)")
 _VALUE = re.compile(r"[^A-Za-z0-9._:/@+\-\[\]]+")
@@ -90,6 +96,7 @@ class Record:
     fields: dict
     at: datetime
     comment_id: int = 0
+    edited: bool = False        # the comment was edited after it was written (updated_at differs)
 
 
 def marker(kind: str, **fields) -> str:
@@ -116,7 +123,9 @@ def records(gh, repo: str, issue_number: int, writers=None) -> list[Record]:
             continue
         parsed = parse_marker(c.get("body", ""))
         if parsed:
-            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0)))
+            edited = bool(c.get("updated_at")) and str(c.get("updated_at")) != str(c.get("created_at") or "")
+            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0),
+                              edited))
     return out
 
 
@@ -369,6 +378,10 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     if start:
         task.started_by = start.fields.get("by", "")
         task.started_at = iso(start.at)
+        # Wall time only (SI-13): from the last resume on a new plan a person approved, written with
+        # wall=reset (controller._start); attempts, rounds, spend and minutes count from the start.
+        reset = [r for r in recs if r.kind == "resume" and r.fields.get("wall") == "reset" and r.at > start.at]
+        task.wall_from = iso(reset[-1].at) if reset else task.started_at
     pr = find_pr(gh, repo, issue_number, issue, writers)
     f.pr = pr
     since = start.at if start else None
@@ -382,7 +395,7 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     use.minutes += sum(run_minutes(r) for r in f.runs if since is None or (parse_time(r.get("created_at")) or since) >= since)
     task.usage = use
 
-    stop = last(recs, "stop", "start", "resume")
+    stop = last(recs, "stop", "start", "resume", "replan")       # a re-plan clears the stop before it
     if stop and stop.kind == "stop":
         task.stop_reason = stop.fields.get("reason", "")
     wait = last(recs, "wait", "start", "resume")

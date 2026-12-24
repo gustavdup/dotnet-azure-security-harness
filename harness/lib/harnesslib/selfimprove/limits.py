@@ -79,7 +79,7 @@ def issue_stop(task, limits, now) -> str | None:
         return StopReason.LIMIT_BUDGET.value
     if task.usage.minutes >= limits.actions_minutes:
         return StopReason.LIMIT_MINUTES.value
-    started = ghfacts.parse_time(task.started_at)
+    started = ghfacts.parse_time(getattr(task, "wall_from", "") or task.started_at)
     if started and now - started >= timedelta(hours=limits.wall_hours):
         return StopReason.LIMIT_WALL_TIME.value
     return None
@@ -138,6 +138,6 @@ def explain_stop(reason: str, task, limits) -> str:
         StopReason.LIMIT_ATTEMPTS.value: f"attempts: {task.attempts} of {limits.max_attempts}",
         StopReason.LIMIT_BUDGET.value: f"AI budget: USD {task.usage.usd:.2f} of {limits.budget_usd:.2f}",
         StopReason.LIMIT_MINUTES.value: f"Actions minutes: {task.usage.minutes:.0f} of {limits.actions_minutes}",
-        StopReason.LIMIT_WALL_TIME.value: f"wall time: more than {limits.wall_hours} hours since the start",
+        StopReason.LIMIT_WALL_TIME.value: f"wall time: more than {limits.wall_hours} hours since the start (or since work resumed on a new plan a person approved)",
         StopReason.LIMIT_REVIEW_ROUNDS.value: f"AI review rounds: {task.review_rounds} of {limits.review_rounds}",
     }.get(reason, reason)
