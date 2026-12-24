@@ -924,7 +924,7 @@ jobs:
       - name: Dockerfiles and compose files (PR-07-DOCKER; new in beta.5, warns first)
         if: always()
         run: |
-          # Repo-wide, not only infra_dir: every tracked Dockerfile* and docker-compose or compose file
+          # Repo-wide, not only infra_dir: every tracked Dockerfile or Containerfile (any case) and compose file
           # (vendored folders left out; the harness tree too, in the harness repo). Dockerfiles go to
           # Checkov's dockerfile framework, with the same pinned image as PR-07; compose files to the
           # harness rules (Checkov has no compose framework). A listed Dockerfile the report does not
@@ -937,7 +937,7 @@ jobs:
           if [ "${#args[@]}" -gt 0 ]; then
             report="$RUNNER_TEMP/checkov/dockerfile.json"
             rc=0
-            docker run --rm -v "$PWD":/repo:ro -w /repo "$CHECKOV_IMAGE" "${args[@]}" --framework dockerfile \
+            docker run --rm --network none -v "$PWD":/repo:ro -w /repo "$CHECKOV_IMAGE" "${args[@]}" --framework dockerfile \
               --compact --soft-fail -o json > "$report" || rc=$?
             [ "$rc" -eq 0 ] || echo "::warning title=PR-07-DOCKER::Checkov exited $rc"
           fi

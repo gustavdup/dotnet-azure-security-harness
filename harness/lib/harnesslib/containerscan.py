@@ -5,12 +5,15 @@ docker-compose files were never IaC-scanned. This check finds them across the re
 (the harness tree is left out in the harness repo, as the other scope checks do; vendored folders
 everywhere) and judges them:
 
-  - Dockerfiles (Dockerfile, Dockerfile.*, Dockerfile-*, *.Dockerfile; not *.dockerignore, *.md, *.txt):
-    Checkov's dockerfile framework,
+  - Dockerfiles, names matched case-insensitively (Dockerfile, Dockerfile.*, Dockerfile-*, Dockerfile_*,
+    *.Dockerfile, Containerfile, Containerfile.*, Containerfile-*, Containerfile_*; not *.dockerignore, *.md,
+    *.txt): Checkov's dockerfile framework,
     with the pinned CHECKOV_IMAGE the gate already uses for PR-07 (harness/images/checkov/Dockerfile).
     A listed Dockerfile the report does not mention is a finding (never silently unscanned).
-  - Compose files (docker-compose*.yml/.yaml, compose*.yml/.yaml): Checkov 3.4.15 has no compose
-    framework, so the harness rules below read them (RULES). A file that is not valid YAML is a finding.
+  - Compose files (any *compose*.yml/.yaml, also with .dist, .example or .sample after it, and
+    stack.yml; and any other tracked YAML whose top-level services: holds an image or build): Checkov 3.4.15 has no compose framework, so the harness rules below read them (RULES).
+    YAML merge keys (`<<: *base`) are resolved first, so a setting cannot hide in an anchor. A file
+    that is not valid YAML is a finding.
 
 New in 4.0.0-beta.5: it warns first. A rollout.yml that does not list it gets warn-until WARN_UNTIL
 (policy.UNLISTED_DATED, 8 weeks from its release); then it blocks like any other check.
@@ -34,7 +37,7 @@ from pathlib import Path, PurePosixPath
 CHECK_ID = "PR-07-DOCKER"
 WARN_UNTIL = date(2027, 2, 18)          # 8 weeks from 24 Dec 2026 (rollout.yml conventions)
 VENDORED = ("node_modules", "vendor", "bower_components", ".git", "bin", "obj", "packages")
-_COMPOSE = re.compile(r"^(?:docker-)?compose(?:[.-][^/]*)?\.ya?ml$", re.I)
+_COMPOSE = re.compile(r"^(?:[^/]*compose[^/]*|(?:docker-)?stack(?:[.-][^/]*)?)\.ya?ml(?:\.(?:dist|example|sample))?$", re.I)
 _SAFE_PATH = re.compile(r"^[^\x00-\x1f\x7f]+$")
 NOT_SCANNED = "DOCKERFILE-NOT-SCANNED"
 UNREADABLE = "COMPOSE-UNREADABLE"
@@ -61,20 +64,45 @@ _SOCKETS = ("/var/run/docker.sock", "/run/docker.sock")
 NOT_DOCKERFILES = (".dockerignore", ".md", ".txt")     # Dockerfile.dockerignore is BuildKit's ignore file
 
 
+_DOCKER_STEMS = ("dockerfile", "containerfile")
+
+
 def is_dockerfile(name: str) -> bool:
-    base = PurePosixPath(name).name
-    if base.lower().endswith(NOT_DOCKERFILES):
+    """Any name `docker build -f` is commonly given, in any case. Checkov reads only some of them; the
+    others are listed anyway and become DOCKERFILE-NOT-SCANNED findings (fail closed)."""
+    base = PurePosixPath(name).name.lower()
+    if base.endswith(NOT_DOCKERFILES):
         return False
-    return base == "Dockerfile" or base.startswith(("Dockerfile.", "Dockerfile-")) or base.endswith(".Dockerfile")
+    return (base in _DOCKER_STEMS or base.startswith(tuple(f"{s}{c}" for s in _DOCKER_STEMS for c in ".-_"))
+            or base.endswith(".dockerfile") or base.endswith(".containerfile"))
 
 
 def is_compose(name: str) -> bool:
     return bool(_COMPOSE.match(PurePosixPath(name).name))
 
 
-def targets(files, skip_prefixes=()) -> tuple[list, list]:
+_YAML = re.compile(r"\.ya?ml$", re.I)
+CONTENT_MAX_BYTES = 1_000_000
+
+
+def looks_like_compose(text: str) -> bool:
+    """A YAML file whose top-level services: maps a name to a mapping with image or build: a compose
+    file under any name (`docker compose -f compose/prod.yml`). A file that does not parse is not one
+    (a broken values file must not fail this check)."""
+    import yaml
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        _flatten(root)
+    except yaml.YAMLError:
+        return False
+    services = next((v for k, _, v in _items(root) if k == "services"), None)
+    return any(k in ("image", "build") for _, _, svc in _items(services) for k, _, _ in _items(svc))
+
+
+def targets(files, skip_prefixes=(), root: Path | None = None) -> tuple[list, list]:
     """(Dockerfiles, compose files): repo-relative paths, sorted. The skip prefixes (the harness tree in
-    the harness repo) and vendored folders are left out."""
+    the harness repo) and vendored folders are left out. With root, any other YAML file whose content
+    is a compose file (looks_like_compose) is a compose file too."""
     docker, compose = [], []
     for f in files:
         f = str(f)
@@ -86,6 +114,16 @@ def targets(files, skip_prefixes=()) -> tuple[list, list]:
             docker.append(f)
         elif is_compose(f):
             compose.append(f)
+        elif root is not None and _YAML.search(f):
+            path = Path(root) / f
+            try:
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > CONTENT_MAX_BYTES:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if looks_like_compose(text):
+                compose.append(f)
     return sorted(docker), sorted(compose)
 
 
@@ -132,12 +170,36 @@ def _scalar(node):
     return node.value if isinstance(node, yaml.ScalarNode) else None
 
 
+def _flatten(root) -> None:
+    """Resolve YAML merge keys (`<<: *base`, `<<: [*a, *b]`) in every mapping reachable from root, in
+    place, so a setting cannot hide in an anchor. Raises yaml.YAMLError on a bad merge value."""
+    import yaml
+    from yaml.constructor import SafeConstructor
+    flat, seen, todo = SafeConstructor(), set(), [root]
+    while todo:
+        node = todo.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            flat.flatten_mapping(node)
+            todo += [x for kv in node.value for x in kv]
+        elif isinstance(node, yaml.SequenceNode):
+            todo += list(node.value)
+
+
 def _items(node):
-    """(key text, key node, value node) of a mapping node; [] for anything else."""
+    """(key text, key node, value node) of a mapping node, the last of a repeated key winning (an
+    explicit key after a merged one); [] for anything else."""
     import yaml
     if not isinstance(node, yaml.MappingNode):
         return []
-    return [(str(_scalar(k)), k, v) for k, v in node.value if _scalar(k) is not None]
+    out = {}
+    for k, v in node.value:
+        if _scalar(k) is not None:
+            out.pop(str(_scalar(k)), None)
+            out[str(_scalar(k))] = (str(_scalar(k)), k, v)
+    return list(out.values())
 
 
 def _seq(node):
@@ -173,6 +235,7 @@ def compose_findings(rel: str, text: str) -> list:
     import yaml
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
+        _flatten(root)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         return [Found(UNREADABLE, rel, (mark.line + 1) if mark else None,
@@ -245,8 +308,9 @@ def checkov_findings(report: Path, dockerfiles: list) -> tuple[list, int, str]:
         return found, passed, "checkov_parsing_errors"
     for f in dockerfiles:
         if f not in seen:
-            found.append(Found(NOT_SCANNED, f, None, "Checkov did not scan this Dockerfile (it reads Dockerfile, Dockerfile.* "
-                                                     "and *.Dockerfile with at least one instruction): rename it or fix it"))
+            found.append(Found(NOT_SCANNED, f, None, "Checkov did not scan this Dockerfile (it reads names such as Dockerfile, "
+                                                     "Dockerfile.* and *.Dockerfile with at least one instruction, not "
+                                                     "Containerfile or Dockerfile-*): rename it or fix it"))
     return found, passed, ""
 
 
@@ -316,7 +380,7 @@ def main(a) -> int:
     PR-07-DOCKER result (exit 0 when it is written: the verdict decides)."""
     from . import paths, policy, result
     root = Path(paths.repo())
-    docker, compose = targets(_tracked(root), _skip())
+    docker, compose = targets(_tracked(root), _skip(), root)
     if getattr(a, "list", ""):
         bad = [f for f in docker if not _SAFE_PATH.match(f) or f.startswith("-")]
         if bad:

@@ -25,8 +25,92 @@ def test_targets_find_every_container_file_and_skip_vendored_and_the_harness_tre
              "docs/Dockerfile.md", "app/Dockerfile.dockerignore", "README.md", "src/composer.json", "my-compose.yml"]
     docker, compose = C.targets(files, ("harness/",))
     assert docker == ["Dockerfile", "src/api/Dockerfile.prod", "svc/Dockerfile-dev", "svc/web.Dockerfile"]
-    assert compose == ["compose.yaml", "deploy/docker-compose.override.yaml", "docker-compose.yml", "ops/compose.prod.yml"]
+    assert compose == ["compose.yaml", "deploy/docker-compose.override.yaml", "docker-compose.yml", "my-compose.yml",
+                       "ops/compose.prod.yml"]
     assert C.targets(["harness/Dockerfile"], ())[0] == ["harness/Dockerfile"]     # a product repo's harness/ folder counts
+
+
+# Review of #349, MF1: every name `docker build -f` is commonly given, in any case, is listed.
+@pytest.mark.parametrize("name", ["dockerfile", "DOCKERFILE", "app.dockerfile", "web.Dockerfile", "Dockerfile_prod",
+                                  "dockerfile-dev", "Dockerfile.prod", "Containerfile", "containerfile", "Containerfile.prod",
+                                  "Containerfile_ci", "app.containerfile", "src/x/DockerFile"])
+def test_every_dockerfile_name_any_case_is_listed(name):
+    assert C.is_dockerfile(name) and C.targets([name])[0] == [name]
+
+
+@pytest.mark.parametrize("name", ["Dockerfile.dockerignore", "dockerfile.md", "Dockerfile.txt", ".dockerignore",
+                                  "dockerfiles/readme", "mydockerfile"])
+def test_files_that_are_not_dockerfiles_are_not_listed(name):
+    assert not C.is_dockerfile(name)
+
+
+def test_a_listed_name_checkov_does_not_read_is_a_finding(tmp_path):
+    """The pinned Checkov reads Dockerfile, dockerfile and *.dockerfile, not Containerfile or Dockerfile_*
+    (checked live): those are DOCKERFILE-NOT-SCANNED findings, never silently skipped."""
+    report = tmp_path / "r.json"
+    report.write_text(json.dumps({"check_type": "dockerfile", "summary": {"passed": 1, "parsing_errors": 0},
+                                  "results": {"passed_checks": [{"file_path": "/app.dockerfile"}], "failed_checks": []}}))
+    found, _, err = C.checkov_findings(report, ["Containerfile", "Dockerfile_prod", "app.dockerfile"])
+    assert err == "" and sorted(f.file for f in found if f.rule == C.NOT_SCANNED) == ["Containerfile", "Dockerfile_prod"]
+
+
+# Review of #349, S1: compose files under other names.
+@pytest.mark.parametrize("name", ["deploy/app-compose.yml", "podman-compose.yml", "docker-compose.yml.dist",
+                                  "compose.example.yaml", "stack.yml", "docker-stack.yaml", "x/Compose.YML"])
+def test_odd_compose_names_are_listed(name):
+    assert C.targets([name])[1] == [name]
+
+
+def test_a_compose_file_by_content_under_any_name(tmp_path):
+    (tmp_path / "compose").mkdir()
+    (tmp_path / "compose/prod.yml").write_text("services:\n  app:\n    image: foo:latest\n")
+    (tmp_path / "values.yml").write_text("services:\n  enabled: true\n")           # no service mapping
+    (tmp_path / "broken.yml").write_text("services: [\n")                         # does not parse: not a compose file
+    (tmp_path / "ci.yml").write_text("jobs:\n  a:\n    services:\n      db:\n        image: x:1\n")
+    files = ["compose/prod.yml", "values.yml", "broken.yml", "ci.yml"]
+    assert C.targets(files, (), tmp_path)[1] == ["compose/prod.yml"]
+    assert C.targets(files)[1] == []                                              # without root: names only
+    rep = C.run(tmp_path, [], ["compose/prod.yml"], None)
+    assert rep.status == "FAIL" and [f.rule for f in rep.findings] == ["COMPOSE-IMAGE-LATEST"]
+
+
+# Review of #349, MF2: YAML merge keys cannot hide a setting.
+MERGED = """\
+x-base: &base
+  privileged: true
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+x-caps: &caps
+  cap_add: [SYS_ADMIN]
+services:
+  app:
+    <<: *base
+    image: foo:1
+  both:
+    <<: [*base, *caps]
+    image: foo:1
+"""
+
+
+def test_privileged_and_the_docker_socket_behind_a_merge_key_are_found():
+    got = sorted((f.rule, f.message.split(":")[0]) for f in C.compose_findings("c.yml", MERGED))
+    assert got == [("COMPOSE-CAP-ADD", "service both"), ("COMPOSE-DOCKER-SOCKET", "service app"),
+                   ("COMPOSE-DOCKER-SOCKET", "service both"), ("COMPOSE-PRIVILEGED", "service app"),
+                   ("COMPOSE-PRIVILEGED", "service both")]
+
+
+def test_an_explicit_key_after_a_merge_wins():
+    text = "x: &b\n  privileged: true\nservices:\n  app:\n    <<: *b\n    privileged: false\n    image: foo:1\n"
+    assert C.compose_findings("c.yml", text) == []
+
+
+def test_a_merge_of_the_services_mapping_itself_is_resolved():
+    text = "x: &svcs\n  app:\n    privileged: true\n    image: foo:1\nservices:\n  <<: *svcs\n"
+    assert [f.rule for f in C.compose_findings("c.yml", text)] == ["COMPOSE-PRIVILEGED"]
+
+
+def test_a_bad_merge_value_is_unreadable_never_a_pass():
+    assert [f.rule for f in C.compose_findings("c.yml", "services:\n  a:\n    <<: 3\n")] == [C.UNREADABLE]
 
 
 # ------------------------------------------------------------------ compose rules
@@ -207,3 +291,4 @@ def test_the_workflows_run_it_with_the_pinned_checkov_image_outside_the_infra_sc
     assert len(step) == 1 and step[0]["if"] == "always()"
     run = step[0]["run"]
     assert '"$CHECKOV_IMAGE"' in run and "--framework dockerfile" in run and "container-scan --report" in run
+    assert "docker run --rm --network none " in run          # review of #349, S3: Checkov needs no network

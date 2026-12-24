@@ -8,4 +8,7 @@ suites:
       - 'sioff5 docker: Dockerfile Checkov finding'
       - 'sioff5 docker: Dockerfile Checkov does not scan'
       - 'sioff5 docker: unlisted in rollout.yml warns then blocks'
+      - 'sioff5 docker: Containerfile and lower-case dockerfile hidden by name'
+      - 'sioff5 docker: compose privileged behind a YAML merge key'
+      - 'sioff5 docker: compose file under another name'
       - 'control: sioff5 docker clean Dockerfile and compose file'
