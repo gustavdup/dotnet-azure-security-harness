@@ -235,6 +235,24 @@ def test_settings_folder_comes_from_the_base_caller(tmp_path):
     assert ST.caller_dirs(tmp_path / "head") == [".harness"]
 
 
+GATE_CALL = """name: pr gate
+on: pull_request
+jobs:
+  harness:
+    uses: acme/harness/.github/workflows/pr-gate.yml@0123456789012345678901234567890123456789 # v4.0.0
+    with:
+      settings-dir: ops/harness
+"""
+
+
+def test_settings_folder_of_the_base_gate_call_counts_too(tmp_path):
+    wf = ".github/workflows/pr-gate.yml"
+    base = {wf: GATE_CALL, "ops/harness/suppressions.yml": SUPP}
+    head = {wf: GATE_CALL, "ops/harness/suppressions.yml": SUPP + "  - id: b\n"}
+    rows = settings(tmp_path, base, head, "agent")
+    assert [(r["id"], r["status"]) for r in rows] == [("INT-SETTINGS: ops/harness/suppressions.yml", "FAIL")]
+
+
 def test_settings_default_folder_and_bad_base_caller(tmp_path):
     rows = settings(tmp_path / "a", {"src/a.cs": "x"}, {"src/a.cs": "y"}, "agent")
     assert statuses(rows) == ["PASS"] and ".harness/" in rows[0]["detail"]

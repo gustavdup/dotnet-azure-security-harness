@@ -2,8 +2,8 @@
 
 The settings set (v1), always read from the BASE tree, so a head that points its caller elsewhere does
 not move it:
-- every file under the settings folder: the `settings-dir` input of the base caller's integrity job
-  (`.harness` when the base has no such caller); in the harness repo also `harness/config/` and
+- every file under the settings folder: the `settings-dir` input of the base caller's gate and integrity
+  jobs (`.harness` when the base has no such caller); in the harness repo also `harness/config/` and
   `.harness/`;
 - CODEOWNERS in its three places (`.github/`, the top, `docs/`);
 - `baseline.toml` wherever the base's `config_path_in_repo` points.
@@ -30,6 +30,7 @@ from .. import agentpaths, weaken
 CHECK = "INT-SETTINGS"
 DEFAULT_DIR = ".harness"
 HARNESS_DIRS = ("harness/config", ".harness")
+CALLED = (".github/workflows/pr-gate.yml", ".github/workflows/addon-integrity.yml")
 PASS, WARN, FAIL, ERROR = "PASS", "WARN", "FAIL", "ERROR"
 
 
@@ -49,8 +50,10 @@ def _dir(value) -> str:
 
 
 def caller_dirs(base_tree: Path) -> list:
-    """The settings-dir of every integrity job in the base tree's workflows (`.harness` when a job
-    leaves it out). Empty when the base calls no integrity workflow (the upgrade pull request)."""
+    """The settings-dir of every job in the base tree's workflows that calls the gate (pr-gate.yml) or the
+    integrity workflow (`.harness` when a job leaves it out): the gate reads its settings from the gate
+    call's folder, so both count (as integrity.workflow.settings_dirs_of). Empty when the base calls
+    neither."""
     out = []
     wf = Path(base_tree) / ".github" / "workflows"
     for f in sorted(wf.glob("*.y*ml")) if wf.is_dir() else []:
@@ -63,7 +66,7 @@ def caller_dirs(base_tree: Path) -> list:
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         for job in (jobs or {}).values() if isinstance(jobs, dict) else []:
             uses = job.get("uses") if isinstance(job, dict) else None
-            if not isinstance(uses, str) or not uses.split("@", 1)[0].endswith(".github/workflows/addon-integrity.yml"):
+            if not isinstance(uses, str) or not uses.split("@", 1)[0].endswith(CALLED):
                 continue
             w = job.get("with") if isinstance(job.get("with"), dict) else {}
             out.append(_dir(w["settings-dir"]) if "settings-dir" in w else DEFAULT_DIR)

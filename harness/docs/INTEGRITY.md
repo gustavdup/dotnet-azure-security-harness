@@ -176,7 +176,7 @@ Two checks run in every repo, on ready pull requests only (`mode: full`). They r
 ### INT-SETTINGS: settings no weaker than the base
 
 The check reads these files from the **base** branch. A pull request cannot move them by editing its own caller.
-- every file in the settings folder. That is the `settings-dir` of the base caller's `addon-integrity.yml` job, or `.harness` when the base has no such job. The harness repo also uses `harness/config/` and `.harness/`;
+- every file in the settings folder. That is the `settings-dir` of the base caller's gate call and `addon-integrity.yml` job, or `.harness` when the base has neither. The harness repo also uses `harness/config/` and `.harness/`;
 - `CODEOWNERS` in `.github/`, at the top of the repo and in `docs/`;
 - `baseline.toml`, wherever the base's `config_path_in_repo` points.
 
