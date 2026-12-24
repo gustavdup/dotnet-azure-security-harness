@@ -515,8 +515,13 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
    waits for a person to read the plan and give the go-ahead again; a category the policy starts on
    its own starts within the limits. Only a go-ahead given after the new plan was published counts
    (a label added while the plan role still ran is for a plan nobody could read). A task that had
-   started before resumes: its attempts, review rounds, spend, minutes and wall time count on from
-   the first start, as for a retry; nothing is reset.
+   started before resumes: its attempts, review rounds, spend and minutes count on from the first
+   start, as for a retry. Wall time (`wall_hours`) counts from this resume, but only when a person's
+   go-ahead given after the new plan was published starts it and the new plan's text differs from
+   the plan it replaced (the `replan` record keeps the old plan's hash; the `resume` record then says
+   `wall=reset`). A re-plan that gives the same plan back, a start by the start policy and a plain
+   retry by a go-ahead (no re-plan) reset nothing, so asking for new plans again and again cannot
+   move the wall limit.
 
 Nothing is re-planned while work runs or a task pull request is open: a go-ahead then carries on in
 the pull request with the plan it has (as before), and for a new plan a person closes the pull

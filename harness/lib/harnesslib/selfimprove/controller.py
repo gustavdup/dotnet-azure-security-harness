@@ -637,10 +637,15 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
     _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
             remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     extra = _unjudged_attempts(step, f) if kind == "resume" else ""
+    from . import replan
+    wall = "reset" if kind == "resume" and by.startswith("go-ahead:") and replan.wall_reset(f) else None
+    if wall:
+        extra += (" It resumes on a new plan a person approved: wall time counts from now; attempts, review rounds, "
+                  "spend and minutes count on from the first start.")
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}." + extra, by=by, engine=spec.engine,
-                   run=ghfacts.run_id(step.env))
+                   run=ghfacts.run_id(step.env), wall=wall)
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":

@@ -348,6 +348,23 @@ def go_ahead_problem(step, f: ghfacts.Facts) -> str:
     return ""
 
 
+def wall_reset(f: ghfacts.Facts) -> bool:
+    """True when work that resumes now does so on a new plan a person approved after a re-plan, so its
+    wall time counts from this resume (SI-13): the last re-plan came after the last work start, its plan
+    text differs from the plan it replaced (hash), and the go-ahead was given after it was published
+    (go_ahead_problem, checked before any start). A re-plan that gave the same plan back resets nothing,
+    so asking for one again and again cannot move the wall limit."""
+    from . import issues
+    rp = ghfacts.last(f.records, "replan", "start", "resume")
+    if rp is None or rp.kind != "replan":
+        return False
+    body = f.issue.get("body") or ""
+    if not issues.has_plan(body):
+        return False
+    now = plan_hash(issues.split_sections(body)[1].get(issues.PLAN_SECTION) or "")
+    return bool(now) and now != str(rp.fields.get("old") or "")
+
+
 # ------------------------------------------------------------------ the step
 
 
@@ -497,6 +514,7 @@ def _replan(step, f: ghfacts.Facts, reason: str, words: str, login: str, trigger
                f"), replaced on {step.now.strftime('%Y-%m-%d')}: {issues.one_line(words, 200)}")
     head, secs, tail = issues.split_sections(body)
     secs = dict(secs)
+    secs_old = secs.get(issues.PLAN_SECTION) or ""
     secs[issues.PLAN_SECTION] = archived(secs.get(issues.PLAN_SECTION) or "", heading)
     new_body = issues.assemble(head, secs, tail)
     fields = {"State": "re-planning", "Stop reason": ""}
@@ -509,12 +527,13 @@ def _replan(step, f: ghfacts.Facts, reason: str, words: str, login: str, trigger
     if new_body != body:
         step.gh.request("PATCH", f"/repos/{step.repo}/issues/{n}", {"body": new_body})
     by = f"{trigger}:{login}" if login else trigger
+    old_hash = plan_hash(secs_old) if issues.has_plan(body) else ""
     consumed = names.LABEL_GO_AHEAD in f.labels
     ghfacts.record(step.gh, step.repo, n, "replan",
                    f"A new plan is made ({words}). The earlier plan is kept under \"{HISTORY_SUMMARY}\""
                    + (f"; the `{names.LABEL_GO_AHEAD}` was for that plan, so it is taken off: a person reads the new "
                       "plan and gives the go-ahead again (or the start policy starts it)" if consumed else "") + ".",
-                   reason=reason, by=by)
+                   reason=reason, by=by, old=old_hash or None)
     for lab in (names.LABEL_GO_AHEAD, names.LABEL_NEEDS_HUMAN, names.LABEL_WAITING):
         if lab in f.labels:
             try:

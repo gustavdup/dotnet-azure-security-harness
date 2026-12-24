@@ -378,6 +378,10 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     if start:
         task.started_by = start.fields.get("by", "")
         task.started_at = iso(start.at)
+        # Wall time only (SI-13): from the last resume on a new plan a person approved, written with
+        # wall=reset (controller._start); attempts, rounds, spend and minutes count from the start.
+        reset = [r for r in recs if r.kind == "resume" and r.fields.get("wall") == "reset" and r.at > start.at]
+        task.wall_from = iso(reset[-1].at) if reset else task.started_at
     pr = find_pr(gh, repo, issue_number, issue, writers)
     f.pr = pr
     since = start.at if start else None

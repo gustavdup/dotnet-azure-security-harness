@@ -40,7 +40,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   wrote. The same people who may give the go-ahead may ask; anyone else gets a reply (one a day each)
   and a misuse row. Each comment counts once, so a re-run of an old run does nothing.
 - **Re-planning keeps the counts and the gates**: a task that had started resumes on its new plan
-  (attempts, review rounds, spend and wall time count on from the first start); only a go-ahead given
+  (attempts, review rounds, spend and minutes count on from the first start; wall time counts from
+  the resume only when a person's go-ahead after the published new plan starts it and the plan text
+  changed, so a re-plan that gives the same plan back, a policy start or a plain retry resets
+  nothing); only a go-ahead given
   after the new plan was published starts it; a scope record comment edited after the harness wrote
   it is not used; a go-ahead with the task pull request open carries on there with the current plan.
   `si-triage` now holds `pull-requests: read` (the re-plan step reads the task pull request).

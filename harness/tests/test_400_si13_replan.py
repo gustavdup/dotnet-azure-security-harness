@@ -756,3 +756,64 @@ def test_a_re_plan_days_after_the_first_start_starts_the_code_role():
     data = runner.code_data({"issue_number": n, "repo": W.REPO,
                              "issue": {"title": "t", "body": w.r["issues"][str(n)]["body"]}}, None)
     assert "(the new plan)" in json.dumps(data) and "(the old plan)" not in json.dumps(data)
+
+
+def _replan_and_resume(w, s, n, new_plan: str, stop=StopReason.NO_CHANGE.value):
+    controller.stop_task(w.fake, W.REPO, n, stop, settings=s, env=w.env)
+    w.fake.tick(3 * 86400)                               # well past wall_hours since the first start
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_command(n, at=w.fake.now()))["replanned"]
+    w.fake.tick(60)
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (new_plan, None)})
+    w.fake.tick(60)
+    _relabel(w, n)
+    return controller.decide(w.step(s), n)
+
+
+def test_wall_time_counts_from_the_resume_on_a_new_plan_a_person_approved():
+    from harnesslib.selfimprove import limits
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    w.record_spend(n, 1.5)
+    first = _facts(w, s, n).task.started_at
+    d = _replan_and_resume(w, s, n, NEW_PLAN)
+    assert d["start"] == "yes" and d["started_by"] == "go-ahead:lead"
+    f = _facts(w, s, n)
+    resume = [r for r in f.records if r.kind == "resume"][-1]
+    assert resume.fields.get("wall") == "reset" and f.task.wall_from == ghfacts.iso(resume.at)
+    assert f.task.started_at == first and f.task.usage.usd == pytest.approx(1.5)     # the rest counts on
+    lim = s.issue_limits(f.task.category)
+    assert limits.issue_stop(f.task, lim, w.step(s).now) is None
+    w.fake.tick((lim.wall_hours + 1) * 3600)
+    assert limits.issue_stop(_facts(w, s, n).task, lim, w.step(s).now) == StopReason.LIMIT_WALL_TIME.value
+
+
+def test_a_re_plan_that_gives_the_same_plan_back_resets_no_wall_time():
+    """Asking for a new plan again and again cannot move the wall limit: only a changed plan text does."""
+    from harnesslib.selfimprove import limits
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    d = _replan_and_resume(w, s, n, OLD_PLAN)
+    assert d["start"] == "yes"
+    f = _facts(w, s, n)
+    assert [r for r in f.records if r.kind == "resume"][-1].fields.get("wall") is None
+    assert f.task.wall_from == f.task.started_at
+    assert limits.issue_stop(f.task, s.issue_limits(f.task.category), w.step(s).now) == StopReason.LIMIT_WALL_TIME.value
+
+
+def test_a_plain_retry_by_a_go_ahead_resets_no_wall_time():
+    from harnesslib.selfimprove import limits
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    w.fake.tick(3 * 86400)
+    _relabel(w, n)
+    assert not replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and d["started_by"].startswith("retry:")
+    f = _facts(w, s, n)
+    assert f.task.wall_from == f.task.started_at
+    assert limits.issue_stop(f.task, s.issue_limits(f.task.category), w.step(s).now) == StopReason.LIMIT_WALL_TIME.value
