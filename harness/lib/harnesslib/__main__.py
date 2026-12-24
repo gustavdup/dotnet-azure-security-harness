@@ -664,15 +664,21 @@ def _base_tree_app(ref: str, raw: dict):
     return root, sln, list(data["test_globs"] or []), list(data["security_test_projects"] or [])
 
 
-def _tests_in(project_paths: list[str], files: list[str], read) -> set[str]:
-    """Class.Method of the test methods in the C# files under each project's folder."""
+def _tests_in(project_paths: list[str], files: list[str], read, compiled: bool = False, abstract: set | None = None) -> set[str]:
+    """Class.Method of the test methods in the C# files under each project's folder. compiled: only those
+    outside every #if block (what any build compiles; recheck of #325, S3). abstract: filled with the
+    abstract classes the files declare."""
+    from . import weaken
     dirs = {str(Path(p).parent).replace("\\", "/") for p in project_paths}
     out: set[str] = set()
     for f in files:
         if not f.lower().endswith(".cs") or "/bin/" in f or "/obj/" in f:
             continue
         if any(d == "." or f.startswith(d + "/") for d in dirs):
-            out |= scanners.test_names(read(f) or "")
+            text = read(f) or ""
+            out |= scanners.test_names(weaken._outside_conditionals(text) if compiled else text)  # noqa: SLF001
+            if abstract is not None:
+                abstract |= scanners.abstract_types(text)
     return out
 
 
@@ -684,11 +690,31 @@ def _allowed_removals(check: str) -> set[str]:
             and s.approved_by.strip().lower() != s.owner.strip().lower()}
 
 
-def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
+def _agent_pr() -> bool:
+    """True when this pull request is an agent's, by the same rule as HX-BOTPR (botpr.applies), from the
+    event values the workflow step passes in its own env: block (HARNESS_PR_AUTHOR, HARNESS_PR_AUTHOR_TYPE,
+    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS). Commit authors are not read here (no API call in the test
+    job); a person's pull request with agent commits is judged by HX-BOTPR."""
+    from . import botpr
+    author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
+    if not author or not _base():
+        return False
+    facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
+                          author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
+                          head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
+    return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
+def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
     """(removed projects, removed tests, kept tests) for one kind of test project, compared with the base
     commit (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the
-    source) are compared for the security tests only; a unit test may come and go, a unit test project
-    may not. kept: the base's security tests the pull request still has (each must run)."""
+    source) are compared for the security tests, and for the unit tests of an agent's pull request
+    (review of #325: the run is the judge of "a test deleted or skipped", whatever the syntax); a
+    person's unit test may come and go, a unit test project may not. kept: the base's tests the pull
+    request still has in its source (each must run, and a skip is not a pass), outside any #if block on
+    the base (a DEBUG-only test does not run in the gate's Release build, on the base either; recheck of
+    #325, S3), each mapped to True when its class is abstract on the base (it runs under a derived
+    class's name)."""
     ref = _base()
     raw = _base_app_raw()
     if not ref or raw is None:
@@ -709,12 +735,14 @@ def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
     head_names = {Path(p).stem.lower() for p in head_p}
     gone = sorted({Path(p).stem for p in base_p if Path(p).stem.lower() not in head_names} - allowed)
     tests: list[str] = []
-    kept: set[str] = set()
-    if kind == "security":
+    kept: dict[str, bool] = {}
+    if kind == "security" or _agent_pr():
         base_files = [f for f in _git("ls-tree", "-r", "--name-only", "-z", ref).stdout.decode().split("\0") if f]
         b_tests, h_tests = _tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read)
         tests = scanners.removed_tests(b_tests, h_tests, allowed)
-        kept = {t for t in b_tests & h_tests if t not in allowed}
+        abstract: set = set()
+        compiled = _tests_in(base_p, base_files, base_read, compiled=True, abstract=abstract)
+        kept = {t: t.rsplit(".", 1)[0] in abstract for t in sorted(compiled & h_tests) if t not in allowed}
     return gone, tests, kept
 
 
@@ -722,10 +750,15 @@ def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[s
     if not gone and not tests and not not_run:
         return o
     check = "PR-06-SEC" if kind == "security" else "PR-06"
-    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
-             + [(t, f"security test {t} is in the source but did not run") for t in not_run])
+    label = "security test" if kind == "security" else "unit test"
+    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"{label} {t} is gone") for t in tests]
+             + [(t, f"{label} {t} is in the source but did not run (if it does not run on the base commit either, a "
+                    "filter the repo already has for example, a person adds it to suppressions.yml)") for t in not_run])
     what = [x for _, x in items]
-    reason = "security_test_removed" if kind == "security" else "unit_test_project_removed"
+    # An agent's pull request that loses a unit test, or keeps it in the source where it no longer runs,
+    # is tests_fewer (review of #325); a removed unit test project stays unit_test_project_removed.
+    reason = ("security_test_removed" if kind == "security" else
+              "unit_test_project_removed" if gone else "tests_fewer")
     found = [{"file": None, "line": None, "rule": reason, "test": name,
               "message": f"{x} (the base commit has it). A removal needs an approved, dated {check} entry in "
                          "suppressions.yml (approved_by someone other than the owner)"} for name, x in items]
@@ -780,10 +813,14 @@ def cmd_parse_trx(a):
             security, unit = _test_projects()
             projects = security if a.projects == "security" else unit
             gone, tests, kept = _removed_tests(a.projects)
-            # A base security test still in the source must also run: a class made internal or a method
-            # behind #if stays in the source but leaves the run (matched by method name).
-            ran = scanners.trx_method_names(paths) if paths else set()
-            not_run = sorted(t for t in kept if t.rsplit(".", 1)[-1] not in ran) if ran else []
+            # A base test still in the source must also run: a class made internal or abstract, or a method
+            # behind #if, stays in the source but leaves the run. Matched as Class.Method (recheck of #325,
+            # M3); a test of a class abstract on the base runs under a derived class's name, so any class
+            # that ran the method counts for it.
+            ran = scanners.trx_class_methods(paths) if paths else set()
+            ran_methods = {r.rsplit(".", 1)[-1] for r in ran}
+            not_run = sorted(t for t, abstract in kept.items()
+                             if t not in ran and not (abstract and t.rsplit(".", 1)[-1] in ran_methods)) if ran else []
             if not projects:
                 o = scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
                                      detail=("no test project name matches app.yml security_test_projects"
