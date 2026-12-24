@@ -287,8 +287,9 @@ def decode_as(blob: bytes, codec: str) -> str:
 
 
 def codecs_for(blob: bytes, path: str = "") -> list[str]:
-    """The readings of a blob: the codec its BOM names, UTF-8 always, and UTF-16 when its NUL bytes
-    fall on alternate positions. [] for a file with a known binary extension."""
+    """The readings of a blob: the codec its BOM names, UTF-8 always, and UTF-16 or UTF-32 when its
+    NUL bytes say so. [] (binary) for a known binary extension or a sniffed binary of an unknown
+    kind; see no_text_reading for a text kind that reads as no text."""
     if is_binary_path(path):
         return []
     out = []
@@ -309,6 +310,29 @@ def codecs_for(blob: bytes, path: str = "") -> list[str]:
         out.append("utf-8")
     if not any(c.startswith("utf-16") for c in out):
         out += _utf16_codecs(blob)
+    if not any(c.startswith("utf-32") for c in out):
+        out += _utf32_codecs(blob)
+    return out
+
+
+def no_text_reading(blob: bytes, codecs_: list) -> bool:
+    """True when a non-empty blob has readings but none of them is text. Such a file is still
+    scanned in every reading (padding must not hide a character), and it also counts as a binary
+    file: a WARN line, and a hit in INT-PHRASES for an agent's pull request."""
+    return bool(blob) and bool(codecs_) and not any(_text_like(decode_as(blob, c)) for c in codecs_)
+
+
+def _utf32_codecs(blob: bytes) -> list[str]:
+    """utf-32-le and/or utf-32-be without a BOM: NUL bytes on three of every four positions and a
+    reading that is text."""
+    out = []
+    if len(blob) < 4 or b"\x00\x00" not in blob:
+        return out
+    quarter = max(1, len(blob) // 4)
+    for codec, lanes in (("utf-32-le", (2, 3)), ("utf-32-be", (0, 1))):
+        zeros = sum(blob[k::4].count(0) for k in lanes)
+        if zeros * 10 >= quarter * 2 * 8 and _text_like(blob[: len(blob) // 4 * 4].decode(codec, errors="replace")):
+            out.append(codec)
     return out
 
 
@@ -368,6 +392,7 @@ def scan_blob(path: str, base: bytes | None, head: bytes) -> FileResult:
         return res
     res.hits = _worst([added_line_hits(decode_as(base, c) if base is not None else None, decode_as(head, c), kind)
                        for c in codecs_])
+    res.binary = no_text_reading(head, codecs_)
     return res
 
 

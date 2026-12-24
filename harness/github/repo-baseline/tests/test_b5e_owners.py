@@ -251,8 +251,8 @@ class PlanTests(unittest.TestCase):
     def test_mf1_guard(self):
         cfg = cfg_with(["lead", "sec"])
         c = P.Context("o", "r", "private", "enterprise", "ghas", "main")
-        for ready, want in ((None, False), ({C.INTEGRITY_VERDICT: False, "Pin not older than the base": True}, False),
-                            ({C.INTEGRITY_VERDICT: True, "Pin not older than the base": True}, True)):
+        for ready, want in ((None, False), ({C.INTEGRITY_VERDICT: False, C.PIN_CHECK: True}, False),
+                            ({C.INTEGRITY_VERDICT: True, C.PIN_CHECK: True}, True)):
             c.integrity_ready = ready
             checks = [x["context"] for x in next(r for r in P.branch_ruleset_payload(cfg, c)["rules"]
                                                   if r["type"] == "required_status_checks")["parameters"]["required_status_checks"]]
@@ -301,7 +301,7 @@ class PlanTests(unittest.TestCase):
         cfg = cfg_with(["lead", "sec"])
         routes = {f"{B}/contents/.github/workflows/pr-gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
                   f"{B}/contents/.github/workflows/pin-check.yml?ref=main":
-                      codeowners_response(f"    name: {C.PIN_CHECK}\n")}
+                      codeowners_response("    uses: acme/harness/.github/workflows/pin-check.yml@" + "1" * 40 + "\n")}
         self.assertTrue(C.addon_fragment_local())
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
         self.assertEqual(ready, {C.INTEGRITY_VERDICT: True, C.PIN_CHECK: True})
@@ -311,6 +311,25 @@ class PlanTests(unittest.TestCase):
                 ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
         # No add-on: the Integrity verdict is never required; the core pin check still is.
         self.assertEqual(ready, {C.INTEGRITY_VERDICT: False, C.PIN_CHECK: True})
+
+    def test_pin_check_is_the_context_github_reports(self):
+        # A reusable workflow's check is "<caller job name> / <called job name>" (review: plan showed the
+        # pin check pending forever under the called job's name alone).
+        import yaml
+        root = Path(__file__).resolve().parents[4]          # the repo root
+        caller = yaml.safe_load((root / "harness" / "templates" / "caller" / "pin-check.yml").read_text())
+        called = yaml.safe_load((root / ".github" / "workflows" / "pin-check.yml").read_text())
+        (cjob,) = caller["jobs"].values()
+        (job,) = called["jobs"].values()
+        self.assertEqual(C.PIN_CHECK, f"{cjob['name']} / {job['name']}")
+        # the installed caller satisfies the readiness needle; a comment naming the check does not
+        self.assertIn(C.PIN_CALL, (root / "harness" / "templates" / "caller" / "pin-check.yml").read_text())
+        cfg = cfg_with(["lead", "sec"])
+        routes = {f"{B}/contents/.github/workflows/pr-gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
+                  f"{B}/contents/.github/workflows/pin-check.yml?ref=main":
+                      codeowners_response(f"# {C.PIN_CHECK}\n")}
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertFalse(ready[C.PIN_CHECK])
 
     def test_harness_repo_checks(self):
         cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")

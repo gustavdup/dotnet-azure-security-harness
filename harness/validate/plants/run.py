@@ -3,7 +3,7 @@
 check them against manifest.yml.
 
   run.py --tree <harness checkout> [--quick] [--suite gate,baseline,...] [--only a,b] [--jobs N]
-         [--work DIR] [--report FILE]
+         [--work DIR] [--report FILE] [--rows-out FILE|-]
 
 Suites:
   baseline  repo-baseline verify and apply against a recorded repo (fake gh)         about 2 min
@@ -21,6 +21,11 @@ Pass: every scenario in the manifest ran, every plant ended BLOCKED (or WARNED w
 ROW-WARN) and every control OK; the only
 other status allowed is the one a known issue in the manifest names. A scenario that did not run,
 or a name the manifest does not list, fails the run. Exit 0 on pass, 1 on fail.
+
+--rows-out (4.0.0-beta.5, the sentinel): every row as one TSV line `suite<TAB>name<TAB>status<TAB>detail`,
+in the order they ran, duplicates kept. `-` writes them to standard output instead, each line starting
+with `ROW<TAB>` (ROW_PREFIX), so the sentinel reads them from the sandbox's output and not from a file
+the code under test could write.
 """
 from __future__ import annotations
 
@@ -41,6 +46,14 @@ SCRIPTS = {"baseline": ["baseline.py"], "watch": ["watch1.py", "watch2.py", "wat
 # WARNED: gate.py prints it only for a scenario that declares ROW-WARN (found, warns inside a dated
 # window) and is counted apart from BLOCKED (3.3.1 F-12).
 GOOD = {"BLOCKED", "WARNED", "OK"}
+ROW_PREFIX = "ROW\t"
+
+
+def row_line(suite: str, name: str, status: str, detail: str) -> str:
+    """One --rows-out line: tabs and line breaks in any field become spaces; the detail is capped."""
+    def clean(s: str, cap: int) -> str:
+        return " ".join(str(s).replace("\t", " ").split())[:cap]
+    return "\t".join((clean(suite, 80), clean(name, 300), clean(status, 40), clean(detail, 400)))
 
 
 _SCRIPT = __import__("re").compile(r"^[a-z0-9_]+\.py$")
@@ -112,6 +125,8 @@ def main() -> int:
     ap.add_argument("--work", default="", help="scratch folder (default: a new temporary folder)")
     ap.add_argument("--source", default="", help="approved harness source for the gate plants (default: from the pinned image)")
     ap.add_argument("--report", default="", help="also write the summary to this file")
+    ap.add_argument("--rows-out", default="", help="write every row as TSV (suite, name, status, detail) to this file; "
+                                                   "- for standard output, each line prefixed ROW<TAB>")
     a = ap.parse_args()
     tree = Path(a.tree).resolve()
     manifest, scripts = load_manifest()
@@ -131,6 +146,7 @@ def main() -> int:
 
     before = tree_state()
     lines, failed = [], False
+    all_rows: list[str] = []
     for s in suites:
         t0 = time.time()
         expected = [str(n) for n in manifest["suites"][s]]
@@ -141,6 +157,7 @@ def main() -> int:
                 expected = names
         else:
             rows = [r for sc in scripts[s] for r in run_script(tree, sc, [], logs / f"{sc}.log")]
+        all_rows += [row_line(s, n, st, note) for n, st, note in rows]
         seen = {n: (st, note) for n, st, note in rows}
         counts: dict[str, int] = {}
         problems = []
@@ -174,6 +191,11 @@ def main() -> int:
     print(text)
     if a.report:
         Path(a.report).write_text(text + "\n")
+    if a.rows_out == "-":
+        sys.stdout.write("".join(f"{ROW_PREFIX}{r}\n" for r in all_rows))
+        sys.stdout.flush()
+    elif a.rows_out:
+        Path(a.rows_out).write_text("".join(f"{r}\n" for r in all_rows), encoding="utf-8")
     return 1 if failed else 0
 
 
