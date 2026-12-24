@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
-from ..integrity import phrases, pinject
+from .. import unicodeclass
 from . import providers, sanitize
 from .model import RISK, ROLE_OUTPUT_SCHEMA, TEXT_ROLES, Category, Role, RoleSpec, Signal
 from .providers import ProviderError, RoleCall, RoleOutput
@@ -101,18 +101,48 @@ def _strings(value, where: str):
         yield where, str(value)
 
 
-def outside_hit(items: dict) -> str:
-    """The first block-class hit in outside content as "<check id>: <code point or phrase id> in <item
-    kind>", or "". items: item kind -> value (strings, dicts and lists of them)."""
+# The phrase screen is the add-on's (INT-PHRASES), found by name, never imported by this core
+# module. When it is not installed, the screen fails closed: every call with text is refused
+# (injection_suspected), so a core-only copy never sends outside content to a model unscreened.
+PHRASE_SCREEN = "harnesslib.integrity.phrases"
+PHRASE_CHECK_ID = "INT-PHRASES"
+UNICODE_CHECK_ID = "INT-UNICODE"
+SCREEN_MISSING = f"{PHRASE_CHECK_ID}: the phrase screen ({PHRASE_SCREEN}) is not installed; nothing is sent"
+
+
+def phrase_screen():
+    """The add-on's phrase module, or None when it is not installed."""
+    import importlib
+    try:
+        return importlib.import_module(PHRASE_SCREEN)
+    except ModuleNotFoundError as exc:
+        if exc.name and PHRASE_SCREEN.startswith(exc.name):
+            return None
+        raise
+
+
+def _screen(items: dict, ids=None, suffix: str = "") -> str:
+    screen = phrase_screen()
     for kind, value in items.items():
         for where, s in _strings(value, kind):
-            hits = pinject.scan_outside(s)
+            hits = unicodeclass.scan_outside(s)
             if hits:
-                return f"{pinject.CHECK_ID}: {hits[0].name} in {where}"
-            found = phrases.scan_text(s)
-            if found:
-                return f"{phrases.CHECK_ID}: {found[0][0]} in {where}"
+                return f"{UNICODE_CHECK_ID}: {hits[0].name} in {where}{suffix}"
+            if not s.strip():
+                continue
+            if screen is None:
+                return SCREEN_MISSING                                      # fail closed
+            for pid, _ex in screen.scan_text(s):
+                if ids is None or pid in ids:
+                    return f"{PHRASE_CHECK_ID}: {pid} in {where}{suffix}"
     return ""
+
+
+def outside_hit(items: dict) -> str:
+    """The first block-class hit in outside content as "<check id>: <code point or phrase id> in <item
+    kind>", or "". items: item kind -> value (strings, dicts and lists of them). Without the add-on's
+    phrase screen, any text is a hit (fail closed)."""
+    return _screen(items)
 
 
 # Phrase ids that legitimate AI prose does not hit; "ai-approve" and "you-are-now" are left out (a
@@ -125,15 +155,7 @@ def ai_hidden_hit(items: dict) -> str:
     concerns, the plan given to review or code), or "": an always-block hidden character, or one of
     AI_TEXT_PHRASES. The plan role reads a checkout with tools (not screened), and its output reaches
     the code role before any pull request exists, so this is the screen for it."""
-    for kind, value in items.items():
-        for where, s in _strings(value, kind):
-            hits = pinject.scan_outside(s)
-            if hits:
-                return f"{pinject.CHECK_ID}: {hits[0].name} in {where} (AI-written)"
-            for pid, _ex in phrases.scan_text(s):
-                if pid in AI_TEXT_PHRASES:
-                    return f"{phrases.CHECK_ID}: {pid} in {where} (AI-written)"
-    return ""
+    return _screen(items, AI_TEXT_PHRASES, " (AI-written)")
 
 
 def issue_outside(issue) -> dict:
