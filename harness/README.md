@@ -1689,6 +1689,10 @@ repo `OWNER/APP`, cloned side by side.
    check never reports and holds every pull request. In a public repo GitHub blocks
    `pull_request_target` by default: allow it for `pin-check.yml` only (Settings > Actions > Policies).
    The strongest form is an organisation ruleset that requires the workflow from the harness repo.
+   With the Integrity add-on, `install-callers` also adds the `integrity` and `integrity-verdict` jobs
+   to `pr-gate.yml`. Once that caller is on the default branch, `repo-baseline plan --apply` adds the
+   second required check, "Integrity verdict" ([INTEGRITY.md](docs/INTEGRITY.md)). Not before: a
+   required check that never reports holds every pull request.
 6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>-<8-character hash>` (3.3.0; a credential made earlier keeps its name), and
