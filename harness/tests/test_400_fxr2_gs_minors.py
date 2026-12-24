@@ -11,7 +11,8 @@ from harnesslib import releasecheck as R
 
 
 def test_a_release_whose_self_improve_workflow_lost_its_pin_line_fails(repo):  # noqa: F811
-    assert R.MIN_PINNED == 6 and R.min_pinned("4.0.0") == R.min_pinned("4.0.0-beta.2") == 6
+    assert R.MIN_PINNED == 7 and R.min_pinned("4.0.0") == R.min_pinned("4.0.0-beta.5") == 7   # pin-check (FR12-3)
+    assert R.min_pinned("4.0.0-beta.2") == R.min_pinned("4.0.0-beta.4") == 6
     assert R.min_pinned("3.4.3") == 5      # older releases (still checked by HX-RELEASE) had five
     wf = repo / ".github" / "workflows" / "self-improve.yml"
     wf.write_text(wf.read_text().replace(" # harness-image\n", "\n"))
@@ -24,7 +25,7 @@ def test_a_release_whose_self_improve_workflow_lost_its_pin_line_fails(repo):  #
     git(repo, "commit", "-qam", "Release v4.0.0")
     git(repo, "tag", "v4.0.0")
     rows = run_verify(repo, "v4.0.0", Api(x))
-    assert outcomes(rows)["pins"] == "FAIL" and "only 5 workflows" in R.render(rows)
+    assert outcomes(rows)["pins"] == "FAIL" and "only 6 workflows" in R.render(rows)
 
 
 def test_beta_links_point_into_the_harness_at_the_beta_tag():
