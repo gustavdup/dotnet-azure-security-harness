@@ -74,7 +74,7 @@ TEXT_ROLES = ("create_issue", "review_issue", "plan", "review")
 _HOST = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
 _RESOURCE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _IPV4ISH = re.compile(r"^[0-9.]+$")
-UBUNTU = {"noble": "24.04", "jammy": "22.04"}
+UBUNTU = {"resolute": "26.04", "noble": "24.04", "jammy": "22.04"}
 
 # The one line the code role is told when the container holds its commands (_cli.render).
 CODE_FACT = ("Network: your commands run in a container whose only way out is the AI provider. Packages the "
@@ -225,7 +225,7 @@ def agent_runner(value: str, event: str) -> str:
 
 
 def agent_ubuntu(dockerfile: Path | None = None) -> str:
-    """The Ubuntu release the agent-base image pins (its tag ends with -noble: 24.04)."""
+    """The Ubuntu release the agent-base image pins (its tag ends with the codename, -resolute: 26.04)."""
     f = Path(dockerfile) if dockerfile else home() / AGENT_DOCKERFILE
     text = f.read_text(encoding="utf-8")
     m = re.search(r"^FROM\s+\S+:(?P<tag>[A-Za-z0-9._-]+)@sha256:[0-9a-f]{64}\s*$", text, re.M)
@@ -241,8 +241,8 @@ def release_problem(os_release: str, want: str) -> str:
     vals = dict(re.findall(r'^([A-Z_]+)="?([^"\n]*)"?$', os_release or "", re.M))
     got = vals.get("VERSION_ID", "")
     if vals.get("ID") != "ubuntu" or got != want:
-        return (f"runner is {vals.get('ID') or 'unknown'} {got or '?'}, agent image is Ubuntu {want}: update "
-                "harness/images/agent-base")
+        name = "Ubuntu" if vals.get("ID") == "ubuntu" else (vals.get("ID") or "unknown")
+        return f"runner is {name} {got or '?'}, agent image is {want}: update harness/images/agent-base"
     return ""
 
 

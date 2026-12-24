@@ -131,20 +131,20 @@ def test_agent_runner_refused(value, event):
 
 
 def test_agent_image_release_is_read_from_the_pin():
-    assert egress.agent_ubuntu() == "24.04"
+    assert egress.agent_ubuntu() == "26.04"   # 10.0-resolute: ubuntu-latest is 26.04
 
 
 def test_ubuntu_release_mismatch_fails_closed():
-    assert egress.release_problem('ID=ubuntu\nVERSION_ID="24.04"\n', "24.04") == ""
-    why = egress.release_problem('ID=ubuntu\nVERSION_ID="26.04"\n', "24.04")
-    assert "runner is ubuntu 26.04, agent image is Ubuntu 24.04: update harness/images/agent-base" in why
-    assert egress.release_problem('ID=debian\nVERSION_ID="12"\n', "24.04")
-    assert egress.release_problem("", "24.04")
+    assert egress.release_problem('ID=ubuntu\nVERSION_ID="26.04"\n', "26.04") == ""
+    why = egress.release_problem('ID=ubuntu\nVERSION_ID="24.04"\n', "26.04")
+    assert why == "runner is Ubuntu 24.04, agent image is 26.04: update harness/images/agent-base"
+    assert egress.release_problem('ID=debian\nVERSION_ID="12"\n', "26.04")
+    assert egress.release_problem("", "26.04")
 
 
 def test_up_refuses_a_release_mismatch_before_anything(tmp_path, monkeypatch):
     rel = tmp_path / "os-release"
-    rel.write_text('ID=ubuntu\nVERSION_ID="26.04"\n')
+    rel.write_text('ID=ubuntu\nVERSION_ID="22.04"\n')
     monkeypatch.setattr(egress, "_docker", lambda *a, **k: pytest.fail("no docker call before the release check"))
     assert egress.main(["up", "--state", str(tmp_path / "s"), "--role", "text", "--providers", "claude",
                         "--os-release", str(rel)]) == 3
@@ -181,7 +181,7 @@ def test_seccomp_is_dockers_default_plus_exactly_the_bubblewrap_rule():
 
 
 def _state(tmp_path, role="text", bwrap=False):
-    return {"prefix": "r1-1-si-code-7", "role": role, "image": "mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:" + "a" * 64,
+    return {"prefix": "r1-1-si-code-7", "role": role, "image": "mcr.microsoft.com/dotnet/sdk:10.0-resolute@sha256:" + "a" * 64,
             "seccomp": "/h/config/agent-seccomp.json", "bwrap": bwrap, "systempaths_unconfined": bwrap,
             "host_tools": [["/usr/bin/bwrap", "/usr/bin/bwrap"], ["/usr/bin/socat", "/usr/bin/socat"]] if bwrap else [],
             "uid": 1001, "gid": 118, "passwd": str(tmp_path / "passwd"), "group": str(tmp_path / "group"),
@@ -651,7 +651,7 @@ def test_job_images_list_the_agent_images():
     for j in AI_JOBS:
         assert set(V.JOB_IMAGES[j]) == {"agent-base", "egress-proxy"}
     pins = V.image_pins(HARNESS / "images")
-    assert pins["AGENT_BASE_IMAGE"].startswith("mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:")
+    assert pins["AGENT_BASE_IMAGE"].startswith("mcr.microsoft.com/dotnet/sdk:10.0-resolute@sha256:")
     assert pins["EGRESS_PROXY_IMAGE"].startswith("python:3.12-slim@sha256:")
     # agent-base is on mcr.microsoft.com (not mirrored); the proxy image is mirrored like the scanners.
     assert [r[0] for r in V.image_sources(HARNESS / "images", "ghcr.io/o/r/scanners", "si-code")] == ["EGRESS_PROXY_IMAGE"]

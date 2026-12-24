@@ -83,9 +83,9 @@ components:
       updated_by: docker-scanners, latest_from: { github_release: anchore/syft },
       advisories: { ecosystem: go, package: github.com/anchore/syft },
       reason: "Run by the release workflow only: the CycloneDX SBOM of the harness image (harness/README.md#releasing-the-harness)" }
-  - { id: agent-base, name: Self-improvement agent container (.NET SDK on Ubuntu 24.04), type: scanner-image,
+  - { id: agent-base, name: Self-improvement agent container (.NET SDK on Ubuntu 26.04), type: scanner-image,
       pinned_in: harness/images/agent-base/Dockerfile, updated_by: docker-scanners, latest_from: none,
-      reason: "The image the AI command line runs in (si-roles, si-code, si-review; egress.py). A floating tag (10.0-noble): Dependabot's docker job moves its digest. Its Ubuntu release must match the runner's (egress.py checks)" }
+      reason: "The image the AI command line runs in (si-roles, si-code, si-review; egress.py). A floating tag (10.0-resolute, Ubuntu 26.04, the release of ubuntu-latest): Dependabot's docker job moves its digest. Its Ubuntu release must match the runner's (egress.py checks)" }
   - { id: egress-proxy, name: Self-improvement egress proxy (Python), type: scanner-image,
       pinned_in: harness/images/egress-proxy/Dockerfile, updated_by: docker-scanners, latest_from: none,
       reason: "Runs harness/lib/harnesslib/selfimprove/egressproxy.py (standard library only), the agent container's one way out. Dependabot's docker job moves its digest" }

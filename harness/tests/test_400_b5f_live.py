@@ -88,7 +88,7 @@ def test_live_agent_container_reaches_only_the_allowed_host(tmp_path, monkeypatc
     monkeypatch.delenv("GITHUB_ENV", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     rel = tmp_path / "os-release"
-    rel.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+    rel.write_text(f'ID=ubuntu\nVERSION_ID="{egress.agent_ubuntu()}"\n')
     state_dir = tmp_path / "egress"
     cli = tmp_path / "cli" / "bin" / "probe"
     cli.parent.mkdir(parents=True)

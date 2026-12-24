@@ -1236,7 +1236,7 @@ jobs:
           case " $PROVIDERS " in *" claude "*|*" claude-subscription "*|*" foundry "*) npm install -g --no-fund --no-audit "$SI_CLAUDE_CLI" ;; esac
           case " $PROVIDERS " in *" copilot "*) npm install -g --no-fund --no-audit "$SI_COPILOT_CLI" ;; esac
       - # The code call sets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, and Claude Code then needs bubblewrap to
-        # isolate the commands it runs. Ubuntu 24.04 limits unprivileged user namespaces, which bubblewrap
+        # isolate the commands it runs. Ubuntu (24.04 and later) limits unprivileged user namespaces, which bubblewrap
         # uses; this throwaway runner allows them. A sandbox that still does not start stops the job here.
         name: Command sandbox for the code call (bubblewrap)
         if: contains(needs.si-switch.outputs.code_provider, 'claude') || contains(needs.si-switch.outputs.code_provider, 'foundry')

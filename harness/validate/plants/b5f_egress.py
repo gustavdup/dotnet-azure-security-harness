@@ -30,7 +30,7 @@ def row(name, status, why):
 
 def state(extra_tools=()):
     return {"prefix": "plant-1-si-code-1", "role": "code", "bwrap": True, "systempaths_unconfined": True,
-            "image": "mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:" + "0" * 64, "seccomp": "/h/agent-seccomp.json",
+            "image": "mcr.microsoft.com/dotnet/sdk:10.0-resolute@sha256:" + "0" * 64, "seccomp": "/h/agent-seccomp.json",
             "host_tools": [["/usr/bin/bwrap", "/usr/bin/bwrap"], ["/usr/bin/socat", "/usr/bin/socat"], *extra_tools],
             "uid": 1001, "gid": 118, "container_env": CFG["container_env"], "deps": {},
             "hosts": egress.allowlist(CFG, ["claude-subscription"])}
