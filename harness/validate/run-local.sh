@@ -168,7 +168,7 @@ echo "== PR-09 currency, WF-01, WF-02, HX-SUPPRESS"
 changed=(); base_ref=()
 if [ -n "$BASE" ]; then
   base_ref=(--base-ref "$(git -C "$REPO" rev-parse "$BASE")")
-  if git -C "$REPO" diff --name-only "$BASE...HEAD" | grep -qxF -- "$APP_GLOBAL_JSON"; then changed=(--changed); fi
+  if grep -qxF -- "$APP_GLOBAL_JSON" <<< "$(git -C "$REPO" diff --name-only "$BASE...HEAD")"; then changed=(--changed); fi
 fi
 h currency --check PR-09 ${changed[@]+"${changed[@]}"}
 h wf-guard ${base_ref[@]+"${base_ref[@]}"}

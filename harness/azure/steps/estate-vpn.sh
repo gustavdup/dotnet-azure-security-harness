@@ -71,7 +71,7 @@ vpn_validate() {
   # The function writes country NAMES (geo_info_from_ip_address has no codes): a list of two-letter
   # codes would make V-1 fire on every sign-in.
   v="$(get VPN_ALLOWED_COUNTRIES)"
-  if [ -n "$v" ] && printf '%s' "$v" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -Eqx '[A-Za-z]{2}'; then
+  if [ -n "$v" ] && grep -Eqx '[A-Za-z]{2}' <<< "$(tr ',' '\n' <<< "$v" | sed 's/^ *//; s/ *$//')"; then
     vpn_refuse "VPN_ALLOWED_COUNTRIES='$v' has a two-letter code. Write country names as HarnessSignin() writes them, for example 'United States,Canada' (VPN.md 'Settings')."
   fi
   v="$(get VPN_FORWARDER_MACHINE)"

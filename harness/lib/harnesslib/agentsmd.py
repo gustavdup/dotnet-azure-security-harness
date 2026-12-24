@@ -199,6 +199,13 @@ def targets(repo_root) -> list[str]:
     return out
 
 
+def fix_command(repo_root) -> str:
+    """The write command for this repo, with HARNESS_REPO_ROOT (review r13 M4: run from a harness clone's
+    harness/lib, the command otherwise writes the harness clone's own files)."""
+    import shlex
+    return f"HARNESS_REPO_ROOT={shlex.quote(str(Path(repo_root).resolve()))} python -m harnesslib agents-md --write"
+
+
 def stale(harness_home, repo_root) -> list[str]:
     """One plain line per instruction file whose block is missing or differs; [] when all are current."""
     root = Path(repo_root)
@@ -207,7 +214,7 @@ def stale(harness_home, repo_root) -> list[str]:
     for name in targets(root):
         p = root / name
         if not p.is_file():
-            out.append(f"{name}: missing (run python -m harnesslib agents-md --write)")
+            out.append(f"{name}: missing (run {fix_command(root)})")
             continue
         try:
             have = block_of(_read(p))
@@ -261,8 +268,8 @@ def main(a) -> int:
             if problems:
                 for line in problems:
                     print(f"{STALE}: {line}")
-                print("Fix: run python -m harnesslib agents-md --write and merge the change (a person's pull request: "
-                      "the files are agent-locked).")
+                print(f"Fix: from harnesslib's folder (harness/lib of a harness clone at the pinned release), run "
+                      f"{fix_command(root)} and merge the change (a person's pull request: the files are agent-locked).")
                 return 1
             print("agents-md: every block is current")
             return 0

@@ -349,7 +349,9 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
             if have != want:
                 diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
                 out.append(_P("wf-verdict-template", path, f"{path}:{jname}: verdict differs from the template job "
-                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job"))
+                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job: run "
+                              "install-callers --version X --apply (X: the release this caller pins) on this pull request's "
+                              "branch and push (a Dependabot pin bump moves only the pin, so fix it there before it merges)"))
     return out
 
 
