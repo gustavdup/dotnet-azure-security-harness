@@ -506,51 +506,135 @@ def _facts(w, s, n):
     return ghfacts.facts(w.fake, W.REPO, n, s, writers=w.step(s).writers)
 
 
-def _job_token_reads(cmd: str) -> bool:
-    """True when the self-improve command reaches a task facts read (ghfacts.facts, find_pr, task_pr):
-    GET /pulls, which a job token may do only with pull-requests read. Followed through the functions
-    of the command's own module (a static walk of the calls)."""
+# Calls the walk cannot resolve by name: the task facts reads (methods and helpers that read /pulls).
+_PULLS_READERS = ("facts", "find_pr", "task_pr")
+_SRC: dict = {}
+
+
+def _module(modname: str):
+    """(functions by name, module aliases, names imported from harnesslib modules) of one module."""
     import ast
     import importlib
     import inspect
+    if modname in _SRC:
+        return _SRC[modname]
+    try:
+        tree = ast.parse(inspect.getsource(importlib.import_module(modname)))
+    except Exception:  # noqa: BLE001 - not a module (a name imported from one)
+        _SRC[modname] = None
+        return None
+    funcs: dict = {}
+    for x in ast.walk(tree):
+        if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs.setdefault(x.name, x)
+    aliases, names_ = {}, {}
+    for x in ast.walk(tree):
+        if isinstance(x, ast.ImportFrom):
+            parts = modname.split(".")
+            src = (x.module or "") if x.level == 0 else ".".join(parts[:len(parts) - x.level] + ([x.module] if x.module else []))
+            if not src.startswith("harnesslib"):
+                continue
+            for a in x.names:
+                try:
+                    importlib.import_module(f"{src}.{a.name}")
+                    aliases[a.asname or a.name] = f"{src}.{a.name}"
+                except ImportError:
+                    names_[a.asname or a.name] = (src, a.name)
+        elif isinstance(x, ast.Import):
+            for a in x.names:
+                if a.name.startswith("harnesslib"):
+                    aliases[a.asname or a.name.split(".")[-1]] = a.name
+    _SRC[modname] = (funcs, aliases, names_)
+    return _SRC[modname]
+
+
+def _dynamic(modname: str, fn: str) -> list:
+    """Calls made through a table of module names: detect.run imports each detector (DETECTORS)."""
+    if (modname, fn) == ("harnesslib.selfimprove.detect", "run"):
+        from harnesslib.selfimprove import detect
+        return [(f"harnesslib.selfimprove.{m}", "detect") for m in detect.DETECTORS.values()]
+    return []
+
+
+def _job_token_reads(cmd: str) -> str:
+    """Where the self-improve command reads pull requests (GET /pulls, which a job token may do only with
+    pull-requests read), '' when it does not: a static walk of its calls across the harnesslib modules
+    it imports; a function whose text names `/pulls`, or a call to a task facts read, counts."""
+    import ast
     from harnesslib.selfimprove import cli
-    mod, fn = cli.SELF_IMPROVE[cmd][0], cli.SELF_IMPROVE[cmd][1]
-    tree = ast.parse(inspect.getsource(importlib.import_module(mod)))
-    funcs = {x.name: x for x in ast.walk(tree) if isinstance(x, ast.FunctionDef)}
-    seen, todo = set(), [fn]
+    todo, seen = [(cli.SELF_IMPROVE[cmd][0], cli.SELF_IMPROVE[cmd][1])], set()
     while todo:
-        name = todo.pop()
-        if name in seen or name not in funcs:
+        mod, name = todo.pop()
+        if (mod, name) in seen:
             continue
-        seen.add(name)
+        seen.add((mod, name))
+        todo += _dynamic(mod, name)
+        info = _module(mod)
+        if not info or name not in info[0]:
+            continue
+        funcs, aliases, names_ = info
+        if "/pulls" in ast.unparse(funcs[name]):
+            return f"{mod}.{name}"
         for node in ast.walk(funcs[name]):
-            if isinstance(node, ast.Call):
-                f = node.func
-                called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-                if called in ("facts", "find_pr", "task_pr"):
-                    return True
-                todo.append(called)
-    return False
+            if not isinstance(node, ast.Call):
+                continue
+            f = node.func
+            if isinstance(f, ast.Attribute):
+                if isinstance(f.value, ast.Name) and f.value.id in aliases:
+                    todo.append((aliases[f.value.id], f.attr))
+                elif f.attr in _PULLS_READERS:
+                    return f"{mod}.{name} calls .{f.attr}"
+                else:
+                    todo.append((mod, f.attr))
+            elif isinstance(f, ast.Name):
+                todo.append(names_.get(f.id, (mod, f.id)))
+    return ""
+
+
+def _job_token(job: dict, st: dict) -> bool:
+    env = {**(job.get("env") or {}), **(st.get("env") or {})}
+    token = str(env.get("GH_API_TOKEN") or env.get("GH_TOKEN") or "github.token")
+    return "github.token" in token or "GITHUB_TOKEN" in token
 
 
 def test_every_job_whose_job_token_reads_the_task_facts_may_read_pull_requests():
-    """A job token gets only the permissions its job lists: a step that reads the task pull request
-    with it needs pull-requests read (in a private repository GitHub refuses the read otherwise, and the
-    job fails). The App token's steps are judged by the App's own permissions."""
+    """A job token gets only the permissions its job lists: a step that reads pull requests with it needs
+    pull-requests read (in a private repository GitHub refuses the read otherwise, and the job fails). Read
+    through the self-improve commands a step runs (and the modules they call into) and through the
+    bin/si-*.sh scripts it runs (`gh api .../pulls`, and the commands they run in turn). The App token's
+    steps (si-push, si-rollback, secret-alerts) are judged by the App's own permissions."""
     import re
     wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
     checked = []
     for name, job in wf["jobs"].items():
         perm = (job.get("permissions") or {}).get("pull-requests")
         for st in job.get("steps") or []:
-            token = str((st.get("env") or {}).get("GH_API_TOKEN") or (job.get("env") or {}).get("GH_API_TOKEN") or "github.token")
-            if "github.token" not in token and "GITHUB_TOKEN" not in token:
+            if not _job_token(job, st):
                 continue
-            for cmd in re.findall(r"harnesslib self-improve ([a-z-]+)", str(st.get("run") or "")):
-                if _job_token_reads(cmd):
+            run = str(st.get("run") or "")
+            scripts = re.findall(r"bin/(si-[a-z-]+\.sh)", run)
+            text = run + "".join((ROOT / "harness/bin" / sh).read_text() for sh in scripts)
+            for sh in scripts:
+                if re.search(r"gh api[^\n]*/pulls", (ROOT / "harness/bin" / sh).read_text()):
+                    checked.append((name, sh))
+                    assert perm in ("read", "write"), f"{name}: {sh} reads pull requests with the job token"
+            for cmd in sorted(set(re.findall(r"harnesslib self-improve ([a-z-]+)", text))):
+                where = _job_token_reads(cmd)
+                if where:
                     checked.append((name, cmd))
-                    assert perm in ("read", "write"), f"{name}: `self-improve {cmd}` reads pull requests with the job token"
-    assert ("si-triage", "replan") in checked and ("si-decide", "decide") in checked
+                    assert perm in ("read", "write"), f"{name}: `self-improve {cmd}` reads pull requests with the job token ({where})"
+    for must in [("si-triage", "replan"), ("si-decide", "decide"), ("si-health", "health"), ("si-health", "status"),
+                 ("si-report", "lessons"), ("si-outcome", "outcome"), ("si-detect", "detect"),
+                 ("si-detect", "si-dependabot.sh"), ("si-code", "si-parent.sh")]:
+        assert must in checked, f"the walk no longer sees {must}"
+
+
+def test_the_permissions_walk_follows_calls_into_other_modules():
+    """The walk sees a /pulls read in another module (limits.counters from status), a detector reached
+    through the DETECTORS table, and finds none in a command that reads no pull request."""
+    assert _job_token_reads("status").startswith("harnesslib.selfimprove.")
+    assert "detect_dependabot" in _job_token_reads("detect")
+    assert _job_token_reads("switch") == ""
 
 
 @pytest.mark.parametrize("stop", [StopReason.LIMIT_ATTEMPTS.value, StopReason.CHECK_WEAKENED.value,
@@ -689,6 +773,13 @@ def test_an_edited_scope_record_never_changes_the_scope():
     # A write collaborator edits the bot's comment (GitHub allows it; the author stays the bot).
     w.as_("dev").request("PATCH", f"/repos/{W.REPO}/issues/comments/{rec.comment_id}",
                          {"body": c["body"].split("```json")[0] + '```json\n["src/**", ".github/workflows/**", "harness/**"]\n```'})
+    w.fake.tick(60)
+    _relabel(w, n)
+    # An edited harness record stops the task first (R2), naming the comment; the go-ahead given after
+    # that stop then re-plans, and the edited record still never changes the scope.
+    out = replan.run(w.step(s), n, _event_go_ahead(n))
+    assert not out["replanned"] and out["stop_reason"] == StopReason.RECORD_EDITED.value
+    assert any(f"comment {rec.comment_id}" in x for x in w.comments(n))
     w.fake.tick(60)
     _relabel(w, n)
     out = replan.run(w.step(s), n, _event_go_ahead(n))

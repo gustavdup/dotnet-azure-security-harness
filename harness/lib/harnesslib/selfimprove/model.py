@@ -117,6 +117,7 @@ class StopReason(str, Enum):
     READY_REFUSED = "ready_refused"            # GitHub refused to mark the pull request ready, or put it back to draft
     WORKFLOW_NOT_GREEN = "workflow_not_green"  # a workflow the pull request changes has no green run of its own on the head (SEC6-3 B3)
     NO_PLAN = "no_plan"                        # before the start: the issue has no plan (the plan role gave none, or its job failed; SI-8)
+    RECORD_EDITED = "record_edited"            # a harness record comment was edited after the harness wrote it (R2): not trusted
 
 
 class WaitReason(str, Enum):

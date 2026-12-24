@@ -56,6 +56,23 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
+  write access can edit the harness bot's record comments on a task issue (the author stays the bot)
+  and so add `wall=reset` to a resume, forge a re-plan's old plan hash, or turn a usage or other bot
+  comment into a start or re-plan that cleared a limit stop and zeroed the spend. A record comment
+  edited after the harness wrote it now never lowers a limit or lifts a stop: an edited start, resume,
+  re-plan, ready, plan or Dependabot record resets and unlocks nothing, an edited stop stays a stop, and
+  the task stops with the new reason `record_edited` (needs a person; the stop links each edited
+  comment, the push job pushes nothing). A stop in effect before it still holds after it; otherwise a
+  go-ahead given after it retries, within the per-issue limits. An edited start still counts as an
+  automatic start in the global counters, and an edited outcome record does not count. A re-plan
+  because a started task's plan section was emptied (`no_plan`) never resets the wall time, and the
+  wall reset compares the new plan with the last `plan` record's hash. The Harness health dashboard
+  knows the new reason (redeploy the dashboards).
+- **The self-improve permissions test follows every pull request read**: it now walks the calls of each
+  self-improve command across the harness modules it calls into (and the detectors), and reads the
+  `bin/si-*.sh` scripts a job runs, so a job that reads `/pulls` with its job token without
+  `pull-requests: read` fails the test. Every job holds the permission today.
 - **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769); a file-name finding (a `.pfx`) counts once across the scans and copies.
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
   `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base

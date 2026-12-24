@@ -28,6 +28,16 @@ harness App's bot login). A person or an agent writing the same marker changes n
                                                           it clears the stop before it
     scope   key (paths in the text)                       the detector's scope for a task that already started
 
+Edited records (R2). GitHub lets anyone with write access edit a comment, and its author stays the
+bot, so a record comment whose updated_at differs from its created_at is not trusted (trusted()): it
+never lowers a limit or lifts a stop. An edited start, resume, replan, ready, plan or dependabot record
+counts as absent for what it would reset or unlock (an edited start stays only when it is the task's one
+start, so the task still counts as started and keeps its count); an edited stop stays a stop
+(reason record_edited); an edited usage, attempt, review, confirm, done, wait or scope record keeps
+its place (its original figures cannot be read back from GitHub). Until a stop with reason
+record_edited is recorded after the edit, the task counts as stopped with that reason (facts()); the
+controller writes that stop naming the comments, and a person's go-ahead given after it retries.
+
 Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
 pull request with a finished gate run, minutes are run durations, wall time starts at the start
 record. Spend comes from the usage records (the provider's figures).
@@ -97,6 +107,9 @@ class Record:
     at: datetime
     comment_id: int = 0
     edited: bool = False        # the comment was edited after it was written (updated_at differs)
+    updated: datetime | None = None   # the comment's updated_at
+    acked: bool = False         # edited, and a record_edited stop was recorded after the edit (trusted())
+    was: str = ""               # an edited record turned to kind "edited": the kind its text names now
 
 
 def marker(kind: str, **fields) -> str:
@@ -114,8 +127,17 @@ def parse_marker(body: str) -> tuple[str, dict] | None:
     return m.group(1), dict(_FIELD.findall(m.group(2)))
 
 
+RECORD_EDITED = "record_edited"     # model.StopReason.RECORD_EDITED
+EDITED_KIND = "edited"              # an edited record that counts as absent (never written, never in KINDS)
+# Kinds an edited record keeps: its presence only adds to a count or holds work back. Every other kind
+# (start when it is not the one start, resume, replan, ready, plan, dependabot) would reset a count or
+# unlock a step, so an edited one counts as absent.
+EDITED_KEEP = ("usage", "attempt", "review", "confirm", "done", "wait", "scope", "stop")
+
+
 def records(gh, repo: str, issue_number: int, writers=None) -> list[Record]:
-    """The harness's own records on the issue, oldest first. Comments by anyone else are ignored."""
+    """The harness's own records on the issue, oldest first, as trusted() reads them. Comments by
+    anyone else are ignored."""
     writers = writer_logins() if writers is None else writers
     out = []
     for c in gh.paginate(f"/repos/{repo}/issues/{issue_number}/comments"):
@@ -124,9 +146,39 @@ def records(gh, repo: str, issue_number: int, writers=None) -> list[Record]:
         parsed = parse_marker(c.get("body", ""))
         if parsed:
             edited = bool(c.get("updated_at")) and str(c.get("updated_at")) != str(c.get("created_at") or "")
-            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0),
-                              edited))
+            at = parse_time(c.get("created_at")) or utcnow()
+            out.append(Record(parsed[0], parsed[1], at, int(c.get("id") or 0), edited,
+                              parse_time(c.get("updated_at")) or at))
+    return trusted(out)
+
+
+def trusted(recs: list[Record]) -> list[Record]:
+    """The records with every edited one made harmless (module docstring, "Edited records"): it never
+    lowers a limit or lifts a stop. An edited record is acked when a stop with reason record_edited,
+    itself not edited, was recorded at or after the edit."""
+    acks = [r.at for r in recs if r.kind == "stop" and not r.edited and r.fields.get("reason") == RECORD_EDITED]
+    ack = max(acks) if acks else None
+    one_start = not any(r.kind == "start" and not r.edited for r in recs)
+    out = []
+    for r in recs:
+        if r.edited:
+            r.acked = ack is not None and (r.updated or r.at) <= ack
+            if r.kind == "stop":
+                r.fields = dict(r.fields, reason=RECORD_EDITED)     # still a stop; only a person lifts it
+            elif r.kind == "start" and one_start:
+                # The task's one start: it still started (a fresh start would zero the count), never by policy
+                # alone (the global counters count it as an automatic start all the same).
+                r.fields = dict(r.fields, by=EDITED_KIND)
+                one_start = False
+            elif r.kind not in EDITED_KEEP:
+                r.was, r.kind = r.kind, EDITED_KIND
+        out.append(r)
     return out
+
+
+def unacked(recs: list[Record]) -> list[Record]:
+    """The edited records no record_edited stop came after yet: the task stops for them."""
+    return [r for r in recs if r.edited and not r.acked]
 
 
 def record(gh, repo: str, issue_number: int, kind: str, text: str = "", **fields) -> None:
@@ -356,6 +408,7 @@ class Facts:
     category_trusted: bool = False
     is_task: bool = False
     labels: list = field(default_factory=list)
+    edited: list = field(default_factory=list)      # unacked(records): the task stops with record_edited
 
     @property
     def started(self) -> Record | None:
@@ -395,14 +448,40 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     use.minutes += sum(run_minutes(r) for r in f.runs if since is None or (parse_time(r.get("created_at")) or since) >= since)
     task.usage = use
 
-    stop = last(recs, "stop", "start", "resume", "replan")       # a re-plan clears the stop before it
-    if stop and stop.kind == "stop":
-        task.stop_reason = stop.fields.get("reason", "")
+    task.stop_reason = stop_in_effect(recs)
     wait = last(recs, "wait", "start", "resume")
     if wait and wait.kind == "wait" and names.LABEL_WAITING in labels:
         task.wait_reason = wait.fields.get("reason", "")
     task.state = _state(issue, labels, pr, recs)
+    f.edited = unacked(recs)
+    if f.edited:
+        # An edited record that no record_edited stop came after: stopped, whatever the other records say.
+        task.stop_reason, task.state = RECORD_EDITED, TaskState.NEEDS_HUMAN.value
     return f
+
+
+def stop_in_effect(recs: list[Record]) -> str:
+    """The reason of the stop in effect ('' when none); see stop_record."""
+    stop = stop_record(recs)
+    return str(stop.fields.get("reason", "")) if stop is not None else ""
+
+
+def stop_record(recs: list[Record]) -> Record | None:
+    """The stop in effect (None when none): the last stop with no start, resume or re-plan after it (a
+    re-plan clears the stop before it). A record_edited stop (R2) never lifts the stop it came after:
+    when another stop was in effect before it, that one holds (a person lifts it as that stop is lifted:
+    a raise label for a limit, a go-ahead for a retryable stop)."""
+    chain = ("stop", "start", "resume", "replan")
+    i = len(recs)
+    found = None
+    while True:
+        stop = last(recs[:i], *chain)
+        if stop is None or stop.kind != "stop":
+            return found
+        if stop.fields.get("reason") != RECORD_EDITED or stop.edited:
+            return stop
+        found = stop
+        i = next(k for k, r in enumerate(recs) if r is stop)
 
 
 def _state(issue: dict, labels: list, pr: dict | None, recs: list) -> str:

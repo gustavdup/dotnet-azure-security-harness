@@ -116,6 +116,8 @@ def records(gh, repo: str, number: int, writers) -> list[tuple[str, dict]]:
     for c in gh.paginate(f"/repos/{repo}/issues/{int(number)}/comments"):
         if str((c.get("user") or {}).get("login", "")) not in writers:
             continue
+        if c.get("updated_at") and str(c.get("updated_at")) != str(c.get("created_at") or ""):
+            continue        # edited after the harness wrote it (R2): not the harness's record any more
         parsed = parse_marker(c.get("body", ""))
         if parsed:
             out.append(parsed)

@@ -298,6 +298,9 @@ STOP_WORDS = {
                                  "makes a new plan first (a plan a person wrote is retried as it is)"),
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
     StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
+    StopReason.RECORD_EDITED.value: ("a harness record comment on this issue was edited after the harness wrote it (anyone "
+                                     "with write access can edit a comment and its author stays the harness), so the "
+                                     "records are not trusted for the limits; a person checks the comments named below"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
 }
@@ -338,6 +341,22 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     _status(step, task, [f"Stopped: {words}" + (f" ({numbers})" if numbers else "")])
     step.row(Stage.STOP.value, "stopped", reason, task)
     step.row(Stage.HANDOFF.value, "ok", reason, task)
+
+
+def edited_stop(step: Step, f: ghfacts.Facts, out: dict) -> bool:
+    """True (and stopped) when a harness record comment on the task was edited after the harness wrote it
+    and no record_edited stop came after the edit (R2, ghfacts.trusted): the stop names each comment."""
+    if not f.is_task or not f.edited:
+        return False
+    n = f.task.issue_number
+    details = []
+    for r in f.edited[:MAX_FAILURE_LINES]:
+        when = ghfacts.iso(r.updated) if r.updated else "unknown"
+        details.append(f"- comment {r.comment_id} (https://github.com/{step.repo}/issues/{n}#issuecomment-{r.comment_id}): "
+                       f"its marker now says kind `{r.was or r.kind}`; edited at {when}, written at {ghfacts.iso(r.at)}")
+    _stop(step, f, out, StopReason.RECORD_EDITED.value,
+          f"{len(f.edited)} record comment{'s' if len(f.edited) != 1 else ''} edited", details)
+    return True
 
 
 def stop_task(gh, repo: str, issue_number: int, reason: str, details: list | None = None, settings=None,
@@ -692,6 +711,9 @@ def _decide(step: Step, n: int, out: dict) -> None:
                       if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central()
                       else "issue only: a person makes this change; nothing starts")
         return
+    if edited_stop(step, f, out):
+        out["start"] = "no"
+        return
     if task.state == TaskState.NEEDS_HUMAN.value or (task.stop_reason and names.LABEL_WORKING not in f.labels):
         # Stopped: the stop record decides, not the needs-human label (anyone with triage access can
         # take a label off; that never turns a stop into a fresh start).
@@ -858,8 +880,11 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Stops a person can retry with a new go-ahead (added after the stop): the AI call failed or was
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
+# An edited record (R2) too: a person checks the comments the stop names; the edited records then stay
+# harmless (ghfacts.trusted), so the go-ahead resumes with the counts they cannot lower.
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value,
+                     StopReason.RECORD_EDITED.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -949,6 +974,13 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
     if not issues.has_plan(f.issue.get("body") or ""):
         out.update(why="stopped: the issue has no plan", stop_reason=f.task.stop_reason)
         return True
+    if f.task.stop_reason == StopReason.RECORD_EDITED.value:
+        # The counts an edit could not lower still hold (R2): a limit reached means no retry.
+        still = limits.issue_stop(f.task, step.limits_for(f), step.now)
+        if still:
+            out.update(why=f"stopped; the limits are reached: {limits.explain_stop(still, f.task, step.limits_for(f))}",
+                       stop_reason=still)
+            return True
     if _plan_not_read(step, f, out):
         return True
     _start(step, f, f"retry:{ga.by}", out, kind="resume")
@@ -1163,6 +1195,8 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     out.update(issue_number=n, pr_number=int(pr["number"]), head_sha=sha, attempt=task.attempts)
     if not f.is_task or f.pr is None or int(f.pr["number"]) != int(pr["number"]):
         out["why"] = "the pull request does not belong to a harness task"
+        return
+    if edited_stop(step, f, out):
         return
     if task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value) or f.pr.get("state") != "open":
         out["why"] = f"the task is {task.state}; nothing to do"
@@ -1447,6 +1481,13 @@ def head_green(step: Step, f: ghfacts.Facts) -> bool:
 def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     f = step.facts(n)
     task = f.task
+    if f.is_task and f.edited:
+        # What the review used is recorded all the same (it was spent), then the task stops (R2).
+        _review, usage = parse_review(raw)
+        if usage is not None:
+            ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
+        edited_stop(step, f, out)
+        return
     if not f.is_task or f.pr is None or f.pr.get("state") != "open" or \
             task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value):
         out["why"] = f"nothing to review: the task is {task.state}"

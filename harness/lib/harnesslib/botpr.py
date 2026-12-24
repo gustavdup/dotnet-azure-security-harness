@@ -1051,7 +1051,7 @@ def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> P
         enabled = (settings.categories.get(facts.category) or {}).get("enabled", True)
         policy_ok = settings.start == "always" or (settings.start == "low-risk" and low)
         # Started by the policy only when the harness recorded that start (SI-13), not derived from labels.
-        recorded = any(r.kind == "start" and r.fields.get("by") == "policy"
+        recorded = any(r.kind == "start" and r.fields.get("by") == "policy" and not r.edited
                        for r in ghfacts.records(gh, repo, n, writers))
         # The settings must have self-improvement enabled too (GATE-13). The master switch is not read
         # here: the start record exists only because the controller ran with it on.

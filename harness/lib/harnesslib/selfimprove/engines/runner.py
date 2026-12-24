@@ -407,6 +407,9 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
     from .. import ghfacts
     labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
     recs = ghfacts.records(gh, repo, int(issue_number), _writers(env))
+    if ghfacts.unacked(recs):
+        # A harness record comment was edited after it was written (R2): not trusted, nothing is pushed.
+        raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written")
     newest = ghfacts.last(recs, "start", "resume", "stop", "done")
     if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
         state = newest.kind if newest else "no start record"
@@ -1229,7 +1232,7 @@ def _usage_once(gh, repo: str, issue_number: int, meta: dict) -> bool:
         want = {"usd": f"{u.usd:.4f}", "tokens_in": str(int(u.tokens_in)), "tokens_out": str(int(u.tokens_out)),
                 "role": "code", "attempt": str(attempt)}
         for r in ghfacts.records(gh, repo, issue_number, _writers(os.environ)):
-            if r.kind == "usage" and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
+            if r.kind == "usage" and not r.edited and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
                 return False
         ghfacts.record_usage(gh, repo, issue_number, u, "code", attempt)
         return True

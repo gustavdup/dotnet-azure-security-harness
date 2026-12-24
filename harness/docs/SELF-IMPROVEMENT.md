@@ -391,8 +391,12 @@ the stop), `ready_refused` (GitHub refused to mark the pull request ready or put
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
-SEC6-3). What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
+SEC6-3), `record_edited` (a harness record comment on the issue was edited after the harness wrote it;
+the stop names each comment, see section 7, "Edited harness comments are not trusted"). What a person
+does next: raise a limit with a raise label, give a new
+go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked`, `switched_off` or
+`record_edited` (added after the stop; for `record_edited`, check each named comment's edit history on
+GitHub first), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
@@ -518,10 +522,11 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
    started before resumes: its attempts, review rounds, spend and minutes count on from the first
    start, as for a retry. Wall time (`wall_hours`) counts from this resume, but only when a person's
    go-ahead given after the new plan was published starts it and the new plan's text differs from
-   the plan it replaced (the `replan` record keeps the old plan's hash; the `resume` record then says
-   `wall=reset`). A re-plan that gives the same plan back, a start by the start policy and a plain
-   retry by a go-ahead (no re-plan) reset nothing, so asking for new plans again and again cannot
-   move the wall limit.
+   the plan it replaced (the hash in the last `plan` record before the re-plan, else the one the
+   `replan` record keeps; the `resume` record then says `wall=reset`). A re-plan that gives the same
+   plan back, a re-plan because the plan section was emptied (`no_plan`), a start by the start policy
+   and a plain retry by a go-ahead (no re-plan) reset nothing, so asking for new plans again and again
+   cannot move the wall limit. An edited `replan` or `plan` record counts as absent (section 7).
 
 Nothing is re-planned while work runs or a task pull request is open: a go-ahead then carries on in
 the pull request with the plan it has (as before), and for a new plan a person closes the pull
@@ -586,6 +591,22 @@ quarantined test only.
   The file must be plain ASCII with no coding comment, since pip re-reads a file in the encoding a
   coding comment names. The locked `harness/bin/req-check.sh` applies the same rules before every
   `pip install -r` in the harness workflows and in `setup-job.sh`.
+- **Edited harness comments are not trusted.** The task's state (starts, resumes, re-plans, stops,
+  spend, attempts, reviews) lives in the harness bot's record comments on the task issue. Anyone with
+  write access can edit a comment, and its author stays the bot, so a record comment whose
+  `updated_at` differs from its `created_at` is never trusted to lower a limit or lift a stop: an
+  edited start, resume or re-plan resets nothing (spend, attempts, wall time and the stop before it
+  hold; an edited start that is the task's only start still counts as started, and as an automatic
+  start for the global counters), an edited stop stays a stop, an edited ready, plan or Dependabot
+  record counts as absent, and an edited usage, attempt or review record keeps its place (GitHub's API
+  does not give the original text back). Until a `record_edited` stop is recorded after the edit, the
+  task counts as stopped: the next step writes that stop with a link to each edited comment, labels
+  `harness-needs-human`, and the push job pushes nothing. A stop that was in effect before it (a limit,
+  a security stop) still holds after it; otherwise a go-ahead given after it retries, and a retry
+  still meets the per-issue limits the counts show. The same rule keeps an edited outcome record and
+  an edited scope record from counting. A re-plan because the plan section of a started task was
+  emptied (reason `no_plan`) never resets the wall time either. Not covered: a deleted record comment
+  (GitHub keeps no trace of it in the comments API).
 - **What ships in the harness image** is decided by the locked Dockerfile and ignore files
   (`.dockerignore`, `*.dockerignore`, every Dockerfile in the harness repo are agent-locked), and the
   release (and the gate's image build) compares the built image with the source tree: exactly the
