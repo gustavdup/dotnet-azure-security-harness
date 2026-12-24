@@ -1427,7 +1427,10 @@ own reusable workflows and pinned third-party ones are not affected. Exactly one
 job id `verdict` or the name "Final verdict" (or the old name `verdict`), the caller's, and a job
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
-compares the pinned release with the latest release. Every dashboard row carries the harness
+compares the pinned release with the latest release. A harness pin older than the base commit's pin
+of the same harness workflow (release order) fails WF-01 (`wf-harness-downgrade`, 4.0.0-beta.5).
+Because a pull request's gate runs from its own caller, an older release's gate would not know that
+rule: the pin check (`pin-check.yml`, below) refuses the downgrade from the base branch. Every dashboard row carries the harness
 version and source, for example `4.0.0-beta.4 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
@@ -1670,6 +1673,17 @@ repo `OWNER/APP`, cloned side by side.
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
    python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
    ```
+   Once the callers are merged to the default branch, make the pin check required too: add
+   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
+   `branch_ruleset.required_status_checks` and apply again. Its caller `pin-check.yml` runs on
+   `pull_request_target`, so GitHub takes the caller and its pin from the default branch: a pull request
+   cannot move the harness back to an older release (whose gate would judge it) by editing its own
+   callers. It reads the workflow files of the pull request's merge commit through the API and never
+   checks out its code. An intentional rollback: a pull request opened by a person, with the label
+   `harness-pin-rollback`, whose latest commit someone else with write access approved. Required before the caller is on the default branch, the
+   check never reports and holds every pull request. In a public repo GitHub blocks
+   `pull_request_target` by default: allow it for `pin-check.yml` only (Settings > Actions > Policies).
+   The strongest form is an organisation ruleset that requires the workflow from the harness repo.
 6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>-<8-character hash>` (3.3.0; a credential made earlier keeps its name), and

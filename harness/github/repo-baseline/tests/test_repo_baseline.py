@@ -343,7 +343,8 @@ class LabelTests(unittest.TestCase):
                                          "label": [{"name": "nuget", "color": "#004880", "description": "NuGet"},
                                                    {"name": "security", "color": "b60205"}]}}, DEPENDABOT)
         req = {x["name"]: x for x in cfg["labels"]["required"]}
-        self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images"})
+        self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images",
+                                         "harness-pin-rollback"})   # FR12-3: the harness's own label
         self.assertEqual(req["nuget"]["color"], "004880")
         self.assertEqual(req["npm"]["color"], "ededed")
 
@@ -366,9 +367,9 @@ class LabelTests(unittest.TestCase):
         ex = PL.Existing(labels={"dependencies", "nuget"})
         steps = PL.build_plan(cfg, ctx(), ex)
         posts = [s.body["name"] for s in steps if s.kind == "write" and s.path.endswith("/labels")]
-        self.assertEqual(posts, ["npm", "scanner-images"])
+        self.assertEqual(posts, ["harness-pin-rollback", "npm", "scanner-images"])
         offline = [s for s in PL.build_plan(cfg, ctx()) if s.kind == "write" and s.path.endswith("/labels")]
-        self.assertEqual(len(offline), 4)
+        self.assertEqual(len(offline), 5)
 
     def test_verify_fails_on_missing_label(self):
         cfg = base_cfg(tier="ghas", plan="enterprise")

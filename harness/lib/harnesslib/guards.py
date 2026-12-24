@@ -153,7 +153,7 @@ def _on(doc: dict):
 
 
 HARNESS_WORKFLOWS = ("pr-gate.yml", "repo-nightly.yml", "repo-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
-                     "full-scan.yml", "self-improve.yml")
+                     "full-scan.yml", "self-improve.yml", "pin-check.yml")
 HARNESS_INPUTS = ("settings-dir", "harness-image")
 
 
@@ -285,6 +285,7 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
         problems.append(_P("wf-harness-missing", ".github/workflows",
                            f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit"))
     problems += verdict_problems(gate_calls, verdicts, verdict_template)
+    problems += pin_check_caller_problems(files, source)
     return problems
 
 
@@ -408,16 +409,17 @@ class ReleaseLookupFailed(Exception):
 RELEASE_TOKEN_ENV = "HARNESS_RELEASE_TOKEN"
 
 
-def _release_lookup():
+def _release_lookup(harness: bool = True):
     """The GitHub lookup for WF-01's release-pin check: the live API, or offline (the plants'
     simulated gate, HARNESS_SI_FAKEGH set) the fake GitHub, which gh.client() refuses inside GitHub
-    Actions, so a workflow can never be pointed at it."""
+    Actions, so a workflow can never be pointed at it. harness False: a lookup in this repo (the
+    job token, never HARNESS_RELEASE_TOKEN)."""
     from .selfimprove import gh as ghmod
     if not os.environ.get(ghmod.FAKE_ENV, "").strip():
         from .releasecheck import live_gh_get
         # A private harness repo: the job token cannot read it, so the caller may pass a read-only token
         # for the harness repo (secret HARNESS_RELEASE_TOKEN), used for this lookup only.
-        own = os.environ.get(RELEASE_TOKEN_ENV, "").strip()
+        own = os.environ.get(RELEASE_TOKEN_ENV, "").strip() if harness else ""
         if own:
             return lambda path: live_gh_get(path, token=own)
         return live_gh_get
@@ -493,11 +495,225 @@ def release_pin_problems(files: dict[str, str], source: str, gh_get) -> list[str
     return problems
 
 
-def _self_improve_caller(doc: dict, source: str) -> bool:
+# --------------------------------------------------------------------------- 4.0.0-beta.5 (FR12-3)
+# A pull request must not move a harness pin back to an older release: a `pull_request` run uses the
+# pull request's own caller file, so the older release's whole gate (its WF-01 included) would judge
+# it. WF-01 refuses it here (wf-harness-downgrade) for every release from this one on; the pin check
+# (pin-check.yml, pull_request_target, so the caller file and pin come from the default branch, which the
+# pull request cannot change) refuses it whatever the head pins, older releases included.
+
+PIN_CHECK = "pin-check.yml"
+# The label that marks an intentional rollback: on a pull request opened by a person, whose latest commit
+# someone else with write access approved (Triage can add labels, so the label alone is no approval).
+PIN_ROLLBACK_LABEL = "harness-pin-rollback"
+
+
+def pin_downgrade_problems(head: dict[str, str], base: dict[str, str] | None, source: str,
+                           rollback: str = "") -> list:
+    """WF-01 wf-harness-downgrade: no harness pin of the head may be older, in release order
+    (versions.HarnessVersion: a beta sorts before its final, 4.0.0-beta.10 after -beta.9), than the base
+    commit's pin of the same harness workflow. Pins are matched by the harness workflow they call
+    (pr-gate.yml, ...), not by the caller's file name, so renaming the caller changes nothing; a call of
+    a workflow the base does not call is compared with the base's oldest pin. The version is the pin's
+    comment: release_pin_problems proves it names the release of that exact commit (run it on the head
+    too). A head comment that is not a release version is refused here as well. base None or empty: the
+    base has no harness pin (the first install), nothing to compare. `rollback` set (why the rollback is
+    allowed): the problems are not returned."""
+    from . import versions
+    base_pins = _harness_pins(base or {}, source)
+    if not base_pins:
+        return []
+
+    def version_of(comment: str):
+        return versions.parse_harness_version(str(comment or "").removeprefix("v"))
+
+    by_wf: dict[str, list] = {}
+    for path, jname, sha, comment in base_pins:
+        v = version_of(comment)
+        if v is not None:
+            by_wf.setdefault(_called_workflow(base or {}, path, jname), []).append(v)
+    if not by_wf:
+        return []
+    oldest_any = min(v for vs in by_wf.values() for v in vs)
+    problems = []
+    for path, jname, sha, comment in _harness_pins(head, source):
+        called = _called_workflow(head, path, jname)
+        floor = min(by_wf[called]) if called in by_wf else oldest_any
+        v = version_of(comment)
+        where = f"{path}:{jname}: harness pinned at {sha[:12]}"
+        if v is None:
+            problems.append(_P("wf-harness-downgrade", path, f"{where} '# {comment or 'no comment'}': not a release "
+                               f"version, so it cannot be shown to be no older than the base commit's v{floor}"))
+        elif v < floor:
+            problems.append(_P("wf-harness-downgrade", path, f"{where} '# {comment}': v{v} is older than the base "
+                               f"commit's v{floor} of {called}; an older harness release would judge this pull "
+                               f"request. Pin v{floor} or newer (or update the branch from its base)"))
+    if problems and rollback:
+        return []
+    return problems
+
+
+def _called_workflow(files: dict[str, str], path: str, jname: str) -> str:
+    """The harness workflow file name (pr-gate.yml, ...) a pinned job calls."""
+    try:
+        job = (yaml.safe_load(files.get(path, "")) or {}).get("jobs", {}).get(jname) or {}
+    except (yaml.YAMLError, AttributeError):
+        return ""
+    return str(job.get("uses", "")).partition("@")[0].rsplit("/", 1)[-1].lower()
+
+
+def pin_rollback_allowed(event: dict, gh_get, repo: str, agent_logins: list | None = None,
+                         head_sha: str = "") -> tuple[str, str]:
+    """(why allowed, '') or ('', why not) for an intentional harness rollback on this pull request:
+    - the pull request is opened by a person (a User account, not a bot, not an agent login);
+    - it carries the label PIN_ROLLBACK_LABEL now (read from the API, not the event: a re-run sees it);
+    - a person (as for the author) other than the author with write, maintain or admin access approved the head commit
+      itself (their latest review is APPROVED with commit_id == head_sha), so a push after the approval
+      needs a new one (review of #324, S2; the label alone is no approval, Triage can add labels).
+    Anything that cannot be read counts as not allowed."""
+    from . import botpr
+    pr = (event or {}).get("pull_request") or {}
+    user = pr.get("user") or {}
+    login = str(user.get("login") or "").strip()
+    agents = {x.lower() for x in (agent_logins or [])} | {x.lower() for x in botpr.KNOWN_AGENT_LOGINS}
+
+    def person(account: dict) -> bool:
+        # The author and the approver alike (review of #324 R1): a User account, no [bot] login, not an
+        # agent login (KNOWN_AGENT_LOGINS, HARNESS_AGENT_LOGINS, HARNESS_FULL_DRAFT_AUTHORS).
+        who = str((account or {}).get("login") or "").strip().lower()
+        return bool(who) and str((account or {}).get("type")) == "User" and not who.endswith("[bot]") and who not in agents
+
+    if not person(user):
+        return "", f"the pull request is opened by {login or 'an unknown account'}, not a person"
+    number = pr.get("number")
+    head_sha = head_sha or str((pr.get("head") or {}).get("sha") or "")
+    code, body = gh_get(f"/repos/{repo}/issues/{number}/labels?per_page=100")
+    if code != 200 or not isinstance(body, list):
+        return "", f"the pull request's labels could not be read (HTTP {code})"
+    if PIN_ROLLBACK_LABEL not in {str((x or {}).get("name", "")) for x in body if isinstance(x, dict)}:
+        return "", f"the pull request has no {PIN_ROLLBACK_LABEL} label"
+    latest: dict[str, dict] = {}
+    for page in range(1, 11):
+        code, body = gh_get(f"/repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}")
+        if code != 200 or not isinstance(body, list):
+            return "", f"the reviews could not be read (HTTP {code})"
+        for rv in body:
+            who = str(((rv or {}).get("user") or {}).get("login") or "")
+            if who and str(rv.get("state")) in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                latest[who] = rv            # oldest first: the last one a person left counts
+        if len(body) < 100:
+            break
+    else:
+        return "", "more than 1,000 reviews: the approvals could not all be read"
+    for who, rv in latest.items():
+        if who.lower() == login.lower() or rv.get("state") != "APPROVED" or str(rv.get("commit_id")) != head_sha:
+            continue
+        if not person(rv.get("user") or {}):
+            continue                # a bot or an agent with write access approves nothing here
+        code, perm = gh_get(f"/repos/{repo}/collaborators/{who}/permission")
+        if code != 200 or not isinstance(perm, dict):
+            continue
+        role = str(perm.get("role_name") or perm.get("permission") or "").lower()
+        if role in ("admin", "maintain", "write"):
+            return (f"rollback opened by {login}, label {PIN_ROLLBACK_LABEL}, head {head_sha[:12]} approved by "
+                    f"{who} ({role})"), ""
+    return "", (f"no approval of the head commit {head_sha[:12]} by a person other than the author with write access "
+                "(not a bot or agent). A person approves the pull request after its last push, then a person re-runs "
+                "this failed check: an approval does not start it")
+
+
+# The pin check's own caller (FR12-3, review of #324 M2 and S1): it must stay on pull_request_target
+# alone, unconditional, and no other job may report its check name.
+PIN_CHECK_JOB = "Harness pin check"
+PIN_CHECK_NAMES = ("harness pin check", "pin not older than the base", "harness pin check / pin not older than the base")
+PIN_CHECK_TYPES = ("opened", "synchronize", "reopened", "labeled", "unlabeled")
+
+
+def _calls(job: dict, source: str, workflow: str) -> bool:
+    ref = str(job.get("uses", "")).strip().lower()
+    return ref.startswith(f"{source.lower()}/.github/workflows/{workflow}@")
+
+
+def _name_could_be(job: dict, names) -> bool:
+    """The job's name (literal, or an expression that could render as it) is one of `names`."""
+    name = " ".join(str(job.get("name", "")).split())
+    if "${{" not in name:
+        return name.lower() in names
+    parts = _EXPR.split(name)
+    if len(parts) == 1:
+        return True
+    pattern = r".*".join(r"\s*".join(re.escape(w) for w in x.split(" ")) for x in parts)
+    return any(re.fullmatch(pattern, n, re.I) is not None for n in names)
+
+
+def _template_verdict_name() -> str:
+    """The caller template's verdict job name (an expression that renders only the verdict names); ''
+    when the template cannot be read (then no name is exempt: fail closed)."""
+    try:
+        from . import paths
+        doc = yaml.safe_load((paths.home() / "templates" / "caller" / "pr-gate.yml").read_text(encoding="utf-8"))
+        return " ".join(str(doc["jobs"]["verdict"]["name"]).split())
+    except Exception:  # noqa: BLE001 - unreadable: nothing exempt
+        return ""
+
+
+def pin_check_caller_problems(files: dict[str, str], source: str, require: bool = False) -> list:
+    """WF-01 and the pin check, rule wf-pin-check-caller: every workflow that calls the harness's
+    pin-check.yml runs on pull_request_target alone (types at least PIN_CHECK_TYPES), every job in it is
+    that one pinned call with no steps and no `if:`, named PIN_CHECK_JOB; no other job anywhere has a
+    name that could render as the pin check's (a job in the pull request could report the required
+    check). require: there must be such a caller (the base has one)."""
+    out, found = [], False
+    verdict_name = _template_verdict_name()
+    for path, text in sorted(files.items()):
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), dict):
+            continue
+        jobs = doc["jobs"]
+        calls = [j for j in jobs.values() if isinstance(j, dict) and _calls(j, source, PIN_CHECK)]
+        for jname, job in jobs.items():
+            if not isinstance(job, dict) or _calls(job, source, PIN_CHECK):
+                continue
+            if verdict_name and " ".join(str(job.get("name", "")).split()) == verdict_name:
+                continue        # the template's verdict name renders only Draft, Branch or Final verdict
+            if _name_could_be(job, PIN_CHECK_NAMES):
+                out.append(_P("wf-pin-check-caller", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} "
+                              "could report the pin check's required check; only the pin check caller may use it"))
+        if not calls:
+            continue
+        found = True
+        on = _on(doc)
+        events = _event_names(doc)
+        types = set(_norm(((on or {}).get("pull_request_target") or {}).get("types"))) if isinstance(on, dict) else set()
+        why = []
+        if events != {"pull_request_target"}:
+            why.append(f"runs on {', '.join(sorted(map(str, events))) or 'nothing'}, not pull_request_target alone")
+        elif not set(PIN_CHECK_TYPES) <= types:
+            why.append(f"pull_request_target types miss {', '.join(t for t in PIN_CHECK_TYPES if t not in types)}")
+        if not _self_improve_caller(doc, source, PIN_CHECK):
+            why.append("has a job that is not one pinned call of pin-check.yml with no steps")
+        if any(isinstance(j, dict) and "if" in j for j in jobs.values()):
+            why.append("a job has an if: condition (a skipped job reports success)")
+        if any(isinstance(j, dict) and " ".join(str(j.get("name", "")).split()) != PIN_CHECK_JOB for j in calls):
+            why.append(f"the job is not named {PIN_CHECK_JOB!r} (the required check's name)")
+        for w in why:
+            out.append(_P("wf-pin-check-caller", path, f"{path}: the pin check caller {w}; keep it as "
+                          "harness/templates/caller/pin-check.yml"))
+    if require and not found:
+        out.append(_P("wf-pin-check-caller", ".github/workflows", f".github/workflows: no workflow calls {source}'s "
+                      "pin-check.yml, which the default branch has (the pin check would stop running)"))
+    return out
+
+
+def _self_improve_caller(doc: dict, source: str, workflow: str = SELF_IMPROVE) -> bool:
     """A product repo's self-improvement caller: every job is a call of the approved harness's
-    self-improve.yml pinned by a commit, with no steps of its own (no code runs in the caller)."""
+    self-improve.yml pinned by a commit, with no steps of its own (no code runs in the caller).
+    workflow=PIN_CHECK: the same shape for the pin check caller (FR12-3)."""
     jobs = doc.get("jobs") or {}
-    want = f"{source.lower()}/.github/workflows/{SELF_IMPROVE}@"
+    want = f"{source.lower()}/.github/workflows/{workflow}@"
     if not isinstance(jobs, dict) or not jobs:
         return False
     for job in jobs.values():
@@ -524,7 +740,7 @@ def _prt_accepted(path: str, doc: dict, harness_source: str) -> bool:
     product repo its caller as above; in the harness repo self-improve-pr.yml calling its own
     self-improve.yml (default-branch checkout only, no event text in run:)."""
     if harness_source:
-        return _self_improve_caller(doc, harness_source)
+        return _self_improve_caller(doc, harness_source) or _self_improve_caller(doc, harness_source, PIN_CHECK)
     return path.rsplit("/", 1)[-1] == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
 
 
@@ -823,8 +1039,8 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         events = set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
         if "pull_request_target" in events and not _prt_accepted(path, doc, harness_source):
             problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"
-                               + (f"; only the self-improvement caller may (every job a pinned call of {harness_source}'s "
-                                  "self-improve.yml, no steps of its own)" if harness_source else
+                               + (f"; only the self-improvement caller and the pin check caller may (every job a pinned call of "
+                                  f"{harness_source}'s self-improve.yml, or of its pin-check.yml, no steps of its own)" if harness_source else
                                   f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, may")))
         elif "pull_request_target" in events and events - {"pull_request_target"}:
             problems.append(_P("wf-si-prt-split", path, f"{path}: pull_request_target shares a workflow with other "
@@ -924,6 +1140,10 @@ WF_RULES = (
     # self-improvement workflow's own rules (harness repo).
     ("wf-harness-channel", "is a beta (pre-release) but"),
     ("wf-harness-release", "not a published harness release"),
+    # 4.0.0-beta.5 (FR12-3): a pin older than the base commit's.
+    ("wf-harness-downgrade", "older than the base"),
+    ("wf-pin-check-caller", "the pin check caller"),
+    ("wf-pin-check-caller", "could report the pin check's required check"),
     ("wf-si-switch", "the self-improvement switch"),
     ("wf-si-untrusted", "pull request code or event text"),
     ("wf-si-ai-credential", "an AI job holds"),
