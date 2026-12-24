@@ -166,7 +166,17 @@ def _is_harness_call(ref: str, job: dict, source: str) -> bool:
         return True
     if ref.startswith("./"):
         return bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
-    return target.rsplit("/", 1)[-1] in HARNESS_WORKFLOWS or bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
+    return target.rsplit("/", 1)[-1] in HARNESS_WORKFLOWS + _companion_workflows() or bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
+
+
+def _companion_workflows() -> tuple:
+    """The add-ons' companion workflows (wfregistry; empty without an add-on). A fragment that cannot
+    be read is WF-01's wf-registry problem (workflow_hardening)."""
+    from . import wfregistry
+    try:
+        return wfregistry.companion_workflows()
+    except wfregistry.RegistryError:
+        return ()
 
 
 _EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
@@ -202,7 +212,20 @@ def _name_could_be_verdict(job: dict) -> bool:
     return any(re.fullmatch(pattern, n, re.I) is not None for n in RESERVED_NAMES)
 
 
-def _expression_verdict_problem(path: str, jname, job: dict) -> list[str]:
+def _is_registered_verdict(path: str, jname, job: dict, central: bool) -> bool:
+    """A canonical job an add-on registered (wfregistry, workflow-rules.d), with its exact name: an
+    add-on's verdict job, whose name renders only its own registered names. Where it may stand is the
+    reserved-name rule's (wf-reserved-name)."""
+    from . import wfregistry
+    try:
+        return wfregistry.is_canonical(path, jname, job, central)
+    except wfregistry.RegistryError:
+        return False
+
+
+def _expression_verdict_problem(path: str, jname, job: dict, central: bool = False) -> list[str]:
+    if _is_registered_verdict(path, jname, job, central):
+        return []
     if _name_could_be_verdict(job):
         return [_P("wf-verdict-name-expression", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an "
                    f"expression that could render as 'Final verdict' (the required check); give it a literal name")]
@@ -284,13 +307,13 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     if not gate_calls:
         problems.append(_P("wf-harness-missing", ".github/workflows",
                            f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit"))
-    problems += verdict_problems(gate_calls, verdicts, verdict_template)
+    problems += verdict_problems(gate_calls, verdicts, verdict_template, files)
     problems += pin_check_caller_problems(files, source)
     return problems
 
 
 def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str, str, dict]],
-                     template: dict | None) -> list[str]:
+                     template: dict | None, files: dict[str, str] | None = None) -> list[str]:
     """The one required check "Final verdict" (job id `verdict`): one job, in the gate caller's workflow, shaped like the template."""
     out = []
     if not verdicts:
@@ -307,6 +330,9 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
                 out.append(_P("wf-verdict-placement", path, f"{path}:{jname}: the `verdict` job is not in the workflow that calls the harness pr-gate"))
             continue
         caller = gate_files[path]
+        from . import wfregistry
+        out += [_P("wf-verdict-template", path, f"{path}: {msg}")
+                for msg in wfregistry.caller_shape_problems((files or {}).get(path) or "")] if files is not None else []
         if caller not in _norm(job.get("needs")):
             out.append(_P("wf-verdict-needs", path, f"{path}:{jname}: verdict must need the harness call ({caller})"))
         if str(job.get("if", "")).replace("${{", "").replace("}}", "").strip() != "always()":
@@ -327,6 +353,46 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
     return out
 
 
+def reserved_name_problems(files: dict[str, str], central: bool) -> list[str]:
+    """WF-01 wf-reserved-name (4.0.0-beta.5): no job outside the canonical ones uses a reserved check
+    name (Final, Branch, Draft verdict, the pin check's, and the names add-ons register in
+    workflow-rules.d), or a name that could render as one. The same rule as an add-on's (wfregistry)."""
+    from . import wfregistry
+    try:
+        msgs = wfregistry.reserved_name_problems(files, central)
+    except wfregistry.RegistryError as exc:
+        return [_P("wf-registry", "", f"a workflow rule fragment cannot be used: {exc}")]
+    return [_P("wf-reserved-name", m.split(":", 1)[0], f"{m} (reserved check name)") for m in msgs]
+
+
+def companion_caller_problems(files: dict[str, str]) -> list[str]:
+    """WF-01 wf-companion-caller (4.0.0-beta.5, product repo): when a gate caller holds a job of an
+    add-on's caller part (companion-calls.d), it holds all of them as in the part, and calls the
+    companion workflow at the same release as the gate. The pin check requires the part from the
+    companion's first release on (pincheck.companion_called)."""
+    from . import paths, wfregistry
+    try:
+        comps = wfregistry.load_companions()
+    except wfregistry.RegistryError as exc:
+        return [_P("wf-registry", "", f"a companion call fragment cannot be used: {exc}")]
+    out = []
+    for c in comps:
+        path = f"{wfregistry.WORKFLOWS_DIR}/{c.caller}"
+        text = files.get(path)
+        doc = wfregistry.load(text) if text else None
+        try:
+            part = (paths.home() / c.part).read_text(encoding="utf-8")
+            jobs = set(wfregistry.part_jobs(part))
+        except (OSError, wfregistry.RegistryError):
+            out.append(_P("wf-registry", path, f"{path}: the {c.id} caller part cannot be read"))
+            continue
+        if not doc or not (jobs & set(doc.get("jobs") or {})):
+            continue
+        out += [_P("wf-companion-caller", path, f"{path}: {msg} ({fid}); copy the {c.id} jobs from "
+                   f"harness/{c.part}") for fid, msg in wfregistry.companion_problems(text, part, c)]
+    return out
+
+
 def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> list[str]:
     """The harness repo itself: jobs named verdict in event-triggered workflows other than the allowed ones."""
     out = []
@@ -343,7 +409,7 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
             if _is_verdict(jname, job) and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
                 out.append(_P("wf-verdict-duplicate", path, f"{path}:{jname}: a job named verdict or Final verdict; only the gate's may be (the required check)"))
             elif not _is_verdict(jname, job):
-                out += _expression_verdict_problem(path, jname, job)
+                out += _expression_verdict_problem(path, jname, job, central=True)
     return out
 
 
@@ -679,6 +745,8 @@ def pin_check_caller_problems(files: dict[str, str], source: str, require: bool 
                 continue
             if verdict_name and " ".join(str(job.get("name", "")).split()) == verdict_name:
                 continue        # the template's verdict name renders only Draft, Branch or Final verdict
+            if _is_registered_verdict(path, jname, job, central=False):
+                continue        # an add-on's verdict job: renders only its registered names (4.0.0-beta.5)
             if _name_could_be(job, PIN_CHECK_NAMES):
                 out.append(_P("wf-pin-check-caller", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} "
                               "could report the pin check's required check; only the pin check caller may use it"))
@@ -741,7 +809,28 @@ def _prt_accepted(path: str, doc: dict, harness_source: str) -> bool:
     self-improve.yml (default-branch checkout only, no event text in run:)."""
     if harness_source:
         return _self_improve_caller(doc, harness_source) or _self_improve_caller(doc, harness_source, PIN_CHECK)
-    return path.rsplit("/", 1)[-1] == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
+    name = path.rsplit("/", 1)[-1]
+    if name in _prt_workflows():
+        return registered_prt_shape(doc) == []
+    return name == SELF_IMPROVE_PR and _local_self_improve_caller(doc)
+
+
+# 4.0.0-beta.5 (SM4): an add-on's pull_request_target workflow in the harness repo (the Integrity lock,
+# registered in workflow-rules.d prt_workflows). WF-01 accepts it in that file only, in the read-only
+# shape: pull_request_target alone, top-level permissions {}, every job read-only, no secret, no
+# checkout or fetch of pull request code (wfregistry.prt_readonly_shape).
+def _prt_workflows() -> tuple:
+    from . import wfregistry
+    try:
+        return wfregistry.load_rules().prt_workflows
+    except wfregistry.RegistryError:
+        return ()
+
+
+def registered_prt_shape(doc: dict) -> list[str]:
+    """What keeps a registered pull_request_target workflow from the read-only shape ([] when it has it)."""
+    from . import wfregistry
+    return wfregistry.prt_readonly_shape(doc)
 
 
 SI_SWITCH_JOB = "si-switch"
@@ -824,16 +913,8 @@ def self_improve_problems(path: str, doc: dict) -> list[str]:
 # Scopes that let a job report a check run or a commit status, so a check named "Final verdict"
 # (the required check) without a job of that name: through the API, with the job token, which
 # belongs to the same GitHub Actions app the ruleset binds the check to (3.3.0 fix I2).
-CHECK_WRITE_SCOPES = ("checks", "statuses")
-
-
-def _check_write_scopes(perms) -> str:
-    """The check-reporting scopes a permissions value grants, as text; "" when none."""
-    if isinstance(perms, str) and perms.strip().lower() == "write-all":
-        return "permissions: write-all"
-    if isinstance(perms, dict):
-        return ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
-    return ""
+from .wfregistry import CHECK_WRITE_SCOPES  # noqa: E402,F401 - one rule, kept in wfregistry (core)
+from .wfregistry import check_write_scopes as _check_write_scopes  # noqa: E402
 
 
 def _check_write_problems(path: str, jname, perms) -> list:
@@ -1027,6 +1108,9 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
     else:
         # The harness repo itself: its gate caller (gate.yml) holds the one `verdict` job.
         problems = other_verdict_jobs(files, {("gate.yml", "verdict")})
+    problems += reserved_name_problems(files, central=not harness_source)
+    if harness_source:
+        problems += companion_caller_problems(files)
     for path, text in sorted(files.items()):
         try:
             doc = yaml.safe_load(text)
@@ -1038,10 +1122,13 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         on = _on(doc)
         events = set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
         if "pull_request_target" in events and not _prt_accepted(path, doc, harness_source):
+            lock_why = registered_prt_shape(doc) if not harness_source and path.rsplit("/", 1)[-1] in _prt_workflows() else []
             problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"
                                + (f"; only the self-improvement caller and the pin check caller may (every job a pinned call of "
                                   f"{harness_source}'s self-improve.yml, or of its pin-check.yml, no steps of its own)" if harness_source else
-                                  f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, may")))
+                                  f"; a registered pull_request_target workflow may only in the read-only shape ({'; '.join(lock_why)})" if lock_why else
+                                  f"; only {SELF_IMPROVE_PR}, calling ./.github/workflows/{SELF_IMPROVE}, and the read-only "
+                                  "workflows an add-on registers (workflow-rules.d prt_workflows) may")))
         elif "pull_request_target" in events and events - {"pull_request_target"}:
             problems.append(_P("wf-si-prt-split", path, f"{path}: pull_request_target shares a workflow with other "
                                f"triggers ({', '.join(sorted(events - {'pull_request_target'}))}): GitHub blocks "
@@ -1144,6 +1231,10 @@ WF_RULES = (
     ("wf-harness-downgrade", "older than the base"),
     ("wf-pin-check-caller", "the pin check caller"),
     ("wf-pin-check-caller", "could report the pin check's required check"),
+    # 4.0.0-beta.5: reserved check names, an add-on's caller part, an add-on fragment that cannot be used.
+    ("wf-reserved-name", "reserved check name"),
+    ("wf-companion-caller", "jobs from harness/templates/caller/parts"),
+    ("wf-registry", "fragment cannot be used"),
     ("wf-si-switch", "the self-improvement switch"),
     ("wf-si-untrusted", "pull request code or event text"),
     ("wf-si-ai-credential", "an AI job holds"),

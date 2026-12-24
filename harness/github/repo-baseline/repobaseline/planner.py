@@ -347,7 +347,7 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
             read = ctx.integrity_ready is not None
             steps.append(Step("note", "Integrity required checks not added yet (MF1)", note="; ".join(
                 f"\"{c}\": add after the caller is on the default branch ({wf} "
-                + ("not there, or without that job" if read else "not read: run plan --resolve") + ")"
+                + ("not there, without that job, or the add-on not installed" if read else "not read: run plan --resolve") + ")"
                 for c, wf in pending)))
         if C.is_harness_repo(cfg) and P.PIN_CHECK_LOCK_NOTE:
             steps.append(Step("note", f"\"{C.LOCK_CHECK}\" needs pull_request_target allowed", note=P.PIN_CHECK_LOCK_NOTE))

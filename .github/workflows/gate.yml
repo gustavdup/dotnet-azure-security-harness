@@ -4,8 +4,9 @@
 # That run is the integration test. On push to main (and for a fork pull request, which may not push
 # packages) the called jobs use this checkout's harness/ instead. HX-SELFTEST and HX-ACTIONLINT run
 # here because this checkout holds the harness (harness/config/checks.yml).
-# The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the only required status check (ruleset); the fix-it summary is on
-# "Security checks / Results and fix-it summary".
+# The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the gate's required status check (ruleset); the fix-it summary is on
+# "Security checks / Results and fix-it summary". The `integrity-verdict` job ("Integrity verdict", 4.0.0-beta.5) is the
+# second: Group 2, after the gate (harness/docs/INTEGRITY.md).
 name: "Security gate: harness repo (pull requests and main)"
 # The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
 run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || github.event.pull_request.base.ref == github.event.repository.default_branch && 'full checks' || 'full or light checks, see Gate mode') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"
@@ -116,6 +117,7 @@ jobs:
     permissions: {}
     steps:
       - name: Harness verdict (fix-it summary in the job summary)
+        shell: bash
         env:
           RESULT: ${{ needs.harness.outputs.verdict }}
           SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
@@ -132,3 +134,61 @@ jobs:
           esac
           echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
           exit 1
+
+  integrity:
+    # Group 2 (4.0.0-beta.5): the integrity checks, after the gate passed, from base code. Never on
+    # push. WF-01 and the pin check accept exactly this job (harness/docs/INTEGRITY.md).
+    name: Integrity checks
+    needs: [verdict]
+    if: ${{ github.event_name == 'pull_request' && needs.verdict.result == 'success' }}
+    permissions: {contents: read, pull-requests: read, issues: read, actions: read, packages: read}   # ceiling for every job in addon-integrity.yml
+    uses: ./.github/workflows/addon-integrity.yml
+    with:
+      settings-dir: .harness
+
+  integrity-verdict:
+    # The second required check: "Integrity verdict" ("Branch integrity verdict" into another base,
+    # "Draft integrity verdict" when the gate's own answer is a draft one, as the `verdict` job). When
+    # the gate did not pass it FAILS ("not run: fix the gate first"); it is never skipped on a pull
+    # request. On push it is skipped under a name no ruleset requires.
+    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [harness, verdict, integrity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Base branch (exact names only)
+        # Review of #330, M6: "the base branch's code" is trustworthy only on a protected base. Written
+        # here, run before any harness code: the base must be the default branch or one of the exact
+        # names in the repo variable HARNESS_INTEGRITY_BASES (comma-separated, no globs). Any other
+        # base (an agent's feature/zz-base) fails, so its own code can never report this check green.
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          BASES: ${{ vars.HARNESS_INTEGRITY_BASES }}
+        run: |
+          ok=""
+          [ -n "$BASE" ] && [ "$BASE" = "$DEFAULT" ] && ok=1
+          IFS=, read -r -a list <<< "$BASES"
+          for b in "${list[@]}"; do
+            b="${b#"${b%%[![:space:]]*}"}"; b="${b%"${b##*[![:space:]]}"}"
+            if [ -n "$b" ] && [ "$b" = "$BASE" ]; then ok=1; fi
+          done
+          if [ -z "$ok" ]; then
+            echo "::error title=Base branch::the base ${BASE:-(none)} is not the default branch or named in HARNESS_INTEGRITY_BASES: its code cannot judge this pull request"
+            exit 1
+          fi
+          echo "base: $BASE"
+      - name: Integrity verdict
+        shell: bash
+        env:
+          GATE: ${{ needs.verdict.result }}
+          RESULT: ${{ needs.integrity.outputs.result }}
+          TABLE: ${{ needs.integrity.outputs.table }}
+        run: |
+          printf '%s\n' "$TABLE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GATE" != "success" ]; then echo "::error title=Integrity verdict::not run: fix the gate first"; exit 1; fi
+          [ "$RESULT" = "pass" ] && { echo "integrity: pass"; exit 0; }
+          echo "::error title=Integrity verdict::integrity: ${RESULT:-did not finish}"; exit 1

@@ -1,0 +1,82 @@
+# Integrity lock (4.0.0-beta.5, harness repo only; never copied to a product repo). On
+# pull_request_target GitHub runs this file, and the code it checks out, from the BASE branch: a pull
+# request cannot change what judges it. It reads the pull request's merge commit only through the API
+# (job token, read only) and never checks out or runs pull request code. It fails on any change to a
+# workflow, a local action, the plant corpus or an integrity file unless a person with write access
+# added harness-integrity-change after the newest gate run for the head commit (a later push needs
+# the label again), and on rules no label accepts (reserved check names, checks or statuses write, a
+# pull_request_target checkout of head code). harnesslib/integrity/lock.py; harness/docs/INTEGRITY.md.
+# GitHub blocks pull_request_target in public repositories until the owner allows this workflow
+# (Settings > Actions > Policies).
+name: Integrity lock
+run-name: "Integrity lock (PR #${{ github.event.pull_request.number }})"
+
+on:
+  pull_request_target:
+    # labeled, unlabeled: the acceptance label; edited: a pull request moved to another base.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+
+permissions: {}
+
+env:
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+jobs:
+  lock:
+    name: Integrity files unchanged (base branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read           # the base branch, and the merge commit's trees and blobs (git API)
+      pull-requests: read      # the merge commit and the pull request's commits
+      issues: read             # the labels and who added them
+      actions: read            # the gate runs for the head commit (acceptance clock)
+    concurrency:
+      group: integrity-lock-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Base branch (exact names only)
+        # Review of #330, M6: "the base branch's code" is trustworthy only on a protected base. Written
+        # here, run before any harness code: the base must be the default branch or one of the exact
+        # names in the repo variable HARNESS_INTEGRITY_BASES (comma-separated, no globs). Any other
+        # base (an agent's feature/zz-base) fails, so its own code can never report this check green.
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          BASES: ${{ vars.HARNESS_INTEGRITY_BASES }}
+        run: |
+          ok=""
+          [ -n "$BASE" ] && [ "$BASE" = "$DEFAULT" ] && ok=1
+          IFS=, read -r -a list <<< "$BASES"
+          for b in "${list[@]}"; do
+            b="${b#"${b%%[![:space:]]*}"}"; b="${b%"${b##*[![:space:]]}"}"
+            if [ -n "$b" ] && [ "$b" = "$BASE" ]; then ok=1; fi
+          done
+          if [ -z "$ok" ]; then
+            echo "::error title=Base branch::the base ${BASE:-(none)} is not the default branch or named in HARNESS_INTEGRITY_BASES: its code cannot judge this pull request"
+            exit 1
+          fi
+          echo "base: $BASE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: base               # the base branch (pull_request_target); never the pull request's code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness code (base branch)
+        run: |
+          set -euo pipefail
+          home="$GITHUB_WORKSPACE/base/harness"
+          python -P -m venv "$RUNNER_TEMP/int-venv"
+          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
+          "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
+          { echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
+      - name: Integrity files unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
+        run: '"$INT_PY" -P -m harnesslib.integrity lock --event "$GITHUB_EVENT_PATH"'
