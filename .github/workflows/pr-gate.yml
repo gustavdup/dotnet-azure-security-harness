@@ -437,6 +437,7 @@ jobs:
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
+      pull-requests: read              # PR-06: the agent-PR rule reads the pull request's commits (read only, the class step)
     env:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
       DOTNET_NOLOGO: "true"
@@ -455,6 +456,21 @@ jobs:
       - *harness
       - name: Start results
         run: for c in PR-01 PR-01-CA PR-01-MED PR-06; do python -m harnesslib start "$c"; done
+      - name: Agent pull request? (PR-06, read before any app code runs)
+        # 4.0.0-beta.5 (review A4): prclass.classify reads the pull request's commits, so a person's
+        # pull request of an agent's commits is an agent's for PR-06 too. Only this step holds the job's
+        # read-only token, and it runs before the restore (no app code has run yet); the seal step gets
+        # the class as a step output, which no later step can change. A failure is an agent's.
+        id: prclass
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+        run: |
+          c=$(python -m harnesslib pr-class) || c=agent
+          case "$c" in agent|person|dependabot) ;; *) c=agent ;; esac
+          echo "class=$c" >> "$GITHUB_OUTPUT"
+          echo "pull request class: $c"
       - &wired
         # 4.0.0: a check registered with `planned: true` in checks.yml runs and shows its result, but
         # nothing judges it (no job status, the verdict ignores it) until it is switched on there.
@@ -621,6 +637,9 @@ jobs:
           HARNESS_PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           HARNESS_PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          # 4.0.0-beta.5 (review A4): the class the agent-PR rule (prclass) gave in the step before any
+          # app code ran; this step holds no token. Empty (that step did not finish): an agent's.
+          HARNESS_PR_CLASS: ${{ steps.prclass.outputs.class }}
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set

@@ -555,6 +555,25 @@ PIN_CHECK = "Pin not older than the base"
 WORKFLOW_ALIASES = {".github/workflows/integrity-lock.yml": (".github/workflows/addon-integrity-lock.yml",)}
 
 
+# The Integrity add-on's checks (open core): required only when the add-on is installed, that is its
+# workflow-rules.d fragment is present, as well as the caller carrying the job. The harness repo: the fragment on
+# the default branch (read with the workflows). A product repo calls the central gate of this harness release, so
+# the fragment in this harness folder counts. The pin check is the core's and needs no fragment.
+ADDON_CHECKS = (INTEGRITY_VERDICT, LOCK_CHECK)
+ADDON_FRAGMENT = "config/workflow-rules.d/addon-integrity.yml"
+HARNESS_HOME = Path(__file__).resolve().parents[3]
+
+
+def addon_fragment_on_branch(cfg: dict) -> str | None:
+    """The repo path of the add-on fragment to read on the default branch (the harness repo), else None."""
+    return f"harness/{ADDON_FRAGMENT}" if is_harness_repo(cfg) else None
+
+
+def addon_fragment_local(home: Path | None = None) -> bool:
+    """The add-on fragment is in this harness folder (what a product repo's central gate runs)."""
+    return ((home or HARNESS_HOME) / ADDON_FRAGMENT).is_file()
+
+
 def integrity_checks(cfg: dict) -> list[tuple[str, str, str]]:
     if is_harness_repo(cfg):
         return [(INTEGRITY_VERDICT, ".github/workflows/gate.yml", "integrity-verdict:"),

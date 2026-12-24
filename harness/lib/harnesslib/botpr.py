@@ -48,7 +48,7 @@ CHECK_ID = "HX-BOTPR"
 DEPENDABOT_LOGIN = "dependabot[bot]"
 # GitHub's own cloud agent identities; the harness App and any machine user are listed by the team
 # in the HARNESS_AGENT_LOGINS variable.
-KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
+from .prclass import KNOWN_AGENT_LOGINS  # noqa: E402 - one list, kept in prclass (core)
 EDITABLE_KIND_CODE_SCANNING = "code-scanning"
 EDITABLE_KIND_ADDITIVE = agentworkflows.KIND
 # Never editable by an agent, whatever their content (by file stem).
@@ -85,6 +85,7 @@ class PrFacts:
     allowed_paths: list = field(default_factory=list)    # harness-fix: the globs the issue's plan names
     notes: list = field(default_factory=list)            # how the facts were found (shown in the detail)
     created_at: str = ""           # the pull request's created_at (event payload): agent-added.yml dates (D14)
+    agent_class: str = ""          # prclass.classify: agent | person | dependabot ("" not asked)
 
 
 @dataclass
@@ -108,8 +109,15 @@ def parse_agent_logins(value: str) -> list:
 
 def applies(facts: PrFacts, agent_logins: list) -> bool:
     """True when HX-BOTPR judges this pull request (a bot other than Dependabot, an agent login, an
-    agent-authored commit, or a head branch in names.RESERVED_BRANCH_PREFIXES). Labels never count."""
+    agent-authored commit, or a head branch in names.RESERVED_BRANCH_PREFIXES). Labels never count.
+    4.0.0-beta.5: when gather asked prclass.classify (agent_class set), its answer decides:
+    an agent as author or committer of any commit, the 250-commit cap or an unreadable commit list is
+    an agent pull request, and a promotion from a protected branch of the same repo is a person's
+    (PR325b-S4, MF3). A reserved head branch is always an agent's."""
     from .selfimprove import names
+    if facts.agent_class:
+        head = str(facts.head_ref or "").lower()
+        return facts.agent_class == "agent" or head.startswith(tuple(p.lower() for p in names.RESERVED_BRANCH_PREFIXES))
     agents = _logins(agent_logins) | set(KNOWN_AGENT_LOGINS)
     author = str(facts.author_login or "").strip().lower()
     is_dependabot = author == DEPENDABOT_LOGIN and str(facts.author_type) == "Bot"
@@ -1523,6 +1531,10 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
                     changed_files=list(changed), created_at=str(pr.get("created_at") or ""))
     if not facts.author_login or facts.author_type not in ("Bot", "User", "Organization"):
         raise FactsError("the event names no pull request author")
+    from . import prclass as agentpr
+    facts.agent_class, why = agentpr.classify(event, gh, list(agent_logins))
+    facts.notes.append(f"judged as {'an' if facts.agent_class == 'agent' else 'a'} {facts.agent_class}'s pull request: "
+                       + "; ".join(why[:3]))
     if applies(facts, list(agent_logins)):
         commits = []          # judged anyway: an agent's commit authors change nothing (GATE-9)
     else:

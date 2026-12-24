@@ -2,8 +2,9 @@
 # Copy to .github/workflows/pr-gate.yml. Replace OWNER and the SHA with the release you install
 # (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
 # WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below (shown as
-# "Final verdict", or "Draft verdict" on a draft) is the only required status check; the fix-it
-# summary is on "Security checks / Results and fix-it summary".
+# "Final verdict", or "Draft verdict" on a draft) is the gate's required status check; the fix-it
+# summary is on "Security checks / Results and fix-it summary". An add-on can bring more jobs for
+# this caller (harness/templates/caller/parts/, added by install-callers when the add-on is installed).
 # `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
 # repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
 name: Security gate (pull requests and main)
@@ -62,6 +63,7 @@ jobs:
     permissions: {}
     steps:
       - name: Harness verdict (fix-it summary in the job summary)
+        shell: bash
         env:
           RESULT: ${{ needs.harness.outputs.verdict }}
           SUMMARY: ${{ needs.harness.outputs.fixit-summary }}

@@ -15,6 +15,9 @@ It fails when, on the merge commit:
   a branch or a short commit;
 - the default branch calls the harness pr-gate.yml on pull_request and the merge commit does not;
 - a job other than the pin check caller has a name that could report the pin check's required check;
+- (4.0.0-beta.5, companion_called) an add-on registers a companion workflow (companion-calls.d) and
+  the gate caller pins a release from its first release on without calling it at the same pin with
+  that release's caller part;
 - (excused only by an intentional rollback) a harness pin is older, in release order, than the default
   branch's pin of the same harness workflow (guards.pin_downgrade_problems, wf-harness-downgrade), or
   the pin check caller is dropped or changed (guards.pin_check_caller_problems, wf-pin-check-caller).
@@ -139,6 +142,61 @@ def unpinned_harness_calls(files: dict[str, str], source: str) -> list:
     return out
 
 
+def _part_at(harness_get, source: str, sha: str, part: str) -> str:
+    """A caller part (harness/<part>) of the harness release at `sha` (the release the head pins)."""
+    code, body = harness_get(f"/repos/{source}/contents/harness/{part}?ref={sha}")
+    if code != 200 or not isinstance(body, dict) or body.get("encoding") != "base64":
+        raise CheckFailed(f"the caller part {part} of {source}@{sha[:12]} could not be read (HTTP {code})")
+    try:
+        return base64.b64decode(str(body.get("content") or "")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise CheckFailed(f"the caller part {part} of {source}@{sha[:12]} is not UTF-8 text ({type(exc).__name__})") from None
+
+
+def companion_called(files: dict[str, str], source: str, harness_get, companions=None) -> list:
+    """Rule companion_called (4.0.0-beta.5): for each companion an add-on registers
+    (config/companion-calls.d; none without an add-on, then this checks nothing), when a caller of its
+    gate workflow on pull_request pins a release at or after the companion's `from` (release order), the
+    same caller calls the companion workflow at exactly that owner/repo and sha, with the jobs of that
+    release's caller part (YAML parse, comments ignored). Findings companion_not_called,
+    companion_pin_differs, companion_shape. No label excuses them, the rollback label included."""
+    from . import versions, wfregistry
+    if companions is None:
+        try:
+            companions = wfregistry.load_companions()
+        except wfregistry.RegistryError as exc:
+            raise CheckFailed(f"a companion call fragment cannot be used: {exc}") from None
+    out = []
+    for comp in companions:
+        floor = versions.parse_harness_version(comp.from_)
+        for path, jname, sha, comment in guards._harness_pins(files, source):
+            if guards._called_workflow(files, path, jname) != comp.caller or "pull_request" not in _events(files[path]):
+                continue
+            v = versions.parse_harness_version(str(comment or "").removeprefix("v"))
+            if v is None or v < floor:
+                continue
+            part = _part_at(harness_get, source, sha, comp.part)
+            for fid, msg in wfregistry.companion_problems(files[path], part, comp, source=source, sha=sha):
+                out.append(guards._P("wf-companion-caller", path, f"{path}: {msg} ({fid}); copy the {comp.id} jobs "
+                                     f"from harness/{comp.part} of v{v} (no label excuses this)"))
+    return out
+
+
+def caller_shape_problems(files: dict[str, str], source: str) -> list:
+    """Core (review of #330, M4): a workflow that calls the harness gate holds no workflow-level key that
+    changes how its jobs run (`env`, `defaults` and the like): the verdict job equals the template and
+    would still exit 0 under them. No label excuses it."""
+    from . import wfregistry
+    out, seen = [], set()
+    for path, jname, _sha, _c in guards._harness_pins(files, source):
+        if path in seen or guards._called_workflow(files, path, jname) != "pr-gate.yml":
+            continue
+        seen.add(path)
+        out += [guards._P("wf-verdict-template", path, f"{path}: {msg}")
+                for msg in wfregistry.caller_shape_problems(files[path])]
+    return out
+
+
 def merge_commit(repo_get, repo: str, number, head_sha: str, sleep=None, tries: int = 4) -> str:
     """The pull request's merge commit (refs/pull/N/merge), the commit its pull_request gate runs on,
     once GitHub has made it for this head (a parent is head_sha). Raises when it is not there in time
@@ -184,7 +242,11 @@ def check(event: dict, repo: str, base_sha: str, source: str, repo_get, harness_
     except (CheckFailed, guards.ReleaseLookupFailed) as exc:
         return 3, [f"could not check: {exc}"]
     # Never excused: a pin with no readable version, the gate dropped, a job posing as this check.
-    hard = list(problems) + unpinned_harness_calls(head, source)
+    hard = list(problems) + unpinned_harness_calls(head, source) + caller_shape_problems(head, source)
+    try:
+        hard += companion_called(head, source, harness_get)
+    except CheckFailed as exc:
+        return 3, [f"could not check: {exc}"]
     if gate_called(base, source) and not gate_called(head, source):
         hard.append(guards._P("wf-harness-missing", WORKFLOWS, f"{WORKFLOWS}: the default branch calls {source}'s "
                               "pr-gate.yml on pull_request and this pull request no longer does"))
