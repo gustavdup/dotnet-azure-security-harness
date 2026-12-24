@@ -49,10 +49,27 @@ def test_a_green_run_made_while_another_pull_request_from_the_head_was_open_neve
     assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
 
 
-def test_a_pull_request_from_the_head_open_only_before_or_after_the_run_does_not_matter():
-    for opened, closed in ((T - timedelta(hours=3), T - timedelta(hours=2)), (T + timedelta(minutes=1), None)):
-        gh = repo_with([other(8, "evil", opened, closed)])
-        assert G.check(gh, REPO, NOW).status == "PASS", (opened, closed)
+def test_a_pull_request_from_the_head_opened_after_the_run_does_not_matter():
+    for closed in (None, T + timedelta(hours=2)):
+        gh = repo_with([other(8, "evil", T + timedelta(minutes=1), closed)])
+        assert G.check(gh, REPO, NOW).status == "PASS", closed
+
+
+def test_a_pull_request_from_the_head_closed_before_the_run_still_counts():
+    # A closed pull request still starts runs (closed, labeled, edited): its close time bounds nothing.
+    gh = repo_with([other(8, "evil", T - timedelta(hours=3), T - timedelta(hours=2))])
+    o = G.check(gh, REPO, NOW)
+    assert o.reason == "final_verdict_not_from_gate" and "(#8 into evil)" in o.detail
+
+
+def test_a_pull_request_from_the_head_now_into_main_counts_when_it_ever_changed_base():
+    gh = repo_with([other(6, "main", T - timedelta(hours=3), T - timedelta(hours=2))])
+    assert G.check(gh, REPO, NOW).status == "PASS"                           # never retargeted
+    gh.events = {6: [{"event": "base_ref_changed", "created_at": _ts(T - timedelta(hours=2, minutes=30))}]}
+    o = G.check(gh, REPO, NOW)
+    assert o.reason == "final_verdict_not_from_gate" and "(#6 into main)" in o.detail
+    gh.fail = "/issues/6/events?"
+    assert G.check(gh, REPO, NOW).status == "ERROR"
 
 
 def test_pull_requests_into_the_default_branch_or_from_another_head_are_not_siblings():

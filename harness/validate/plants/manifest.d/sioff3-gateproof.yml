@@ -6,6 +6,8 @@ suites:
     scenarios:
       - 'sioff3 gateproof: fake Final verdict from a closed pull request on the same head'
       - 'sioff3 gateproof: fake Final verdict from another branch or fork at the same commit'
+      - 'sioff3 gateproof: fake Final verdict from a closed pull request on a later event'
+      - 'sioff3 gateproof: fake Final verdict from a pull request moved back to main'
       - 'sioff3 gateproof: hotfix head with an open pull request into develop'
       - 'control: sioff3 gateproof pull request on the same head opened after the real run'
       - 'control: sioff3 gateproof fake Final verdict from an open pull request on the same head'

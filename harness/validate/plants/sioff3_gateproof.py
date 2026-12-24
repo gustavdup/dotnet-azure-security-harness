@@ -65,7 +65,7 @@ class Gh:
         if path.startswith(f"/repos/{REPO}/activity?"):
             return 200, [{"after": "m7", "activity_type": "pr_merge", "timestamp": _ts(MERGED), "actor": {"login": "octo"}}], None
         if "/issues/" in path and "/events?" in path:
-            return 200, [], None
+            return 200, getattr(self, "events", {}).get(int(path.split("/issues/")[1].split("/")[0]), []), None
         if "/jobs?" in path:
             return 200, {"jobs": self.jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}, None
         if path.startswith(f"/repos/{REPO}/actions/runs?"):
@@ -109,6 +109,26 @@ def p_other_head_same_commit():
     return not bad, "; ".join(bad) or "FAIL final_verdict_not_from_gate for another branch and for a fork"
 
 
+def p_closed_sibling_runs_later():
+    """TODO 41: #8 into evil was opened and closed before #7's last run; a later event on the closed #8
+    (closed, labeled, edited) starts its fake workflow, whose green "Final verdict" is the newest run."""
+    gh = Gh(others=[pull(8, "evil", T - timedelta(hours=2), closed=T - timedelta(hours=1))],
+            runs=[gate_run(1, T), gate_run(3, T + timedelta(hours=1))], jobs={1: verdict(conclusion="failure"), 3: verdict()})
+    o, why = outcome(gh)
+    return (o.status, o.reason) == ("FAIL", "final_verdict_not_from_gate") and "#8 into evil" in (o.detail or ""), why
+
+
+def p_sibling_retargeted_back_to_main():
+    """TODO 41: #8 from the same head was moved to evil, ran its fake there, was moved back to main and
+    closed: it now reads base main."""
+    gh = Gh(others=[pull(8, "main", T - timedelta(hours=2), closed=T + timedelta(hours=2))],
+            runs=[gate_run(1, T), gate_run(3, T + timedelta(hours=1))], jobs={1: verdict(conclusion="failure"), 3: verdict()})
+    gh.events = {8: [{"event": "base_ref_changed", "created_at": _ts(T + timedelta(minutes=30))},
+                     {"event": "base_ref_changed", "created_at": _ts(T + timedelta(hours=1, minutes=30))}]}
+    o, why = outcome(gh)
+    return (o.status, o.reason) == ("FAIL", "final_verdict_not_from_gate") and "#8 into main" in (o.detail or ""), why
+
+
 def p_hotfix_open_develop_pr():
     """TODO 42: hotfix/x was merged into main with a real green gate run. The pull request from the same
     head into develop (#9) was opened after that run and is still open, so GitHub lists #9 on #7's run
@@ -142,6 +162,8 @@ def c_open_sibling_fake():
 
 PLANTS = [("sioff3 gateproof: fake Final verdict from a closed pull request on the same head", p_closed_sibling_fake),
           ("sioff3 gateproof: fake Final verdict from another branch or fork at the same commit", p_other_head_same_commit),
+          ("sioff3 gateproof: fake Final verdict from a closed pull request on a later event", p_closed_sibling_runs_later),
+          ("sioff3 gateproof: fake Final verdict from a pull request moved back to main", p_sibling_retargeted_back_to_main),
           ("sioff3 gateproof: hotfix head with an open pull request into develop", p_hotfix_open_develop_pr)]
 CONTROLS = [("control: sioff3 gateproof pull request on the same head opened after the real run", c_sibling_after_the_real_run),
             ("control: sioff3 gateproof fake Final verdict from an open pull request on the same head", c_open_sibling_fake)]
