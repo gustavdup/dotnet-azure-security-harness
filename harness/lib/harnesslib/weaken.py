@@ -515,6 +515,48 @@ def _rule_gitleaks(rel, base, head, out):
         out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))
 
 
+# The vendored copy of Gitleaks' default rules that the harness config extends (4.0.0-beta.5).
+GITLEAKS_DEFAULT = "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+
+
+def _gitleaks_default_ids_reused(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """Review of #329, S2: under [extend], Gitleaks merges a rule over the default rule with the same id, so
+    a rule added with a default rule's id can replace that rule's regex. The default ids come from the
+    file extend.path names in the base (repo-relative), else the base's vendored copy, else the harness's own."""
+    own = Path(__file__).resolve().parents[2] / "github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+    for rel in sorted(changed):
+        n = _name(rel)
+        if not (n == "gitleaks.toml" or n.endswith(".gitleaks.toml")):
+            continue
+        base, head = _text(base_root, rel), _text(head_root, rel)
+        if head is None:
+            continue
+        b, h = _toml(base, rel) or {}, _toml(head, rel) or {}
+        ext = h.get("extend") if isinstance(h.get("extend"), dict) else None
+        if ext is None:
+            continue
+        ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}  # noqa: E731
+        added = ids(h) - ids(b)
+        if not added:
+            continue
+        bext = b.get("extend") if isinstance(b.get("extend"), dict) else {}
+        cands = [str(x).lstrip("/") for x in (bext.get("path"), ext.get("path")) if x]
+        root = base_root.resolve()
+        files = [(root / c).resolve() for c in cands] + [root / GITLEAKS_DEFAULT]
+        files = [f for f in files if f.is_relative_to(root)] + [own]
+        src = next((f for f in files if f.is_file()), None)
+        if src is None:
+            continue
+        try:
+            dflt = ids(tomllib.loads(src.read_text(encoding="utf-8", errors="replace")))
+        except (tomllib.TOMLDecodeError, ValueError):
+            continue
+        reused = sorted(added & dflt)
+        if reused:
+            out.append(Weakening("scope_narrowed", rel, f"a rule added under [extend] reuses a default rule id "
+                                                        f"(it replaces that rule): {', '.join(reused)[:120]}"))
+
+
 def _is_rule_file(rel: str) -> bool:
     p = agentpaths.norm(rel) or ""
     return p.endswith((".yml", ".yaml")) and ("/rules/" in f"/{p}" or "semgrep" in p)
@@ -1032,26 +1074,54 @@ def _rule_test_build(rel, base, head, out):
                                                         "test filter or run settings property, a Target or Import)"))
 
 
-_PY_TEST_INI = {"pytest.ini": ("pytest",), "tox.ini": ("pytest",), "setup.cfg": ("tool:pytest",)}
+# The ini-style files and sections pytest reads its settings from, and the sections that load a plugin or
+# pass pytest options: setup.cfg's entry points (a pytest11 plugin) and tox's [testenv*] commands (review of
+# #329 recheck, R3). `.pytest.ini` is pytest's own file (7.0 and later).
+_PY_TEST_INI = {"pytest.ini": ("pytest",), ".pytest.ini": ("pytest",), "tox.ini": ("pytest", "testenv*"),
+                "setup.cfg": ("tool:pytest", "options.entry_points")}
 
 
 def _ini_sections(text: str | None, names: tuple) -> list:
-    """The content lines of the named [sections] of an ini-style file."""
+    """The content lines of the named [sections] of an ini-style file (`name*` matches a prefix)."""
     out, inside = [], False
     for line in (text or "").splitlines():
         st = line.strip()
         m = re.match(r"^\[([^\]]+)\]", st)
         if m:
-            inside = m.group(1).strip().lower() in names
+            sec = m.group(1).strip().lower()
+            inside = any(sec == n or (n.endswith("*") and sec.startswith(n[:-1])) for n in names)
+            if inside:
+                out.append(f"[{sec}]")
             continue
         if inside and st and not st.startswith(("#", ";")):
             out.append(st)
     return out
 
 
+_PLUGINS = re.compile(r"^\s*pytest_plugins\s*(?::[^=\n]*)?[+]?=", re.M)  # an assignment, any form
+
+
+def plugin_modules(text: str | None) -> list:
+    """The module names a Python file's `pytest_plugins` names (a string, or a list or tuple of strings)."""
+    try:
+        tree = ast.parse(_no_bom(text or ""))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    out = []
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else ([node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+        if not any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets) or node.value is None:
+            continue
+        vals = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+        out += [v.value for v in vals if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+    return out
+
+
 def _rule_py_test_config(rel, base, head, out):
     """Review of #329, S3: pytest's own settings and hooks decide which tests are collected (`addopts = -k`,
-    `testpaths`, `python_files`, a conftest.py hook that clears the items). Any change there needs a person."""
+    `testpaths`, `python_files`, a conftest.py hook that clears the items). Any change there needs a person.
+    Recheck R1: `pytest_plugins` in any Python file loads a plugin's hooks, so any line naming it that
+    changes is a hit too."""
     n = _name(rel)
     if head is None:
         return
@@ -1060,15 +1130,54 @@ def _rule_py_test_config(rel, base, head, out):
             out.append(Weakening("test_build_changed", rel, "a conftest.py changed (its hooks decide what pytest collects; "
                                                             "a person changes it)"))
         return
+    if n.endswith(".py"):
+        lines = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if _PLUGINS.search(ln))  # noqa: E731
+        if lines(base) != lines(head) or plugin_modules(base) != plugin_modules(head):
+            out.append(Weakening("test_build_changed", rel, "pytest_plugins changed (a plugin's hooks decide what pytest "
+                                                            "collects; a person changes it)"))
+        return
     if n in _PY_TEST_INI:
         if _ini_sections(base, _PY_TEST_INI[n]) != _ini_sections(head, _PY_TEST_INI[n]):
-            out.append(Weakening("test_build_changed", rel, "the pytest settings changed (a person changes them)"))
+            out.append(Weakening("test_build_changed", rel, "the pytest settings, a pytest plugin entry point or the tox "
+                                                            "test commands changed (a person changes them)"))
     elif n == "pyproject.toml":
-        bt = ((_toml(base, rel) or {}).get("tool") or {}) if base is not None else {}
-        ht = (_toml(head, rel) or {}).get("tool") or {}
-        pick = lambda t: {k: v for k, v in t.items() if str(k).startswith("pytest")} if isinstance(t, dict) else {}  # noqa: E731
-        if json.dumps(pick(bt), sort_keys=True, default=str) != json.dumps(pick(ht), sort_keys=True, default=str):
-            out.append(Weakening("test_build_changed", rel, "[tool.pytest] changed (a person changes it)"))
+        bd = (_toml(base, rel) or {}) if base is not None else {}
+        hd = _toml(head, rel) or {}
+
+        def pick(d):
+            tool = d.get("tool") if isinstance(d.get("tool"), dict) else {}
+            eps = (d.get("project") or {}).get("entry-points") if isinstance(d.get("project"), dict) else None
+            return {"tool": {k: v for k, v in tool.items() if str(k).startswith(("pytest", "tox"))},
+                    "pytest11": (eps or {}).get("pytest11") if isinstance(eps, dict) else None}
+        if json.dumps(pick(bd), sort_keys=True, default=str) != json.dumps(pick(hd), sort_keys=True, default=str):
+            out.append(Weakening("test_build_changed", rel, "[tool.pytest], [tool.tox] or a pytest11 entry point changed "
+                                                            "(a person changes it)"))
+
+
+def _plugin_files(base_root: Path, changed: set) -> dict:
+    """Recheck R2: repo path -> the file that loads it, for every module the base names in `pytest_plugins`
+    (in any conftest.py or Python test file of the base, or in a changed Python file)."""
+    root = Path(base_root)
+    sources = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        if ".git" in p.parts or not p.is_file():
+            continue
+        if p.name == "conftest.py" or _is_test_file(rel) or rel in changed:
+            sources.append(p)
+    out = {}
+    for f in sources:
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not _PLUGINS.search(text):
+            continue
+        for mod in plugin_modules(text):
+            rel = mod.replace(".", "/")
+            for cand in (f"{rel}.py", f"{rel}/__init__.py"):
+                out[cand] = str(f.relative_to(root))
+    return out
 
 
 def _rule_solution(rel, base, head, out):
@@ -1551,6 +1660,12 @@ def _rule_codeowners(rel, base, head, out):
     if len(head.encode("utf-8")) >= CODEOWNERS_MAX_BYTES:
         out.append(Weakening("codeowners_weaker", rel, "3 MB or more: GitHub does not load it"))
         return
+    # Recheck R4 (assumption from GitHub's docs: CODEOWNERS paths cannot hold an escaped space, `\\ `): such a
+    # line cannot be read for certain, so any change to one is a hit.
+    esc = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if "\\ " in re.sub(r"(^|\s)#.*$", "", ln))  # noqa: E731
+    if esc(base) != esc(head):
+        out.append(Weakening("codeowners_weaker", rel, "a line with an escaped space changed (GitHub does not support "
+                                                       "it; a person checks the owners)"))
     be, he = codeowners_entries(base), codeowners_entries(head)
     b, h = codeowners_lines(base), codeowners_lines(head)
     gone = [p for p in b if p not in h]
@@ -1655,6 +1770,20 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
             total_h += ch
             if ch < cb:
                 fewer.append(rel)
+    plain = {str(c) for c in changed if agentpaths.norm(str(c)) is not None}
+    try:
+        loaded = _plugin_files(Path(base_root), plain)
+        for rel in sorted(plain):
+            hit = next((m for m in loaded if rel == m or rel.endswith("/" + m)), None)
+            if hit:
+                out.append(Weakening("test_build_changed", rel, f"a pytest plugin {loaded[hit]} loads changed (its "
+                                                                "hooks decide what pytest collects; a person changes it)"))
+    except OSError:
+        pass
+    try:
+        _gitleaks_default_ids_reused(Path(base_root), Path(head_root), plain, out)
+    except (OSError, _Unreadable):  # an unreadable file is reported above
+        pass
     try:
         _codeowners_shadowed(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
     except _Unreadable as exc:
