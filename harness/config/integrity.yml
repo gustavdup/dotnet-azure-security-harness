@@ -1,0 +1,46 @@
+version: 1
+# Group 2, the integrity checks (4.0.0-beta.5). Locked: people only, code-owner review, Integrity lock.
+# Each check: runs_in (all | harness), mode (light | full), module (harnesslib/integrity/<module>.py),
+# binds (everyone | agent | agent_block_person_warn | agent_block_person_notice). A check whose module
+# file is missing reports NOT_BUILT, which fails. Read by harnesslib.integrity.config.load().
+checks:
+  INT-UNICODE:   {runs_in: all,     mode: light, module: pinject,   binds: everyone}
+  INT-PHRASES:   {runs_in: all,     mode: light, module: phrases,   binds: agent_block_person_warn}
+  INT-LOCKS:     {runs_in: all,     mode: light, module: locks,     binds: agent}
+  INT-WORKFLOW:  {runs_in: all,     mode: light, module: workflow,  binds: everyone}
+  INT-SETTINGS:  {runs_in: all,     mode: full,  module: settings,  binds: agent_block_person_notice}
+  INT-BASETESTS: {runs_in: all,     mode: full,  module: basetests, binds: agent}
+  INT-SENTINEL:  {runs_in: harness, mode: full,  module: sentinel,  binds: everyone}
+budget_s: {light_all: 60}
+lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cased path
+  - .github/workflows/**
+  - .github/actions/**
+  - .github/codeowners
+  - harness/lib/harnesslib/integrity/**
+  - harness/config/integrity.yml
+  - harness/config/egress.yml
+  - harness/config/agent-seccomp.json
+  - harness/validate/sentinel/**
+  - harness/validate/plants/**
+  - harness/lib/harnesslib/agentpaths.py
+  - harness/selfimprove/hooks/harness-guard.py
+  - harness/lib/harnesslib/pincheck.py
+  - harness/templates/caller/**
+  - harness/bin/req-check.sh
+  - harness/bin/setup-job.sh
+  - .harness/baseline.toml
+new_fragment_paths:    # a person's pull request may ADD files here without the label (listed in the lock's table)
+  - harness/validate/plants/manifest.d/*.yml
+  - harness/validate/plants/*.py
+docs_only:             # C: a PR whose every changed path matches is docs-only
+  - harness/docs/*.md
+  - harness/changelog.md
+  - readme.md
+  - harness/readme.md
+  - "**/*.png"
+  - "**/*.svg"
+docs_never:            # never docs-only, even if matched above
+  - "**/agents.md"
+  - "**/claude.md"
+phrases_exempt: []     # B fills by person PR, exact paths only
+labels: {change: harness-integrity-change, loosen: harness-integrity-loosen}
