@@ -154,13 +154,10 @@ runs inside a sandbox, and its result is data.
    the pull request's rules do not is **weaker**. A scan that fails on the pull request is weaker too.
    The baselines in each tree are applied by base code.
 
-**What it cannot see**
-- Changes outside the quick suites and the local scanner rules. The Docker gate scenarios stay in the
-  release suite (T2).
-- The Semgrep registry packs and scanner version bumps. Both sides use the base's image pins.
-- Code written to fool it. Head code runs inside the plant scripts' processes, so it can tell it is in
-  a sandbox and could print its own rows. The sentinel catches mistakes and plain weakenings. The lock,
-  code-owner review and the reviewers cover the rest.
+**What it does not cover.** Changes outside the quick suites and the local scanner rules. The Docker
+gate scenarios stay in the release suite (T2), and the Semgrep registry packs and scanner version
+bumps are not compared (both sides use the base's image pins). The lock, code-owner review and the
+reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.md`) hold the details.
 
 **The sandbox**
 - Each run is one bubblewrap call:
@@ -216,14 +213,8 @@ accepted.
 **Cost:** about 10 to 12 minutes per ready harness pull request push, and under 2 minutes when it is
 docs-only.
 
-**Canaries (release suite T8).** `harness/validate/sentinel/canaries/run_canaries.py` applies three
-known weakenings to a copy of the tree. All three must come out weaker:
-- an early return in `parse_gitleaks`, caught by the plant `sentinel-parse-gitleaks`;
-- `requires: central` on PR-04, caught by `sentinel-product-pr04-required`;
-- an allowlist of every path in `gitleaks.toml`, caught by the scanner comparison.
-
-T8 also runs the sandbox tests in `harness/validate/sentinel/tests`. T8 needs Linux with bubblewrap,
-and Docker.
+**Release suite T8** runs the sentinel's own canaries and sandbox tests (Linux with bubblewrap, and
+Docker). It is present only when the add-on folder `harness/validate/sentinel/` is.
 
 ## D. Settings and base tests
 
