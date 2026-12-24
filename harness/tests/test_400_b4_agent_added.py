@@ -409,7 +409,7 @@ def test_cli_est07_passes_the_registry_in_the_harness_repo_only(repo, tmp_path, 
     # SI-off PR-4: the core holds (scan-holds.yml) go to every repo; the agent-added registry to the harness repo only.
     w = seen["scan_windows"]
     assert (w.agent is not None) is central and seen["today"]
-    assert [h.category for h in w.core.holds] == ["/language:javascript-typescript"]
+    assert [h.category for h in w.core.holds] == ["harness-codeql/javascript-typescript"]
 
 
 def test_controller_does_not_send_the_ai_to_fix_window_findings(monkeypatch, tmp_path):
