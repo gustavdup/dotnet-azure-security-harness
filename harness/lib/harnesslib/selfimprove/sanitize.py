@@ -25,8 +25,8 @@ from .model import MAX_EVIDENCE_LINES, MAX_MESSAGE, Evidence
 
 # Hidden characters: zero-width, joiners, bidi controls and marks, word joiner, BOM, soft hyphen,
 # tag characters. Control characters (category Cc) other than newline and tab go too.
-_HIDDEN = re.compile("[­؜ᅟᅠ឴឵᠎​-‏‪-‮⁠-⁯"
-                     "ㅤ︀-️﻿ﾠ\U000e0000-\U000e007f]")
+_HIDDEN = re.compile("[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+                     "\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e007f]")
 _COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)")

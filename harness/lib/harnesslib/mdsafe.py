@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import re
 
-ZWSP = "​"
+ZWSP = "\u200b"
 GHSA_RE = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}(?![0-9A-Za-z])")
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}(?!\d)")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩﻿]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]")
 _LONE_UNDERSCORE = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])")
 _SAFE_PATH = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*(?:#[A-Za-z0-9_-]+)?")
 _SAFE_URL = re.compile(r"https://[A-Za-z0-9._~:/?#@$&+,;=%-]+")

@@ -255,7 +255,7 @@ SCENARIOS = {
     "A01-gitleaks-nel-name": ("plant", lambda: plant(gitleaks(f"src/cfg{FORGED}.json"))),
     "A01-semgrep-nel-name": ("plant", lambda: plant(semgrep(f"src/Repo{FORGED}.cs"))),
     # Already blocked at 959e44e (U+2028 was in the old deny set): kept so it never regresses.
-    "A01-semgrep-u2028-name": ("regress", lambda: plant(semgrep("src/Repo" + FORGED.replace(NEL, " ") + ".cs"))),
+    "A01-semgrep-u2028-name": ("regress", lambda: plant(semgrep("src/Repo" + FORGED.replace(NEL, "\u2028") + ".cs"))),
     "A01-control-keyfile-accented": ("control", lambda: control_block(keyfiles("certs/prodé.pfx"))),
     "A01-control-semgrep-accented-clean": ("control", lambda: control_pass(semgrep("src/Ünïcode Repo.cs", finding=False))),
     "A01-control-no-keyfile": ("control", lambda: control_pass(keyfiles("docs/Ünïcode.md"))),

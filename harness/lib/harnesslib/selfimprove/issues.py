@@ -55,15 +55,15 @@ _MARK_FINDING_RE = re.compile(r"<!-- harness-si:finding check=([A-Z][A-Z0-9-]{1,
 
 def one_line(value, limit: int = 300) -> str:
     """Control characters and line breaks become spaces, runs of spaces collapse, capped."""
-    s = re.sub(r"[\x00-\x1f\x7f  ]+", " ", str(value if value is not None else ""))
+    s = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", str(value if value is not None else ""))
     return re.sub(r" {2,}", " ", s).strip()[:limit]
 
 
 def _defuse(s: str) -> str:
     """No mention, issue reference, HTML (so no hidden marker) or heading survives."""
     s = s.replace("<", "&lt;").replace(">", "&gt;")
-    s = re.sub(r"@(?=[A-Za-z0-9])", "@​", s)
-    s = re.sub(r"#(?=\d)", "#​", s)
+    s = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", s)
+    s = re.sub(r"#(?=\d)", "#\u200b", s)
     return s
 
 
