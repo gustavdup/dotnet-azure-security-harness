@@ -463,7 +463,7 @@ def _rule_python_redefined(rel, base, head, out):
             ast.parse(head)
         except (SyntaxError, ValueError) as exc:
             # SEC11-1 audit: a file the guard cannot parse cannot be compared (an empty count would pass
-            # it). The harness runs its Python with the guard's own interpreter, so it would not import.
+            # it), so it is unreadable, never a pass.
             raise _Unreadable(f"Python file does not parse ({getattr(exc, 'msg', None) or type(exc).__name__})") from None
     b, h = _top_level_defs(base, rel), _top_level_defs(head, rel)
     more = sorted(n for n, c in h.items() if c > 1 and c > b.get(n, 0))

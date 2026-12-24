@@ -62,10 +62,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   twice (turn the advisory watch's KEV feed off, make a component look not internet-facing). Any
   YAML error in an agent-changed file (not a test file) is now a `check_weakened` problem, and an
   add-only change to a base the strict reader cannot read is refused. The advisory watch's config and
-  manifest loaders, `fix-hints.yml`, `checks.yml`, `agent-added.yml`, `agent-actions.yml`,
-  `flaky-tests.yml`, the code scanning workflow exception and the estate's stack-manifest reader now
-  use the reader that refuses a key written twice. A changed Python file the guard cannot parse is
-  `unreadable` (before: compared as empty, so it passed the repeated-definition rule).
+  manifest loaders, `fix-hints.yml`, `checks.yml`, `agent-added.yml`, `agent-actions.yml`, the code
+  scanning workflow exception and the estate's stack-manifest reader now use the reader that refuses a
+  key written twice. **Product teams**: a `.harness/stack-manifest.yml` with a key written twice now
+  stops the advisory watch with a configuration error (before, the last copy silently won); remove the
+  repeated key. An agent change to a YAML file that the safe YAML reader cannot read (a custom tag
+  such as `!Ref`, a template with `{{ }}` that is not YAML) is refused. A changed Python file the guard
+  cannot parse is `unreadable` (before: compared as empty, so it passed the repeated-definition rule).
 - **A plain text file that starts like a binary is scanned for secrets** (review 11 SEC11-2): Gitleaks
   dir mode skips a file whose first bytes look like a binary signature (`MZ`, `%PDF`, `%!PS`, `PK`,
   `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257), so a secret in an `.env` whose
