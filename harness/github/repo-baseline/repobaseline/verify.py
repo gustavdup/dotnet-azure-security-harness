@@ -793,7 +793,7 @@ def githooks_row(runner, base: str, default_branch: str) -> Row:
     r = runner.get(f"{base}/contents/{GITHOOKS_HOOK}?ref={default_branch}")
     if 200 <= r.status < 300:
         return Row("local.githooks", PASS, f"{GITHOOKS_HOOK} on {default_branch}: the local secret hook is "
-                                           "offered to every clone (developers need Gitleaks 8.19+)")
+                                           "offered to every clone (developers need Gitleaks 8.25+)")
     why = "not on the default branch" if r.status == 404 else f"could not be read (HTTP {r.status})"
     return Row("local.githooks", NOT_CONFIGURED, f"{GITHOOKS_HOOK} {why}: run repo-baseline init (or "
                                                  "harness/bin/install-hooks.sh --target . --msbuild) and commit .githooks/")

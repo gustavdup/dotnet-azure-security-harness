@@ -369,9 +369,24 @@ def _rule_gitleaks(rel, base, head, out):
     gone = ids(b) - ids(h)
     if gone:
         out.append(Weakening("scope_narrowed", rel, f"rules removed: {', '.join(sorted(gone))[:120]}"))
+    # A rule kept by id with its regex, path, keywords, entropy or secret group changed can match less
+    # (review of #318 M4: `{36}` made `{360}` in the vendored defaults). Allowlists are judged above; the
+    # description is text only.
+    def defs(d):
+        return {str(r.get("id")): {k: v for k, v in r.items() if k not in ("allowlists", "description")}
+                for r in (d.get("rules") or []) if isinstance(r, dict)}
+    bd, hd = defs(b), defs(h)
+    changed = sorted(i for i in set(bd) & set(hd) if bd[i] != hd[i])
+    if changed:
+        out.append(Weakening("scope_narrowed", rel, f"rules changed: {', '.join(changed)[:120]}"))
     be, he = b.get("extend") or {}, h.get("extend") or {}
     if be.get("useDefault") and not he.get("useDefault"):
         out.append(Weakening("scope_narrowed", rel, "extend.useDefault turned off"))
+    # 4.0.0-beta.5: the harness config extends a vendored copy of the default rules by path. A path
+    # that goes or points elsewhere drops or swaps every default rule; the vendored file is a
+    # gitleaks.toml too, so a rule removed or an allowlist grown there is caught above.
+    if be.get("path") and he.get("path") != be.get("path"):
+        out.append(Weakening("scope_narrowed", rel, f"extend.path changed from {str(be.get('path'))[:80]}"))
     dis = set(map(str, he.get("disabledRules") or [])) - set(map(str, be.get("disabledRules") or []))
     if dis:
         out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))

@@ -75,7 +75,7 @@ def test_gitleaks_allowlist_grows(tmp_path):
     case(tmp_path, rel, GITLEAKS, GITLEAKS + "\n[allowlist]\npaths = ['''.*''']\n",
          GITLEAKS + "\n[[rules]]\nid = \"r2\"\nregex = '''y'''\n", "allowlist_added")
     case(tmp_path / "2", rel, GITLEAKS, GITLEAKS.replace("['''^a/''']", "['''^a/''', '''.*''']"),
-         GITLEAKS.replace("regex = '''x'''", "regex = '''xy'''"), "allowlist_added")
+         GITLEAKS.replace("regex = '''x'''", "regex = '''x'''\ndescription = \"d\""), "allowlist_added")
 
 
 def test_gitleaks_rule_removed_or_defaults_off(tmp_path):
@@ -84,6 +84,15 @@ def test_gitleaks_rule_removed_or_defaults_off(tmp_path):
     assert "scope_narrowed" in rules(tmp_path / "b", {rel: GITLEAKS}, {rel: GITLEAKS.split("[[rules]]")[0]})
     assert "scope_narrowed" in rules(tmp_path / "c", {rel: GITLEAKS}, {rel: GITLEAKS.replace(
         "useDefault = true", "useDefault = true\ndisabledRules = [\"generic-api-key\"]")})
+
+
+def test_gitleaks_rule_changed_with_its_id_kept(tmp_path):
+    # Review of #318 M4: a rule's regex, path or keywords changed under the same id can match less.
+    rel = "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+    for after in (GITLEAKS.replace("regex = '''x'''", "regex = '''x{360}'''"),
+                  GITLEAKS.replace("regex = '''x'''", "regex = '''x'''\npath = '''^none$'''"),
+                  GITLEAKS.replace("regex = '''x'''", "regex = '''x'''\nkeywords = [\"zzz\"]")):
+        assert "scope_narrowed" in rules(tmp_path / str(len(after)), {rel: GITLEAKS}, {rel: after})
 
 
 def test_gitleaks_that_does_not_parse_is_unreadable(tmp_path):
