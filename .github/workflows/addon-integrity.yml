@@ -289,6 +289,8 @@ jobs:
           if [ "$LIGHT" = "pass" ] && [ "$LIGHT_JOB" = "success" ]; then
             if [ "$CENTRAL" = "1" ] && [ "$MODE" = "full" ]; then
               if [ "$SENTINEL" = "pass" ] && [ "$SENTINEL_JOB" = "success" ]; then res=pass; else why="sentinel did not run or did not pass (${SENTINEL_JOB:-not run})"; fi
+            elif [ "$MODE" != "light" ] && [ "$CENTRAL" != "0" ]; then
+              why="unknown mode '${MODE}' or central '${CENTRAL}': only light, or a product repo, passes without the sentinel"
             elif [ "$SENTINEL_JOB" = "skipped" ]; then
               res=pass
             else

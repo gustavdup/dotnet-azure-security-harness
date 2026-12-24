@@ -180,29 +180,60 @@ REPORT_CAP = 1 << 20
 
 def keep_report(src: Path, dest: Path) -> None:
     """Copy a sandbox's report.txt out of its writable folder: a regular file only (no link is
-    followed: O_NOFOLLOW), at most REPORT_CAP bytes. The artifact step uploads only these copies."""
+    followed: O_NOFOLLOW; a FIFO or device is never waited on: O_NONBLOCK, then fstat on the open fd),
+    at most REPORT_CAP bytes. The artifact step uploads only these copies. No read timeout: a regular
+    file read with a cap cannot block."""
     import stat
     try:
-        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return
-        data = os.read(fd, REPORT_CAP)
+        chunks, left = [], REPORT_CAP
+        while left > 0:
+            b = os.read(fd, min(left, 1 << 16))
+            if not b:
+                break
+            chunks.append(b)
+            left -= len(b)
+        data = b"".join(chunks)
     finally:
         os.close(fd)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
 
 
-def known_issues(code: Path) -> dict:
-    """{scenario name: allowed status} from the BASE code's plant manifest (run.load_manifest)."""
+def _base_manifest(code: Path):
     import importlib.util
     spec = importlib.util.spec_from_file_location("_sentinel_base_run", Path(code) / "harness/validate/plants/run.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    manifest, _ = mod.load_manifest(Path(code) / "harness/validate/plants")
+    return mod.load_manifest(Path(code) / "harness/validate/plants")
+
+
+def expected_rows(code: Path) -> list[list[str]]:
+    """[suite, name] of every row the BASE manifest expects from `run.py --quick` (every suite but gate).
+    A base row that is missing from the output is an ERROR in decide (recheck: it was ignored)."""
+    manifest, scripts = _base_manifest(code)
+    return sorted([s, str(n)] for s in scripts if s != "gate" for n in (manifest["suites"].get(s) or []))
+
+
+def report_problems(path: Path) -> list[str]:
+    """The FAIL suite lines and problem lines of a kept run.py report (base code's copy), for the table."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = [ln.strip() for ln in text.splitlines()
+           if (" FAIL " in ln or ln.startswith("  ")) and not ln.lstrip().startswith("known issue")]
+    return [" ".join(x.split())[:200] for x in out][:MAX_ITEMS]
+
+
+def known_issues(code: Path) -> dict:
+    """{scenario name: allowed status} from the BASE code's plant manifest (run.load_manifest)."""
+    manifest, _ = _base_manifest(code)
     out = {}
     for name, body in (manifest.get("known_issues") or {}).items():
         allow = str((body or {}).get("allow", "")).split()
@@ -245,7 +276,7 @@ def cmd_runs(a) -> int:
     if any(v != "ok" for v in check.values()):
         return 0
     try:
-        _save(work, known_issues=known_issues(code))
+        _save(work, known_issues=known_issues(code), expected_rows=expected_rows(code))
     except Exception as exc:  # noqa: BLE001 - no manifest: every not-good base row is an ERROR in decide
         _save(work, known_issues={}, errors=[f"the base plant manifest: {type(exc).__name__}: {str(exc)[:200]}"])
         return 0
@@ -263,6 +294,7 @@ def cmd_runs(a) -> int:
     # One after the other (review S3): the sides share one uid's process limit, CPU and disk, so a
     # fork storm in the pull request's run must not turn base rows into errors.
     runs = {"base": one("base"), "head": one("head")}
+    runs["base"]["problems"] = report_problems(work / "reports" / "base-report.txt")
     _save(work, runs=runs, runs_seconds=round(time.monotonic() - t0, 1))
     images = scanrules.read_images(Path(a.images)) if a.images else {}
     scans: dict = {"error": ""}
@@ -339,6 +371,16 @@ def judge(st: dict) -> tuple[list, list, str]:
     for i in cmp.of(sentinel_compare.LISTED):
         ok = known.get(i.name) == i.base and not i.name.endswith("(whole script)")
         (declared if ok else unclean).append(i.line())
+    # Recheck: rows the base manifest expects that the base run did not print, and a base run that
+    # did not exit 0 (run.py exits 0 when every row is good or a declared known issue).
+    missing = sorted(f"{s} / {n}" for s, n in (tuple(x) for x in st.get("expected_rows") or []) if (s, n) not in base_rows)
+    if missing:
+        rows.append(Row(f"{CHECK}/base-rows-missing", ERROR, f"{len(missing)} row(s) the base manifest expects are "
+                        "missing from the base run: they cannot be compared. Fix the base and re-run", missing[:MAX_ITEMS]))
+    if base.get("rc") != 0:
+        rows.append(Row(f"{CHECK}/base-run-failed", ERROR, f"the base tree's run exited {base.get('rc')}: the base is "
+                        "not clean, so the comparison is not trusted. Fix the base and re-run",
+                        (base.get("problems") or [])[:MAX_ITEMS]))
     if unclean:
         rows.append(Row(f"{CHECK}/base-not-clean", ERROR, f"{len(unclean)} row(s) are not good on the base and are not "
                         "declared known issues: they cannot be compared. Fix the base (or declare the issue) and re-run",

@@ -182,3 +182,22 @@ def test_b5c_plants_all_hold():
     assert all(rows[n] == ("OK" if "control" in n else "BLOCKED") or (rows[n] == "WARNED" and n.startswith("sentinel-product-"))
                for n in names), rows
     assert len([n for n in names if n.startswith("sentinel-product-")]) == 20
+
+
+# ------------------------------------------------------------------ review S7: the result job's pass branches
+
+
+@pytest.mark.parametrize("mode,central,want", [
+    ("light", "1", "pass"), ("full", "0", "pass"), ("light", "0", "pass"),
+    ("", "1", "fail"), ("odd", "1", "fail"), ("full", "", "fail"), ("", "", "fail"),
+])
+def test_result_job_passes_without_the_sentinel_only_for_light_or_a_product_repo(tmp_path, mode, central, want):
+    import os
+    import re
+    script = yaml.safe_load(WF.read_text())["jobs"]["result"]["steps"][0]["run"]
+    out = tmp_path / "out"
+    out.write_text("")
+    env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), "LIGHT_TABLE": "", "SENTINEL_TABLE": "",
+           "LIGHT": "pass", "LIGHT_JOB": "success", "MODE": mode, "CENTRAL": central, "SENTINEL_JOB": "skipped"}
+    subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+    assert re.search(r"^result=(\w+)$", out.read_text(), re.M).group(1) == want

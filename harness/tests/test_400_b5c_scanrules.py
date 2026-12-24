@@ -187,7 +187,7 @@ def test_bwrap_line_proc_and_dev_after_the_root_bind_and_no_environment():
     assert all(a[a.index(x) - 1] == "--ro-bind" for x in ("/c", "/t", "/v")) and a[a.index("/o") - 1] == "--bind"
     assert [a[i + 1] for i in range(len(a)) if a[i] == "--bind"] == ["/o"]
     envs = [a[i + 1] for i in range(len(a)) if a[i] == "--setenv"]
-    assert sorted(envs) == ["HOME", "LANG", "PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "TZ"]
+    assert sorted(envs) == ["CI", "GITHUB_ACTIONS", "HOME", "LANG", "PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "TZ"]
 
 
 def test_quick_command_reads_rows_from_standard_output():

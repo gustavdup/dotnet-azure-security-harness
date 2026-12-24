@@ -85,7 +85,9 @@ def argv(code, tree, venv, out, cmd: list[str], *, extra_hidden: tuple = (), bwr
           "--dir", HOME, "--chdir", "/",
           "--setenv", "PATH", f"{VENV}/bin:/usr/bin:/bin", "--setenv", "HOME", HOME,
           "--setenv", "LANG", "C.UTF-8", "--setenv", "TZ", "UTC", "--setenv", "PYTHONNOUSERSITE", "1",
-          "--setenv", "PYTHONDONTWRITEBYTECODE", "1"]
+          "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
+          # Review S9: as in the gate's own jobs, so code that branches on them behaves the same here.
+          "--setenv", "CI", "true", "--setenv", "GITHUB_ACTIONS", "true"]
     return a + ["--", *cmd]
 
 
@@ -153,7 +155,7 @@ def net():
     finally:
         s.close()
 def env():
-    bad = [k for k in os.environ if k not in ("PATH", "HOME", "LANG", "TZ", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE",
+    bad = [k for k in os.environ if k not in ("PATH", "HOME", "LANG", "TZ", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE", "CI", "GITHUB_ACTIONS",
                                              "PWD", "LC_CTYPE")]
     return ("variables present: " + ", ".join(sorted(bad))[:200]) if bad else ""
 def sock():

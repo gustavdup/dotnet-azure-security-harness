@@ -248,15 +248,19 @@ def run(tree: Path, db: dict, config_text: str, cmd: list[str]):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         (t / "db.json").write_text(json.dumps(db))
-        cfg = tree / ".harness" / f"plant-{os.getpid()}-{t.name}.toml"   # next to the real one: same dependabot.yml lookup
+        # Outside the tree (it may be read only, as in the sentinel's sandbox), in a small mirror of the
+        # repo so load_config's dependabot.yml lookup (next to the config, then up) finds the tree's file.
+        cfg = t / "repo" / ".harness" / "plant.toml"
+        cfg.parent.mkdir(parents=True)
         cfg.write_text(config_text)
+        dep = tree / ".github" / "dependabot.yml"
+        if dep.is_file():
+            (t / "repo" / ".github").mkdir()
+            (t / "repo" / ".github" / "dependabot.yml").write_bytes(dep.read_bytes())
         env = {**os.environ, "FAKEGH_DB": str(t / "db.json"), "FAKEGH_MODE": "serve",
                "FAKEGH_WRITES": str(t / "writes.jsonl"), "PATH": f"{HERE / 'fakegh'}:{os.environ['PATH']}"}
-        try:
-            p = subprocess.run([str(PY), str(tree / "harness/github/repo-baseline/repo-baseline"), "--config", str(cfg),
-                                *cmd], capture_output=True, text=True, env=env, cwd=t)
-        finally:
-            cfg.unlink()
+        p = subprocess.run([str(PY), str(tree / "harness/github/repo-baseline/repo-baseline"), "--config", str(cfg),
+                            *cmd], capture_output=True, text=True, env=env, cwd=t)
         writes = (t / "writes.jsonl").read_text().splitlines() if (t / "writes.jsonl").exists() else []
         return p.returncode, p.stdout + p.stderr, writes
 

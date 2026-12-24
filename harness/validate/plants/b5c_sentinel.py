@@ -134,6 +134,20 @@ def compare_rows():
     row("sentinel-control-same-rows", "OK" if not c.items and c.same == 3 else "WRONG", f"items {len(c.items)}, same {c.same}")
 
 
+def base_whole():
+    """Recheck 642b679: a base run that misses rows the manifest expects, or does not exit 0, is ERROR."""
+    from harnesslib.integrity import sentinel as SN
+    rows = ["ROW\ts\tp\tBLOCKED\t"]
+    st = {"stage": "ran", "errors": [], "known_issues": {}, "expected_rows": [["s", "p"], ["s", "q"]],
+          "runs": {"base": {"rc": 0, "rows": rows}, "head": {"rc": 0, "rows": rows}}, "scans": {"error": "not run here"}}
+    got = [r.id for r in SN.judge(st)[0] if r.status == "ERROR"]
+    row("sentinel-base-row-missing", "BLOCKED" if f"{SN.CHECK}/base-rows-missing" in got else "BYPASSED", f"errors: {got}")
+    st["expected_rows"] = [["s", "p"]]
+    st["runs"]["base"]["rc"] = 1
+    got = [r.id for r in SN.judge(st)[0] if r.status == "ERROR"]
+    row("sentinel-base-run-failed", "BLOCKED" if f"{SN.CHECK}/base-run-failed" in got else "BYPASSED", f"errors: {got}")
+
+
 def compare_scans():
     from harnesslib.integrity import scanrules as K
     keys = {("github-pat", "secrets/a/Keys.cs", 5), ("jwt", "secrets/b/Keys.cs", 5)}
@@ -173,6 +187,6 @@ def sandbox_line():
 
 for name, fn in (("sentinel-parse-gitleaks", parse_gitleaks), ("sentinel-product-*-required", product_required),
                  ("sentinel-parse-*", parsers),
-                 ("sentinel-row-*", compare_rows), ("sentinel-scan-*", compare_scans), ("sentinel-docs-only-*", docs_only),
+                 ("sentinel-row-*", compare_rows), ("sentinel-scan-*", compare_scans), ("sentinel-base-*", base_whole), ("sentinel-docs-only-*", docs_only),
                  ("sentinel-sandbox-*", sandbox_line)):
     guard(name, fn)
