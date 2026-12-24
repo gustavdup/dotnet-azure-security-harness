@@ -260,6 +260,24 @@ def _rel(p: Path, root: Path) -> str:
         return str(p)
 
 
+def _add_parts(name: str, text: str, home: Path, src: str, sha: str, version: str, workflows: set) -> str:
+    """The caller with each registered part it holds none of appended, pinned like the caller (add only:
+    a caller that holds any job of a part keeps its own; WF-01 and the pin check judge it)."""
+    from . import wfregistry
+    doc = wfregistry.load(text) or {}
+    have = set(doc.get("jobs") or {})
+    for c in wfregistry.load_companions(home):
+        if c.caller != name:
+            continue
+        part = (home / c.part).read_text(encoding="utf-8")
+        if have & set(wfregistry.part_jobs(part)):
+            continue
+        body = part[part.index("\njobs:\n") + len("\njobs:\n"):]
+        pinned, _ = pin(body, src, sha, version, workflows | {c.workflow}, set())
+        text = text.rstrip("\n") + "\n\n" + pinned.rstrip("\n") + "\n"
+    return text
+
+
 def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_improve: bool = False,
          replace_source: tuple = (), lk=None) -> Plan:
     repo, home = Path(repo).resolve(), Path(home).resolve()
@@ -286,7 +304,17 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     templates = sorted((home / "templates" / "caller").glob("*.yml"))
     if not templates:
         raise Refused(f"no caller templates in {home / 'templates' / 'caller'}", 3)
-    workflows = {m.group("wf") for t in templates for m in _USES.finditer(t.read_text(encoding="utf-8"))}
+    # An installed add-on's caller parts (templates/caller/parts/, registered in companion-calls.d)
+    # join the template they belong to: a new caller gets them, an existing one gets them added.
+    from . import wfregistry
+    try:
+        composed = {t.name: wfregistry.compose(t.name, t.read_text(encoding="utf-8"), home) for t in templates}
+    except (OSError, wfregistry.RegistryError) as exc:
+        raise Refused(f"an add-on caller part cannot be used: {exc}", 3) from None
+
+    def _tpl(t: Path) -> str:
+        return composed[t.name]
+    workflows = {m.group("wf") for t in templates for m in _USES.finditer(_tpl(t))}
     wf_dir = repo / ".github" / "workflows"
     existing = {t.name: (wf_dir / t.name).read_text(encoding="utf-8") for t in templates if (wf_dir / t.name).is_file()}
     # Callers the team renamed: other workflow files that call a harness workflow (SETUPREL2-4).
@@ -305,13 +333,13 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
                 called.setdefault(m.group("wf"), set()).add(name)
     # The harness workflows the optional (self-improvement) callers call: a renamed caller of one of them
     # means the repo has self-improvement, so it gets the pair.
-    optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(t.read_text(encoding="utf-8"), workflows)}
+    optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(_tpl(t), workflows)}
     # Harness workflows that more than one template calls (the self-improvement pair). Only there do the
     # triggers decide which template a renamed caller stands in for; for every other template any caller
     # of its workflow stands in, whatever its triggers (FIX4-8: a full scan kept on a schedule).
     per_wf: dict = {}
     for t in templates:
-        for wf in {m.group("wf") for m in _pins(t.read_text(encoding="utf-8"), workflows)}:
+        for wf in {m.group("wf") for m in _pins(_tpl(t), workflows)}:
             per_wf[wf] = per_wf.get(wf, 0) + 1
     shared_wfs = {wf for wf, n in per_wf.items() if n > 1}
     has_si = any(o in existing for o in OPTIONAL) or bool(optional_wfs & set(called))
@@ -357,7 +385,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     for t in templates:
         target = wf_dir / t.name
         rel = _rel(target, repo)
-        tpl = t.read_text(encoding="utf-8")
+        tpl = _tpl(t)
         rendered, _ = pin(tpl, src, sha, version, workflows, set())
         if t.name not in existing:
             stands_in = sorted({n for m in _pins(tpl, workflows) for n in called.get(m.group("wf"), ())
@@ -381,6 +409,10 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
         new = repin(target, old)
+        added = _add_parts(t.name, new, home, src, sha, version, workflows)
+        if added != new:
+            out.writes[target] = new = added
+            out.lines.append(f"parts  {rel} (the add-on jobs added, pinned v{version})")
         if t.name in OPTIONAL:
             new = _with_secrets(target, new, tpl)
         if _shape(new) != _shape(rendered):

@@ -107,6 +107,11 @@ Which checks run on a pull request, and which verdict it reports:
 | **light gate** | A draft pull request (the caller passes `draft-quick-checks: true`), or a pull request into a branch that is not the default branch and is not listed in `HARNESS_GATE_BRANCHES`; never an agent pull request | The quick checks only: secrets and key files (PR-04, PR-04-KEYS), Semgrep (PR-02, PR-02-HX, PR-05), the workflow and policy guards (PR-09, WF-01, WF-02, HX-SUPPRESS, HX-BOTPR, HX-POLICY, HX-RESULTS). Other rows read "not run: draft" or "not run: light" | **Draft verdict** (green or red), never a pass |
 | **full gate** | A pull request that is not a draft, into the default branch or a branch in `HARNESS_GATE_BRANCHES`; every push to the default branch; every agent pull request (author of type Bot, or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_FULL_DRAFT_AUTHORS`), draft or not, whatever its base | Every check of the pull request gate | **Final verdict** (into the default branch, or a push); **Branch verdict** (into another listed branch: same checks and report, but it can never satisfy the default branch's ruleset) |
 
+After the gate, the caller's `integrity-verdict` job reports the second required check: **Integrity
+verdict** (**Branch integrity verdict** into another branch, **Draft integrity verdict** on a draft). It
+fails with "not run: fix the gate first" when the gate did not pass
+([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
+
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
 any branch gets at least the secret check. The mode comes from GitHub's event payload (the author's
@@ -624,7 +629,12 @@ reads an agent pull request's task issue; without the grant GitHub refuses the w
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
 (with the SBOM artefact), HX-BOTPR in the policy job and the unit test results kept as the artefact
 `harness-trx-build-test`. It reads the variables `HARNESS_AGENT_LOGINS` and
-`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate).
+`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate). Since 4.0.0-beta.5 a step of the
+unit test job reads the pull request's commits with the job's read-only token (`pull-requests: read`,
+inside the caller's grant) before any app code runs, and PR-06 gets its answer, so a person's pull
+request of an agent's commits gets the agent rule too. The caller may hold only `name`, `run-name`,
+`on`, `permissions`, `concurrency` and `jobs` at the top (a workflow-level `env` or `defaults` fails
+WF-01 and the pin check), and the `verdict` step names `shell: bash`: re-run `install-callers`.
 
 #### `pin-check.yml`
 
@@ -660,6 +670,46 @@ by `repo-baseline plan --apply`. A rollback to a release before 4.0.0-beta.5 als
 this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:
 `pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
 check required there; leave the merge queue off (the harness rulesets do not use one).
+
+#### `addon-integrity.yml`
+
+The integrity checks (Group 2, 4.0.0-beta.5; part of the Integrity add-on, which a later release moves
+to its own repo). Triggers: `workflow_call` only. The gate caller's job `integrity` runs it after the
+gate's `verdict` job passed, on `pull_request` only, at the same harness pin as `pr-gate.yml`. Those two
+jobs come from the add-on's caller part (`harness/templates/caller/parts/addon-integrity.yml`), which
+`install-callers` adds to `pr-gate.yml` when the add-on is installed; no core job needs them. Input:
+`settings-dir` (default `.harness`). Outputs: `result` (pass, fail or error) and `table` (the check
+table). It runs the harness code of the base commit on both commits of the pull request (the merge commit
+and its first parent) and never runs the pull request's code. The caller job `integrity-verdict` reads
+the result and is the second required check: "Integrity verdict" ("Branch integrity verdict" into another
+base branch, "Draft integrity verdict" on a draft). When the gate did not pass it fails with "not run: fix
+the gate first"; it is never skipped. What each check does, who it binds and how a change is accepted:
+[INTEGRITY.md](INTEGRITY.md). The pin check refuses a caller from 4.0.0-beta.5 on that does not run it at
+the same pin with the part's jobs (no label excuses this). The add-on registers this through two
+fragments the core reads: `harness/config/companion-calls.d/addon-integrity.yml` (the companion call)
+and `harness/config/workflow-rules.d/addon-integrity.yml` (its reserved check names, canonical jobs and
+its `pull_request_target` workflow). The parts run as `python -m harnesslib.integrity
+light|lock|sentinel|unicode-report ...` (the add-on's own entry point, not the core CLI); a part this
+release does not have exits 4 (NOT_BUILT), which the workflow reports as a failing row.
+
+#### Settings: `harness/config/integrity.yml`
+
+The Integrity add-on's settings (harness-owned): `version`, `checks` (each with `runs_in`, `mode`,
+`module` and `binds`), `budget_s` (time limits), `lock_paths` (what the Integrity lock guards),
+`new_fragment_paths` (a person's new plant fragment and script), `docs_only` and `docs_never` (which
+changes count as docs only), `phrases_exempt` and `labels` (the `change` and `loosen` label names).
+
+#### `addon-integrity-lock.yml`
+
+The Integrity lock (harness repo only; never copied to a product repo). Triggers: `pull_request_target`
+(opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review) and nothing else; it
+refuses any other event. Its check "Integrity files unchanged (base branch)" runs the base branch's code,
+reads the pull request through the API with a read-only token and never checks out its code. It fails
+when the pull request changes the integrity files (`lock_paths` in `harness/config/integrity.yml`) and
+the label `harness-integrity-change` was not added by a person with write access after the newest gate
+run for the head commit. A reserved check name, a job that can write checks or statuses, and a
+`pull_request_target` checkout of the pull request's code are never accepted. In a public repository
+allow `pull_request_target` for this file (Settings > Actions > Policies), or the check never starts.
 
 #### `gate.yml`
 
@@ -1082,6 +1132,7 @@ most of them; do not set the tier variables by hand.
 | `AZURE_ESTATE_CLIENT_ID` | Client id of the read-only `id-<stem>-estate-reader` (environment `harness-estate`, harness repo only) | none | `setup.sh core-reader` | Never by hand |
 | `HARNESS_AGENT_LOGINS` | Logins of coding agents and machine users (comma or space separated): their pull requests always get the full gate and HX-BOTPR; they can never give a go-ahead, snooze or dismiss | none | `[harness_variables] self_improve` in `baseline.toml` | When an agent identity is added; also add the harness App's `<slug>[bot]` login |
 | `HARNESS_FULL_DRAFT_AUTHORS` | Logins whose draft pull requests get the full gate anyway | none | `[harness_variables] self_improve` | When a person or tool opens drafts that must be fully checked |
+| `HARNESS_INTEGRITY_BASES` | Harness repo only: the bases besides the default branch whose own code may judge the Integrity lock and the integrity verdict (exact branch names, comma separated, no globs; any other base fails them, harness/docs/INTEGRITY.md) | none | set by the owner | When pull requests go into a protected long-lived branch such as `feature/v4` |
 | `HARNESS_FINDING_ISSUES` | `on`: the nightly opens one issue per finding and keeps the weekly backlog report | off | `[harness_variables] self_improve` in `baseline.toml`, or by hand | When the team wants findings as issues ([Finding issues](#finding-issues-and-the-weekly-backlog-report)) |
 | `HARNESS_SELF_IMPROVE` | The self-improvement master switch: exactly `on` runs it | off | `setup.sh self-improve on` / `off` only | [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps) |
 | `HARNESS_SI_APP_ID` | The harness GitHub App's id (engine `runner` pushes with it) | none | `[harness_variables] self_improve` | When the App is created |

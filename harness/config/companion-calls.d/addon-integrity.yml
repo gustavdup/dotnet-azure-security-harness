@@ -1,0 +1,12 @@
+# Add-on fragment (Integrity, 4.0.0-beta.5): a companion workflow a gate caller must call at the
+# same release, with the jobs of the add-on's caller part. Read by the core: install-callers adds
+# the part, the pin check (companion_called) and WF-01 (wf-companion-caller) hold the caller to it.
+# No fragment here: the core checks nothing of this kind.
+version: 1
+companions:
+  addon-integrity:
+    caller: pr-gate.yml                                   # the harness workflow the caller calls
+    workflow: addon-integrity.yml                         # the companion workflow, at the same pin
+    call_job: integrity                                   # the caller job that calls it
+    part: templates/caller/parts/addon-integrity.yml      # the jobs, relative to the harness folder
+    from: 4.0.0-beta.5                                    # pins before this release are not judged

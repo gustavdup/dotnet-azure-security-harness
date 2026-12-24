@@ -26,6 +26,7 @@ import yaml
 from harnesslib import guards as G
 from harnesslib import install
 from harnesslib import pincheck as PC
+from harnesslib import wfregistry as WR
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = "acme/harness"
@@ -42,7 +43,7 @@ def callers(sha: str, version: str, only: str | None = None) -> dict[str, str]:
     for f in sorted((ROOT / "harness/templates/caller").glob("*.yml")):
         if only and f.name != only:
             continue
-        out[f".github/workflows/{f.name}"] = f.read_text().replace("OWNER/HARNESS", SRC).replace(
+        out[f".github/workflows/{f.name}"] = WR.compose(f.name, f.read_text(), ROOT / "harness").replace("OWNER/HARNESS", SRC).replace(
             "CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # v{version}")
     return out
 
@@ -57,6 +58,7 @@ class FakeGitHub:
         self.pr = pr if pr is not None else {"merge_commit_sha": MERGE, "mergeable": True}
         self.parents = parents or {MERGE: [BASE, HEAD]}
         self.paths = []
+        self.templates, self.no_template = {}, set()
 
     def __call__(self, path: str):
         self.paths.append(path)
@@ -69,6 +71,12 @@ class FakeGitHub:
             return (200, {"tag_name": t, "draft": False, "prerelease": "-beta." in t}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {"full_name": SRC}
+        if p.startswith(f"/repos/{SRC}/contents/harness/templates/caller/parts/"):   # 4.0.0-beta.5 companion_called
+            ref = dict(x.split("=") for x in query.split("&") if "=" in x).get("ref", "")
+            if ref not in TAGS.values() or ref in self.no_template:
+                return 404, None
+            text = self.templates.get(ref, (ROOT / p.split("/contents/", 1)[1]).read_text())
+            return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
         r = f"/repos/{REPO}"
         if p.startswith(f"{r}/git/commits/"):
             sha = p.rsplit("/", 1)[-1]
@@ -147,7 +155,7 @@ def test_poc_gate_caller_back_at_beta4_is_refused_by_the_pin_check():
 def test_the_same_head_passes_old_wf01_alone_but_not_the_new_rule():
     head, base = downgraded(), callers(B5, "4.0.0-beta.5")
     assert G.release_pin_problems(head, SRC, FakeGitHub({})) == []
-    assert [p.rule for p in G.pin_downgrade_problems(head, base, SRC)] == ["wf-harness-downgrade"]
+    assert {p.rule for p in G.pin_downgrade_problems(head, base, SRC)} == {"wf-harness-downgrade"}   # pr-gate and integrity calls
 
 
 def test_a_renamed_caller_is_matched_by_the_workflow_it_calls():
@@ -472,6 +480,9 @@ def _main_env(monkeypatch, tmp_path, head, ev, **kw):
     (home / "SOURCE").write_text(SRC + "\n")
     (home / "templates" / "caller").mkdir(parents=True, exist_ok=True)   # the image's tree has the templates
     (home / "templates" / "caller" / "pr-gate.yml").write_text((ROOT / "harness/templates/caller/pr-gate.yml").read_text())
+    import shutil   # the add-on's fragments and caller part, as in the lab's harness tree
+    for sub in ("config/workflow-rules.d", "config/companion-calls.d", "templates/caller/parts"):
+        shutil.copytree(ROOT / "harness" / sub, home / sub, dirs_exist_ok=True)
     evp = tmp_path / "event.json"
     evp.write_text(json.dumps(ev))
     summary = tmp_path / "summary.md"
@@ -552,3 +563,66 @@ def test_the_pin_check_code_is_agent_locked():
     for path in ("harness/lib/harnesslib/pincheck.py", ".github/workflows/pin-check.yml",
                  "harness/templates/caller/pin-check.yml"):
         assert agentpaths.locked_by(path, harness_repo=True), path
+
+
+# ---------------------------------------------------------------- 4.0.0-beta.5: companion_called (add-on part)
+
+PART = ROOT / "harness/templates/caller/parts/addon-integrity.yml"
+
+
+def test_companion_called_a_beta5_caller_without_the_part_fails_and_no_label_excuses_it():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate[:gate.index("\n  integrity:\n") + 1]   # the part's jobs are last
+    code, lines = run(head)
+    assert code == 1 and "companion_not_called" in text(lines), lines
+    code, lines = run(head, ev=event(labels=[G.PIN_ROLLBACK_LABEL]), **ROLLBACK)
+    assert code == 1 and "companion_not_called" in text(lines), lines
+
+
+def test_companion_called_another_sha_for_the_companion_fails():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate.replace(f"addon-integrity.yml@{B5}", f"addon-integrity.yml@{B10}")
+    assert head[".github/workflows/pr-gate.yml"] != gate
+    code, lines = run(head)
+    assert code == 1 and "companion_pin_differs" in text(lines), lines
+
+
+def test_companion_called_an_edited_part_job_fails():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate.replace('[ "$RESULT" = "pass" ]', '[ "$RESULT" = "pass" ] || true;')
+    assert head[".github/workflows/pr-gate.yml"] != gate
+    code, lines = run(head)
+    assert code == 1 and "companion_shape" in text(lines), lines
+
+
+def test_companion_called_is_not_judged_before_its_first_release():
+    head = callers(B4, "4.0.0-beta.4")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate[:gate.index("\n  integrity:\n") + 1]
+    assert PC.companion_called(head, SRC, gh_for(head)) == []
+
+
+def test_companion_called_checks_nothing_without_an_add_on():
+    head = callers(B5, "4.0.0-beta.5")
+    gate = head[".github/workflows/pr-gate.yml"]
+    head[".github/workflows/pr-gate.yml"] = gate[:gate.index("\n  integrity:\n") + 1]
+    assert PC.companion_called(head, SRC, gh_for(head), companions=()) == []
+
+
+def test_companion_called_compares_with_the_part_of_the_pinned_release():
+    head = callers(B5, "4.0.0-beta.5")
+    gh = gh_for(head)
+    assert PC.companion_called(head, SRC, gh) == []
+    gh.templates[B5] = PART.read_text().replace("timeout-minutes: 5", "timeout-minutes: 99")
+    assert [p for p in PC.companion_called(head, SRC, gh) if "companion_shape" in p]
+
+
+def test_companion_called_part_unreadable_is_exit_3():
+    head = callers(B5, "4.0.0-beta.5")
+    gh = gh_for(head)
+    gh.no_template.add(B5)
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 3 and "could not check" in text(lines), lines

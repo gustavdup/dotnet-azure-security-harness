@@ -86,7 +86,9 @@ def test_apply_pins_every_caller_and_a_second_run_changes_nothing(tmp_path):
         uses = [line for line in body.splitlines() if "/.github/workflows/" in line and "uses:" in line]
         assert uses, name
         for line in uses:
-            assert f"acme/harness/.github/workflows/{name}@{sha} # v4.0.0" in line, line
+            # the gate caller also calls the add-on's addon-integrity.yml at the same pin (its caller part)
+            called = "addon-integrity.yml" if name == "pr-gate.yml" and "/addon-integrity.yml@" in line else name
+            assert f"acme/harness/.github/workflows/{called}@{sha} # v4.0.0" in line, line
         assert "OWNER/" not in "\n".join(uses) and "CHANGE-ME" not in "\n".join(uses)
     assert "differs from" not in text
     git(app, "add", "-A")

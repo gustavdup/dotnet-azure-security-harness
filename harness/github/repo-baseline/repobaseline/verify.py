@@ -1026,10 +1026,22 @@ def read_text(runner, base: str, path: str, ref: str) -> tuple[str, str | None, 
 
 
 def integrity_ready(runner, base: str, branch: str, cfg: dict) -> tuple[dict | None, str]:
-    """{check: its workflow is on the default branch} (MF1), or (None, why) when a file could not be read."""
+    """{check: its workflow is on the default branch} (MF1), or (None, why) when a file could not be read. An
+    add-on check (C.ADDON_CHECKS) also needs the add-on's fragment: on the default branch in the harness repo, in
+    this harness folder for a product repo. Without it the check is never required, whatever the caller holds."""
     out: dict = {}
+    frag = C.addon_fragment_on_branch(cfg)
+    if frag is None:
+        addon = C.addon_fragment_local()
+    else:
+        kind, _t, why = read_text(runner, base, frag, branch)
+        if kind == "error":
+            return None, why
+        addon = kind == "ok"
     for check, wf, needle in C.integrity_checks(cfg):
         out[check] = False
+        if check in C.ADDON_CHECKS and not addon:
+            continue
         for path in (wf, *C.WORKFLOW_ALIASES.get(wf, ())):
             kind, text, why = read_text(runner, base, path, branch)
             if kind == "error":
@@ -1051,7 +1063,8 @@ def integrity_checks_row(cfg: dict, ready: dict | None, why: str, live: dict | N
     missing, pending, ok = [], [], []
     for check, wf, _n in C.integrity_checks(cfg):
         if not ready.get(check):
-            pending.append(f"\"{check}\" (add after {wf} is on the default branch)")
+            pending.append(f"\"{check}\" (add after {wf} is on the default branch"
+                           + (", with the add-on installed)" if check in C.ADDON_CHECKS else ")"))
         elif check in have:
             ok.append(check)
         else:
