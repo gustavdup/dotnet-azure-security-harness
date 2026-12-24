@@ -278,7 +278,7 @@ def _add_parts(name: str, text: str, home: Path, src: str, sha: str, version: st
     return text
 
 
-def _gate_job_refusal(rel: str, text: str, src: str) -> str:
+def _gate_job_refusal(rel: str, text: str, src: str, movable: set = frozenset()) -> str:
     """'' or why a caller that calls the gate cannot be re-pinned as is: the job that calls pr-gate.yml
     must be named `harness`, the job the release's verdict jobs read (review of #330, N2; the pin
     check and INT-WORKFLOW refuse any other id). Not renamed here: other jobs may read it by its id."""
@@ -287,8 +287,9 @@ def _gate_job_refusal(rel: str, text: str, src: str) -> str:
     if doc is None:
         return ""
     jobs = doc.get("jobs") or {}
+    ours = {src.lower()} | set(movable)
     ids = [j for j in wfregistry.gate_call_ids(doc)
-           if str(jobs[j].get("uses") or "").strip().lower().startswith(f"{src.lower()}/.github/workflows/")]
+           if str(jobs[j].get("uses") or "").strip().lower().split("/.github/workflows/")[0] in ours]
     if not ids or wfregistry.GATE_JOB in ids:
         return ""
     taken = f" (and rename or remove the job now called `{wfregistry.GATE_JOB}`)" if wfregistry.GATE_JOB in jobs else ""
@@ -427,7 +428,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if not _pins(old, workflows):
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
-        why = _gate_job_refusal(rel, old, src)
+        why = _gate_job_refusal(rel, old, src, movable)
         if why:
             raise Refused(why)
         new = repin(target, old)
@@ -441,7 +442,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
     for name, old in renamed.items():
-        why = _gate_job_refusal(_rel(wf_dir / name, repo), old, src)
+        why = _gate_job_refusal(_rel(wf_dir / name, repo), old, src, movable)
         if why:
             raise Refused(why)
         new = repin(wf_dir / name, old)

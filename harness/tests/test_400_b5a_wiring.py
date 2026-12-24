@@ -931,3 +931,23 @@ def test_s2_a_secrets_context_in_any_form_is_refused():
            "jobs": {"j": {"runs-on": "x", "permissions": {"contents": "read"},
                           "steps": [{"run": "echo ${{ toJSON(secrets) }}"}]}}}
     assert "it uses a secret" in wfregistry.prt_readonly_shape(doc)
+
+
+def test_n2_int_workflow_holds_the_verdict_job_to_this_release(_n2_home):
+    good = _n2_caller()
+    head = good.replace("    if: always()\n    needs: [harness]\n", "    if: always()\n    needs: [harness]\n    env: {X: '1'}\n", 1)
+    assert head != good and workflow.caller_integrity_problems(good) == []
+    assert any("`verdict` job differs" in m for _f, m in workflow.caller_integrity_problems(head))
+
+
+def test_n2_int_workflow_holds_the_gate_call_to_this_harness_source(tmp_path, monkeypatch):
+    import shutil
+    home = tmp_path / "harness"
+    shutil.copytree(ROOT / "harness" / "templates", home / "templates")
+    shutil.copytree(ROOT / "harness" / "config", home / "config")
+    (home / "SOURCE").write_text("other/harness\n")
+    monkeypatch.setenv("HARNESS_HOME", str(home))
+    msgs = [m for _f, m in workflow.caller_integrity_problems(_n2_caller())]
+    assert any("`harness` must be the pr-gate.yml call" in m for m in msgs), msgs
+    (home / "SOURCE").write_text(N2_SRC + "\n")
+    assert workflow.caller_integrity_problems(_n2_caller()) == []

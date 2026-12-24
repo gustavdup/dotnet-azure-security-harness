@@ -386,8 +386,8 @@ GATE_JOB = "harness"     # the core template's gate call job id (the template's 
 
 def gate_call_ids(doc: dict, gate_workflow: str = PRODUCT_CALLER, source: str | None = None,
                   sha: str | None = None) -> list:
-    """Every job id that calls the gate workflow at a release commit with no `if:` (at exactly source and
-    sha when given). A plain job, or a call with an `if:`, is no gate call (review of #330, N2)."""
+    """Every job id that calls the gate workflow at a release commit with no `if:` (of source, at sha,
+    each when given). A plain job, or a call with an `if:`, is no gate call (review of #330, N2)."""
     out = []
     for jid, job in (doc.get("jobs") or {}).items():
         if not isinstance(job, dict) or "if" in job:
@@ -395,7 +395,9 @@ def gate_call_ids(doc: dict, gate_workflow: str = PRODUCT_CALLER, source: str | 
         m = _SHA_REF.match(str(job.get("uses") or "").strip())
         if not m or m.group(2) != gate_workflow:
             continue
-        if source is not None and sha is not None and (m.group(1).lower(), m.group(3)) != (source.lower(), sha):
+        if source and m.group(1).lower() != source.lower():
+            continue
+        if sha and m.group(3) != sha:
             continue
         out.append(str(jid))
     return out

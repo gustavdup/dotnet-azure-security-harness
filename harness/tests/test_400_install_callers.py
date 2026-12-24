@@ -302,3 +302,13 @@ def test_a_gate_call_under_another_job_id_is_refused_with_the_rename_to_make(tmp
     assert code != 0
     assert "the job that calls acme/harness's pr-gate.yml is `gate`" in text and "Rename `gate` to `harness`" in text
     assert "Nothing was written" in text and _wf(app)["pr-gate.yml"] == old
+
+
+def test_a_gate_call_under_another_job_id_is_refused_when_the_source_moves_too(tmp_path):
+    home, _sha = _harness(tmp_path)
+    old = (HARNESS / "templates" / "caller" / "pr-gate.yml").read_text().replace("OWNER/HARNESS", "old/harness").replace(
+        "CHANGE-ME-40-char-commit-sha # vX.Y.Z", "a" * 40 + " # v3.4.0")
+    old = old.replace("\n  harness:\n", "\n  gate:\n", 1).replace("needs.harness.", "needs.gate.").replace("needs: [harness]", "needs: [gate]")
+    app = _app(tmp_path, {".github/workflows/pr-gate.yml": old})
+    code, text = _run(app, home, "--apply", "--replace-source", "old/harness")
+    assert code != 0 and "Rename `gate` to `harness`" in text and _wf(app)["pr-gate.yml"] == old

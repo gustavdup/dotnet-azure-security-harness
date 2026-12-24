@@ -97,8 +97,18 @@ def part_text() -> str:
 
 
 def caller_integrity_problems(caller_text: str, part: str | None = None) -> list:
-    """[(finding id, message)] for a product caller against this add-on's caller part (companion rule)."""
-    return reg.companion_problems(caller_text, part if part is not None else part_text(), companion())
+    """[(finding id, message)] for a product caller against this add-on's caller part (companion rule),
+    and the core rules the pin check also holds (review of #330, N2): the job `harness` calls this
+    harness's source (paths.source(), when the image names it) and the `verdict` job is this release's."""
+    from .. import paths
+    source = paths.source() or None
+    out = reg.companion_problems(caller_text, part if part is not None else part_text(), companion(), source=source)
+    doc = load(caller_text)
+    tpl = load((paths.home() / "templates" / "caller" / PRODUCT_CALLER).read_text(encoding="utf-8"))
+    want = ((tpl or {}).get("jobs") or {}).get("verdict")
+    if doc is not None and isinstance(want, dict) and (doc.get("jobs") or {}).get("verdict") != want:
+        out.append(("companion_shape", "the `verdict` job differs from this release's caller template"))
+    return out
 
 
 def settings_dirs_of(caller_text: str | None):
