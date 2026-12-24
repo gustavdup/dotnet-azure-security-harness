@@ -99,6 +99,11 @@ UNLISTED_4_0 = {
     "PR-01-JS": ("block-new", "npm and yarn audit: runtime findings block, build-only ones warn (default when unlisted)"),
     "PR-11": ("block-new", "Licences: denied and copyleft in shipped packages block, the rest warns (default when unlisted)"),
 }
+# 4.0.0-beta.5 (SI-off C2): a new check that warns first when a repo's rollout.yml does not list it yet:
+# warn-until the date (8 weeks from its release), then it blocks like any unlisted check.
+UNLISTED_DATED = {
+    "PR-07-DOCKER": (date(2027, 2, 18), "Dockerfiles and compose files: warns until the date, then blocks (default when unlisted)"),
+}
 # 4.0.0 (N4, TODO row 8): the checks `enabled: false` may never switch off. The three locked classes
 # (secrets, workflow hardening, the build), plus every check that must always block or whose new
 # findings always block, and the harness's own HX-* checks (their health is the gate's health).
@@ -152,6 +157,9 @@ APPLIED = {
     "PR-01-JS": "npm and yarn audit advisories (finding: the GHSA id, harnesslib js-audit)",
     # 4.0.0 (N3's request): one package's licence finding; harnesslib licences applies them.
     "PR-11": "licence findings (finding: nuget:<id> or npm:<name>, optionally @<version>; harnesslib licences)",
+    # 4.0.0-beta.5 (SI-off C2): Dockerfile and compose findings; harnesslib container-scan applies them.
+    "PR-07-DOCKER": "Checkov Dockerfile checks and the harness compose rules (finding: the rule id, e.g. CKV_DOCKER_3 or "
+                    "COMPOSE-PRIVILEGED, or RULE:path/in/repo for one file; harnesslib container-scan)",
 }
 # Checks whose exceptions need approved_by, someone other than the owner (as PR-02-HX, which checks it
 # with its fingerprint rules). A removed security test or test project (3.3.1, G6, F-NEW-5, owner
@@ -314,6 +322,9 @@ class Rollout:
             # and unknown licences, which are backlog).
             kind, note = UNLISTED_4_0[check_id]
             own = Gate(check_id, kind, owner="[Dev lead]", note=note)
+        if own is None and check_id in UNLISTED_DATED:
+            until, note = UNLISTED_DATED[check_id]
+            own = Gate(check_id, "warn-until", until=until, owner="[Dev lead]", note=note)
         if own is None and check_id in self.agent_added and check_id not in LOCKED:
             # D14: a check a self-improvement task added. New findings block at once; existing ones warn
             # until the registry's date, then block like any other check. A rollout.yml line wins.

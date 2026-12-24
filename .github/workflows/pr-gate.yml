@@ -895,6 +895,7 @@ jobs:
         run: |
           python -m harnesslib start PR-07
           python -m harnesslib start PR-07-BASICAUTH
+          python -m harnesslib start PR-07-DOCKER
       - name: What to scan (app.yml infra_dir; none records PR-07 as not configured)
         id: scope
         run: echo "dir=$(python -m harnesslib iac-scope)" >> "$GITHUB_OUTPUT"
@@ -920,6 +921,27 @@ jobs:
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib bicep-guard
+      - name: Dockerfiles and compose files (PR-07-DOCKER; new in beta.5, warns first)
+        if: always()
+        run: |
+          # Repo-wide, not only infra_dir: every tracked Dockerfile* and docker-compose or compose file
+          # (vendored folders left out; the harness tree too, in the harness repo). Dockerfiles go to
+          # Checkov's dockerfile framework, with the same pinned image as PR-07; compose files to the
+          # harness rules (Checkov has no compose framework). A listed Dockerfile the report does not
+          # name is a finding, and a missing report is ERROR: nothing is silently unscanned.
+          mkdir -p "$RUNNER_TEMP/checkov"
+          python -m harnesslib container-scan --list "$RUNNER_TEMP/dockerfiles.txt"
+          args=()
+          while IFS= read -r f; do args+=(-f "$f"); done < "$RUNNER_TEMP/dockerfiles.txt"
+          report=""
+          if [ "${#args[@]}" -gt 0 ]; then
+            report="$RUNNER_TEMP/checkov/dockerfile.json"
+            rc=0
+            docker run --rm -v "$PWD":/repo:ro -w /repo "$CHECKOV_IMAGE" "${args[@]}" --framework dockerfile \
+              --compact --soft-fail -o json > "$report" || rc=$?
+            [ "$rc" -eq 0 ] || echo "::warning title=PR-07-DOCKER::Checkov exited $rc"
+          fi
+          python -m harnesslib container-scan --report "$report"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()

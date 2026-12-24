@@ -1,0 +1,15 @@
+# 4.0.0-beta.5 SI-off PR-5: HX-BOTPR past GitHub's 250-commit cap (G3, GATE-9) and PR-07-DOCKER on
+# Dockerfiles and compose files (C2) (sioff5_gate.py).
+suites:
+  sioff5-gate:
+    script: sioff5_gate.py
+    scenarios:
+      - 'sioff5 botpr: agent commit past the 250-commit cap'
+      - 'sioff5 botpr: compare API short of the commit count'
+      - 'sioff5 docker: compose privileged with the Docker socket'
+      - 'sioff5 docker: compose on the host network'
+      - 'sioff5 docker: Dockerfile Checkov finding'
+      - 'sioff5 docker: Dockerfile Checkov does not scan'
+      - 'sioff5 docker: unlisted in rollout.yml warns then blocks'
+      - 'control: sioff5 botpr clean 300-commit person pull request'
+      - 'control: sioff5 docker clean Dockerfile and compose file'

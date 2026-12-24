@@ -310,6 +310,17 @@ tools:
       kubernetes:          { languages: [], ecosystems: [], infrastructure: [kubernetes], pipelines: [] }
       terraform:           { languages: [], ecosystems: [], infrastructure: [terraform], pipelines: [] }
 
+  container-scan:
+    kind: infrastructure
+    match: { run: 'python3?\s+-m\s+harnesslib(?:\.fullscan\s+cmd)?\s+container-scan(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [], infrastructure: [docker-compose, dockerfile], pipelines: [] }
+
   trivy-config:
     kind: infrastructure
     match: { run: '(?:\S*/)?trivy\s+(?:config|fs|repo)\b' }
