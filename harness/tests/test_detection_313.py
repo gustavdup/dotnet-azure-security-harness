@@ -10,6 +10,7 @@ import yaml
 from harnesslib import __main__ as M
 from harnesslib import policy as Pol
 from harnesslib import scanners as S
+from test_fix330_H_analysers import clean_manifest  # noqa: E402
 
 HARNESS = Path(__file__).resolve().parent.parent
 
@@ -101,8 +102,8 @@ def test_semgrep_baseline_command_and_the_full_scan_file(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "REPO", tmp_path)
     monkeypatch.setattr(M, "_guard", lambda: {})
     monkeypatch.setattr(M, "_app", lambda: type("A", (), {"anonymous_allowlist_file": ""})())
-    assert M.main(["parse-semgrep", "--report", str(rep)]) == 0
+    assert M.main(["parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(rep)]) == 0
     assert json.loads((tmp_path / "findings" / "semgrep.baseline.json").read_text())["fingerprints"] == fps
     (tmp_path / "findings" / "semgrep.baseline.json").unlink()
-    assert M.main(["parse-semgrep", "--report", str(rep), "--diff-aware"]) == 0
+    assert M.main(["parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(rep), "--diff-aware"]) == 0
     assert not (tmp_path / "findings" / "semgrep.baseline.json").exists()      # a PR scan is not the backlog

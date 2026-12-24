@@ -1,5 +1,6 @@
 """3.3.0 fix H (review I15, M33): security analysers silenced outside suppressions.yml, the
 analyser canary, and anonymous endpoints only through PR-05 suppressions."""
+import json
 import os
 import subprocess
 import sys
@@ -252,6 +253,15 @@ def _git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
+def clean_manifest(folder):
+    """A clean scan-prep manifest (4.0.0-beta.5 FR10-1): parse-gitleaks and parse-semgrep are ERROR without one.
+    Here, in a test file the base commit has, so the tests that import it run in HX-SELFTEST too."""
+    p = Path(folder) / "scan-prep.json"
+    p.write_text(json.dumps({"version": 1, "attributes_neutralised": True, "transcoded": [], "unreadable": [],
+                             "blocking_unreadable": [], "range": None, "encoded": {}, "copies": ""}))
+    return p
+
+
 def _run(tmp_path, repo, *args):
     res = tmp_path / "res"
     env = {**os.environ, "PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo), "HARNESS_SETTINGS_DIR": str(repo / ".harness"),
@@ -364,11 +374,11 @@ def _semgrep_report(tmp_path):
 
 def test_pr05_allowlist_file_alone_does_not_allow(tmp_path):
     repo = _repo(tmp_path, {"test/Sec/Security/anonymous-allowlist.txt": "App.Svc.Open # public\n"})
-    out = _run(tmp_path, repo, "parse-semgrep", "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
+    out = _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
     assert "PR-05: FAIL" in out
 
 
 def test_pr05_suppression_allows(tmp_path):
     repo = _repo(tmp_path, {"test/Sec/Security/anonymous-allowlist.txt": "App.Svc.Open # public\n"}, [_entry("PR-05", "App.Svc.Open")])
-    out = _run(tmp_path, repo, "parse-semgrep", "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
+    out = _run(tmp_path, repo, "parse-semgrep", "--prep", str(clean_manifest(tmp_path)), "--report", str(_semgrep_report(tmp_path)), "--diff-aware")
     assert "PR-05: PASS" in out
