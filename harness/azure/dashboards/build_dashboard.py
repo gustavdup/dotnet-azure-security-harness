@@ -1796,6 +1796,9 @@ REASON_WORDS = {
     "ready_refused": "GitHub refused to mark the pull request ready",
     "workflow_not_green": "a changed workflow has no green run of its own",
     "no_plan": "the issue has no plan yet",
+    "record_edited": "a harness record comment was edited after the harness wrote it",
+    "record_missing": "a harness record comment was deleted",
+    "record_unverified": "whether a harness record comment was edited could not be read yet",
 }
 # Each detector (selfimprove/model.py SignalKind; a test keeps them complete) in plain words. missed-secret
 # is reserved for the missed-secret detector (a secret scanning alert the gate's secret scan did not

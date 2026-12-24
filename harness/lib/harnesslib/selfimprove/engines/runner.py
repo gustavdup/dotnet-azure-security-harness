@@ -407,6 +407,18 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
     from .. import ghfacts
     labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
     recs = ghfacts.records(gh, repo, int(issue_number), _writers(env))
+    if ghfacts.unacked(recs) or ghfacts.unverified(recs):
+        # A harness record comment was edited after it was written, or GitHub could not say (R2): not
+        # trusted, nothing is pushed.
+        raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written "
+                             "(or whether it was could not be read)")
+    working = ghfacts.last_labeled(ghfacts.label_events(gh, repo, int(issue_number)), names.LABEL_WORKING)
+    if names.LABEL_WORKING in labels and str(((working or {}).get("actor") or {}).get("login", "")) not in _writers(env):
+        # Only the harness puts harness-working on (with its start or resume record; R2).
+        err = TaskNotWorking(f"#{issue_number}: {names.LABEL_WORKING} was put on by someone other than the harness")
+        err.label_by = str(((working or {}).get("actor") or {}).get("login", "")) or "unknown"
+        err.label_at = str((working or {}).get("created_at") or "")
+        raise err
     newest = ghfacts.last(recs, "start", "resume", "stop", "done")
     if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
         state = newest.kind if newest else "no start record"
@@ -418,6 +430,36 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
     newer = ghfacts.newest_run(recs)
     if this and newer > int(this):
         raise TaskNotWorking(f"#{issue_number} is being worked on under a newer run ({newer}); this run ({this}) is an old one")
+
+
+WORKING_NOTICE = "The harness pushed nothing:"
+
+
+def _working_label_notice(gh, repo: str, issue_number: int, exc) -> None:
+    """Say once on the issue why nothing was pushed when a person put harness-working on (R2): only the
+    harness puts it on, with its start or resume record. Best effort; the refusal holds either way."""
+    who = getattr(exc, "label_by", "")
+    if not who:
+        return
+    try:
+        since = ghfacts_parse(getattr(exc, "label_at", ""))
+        for c in gh.paginate(f"/repos/{repo}/issues/{issue_number}/comments"):
+            if str(c.get("body") or "").startswith(WORKING_NOTICE) and (since is None or
+                                                                       (ghfacts_parse(c.get("created_at")) or since) >= since):
+                return
+        from ..issues import code_span
+        gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": (
+            f"{WORKING_NOTICE} the label `{names.LABEL_WORKING}` was put on by {code_span(who, 60)}, not by the harness. "
+            f"Only the harness puts it on, with its start or resume record. To go on, take the label off; a person "
+            f"allowed to give the go-ahead then adds `{names.LABEL_GO_AHEAD}` (the harness may first record the "
+            "run that stopped as stranded).")})
+    except Exception as exc2:  # noqa: BLE001 - the notice is best effort
+        print(f"note: no notice written ({type(exc2).__name__})", file=sys.stderr)
+
+
+def ghfacts_parse(value):
+    from .. import ghfacts
+    return ghfacts.parse_time(value)
 
 
 def task_facts(gh, repo: str, issue_number: int, env: dict) -> dict:
@@ -1229,7 +1271,7 @@ def _usage_once(gh, repo: str, issue_number: int, meta: dict) -> bool:
         want = {"usd": f"{u.usd:.4f}", "tokens_in": str(int(u.tokens_in)), "tokens_out": str(int(u.tokens_out)),
                 "role": "code", "attempt": str(attempt)}
         for r in ghfacts.records(gh, repo, issue_number, _writers(os.environ)):
-            if r.kind == "usage" and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
+            if r.kind == "usage" and not r.edited and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
                 return False
         ghfacts.record_usage(gh, repo, issue_number, u, "code", attempt)
         return True
@@ -1282,6 +1324,7 @@ def cmd_push(a) -> int:
             require_working(client, repo, int(a.issue), facts["issue"], os.environ)
         except TaskNotWorking as exc:
             kept = _usage_once(client, repo, int(a.issue), meta)
+            _working_label_notice(client, repo, int(a.issue), exc)
             _warn(f"push: {str(exc)[:300]}: nothing pushed and the task keeps its state"
                   + ("; the AI call's usage is recorded" if kept else ""))
             _outputs({"pushed": "false", "refused": "not_working"})
