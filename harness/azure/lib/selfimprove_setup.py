@@ -99,7 +99,7 @@ def _num(s: str) -> str:
 
 
 def render_text(env: dict, repo: str) -> str:
-    provider = _v(env, "SI_PROVIDER", "copilot")
+    provider = _v(env, "SI_PROVIDER", "claude-subscription")
     by, on = approval(_v(env, "SI_DATA_APPROVALS"), repo)
     logins = [x.strip() for x in _v(env, "SI_GO_AHEAD_BY").split(",") if x.strip()]
     lines = [

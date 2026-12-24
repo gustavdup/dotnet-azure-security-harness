@@ -32,6 +32,9 @@
 #     PR-07             finding is a Checkov check id (CKV_AZURE_35), or CHECK_ID:resource for one
 #                       resource (CKV_AZURE_35:Microsoft.Storage/storageAccounts.storage). It covers
 #                       failed checks and `checkov:skip` comments.
+#     PR-07-DOCKER      finding is a rule id, a Checkov Dockerfile check (CKV_DOCKER_3) or a compose
+#                       rule (COMPOSE-PRIVILEGED), or RULE:path/in/repo for one file. It covers
+#                       failed checks and `checkov:skip` comments in Dockerfiles.
 #     PR-06-SEC         finding is a security test (Class.Method) or a security test project allowed to
 #                       disappear since the base commit. Needs approved_by.
 #     PR-06             finding is a unit test project allowed to disappear since the base commit.

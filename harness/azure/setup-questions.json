@@ -232,8 +232,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 11,
-      "template_hash": "dac75b09cd511e69",
+      "revision": 12,
+      "template_hash": "6efa7e540f5f9133",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -313,8 +313,8 @@
         "harness/azure/estate/dashboard.bicep",
         "harness/azure/dashboards/azure-entra.json"
       ],
-      "revision": 6,
-      "template_hash": "b972d7c04f6903ce",
+      "revision": 7,
+      "template_hash": "5573449ff12a002e",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-dashboard",
         "apply": "harness/azure/setup.sh estate-dashboard",
@@ -2733,11 +2733,11 @@
       "id": "SI_PROVIDER",
       "step": "self-improve",
       "ask": "always",
-      "question": "AI provider for every role: copilot, claude, claude-subscription or foundry",
+      "question": "AI provider for every role: claude-subscription (default), claude, copilot or foundry",
       "help": "copilot: Copilot CLI (and the Copilot cloud agent with engine cloud-agent). claude: Claude Code with an Anthropic API key in environment harness-self-improve. claude-subscription: Claude Code with a Claude subscription token (claude setup-token, secret HARNESS_SI_CLAUDE_OAUTH_TOKEN): tied to the person who made it and their plan's limits, one year life, engine runner only; an API key is recommended for a secret shared across repos. foundry: Claude in Microsoft Foundry on Azure, no stored key.",
       "pattern": "^(copilot|claude|claude-subscription|foundry)$",
       "check_on_load": true,
-      "default": "copilot",
+      "default": "claude-subscription",
       "sensitive": "no",
       "saved": true,
       "valid": [
@@ -2750,9 +2750,9 @@
         "fake",
         "openai"
       ],
-      "example": "copilot",
+      "example": "claude-subscription",
       "comment": [
-        "# copilot | claude | claude-subscription | foundry: the provider of every role (a role may name its own below)."
+        "# claude-subscription | claude | copilot | foundry: the provider of every role (a role may name its own below)."
       ],
       "targets": [
         {
