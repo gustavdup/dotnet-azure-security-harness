@@ -592,6 +592,8 @@ They run from the base branch's code; their list, mode and who they bind are in
 | --- | --- | --- | --- |
 | INT-LOCKS | every repo, every push | agents | Does an agent's pull request change an agent-locked file? |
 | INT-WORKFLOW | every repo, every push | everyone | Is the integrity wiring of the workflows intact (the verdict jobs, the reserved check names, the companion call)? |
+| INT-SETTINGS | every repo, ready pull requests | agents block; a person gets a notice; Dependabot never changes settings | Are the harness settings, CODEOWNERS and `baseline.toml` no weaker than the base? |
+| INT-BASETESTS | every repo, ready pull requests | agents | Is every base test still there, discoverable and not skipped (read from the source, never run)? |
 
 In the harness repo the Integrity lock ("Integrity files unchanged (base checked)") also runs, on its
 own, from the default branch's code (`pull_request_target`): it fails on a change to an integrity file

@@ -91,6 +91,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   named in `HARNESS_INTEGRITY_BASES`. First checks:
   INT-LOCKS (an agent pull request changes no agent-locked file) and INT-WORKFLOW (the integrity wiring
   of the workflows is intact).
+- **INT-SETTINGS** (ready pull requests) compares the repo's harness settings, CODEOWNERS and
+  `baseline.toml` with the base. An agent pull request that makes any of them weaker is blocked, and so
+  is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
+- **INT-BASETESTS** (ready pull requests) blocks an agent pull request that deletes, skips, hides or
+  reduces a base test. It is a source check; running the tests stays PR-06's job.
+- **Two new weakening rules**, used by INT-SETTINGS and HX-BOTPR: `ruleset_floor_lowered` (a
+  `baseline.toml` ruleset floor lowered: a required check removed, fewer approvals, code-owner review
+  off, a bypass added, fewer code owners) and `codeowners_weaker` (a CODEOWNERS line or owner removed, or
+  a line with no owner added).
 - **The Integrity lock** (harness repo only): the check "Integrity files unchanged (base checked)" runs
   on `pull_request_target`, so GitHub runs it from the default branch's workflow and code, whatever the
   pull request's base; it starts only once a release that holds it is on the default branch. It fails on any change to a workflow, a local action, the plant corpus or an
@@ -507,6 +516,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   (`validate/live/vpn_kql.py`): they plant rows as `PlantedSignin()` and call it in place of
   `HarnessSignin()`, the only change to the deployed rule text. Before, every plant returned SEM0001 or
   SEM0104.
+- **Removing `condition = "AND"` from a Gitleaks allowlist is a weakening** (`allowlist_added`; review
+  of #318, N1): it widens what the allowlist lets through.
 - **A person's pull request that carries an agent's commits is judged as an agent's** by HX-BOTPR and
   PR-06 (author or committer of any commit not yet on the default branch).
 

@@ -754,7 +754,9 @@ quarantined test only.
   Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
   it imports or reaches `setattr` and the like, a Checkov check file of another shape, an
   `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
-  entry changed or removed (`window_changed`)) or `no_task`. A check, rule or code scanning job added
+  entry changed or removed (`window_changed`), a `baseline.toml` ruleset floor lowered
+  (`ruleset_floor_lowered`), or a CODEOWNERS line or owner removed, or a line with no owner added
+  (`codeowners_weaker`)) or `no_task`. A check, rule or code scanning job added
   without its own new `agent-added.yml` entry, or with another date, is `outside_category`
   ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
