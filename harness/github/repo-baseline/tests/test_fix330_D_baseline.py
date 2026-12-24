@@ -91,7 +91,9 @@ class FloorConfigTests(unittest.TestCase):
         # 3.3.1 item 15: product repos restrict release-tag creation to a repo admin by default.
         self.assertTrue(shipped["tag_ruleset"]["restrict_creation"] and shipped["tag_ruleset"]["admin_bypass"])
         own = C.load_config(HARNESS_OWN)
-        self.assertTrue(own["branch_ruleset"]["single_maintainer"])
+        # 4.0.0-beta.5 (B5E): one recorded code owner with the review-ruleset bypass replaces single_maintainer.
+        self.assertFalse(own["branch_ruleset"]["single_maintainer"])
+        self.assertEqual(C.review_bypass_owner(own), C.code_owner_logins(own)[0])
         self.assertTrue(own["tag_ruleset"]["restrict_creation"] and own["tag_ruleset"]["admin_bypass"])
         self.assertEqual(own["branch_ruleset"]["status_checks_integration_id"], C.GITHUB_ACTIONS_APP_ID)
         rel = own["environments"]["harness-release"]

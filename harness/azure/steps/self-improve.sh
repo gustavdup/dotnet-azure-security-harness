@@ -21,10 +21,14 @@
 #                          credentials present (names only), limits, startup smoke, harness channel.
 #   self-improve doctor    the same, plus the problems; exit 1 when a repo that is on (or enabled) has one.
 #                          --live: also one tiny call per role, with the credentials in the person's own shell.
+#   self-improve identity  beta.5 (B5E): the agent identity floor per repo, read only: the App has neither the
+#                          Workflows nor the Administration permission, is no code owner and no ruleset bypass actor;
+#                          the Copilot engine needs two code owners. Exit 1 on a FAIL or an ERROR (unreadable is
+#                          ERROR: a personal account's App needs HARNESS_SI_APP_KEY_FILE, a local copy of its key).
 # The repos: --repo OWNER/REPO (repeatable), --all-repos (SI_REPOS and GITHUB_REPO), else SI_REPOS, else GITHUB_REPO.
 # A bare `self-improve` changes nothing and lists these.
 
-SI_TARGETS="settings on off status doctor"
+SI_TARGETS="settings on off status doctor identity"
 
 si_load() {  # the answers, without the Azure placement (no subscription is needed here)
   load_config "$CONFIG"
@@ -148,7 +152,11 @@ si_switch_on() {  # all or nothing: refused for every repo when one is not ready
     d="$RUNTMP/si-gate-$n"; mkdir -p "$d"
     rc=0; si_file_get "$r" .harness/self-improve.yml "$d/self-improve.yml" || rc=$?
     if [ "$rc" = 1 ]; then refuse "$r: .harness/self-improve.yml could not be read from the default branch"; continue; fi
-    rc=0; why="$(si_py gate --settings "$d/self-improve.yml")" || rc=$?
+    # Q17 (B5E): the default branch's baseline.toml, for the code-owner count (cloud-agent needs two owners).
+    local bl=() brc=0
+    si_file_get "$r" .harness/baseline.toml "$d/baseline.toml" || brc=$?
+    case "$brc" in 0) bl=(--baseline "$d/baseline.toml") ;; 3) bl=(--baseline "") ;; esac
+    rc=0; why="$(si_py gate --settings "$d/self-improve.yml" ${bl[@]+"${bl[@]}"})" || rc=$?
     if [ "$rc" != 0 ]; then refuse "$r: $why"; continue; fi
     # The environment holds every self-improvement secret: only the default branch may use it (FX-R1a, SETUP-4).
     SI_ENV_WHY=""
@@ -232,6 +240,20 @@ si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 w
   else say "self-improve doctor: problem(s) above."; return 1; fi
 }
 
+si_identity() {  # beta.5 (B5E): selfimprove_setup.py identity per repo (read only); 1 when one has a FAIL or ERROR
+  local r rc fail=0 repos
+  si_load
+  si_lib_ok || die "$SI_LIB_WHY"
+  repos="$(si_repos)" || exit 1
+  for r in $repos; do
+    rc=0; si_py identity --repo "$r" || rc=$?
+    [ "$rc" = 0 ] || fail=1
+  done
+  say ""
+  if [ "$fail" = 0 ]; then say "self-improve identity: the floor holds."
+  else say "self-improve identity: FAIL or ERROR above (unreadable is never a pass)."; return 1; fi
+}
+
 si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the variable only (never dies)
   local r rc v repos
   repos="$(si_repo_list)"
@@ -256,12 +278,14 @@ cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor
     on|off) si_switch "$1" ;;
     status) si_report status ;;
     doctor) si_report doctor ;;
+    identity) si_identity ;;
     "") say "self-improve changes nothing without a target. Choose one:"
         say "   harness/azure/setup.sh self-improve settings   ask the settings, stage .harness/self-improve.yml per repo for a pull request"
         say "   harness/azure/setup.sh self-improve on         set the master switch $SI_SWITCH_VAR=on (refused until the repo's file is enabled and approved)"
         say "   harness/azure/setup.sh self-improve off        set it to off (never refused)"
         say "   harness/azure/setup.sh self-improve status     switch, provider, roles, credentials by name, limits, channel"
-        say "   harness/azure/setup.sh self-improve doctor     the same, plus the problems (exit 1 when a repo that is on has one)" ;;
+        say "   harness/azure/setup.sh self-improve doctor     the same, plus the problems (exit 1 when a repo that is on has one)"
+        say "   harness/azure/setup.sh self-improve identity   the agent identity floor: App permissions, code owners, bypass actors" ;;
     *) echo "self-improve takes one of: $SI_TARGETS" >&2; exit 2 ;;
   esac
 }

@@ -8,9 +8,16 @@ passes the answers as SI_* environment variables) and never writes to GitHub.
       cloud-agent also DIR/.github/workflows/copilot-setup-steps.yml and
       DIR/.github/agents/harness-self-improve.agent.md (harness/templates/copilot/). Prints the
       .harness/app.yml startup_smoke lines. Exit 0 written, 3 the answers give an invalid file.
-  selfimprove_setup.py gate --settings FILE
+  selfimprove_setup.py gate --settings FILE [--baseline FILE]
       Whether `self-improve on` may set the switch for a repo whose default-branch file is FILE (absent:
       the harness defaults). Exit 0 yes, 1 refused (the reason on stdout), 3 the file is not valid.
+      --baseline (beta.5, Q17): the default branch's .harness/baseline.toml ('' when absent); engine
+      cloud-agent is refused unless it records two code owners.
+  selfimprove_setup.py identity --repo OWNER/REPO
+      beta.5 (B5E): the agent identity floor, read with gh (read only). FAIL when the self-improvement App
+      has the Workflows or Administration permission, is a code owner or a ruleset bypass actor, or the
+      Copilot engine is chosen with one code owner; WARN when HARNESS_AGENT_LOGINS lacks the App's bot;
+      ERROR when something cannot be read (never a pass). Exit 0, 1 a FAIL, 2 an ERROR.
   selfimprove_setup.py report --dir DIR --repo OWNER/REPO [--wanted-channel C]
       The status and doctor rows of one repo from what the shell read from GitHub into DIR (names
       only, never a secret value):
@@ -183,6 +190,14 @@ def gate(settings_file: Path) -> tuple[int, str]:
 
 def cmd_gate(a) -> int:
     rc, why = gate(Path(a.settings))
+    if rc == 0 and getattr(a, "baseline", None) is not None:
+        # Q17 (B5E): the Copilot cloud-agent engine needs two code owners. --baseline "" : not on the default branch.
+        settings_text = Path(a.settings).read_text(encoding="utf-8") if Path(a.settings).is_file() else ""
+        if re.search(r"(?m)^\s*code_engine:\s*[\"']?cloud-agent\b", settings_text):
+            bp = Path(a.baseline) if a.baseline else None
+            refusal = copilot_engine_refusal(recorded_owners(bp.read_text(encoding="utf-8") if bp and bp.is_file() else None))
+            if refusal:
+                rc, why = 1, f"engine cloud-agent refused: {refusal}"
     print(why)
     return rc
 
@@ -632,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", required=True)
     g = sub.add_parser("gate")
     g.add_argument("--settings", required=True)
+    g.add_argument("--baseline", default=None, help="the default branch's .harness/baseline.toml ('' when absent): Q17")
     p = sub.add_parser("report")
     p.add_argument("--dir", required=True)
     p.add_argument("--repo", required=True)

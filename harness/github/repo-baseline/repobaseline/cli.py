@@ -5,6 +5,9 @@
     verify    read-only drift report and harness result file
     generate  write dependabot.yml and CODEOWNERS templates to out/
     oidc      print the Entra federated-credential subjects (exact prefix read from GitHub)
+    owners-block --codeowners FILE [--check]
+              write (or check) the generated integrity block at the end of a CODEOWNERS file from
+              [code_owners] in --config (the harness repo, which has no init; init writes it elsewhere)
     init --repo owner/name [--config ANSWERS.toml --yes] [--apply]
               ask for the dev lead, security owner, approvals and reviewers (or read them from an
               answers file), check the users and teams exist with write access, write
@@ -282,6 +285,30 @@ def cmd_oidc(args, cfg) -> int:
     return 0
 
 
+def cmd_owners_block(args, cfg) -> int:
+    """4.0.0-beta.5 (B5E): the generated integrity block, from [code_owners] (and, in the harness repo, the
+    Integrity lock's paths). --check: exit 1 when the file differs (as verify's codeowners.integrity_block)."""
+    from . import owners as O
+    try:
+        block = O.integrity_block(cfg)
+    except O.OwnersError as exc:
+        return _err(str(exc), 3)
+    if not block:
+        return _err("no [code_owners] owners recorded in the config: nothing to write", 3)
+    path = Path(args.codeowners)
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    new = O.merge(old, block)
+    if args.check:
+        if new != old:
+            print(f"{path}: the integrity block differs from [code_owners]: run owners-block without --check", file=sys.stderr)
+            return 1
+        print(f"{path}: the integrity block matches")
+        return 0
+    path.write_text(new, encoding="utf-8")
+    print(f"wrote {path}")
+    return 0
+
+
 def cmd_init(args, _cfg) -> int:
     from . import init as I
     owner, repo = C.parse_repo(args.repo)
@@ -343,6 +370,9 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--offline", action="store_true", help="do not call GitHub; print the classic subject form")
     o.add_argument("--allow-assumed", action="store_true",
                    help="with --subject-only: print the classic form when the prefix cannot be read (exit 0)")
+    ob = sub.add_parser("owners-block", help="write or check the generated integrity block in a CODEOWNERS file")
+    ob.add_argument("--codeowners", required=True, help="the CODEOWNERS file (for example .github/CODEOWNERS)")
+    ob.add_argument("--check", action="store_true", help="exit 1 when the file differs; write nothing")
     i = sub.add_parser("init", help="set up owners and reviewers (interactive, or --config ANSWERS.toml --yes)")
     i.add_argument("--repo", required=True, help="owner/name")
     i.add_argument("--config", dest="answers", help="answers file (TOML): dev_lead, security_owner, network_owner, "
@@ -376,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, "gh_plan", None):
             cfg["plan"] = args.gh_plan
         return {"plan": cmd_plan, "verify": cmd_verify, "generate": cmd_generate,
-                "oidc": cmd_oidc}[args.cmd](args, cfg)
+                "oidc": cmd_oidc, "owners-block": cmd_owners_block}[args.cmd](args, cfg)
     except C.ConfigError as exc:
         if args.cmd == "verify":
             floor = [ln.strip()[2:] for ln in str(exc).splitlines() if ln.strip().startswith("- floor:")]
