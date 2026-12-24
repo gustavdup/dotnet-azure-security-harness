@@ -25,6 +25,7 @@ import fnmatch
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 
 CHECK_ID = "INT-UNICODE"
 
@@ -280,3 +281,61 @@ def evaluate(changes, new_paths, events) -> tuple[str, str, list]:
     if warns or binary:
         return "WARN", f"{len(warns)} hidden characters to look at, {len(binary)} binary files skipped", items
     return "PASS", "no hidden characters added", items
+
+
+# ------------------------------------------------------------------ the integrity runner (PR A's contract)
+
+
+def _blob(tree, rel: str):
+    p = Path(tree) / rel
+    if p.is_symlink() or not p.is_file():
+        return None
+    return p.read_bytes()
+
+
+def _exists(tree, rel: str) -> bool:
+    p = Path(tree) / rel
+    return p.is_symlink() or p.exists()
+
+
+def changes_of(ctx) -> tuple[list, list]:
+    """(changes, new_paths) from the exported trees: (path, base bytes or None, head bytes) for every
+    changed file the head still has, and the changed paths base does not have."""
+    changes, new_paths = [], []
+    for rel in ctx.changed:
+        if not _exists(ctx.head_tree, rel):
+            continue                                   # deleted: nothing added
+        if not _exists(ctx.base_tree, rel):
+            new_paths.append(rel)
+        head = _blob(ctx.head_tree, rel)
+        if head is not None:
+            changes.append((rel, _blob(ctx.base_tree, rel), head))
+    return changes, new_paths
+
+
+def events_of(ctx) -> tuple[list, str]:
+    """([(label, text)], error): the title, the body and every commit message of the pull request.
+    error is set (and the messages are missing) when the commit list cannot be read."""
+    from . import ApiError, agentpr
+    pr = ctx.pr
+    events = [("the pull request title", str(pr.get("title") or "")), ("the pull request body", str(pr.get("body") or ""))]
+    try:
+        listed = agentpr.commits(ctx.gh, ctx.repo_name, ctx.number)
+    except ApiError as exc:
+        return events, f"the commit messages could not be read ({exc})"
+    for c in listed:
+        sha = str(c.get("sha") or "")[:7]
+        events.append((f"commit {sha} message", str((c.get("commit") or {}).get("message") or "")))
+    return events, ""
+
+
+def run(ctx) -> list:
+    """INT-UNICODE for the integrity runner. Everyone is bound (binds: everyone)."""
+    from .result import ERROR, Row
+    changes, new_paths = changes_of(ctx)
+    events, error = events_of(ctx)
+    status, detail, items = evaluate(changes, new_paths, events)
+    rows = [Row(CHECK_ID, status, detail, items)]
+    if error:
+        rows.append(Row(f"{CHECK_ID}: commit messages", ERROR, error))
+    return rows

@@ -42,5 +42,17 @@ docs_only:             # C: a PR whose every changed path matches is docs-only
 docs_never:            # never docs-only, even if matched above
   - "**/agents.md"
   - "**/claude.md"
-phrases_exempt: []     # B fills by person PR, exact paths only
+phrases_exempt:        # file content holding AI-addressing text on purpose (test fixtures); exact paths only
+  - harness/tests/test_331_C_nightly.py
+  - harness/tests/test_400_a1_providers.py
+  - harness/tests/test_400_a1_sanitize.py
+  - harness/tests/test_400_b5b_phrases.py
+  - harness/tests/test_400_b5b_stop.py
+  - harness/tests/test_400_c1_loop.py
+  - harness/tests/test_400_fxr1b_si10.py
+  - harness/tests/test_400_r1_drills.py
+  - harness/tests/test_400_s1_claude_subscription.py
+  - harness/tests/test_estate.py
+  - harness/validate/plants/b5b_pinject.py
+  - harness/validate/plants/si_signals.py
 labels: {change: harness-integrity-change, loosen: harness-integrity-loosen}

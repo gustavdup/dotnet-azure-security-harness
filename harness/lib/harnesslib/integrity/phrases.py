@@ -107,3 +107,17 @@ def evaluate(changes, new_paths, events, pr_class: str, exempt_paths=()) -> tupl
         return "PASS", "no AI-addressing text added", []
     status = binding(pr_class)
     return status, f"{len(hits)} AI-addressing phrases added ({pr_class} pull request: {status})", hits
+
+
+def run(ctx) -> list:
+    """INT-PHRASES for the integrity runner. Reported raw (FAIL on any hit); the runner applies
+    binds agent_block_person_warn, so a person's or Dependabot's pull request gets WARN."""
+    from .result import ERROR, Row
+    changes, new_paths = pinject.changes_of(ctx)
+    events, error = pinject.events_of(ctx)
+    exempt_paths = list(getattr(ctx.config, "phrases_exempt", None) or ())
+    status, detail, items = evaluate(changes, new_paths, events, "agent", exempt_paths)
+    rows = [Row(CHECK_ID, status, detail if status == "PASS" else f"{len(items)} AI-addressing phrases added", items)]
+    if error:
+        rows.append(Row(f"{CHECK_ID}: commit messages", ERROR, error))
+    return rows

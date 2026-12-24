@@ -15,7 +15,7 @@ from harnesslib.integrity import pinject, unicode_report  # noqa: E402
 RLO, LRI, PDI, TAG_A = chr(0x202E), chr(0x2066), chr(0x2069), chr(0xE0061)
 ZWSP, ZWNJ, ZWJ, LRM, RLM, ALM, BOM = chr(0x200B), chr(0x200C), chr(0x200D), chr(0x200E), chr(0x200F), chr(0x61C), chr(0xFEFF)
 SHY, VS16, VS1 = chr(0xAD), chr(0xFE0F), chr(0xFE00)
-PERSIAN = "می" + ZWNJ + "خواهم"          # "mi-khaham", a ZWNJ inside Persian
+PERSIAN = "\u0645\u06cc" + ZWNJ + "\u062e\u0648\u0627\u0647\u0645"          # "mi-khaham", a ZWNJ inside Persian
 FAMILY = chr(0x1F468) + ZWJ + chr(0x1F469) + ZWJ + chr(0x1F467)
 TECHNOLOGIST = chr(0x1F469) + chr(0x1F3FD) + ZWJ + chr(0x1F4BB)              # woman, skin tone, laptop
 HEART_FIRE = chr(0x2764) + VS16 + ZWJ + chr(0x1F525)
@@ -139,7 +139,7 @@ def test_persian_zwnj_in_cs_is_a_warning_and_between_latin_letters_a_block():
 
 @pytest.mark.parametrize("mark", [ZWNJ, ZWJ, LRM, RLM, ALM])
 def test_rtl_marks_between_rtl_letters_in_code_warn(mark):
-    for word in ("של" + mark + "ום", "مر" + mark + "حبا"):
+    for word in ("\u05e9\u05dc" + mark + "\u05d5\u05dd", "\u0645\u0631" + mark + "\u062d\u0628\u0627"):
         assert status("src/A.cs", enc("var s = \"" + word + "\";\n"))[0] == "WARN"
 
 
