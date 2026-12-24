@@ -300,7 +300,9 @@ STOP_WORDS = {
     StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
     StopReason.RECORD_EDITED.value: ("a harness record comment on this issue was edited after the harness wrote it (anyone "
                                      "with write access can edit a comment and its author stays the harness), so the "
-                                     "records are not trusted for the limits; a person checks the comments named below"),
+                                     "records are not trusted for the limits; no label restarts it (to start again, a "
+                                     "person closes the issue as completed, and the detector opens a new issue if it "
+                                     "still finds the problem); the edited comments are named below"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
 }
@@ -880,11 +882,10 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Stops a person can retry with a new go-ahead (added after the stop): the AI call failed or was
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
-# An edited record (R2) too: a person checks the comments the stop names; the edited records then stay
-# harmless (ghfacts.trusted), so the go-ahead resumes with the counts they cannot lower.
+# Never record_edited (R2): the edit may have erased a stop (a security stop, a limit) or lowered a
+# figure that no record can give back, so a person takes the task over.
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value,
-                     StopReason.RECORD_EDITED.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -974,13 +975,6 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
     if not issues.has_plan(f.issue.get("body") or ""):
         out.update(why="stopped: the issue has no plan", stop_reason=f.task.stop_reason)
         return True
-    if f.task.stop_reason == StopReason.RECORD_EDITED.value:
-        # The counts an edit could not lower still hold (R2): a limit reached means no retry.
-        still = limits.issue_stop(f.task, step.limits_for(f), step.now)
-        if still:
-            out.update(why=f"stopped; the limits are reached: {limits.explain_stop(still, f.task, step.limits_for(f))}",
-                       stop_reason=still)
-            return True
     if _plan_not_read(step, f, out):
         return True
     _start(step, f, f"retry:{ga.by}", out, kind="resume")

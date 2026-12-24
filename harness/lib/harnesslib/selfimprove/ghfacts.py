@@ -36,7 +36,7 @@ start, so the task still counts as started and keeps its count); an edited stop 
 (reason record_edited); an edited usage, attempt, review, confirm, done, wait or scope record keeps
 its place (its original figures cannot be read back from GitHub). Until a stop with reason
 record_edited is recorded after the edit, the task counts as stopped with that reason (facts()); the
-controller writes that stop naming the comments, and a person's go-ahead given after it retries.
+controller writes that stop naming the comments, and a person takes the task over (no label lifts it).
 
 Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
 pull request with a finished gate run, minutes are run durations, wall time starts at the start
@@ -468,20 +468,23 @@ def stop_in_effect(recs: list[Record]) -> str:
 
 def stop_record(recs: list[Record]) -> Record | None:
     """The stop in effect (None when none): the last stop with no start, resume or re-plan after it (a
-    re-plan clears the stop before it). A record_edited stop (R2) never lifts the stop it came after:
-    when another stop was in effect before it, that one holds (a person lifts it as that stop is lifted:
-    a raise label for a limit, a go-ahead for a retryable stop)."""
+    re-plan clears the stop before it). A record_edited stop (R2) holds, and only a person takes the
+    task over; it gives way to the stop in effect before it only when every edited record was written
+    before that stop (the edits then changed nothing that came after it), so that stop is lifted as
+    usual (a raise label for a limit)."""
     chain = ("stop", "start", "resume", "replan")
-    i = len(recs)
-    found = None
-    while True:
-        stop = last(recs[:i], *chain)
-        if stop is None or stop.kind != "stop":
-            return found
-        if stop.fields.get("reason") != RECORD_EDITED or stop.edited:
-            return stop
-        found = stop
-        i = next(k for k, r in enumerate(recs) if r is stop)
+    stop = last(recs, *chain)
+    if stop is None or stop.kind != "stop":
+        return None
+    if stop.fields.get("reason") != RECORD_EDITED or stop.edited:
+        return stop
+    i = next(k for k, r in enumerate(recs) if r is stop)
+    before = stop_record([r for r in recs[:i] if not (r.kind == "stop" and r.fields.get("reason") == RECORD_EDITED
+                                                       and not r.edited)])
+    if before is not None and before.fields.get("reason") != RECORD_EDITED and \
+            all(r.at < before.at for r in recs if r.edited):
+        return before
+    return stop
 
 
 def _state(issue: dict, labels: list, pr: dict | None, recs: list) -> str:

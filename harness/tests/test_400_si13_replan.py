@@ -775,26 +775,19 @@ def test_an_edited_scope_record_never_changes_the_scope():
                          {"body": c["body"].split("```json")[0] + '```json\n["src/**", ".github/workflows/**", "harness/**"]\n```'})
     w.fake.tick(60)
     _relabel(w, n)
-    # An edited harness record stops the task first (R2), naming the comment; the go-ahead given after
-    # that stop then re-plans, and the edited record still never changes the scope.
+    # An edited harness record stops the task (R2), naming the comment; no label lifts that stop, so
+    # neither a go-ahead nor /replan re-plans, and the edited record never changes the scope.
     out = replan.run(w.step(s), n, _event_go_ahead(n))
     assert not out["replanned"] and out["stop_reason"] == StopReason.RECORD_EDITED.value
     assert any(f"comment {rec.comment_id}" in x for x in w.comments(n))
     w.fake.tick(60)
     _relabel(w, n)
-    out = replan.run(w.step(s), n, _event_go_ahead(n))
-    assert out["replanned"]
+    assert not replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    assert not replan.run(w.step(s), n, _event_command(n, at=w.fake.now()))["replanned"]
     from harnesslib import botpr
     assert botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"]) == OLD_PATHS
-    assert any("scope record was edited" in x for x in w.comments(n))
-    # The next scan writes a new record (the edited one is not used), and a re-plan applies it.
-    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
-    w.fake.tick(60)
-    issues.open_or_update(w.step(s).gh, W.REPO, _signal(NEW_PATHS), s)
-    assert len(_records(w, n, "scope")) == 2 and not _records(w, n, "scope")[-1].edited
-    w.fake.tick(60)
-    assert replan.run(w.step(s), n, _event_command(n, at=w.fake.now()))["replanned"]
-    assert botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"]) == NEW_PATHS
+    seen, why = replan.scope_check(w.step(s), _facts(w, s, n))
+    assert seen is None and "scope record was edited" in why
 
 
 def test_the_earlier_plans_are_flattened_to_a_fixed_point():

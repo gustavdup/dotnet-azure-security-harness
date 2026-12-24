@@ -62,13 +62,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   comment into a start or re-plan that cleared a limit stop and zeroed the spend. A record comment
   edited after the harness wrote it now never lowers a limit or lifts a stop: an edited start, resume,
   re-plan, ready, plan or Dependabot record resets and unlocks nothing, an edited stop stays a stop, and
-  the task stops with the new reason `record_edited` (needs a person; the stop links each edited
-  comment, the push job pushes nothing). A stop in effect before it still holds after it; otherwise a
-  go-ahead given after it retries, within the per-issue limits. An edited start still counts as an
+  the task stops with the new reason `record_edited` (the stop links each edited comment, the push job
+  pushes nothing). No go-ahead, raise label or `/replan` lifts it: a person takes the task over, or
+  closes the issue as completed so that the detector opens a new one. An edited start still counts as an
   automatic start in the global counters, and an edited outcome record does not count. A re-plan
   because a started task's plan section was emptied (`no_plan`) never resets the wall time, and the
   wall reset compares the new plan with the last `plan` record's hash. The Harness health dashboard
-  knows the new reason (redeploy the dashboards).
+  knows the new reason (the dashboard redeploy of upgrade step 6 carries it).
 - **The self-improve permissions test follows every pull request read**: it now walks the calls of each
   self-improve command across the harness modules it calls into (and the detectors), and reads the
   `bin/si-*.sh` scripts a job runs, so a job that reads `/pulls` with its job token without

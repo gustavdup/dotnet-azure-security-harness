@@ -392,11 +392,9 @@ the ready identity, the App's token with Pull requests and Contents write, or th
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
 SEC6-3), `record_edited` (a harness record comment on the issue was edited after the harness wrote it;
-the stop names each comment, see section 7, "Edited harness comments are not trusted"). What a person
-does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked`, `switched_off` or
-`record_edited` (added after the stop; for `record_edited`, check each named comment's edit history on
-GitHub first), fix the
+the stop names each comment, see section 7, "Edited harness comments are not trusted"; no label lifts
+it). What a person does next: raise a limit with a raise label, give a new
+go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
@@ -598,15 +596,20 @@ quarantined test only.
   edited start, resume or re-plan resets nothing (spend, attempts, wall time and the stop before it
   hold; an edited start that is the task's only start still counts as started, and as an automatic
   start for the global counters), an edited stop stays a stop, an edited ready, plan or Dependabot
-  record counts as absent, and an edited usage, attempt or review record keeps its place (GitHub's API
-  does not give the original text back). Until a `record_edited` stop is recorded after the edit, the
-  task counts as stopped: the next step writes that stop with a link to each edited comment, labels
-  `harness-needs-human`, and the push job pushes nothing. A stop that was in effect before it (a limit,
-  a security stop) still holds after it; otherwise a go-ahead given after it retries, and a retry
-  still meets the per-issue limits the counts show. The same rule keeps an edited outcome record and
-  an edited scope record from counting. A re-plan because the plan section of a started task was
-  emptied (reason `no_plan`) never resets the wall time either. Not covered: a deleted record comment
-  (GitHub keeps no trace of it in the comments API).
+  record counts as absent, and an edited usage, attempt or review record keeps its place with what it
+  says now (the harness does not read an edited comment's earlier text back). The task then counts as
+  stopped with `record_edited`: the next step writes that stop with a link to each edited comment,
+  labels `harness-needs-human`, and the push job pushes nothing. No go-ahead, raise label or `/replan`
+  lifts it, since the edit may have erased a stop or lowered a figure; a person takes the task over.
+  Only when every edited comment was written before a later stop does that later stop hold again,
+  lifted as usual. To start again, a person closes the issue as completed: if the detector still finds
+  the problem, it opens a new issue with fresh records. (Closing the issue is something a write
+  collaborator could do anyway, so the rule gives nobody new reach.) The same rule keeps an edited
+  outcome record and an edited scope record from counting. A re-plan because the plan section of a
+  started task was emptied (reason `no_plan`) never resets the wall time either. Not covered: a
+  deleted record comment (GitHub keeps no trace of it in the comments API), and an edited usage
+  record's lower figure in the global daily and monthly spend counters and in the text roles' budget
+  before the start (the task itself stops).
 - **What ships in the harness image** is decided by the locked Dockerfile and ignore files
   (`.dockerignore`, `*.dockerignore`, every Dockerfile in the harness repo are agent-locked), and the
   release (and the gate's image build) compares the built image with the source tree: exactly the

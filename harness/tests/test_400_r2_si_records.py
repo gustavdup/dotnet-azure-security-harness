@@ -4,7 +4,7 @@ The self-improvement state lives in the harness bot's record comments on the tas
 anyone with write access edit a comment, and its author stays the bot. Here a write collaborator edits
 those comments (the review's proofs of concept w1 to w7) and the harness never lowers a limit or lifts a
 stop for it: edited start, resume and re-plan records reset nothing, an edited stop stays a stop, and
-the task stops with `record_edited`, naming the comment, until a person acts. Also: a re-plan because
+the task stops with `record_edited`, naming the comment, and no label lifts that stop. Also: a re-plan because
 a person blanked the plan of a started task never resets the wall time (w3, no edit needed).
 """
 from __future__ import annotations
@@ -104,9 +104,10 @@ def test_w2_a_forged_old_hash_on_the_replan_record_resets_no_wall_time():
     T._relabel(w, n)
     d = controller.decide(w.step(s), n)
     assert d["start"] == "no" and d["stop_reason"] == EDITED
-    # A person's go-ahead after that stop retries: no wall reset, the wall limit still due.
+    # A go-ahead after that stop lifts nothing; no wall reset, the wall limit still due.
     T._relabel(w, n)
-    controller.decide(w.step(s), n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and d["stop_reason"] == EDITED
     f = _facts(w, s, n)
     assert all(r.fields.get("wall") is None for r in f.records if r.kind == "resume")
     assert f.task.wall_from == f.task.started_at
@@ -184,11 +185,13 @@ def test_w6_a_bot_comment_edited_into_a_replan_record_lifts_no_limit_stop():
     f = _facts(w, s, n)
     assert f.task.stop_reason == EDITED
     assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
-    # Acknowledged by the stop, the limit stop before it holds: a go-ahead does not lift it.
-    assert _facts(w, s, n).task.stop_reason == StopReason.LIMIT_ATTEMPTS.value
+    # The edited comment came after the limit stop: record_edited holds, and no label lifts it.
+    assert _facts(w, s, n).task.stop_reason == EDITED
     T._relabel(w, n)
+    w.label(n, names.LABEL_RAISE_ATTEMPTS, by="lead")
+    w.fake.tick(10)
     d = controller.decide(w.step(s), n)
-    assert d["start"] == "no" and d["stop_reason"] == StopReason.LIMIT_ATTEMPTS.value
+    assert d["start"] == "no" and d["stop_reason"] == EDITED
     assert not replan.run(w.step(s), n, T._event_command(n, at=w.fake.now()))["replanned"]
 
 
@@ -225,32 +228,80 @@ def test_w7_a_usage_record_edited_into_a_start_clears_no_stop_and_zeroes_no_spen
     assert f.task.usage.usd >= 4.0
     assert f.task.stop_reason == EDITED
     controller.decide(w.step(s), n)
-    assert _facts(w, s, n).task.stop_reason == StopReason.LIMIT_BUDGET.value
+    assert _facts(w, s, n).task.stop_reason == EDITED
+    w.label(n, names.LABEL_RAISE_BUDGET, by="lead")
+    w.fake.tick(10)
+    assert controller.decide(w.step(s), n)["start"] == "no"
 
 
 # ------------------------------------------------------------------ the rule for each kind
 
 
-def test_an_edited_stop_stays_a_stop_and_a_retry_still_checks_the_limits():
-    """A budget stop edited to a retryable reason stays a stop (record_edited); after the person's
-    go-ahead, the counts it cannot lower still stop the retry."""
+@pytest.mark.parametrize("reason", [StopReason.CHECK_WEAKENED.value, StopReason.PROTECTED_PATH.value,
+                                    StopReason.OUTSIDE_CATEGORY.value, StopReason.REVIEW_NOT_PASSING.value,
+                                    StopReason.LIMIT_REVIEW_ROUNDS.value, StopReason.SAME_FAILURE.value,
+                                    StopReason.CONFIRMATION_RED.value, StopReason.SPEND_DAY.value,
+                                    StopReason.LIMIT_BUDGET.value, StopReason.PROVIDER_ERROR.value])
+def test_an_edited_stop_record_is_lifted_by_no_label(reason):
+    """Any edit to a stop comment (even its text only) leaves a record_edited stop that no go-ahead,
+    raise label or /replan lifts: the reason it had cannot be read back."""
     w = W.World()
     s = T._settings()
     n = T._started(w, s)
-    w.record_spend(n, 99.0)
-    w.fake.tick(60)
-    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_BUDGET.value, settings=s, env=w.env)
+    controller.stop_task(w.fake, W.REPO, n, reason, settings=s, env=w.env)
     w.fake.tick(60)
     stop = [r for r in _facts(w, s, n).records if r.kind == "stop"][-1]
-    _edit_marker(w, stop.comment_id, lambda first: first.replace("reason=limit_budget", "reason=provider_error"))
-    assert _facts(w, s, n).task.stop_reason == EDITED
+    _edit(w, stop.comment_id, _body(w, stop.comment_id) + " (edited)")
+    assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
+    T._relabel(w, n)
+    for label in (names.LABEL_RAISE_ATTEMPTS, names.LABEL_RAISE_BUDGET):
+        w.label(n, label, by="lead")
+    w.fake.tick(10)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and _facts(w, s, n).task.stop_reason == EDITED
+    assert not replan.run(w.step(s), n, T._event_command(n, at=w.fake.now()))["replanned"]
+
+
+def test_an_edited_resume_never_brings_back_an_older_retryable_stop():
+    """start, provider_error stop, retry resume, check_weakened stop; then the resume is edited and the
+    check_weakened stop turned into a usage record. The provider_error stop before them never counts
+    again: record_edited holds and a go-ahead starts nothing."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.PROVIDER_ERROR.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    T._relabel(w, n)
+    assert controller.decide(w.step(s), n)["started_by"].startswith("retry:")
+    w.fake.tick(60)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.CHECK_WEAKENED.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    f = _facts(w, s, n)
+    resume = [r for r in f.records if r.kind == "resume"][-1]
+    stop = [r for r in f.records if r.kind == "stop"][-1]
+    _edit(w, resume.comment_id, _body(w, resume.comment_id) + " (edited)")
+    _edit(w, stop.comment_id, "<!-- harness-si:c1 kind=usage usd=0.0000 estimated=0 role=code attempt=1 -->\nx")
     assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
     T._relabel(w, n)
     d = controller.decide(w.step(s), n)
-    assert d["start"] == "no" and d["stop_reason"] == StopReason.LIMIT_BUDGET.value
+    assert d["start"] == "no" and _facts(w, s, n).task.stop_reason == EDITED
 
 
-def test_an_edited_usage_record_stops_the_task_until_a_person_retries():
+def test_an_edit_older_than_a_later_stop_leaves_that_stop_to_its_own_lift():
+    """Every edited record was written before the limit stop: after the record_edited stop, the limit
+    stop is in effect again and a raise label lifts it as usual."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.LIMIT_ATTEMPTS.value, settings=s, env=w.env)
+    w.fake.tick(60)
+    start = [r for r in _facts(w, s, n).records if r.kind == "start"][-1]
+    _edit(w, start.comment_id, _body(w, start.comment_id) + " (edited)")
+    assert controller.decide(w.step(s), n)["stop_reason"] == EDITED
+    assert _facts(w, s, n).task.stop_reason == StopReason.LIMIT_ATTEMPTS.value
+
+
+def test_an_edited_usage_record_stops_the_task_for_good():
     w = W.World()
     s = T._settings()
     n = T._started(w, s)
@@ -263,8 +314,8 @@ def test_an_edited_usage_record_stops_the_task_until_a_person_retries():
     assert names.LABEL_NEEDS_HUMAN in w.labels(n)
     T._relabel(w, n)
     d = controller.decide(w.step(s), n)
-    assert d["start"] == "yes" and d["started_by"] == "retry:lead"
-    assert controller.decide(w.step(s), n)["start"] == "no"                 # acked: no second stop
+    assert d["start"] == "no" and d["stop_reason"] == EDITED
+    assert sum(f"comment {u.comment_id}" in c for c in w.comments(n)) == 1   # acked: no second stop
 
 
 def test_the_push_job_pushes_nothing_while_an_edit_is_unacknowledged():
