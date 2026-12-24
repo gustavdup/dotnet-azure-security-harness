@@ -629,7 +629,12 @@ reads an agent pull request's task issue; without the grant GitHub refuses the w
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
 (with the SBOM artefact), HX-BOTPR in the policy job and the unit test results kept as the artefact
 `harness-trx-build-test`. It reads the variables `HARNESS_AGENT_LOGINS` and
-`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate).
+`HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate). Since 4.0.0-beta.5 a step of the
+unit test job reads the pull request's commits with the job's read-only token (`pull-requests: read`,
+inside the caller's grant) before any app code runs, and PR-06 gets its answer, so a person's pull
+request of an agent's commits gets the agent rule too. The caller may hold only `name`, `run-name`,
+`on`, `permissions`, `concurrency` and `jobs` at the top (a workflow-level `env` or `defaults` fails
+WF-01 and the pin check), and the `verdict` step names `shell: bash`: re-run `install-callers`.
 
 #### `pin-check.yml`
 
@@ -1127,6 +1132,7 @@ most of them; do not set the tier variables by hand.
 | `AZURE_ESTATE_CLIENT_ID` | Client id of the read-only `id-<stem>-estate-reader` (environment `harness-estate`, harness repo only) | none | `setup.sh core-reader` | Never by hand |
 | `HARNESS_AGENT_LOGINS` | Logins of coding agents and machine users (comma or space separated): their pull requests always get the full gate and HX-BOTPR; they can never give a go-ahead, snooze or dismiss | none | `[harness_variables] self_improve` in `baseline.toml` | When an agent identity is added; also add the harness App's `<slug>[bot]` login |
 | `HARNESS_FULL_DRAFT_AUTHORS` | Logins whose draft pull requests get the full gate anyway | none | `[harness_variables] self_improve` | When a person or tool opens drafts that must be fully checked |
+| `HARNESS_INTEGRITY_BASES` | Harness repo only: the bases besides the default branch whose own code may judge the Integrity lock and the integrity verdict (exact branch names, comma separated, no globs; any other base fails them, harness/docs/INTEGRITY.md) | none | set by the owner | When pull requests go into a protected long-lived branch such as `feature/v4` |
 | `HARNESS_FINDING_ISSUES` | `on`: the nightly opens one issue per finding and keeps the weekly backlog report | off | `[harness_variables] self_improve` in `baseline.toml`, or by hand | When the team wants findings as issues ([Finding issues](#finding-issues-and-the-weekly-backlog-report)) |
 | `HARNESS_SELF_IMPROVE` | The self-improvement master switch: exactly `on` runs it | off | `setup.sh self-improve on` / `off` only | [Section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps) |
 | `HARNESS_SI_APP_ID` | The harness GitHub App's id (engine `runner` pushes with it) | none | `[harness_variables] self_improve` | When the App is created |
@@ -1135,6 +1141,7 @@ most of them; do not set the tier variables by hand.
 | `HARNESS_SI_FOUNDRY_RESOURCE` | The Microsoft Foundry resource name for provider `foundry` | none | `[harness_variables] self_improve` | With provider `foundry` |
 | `HARNESS_SI_ANTHROPIC_FEDERATION_RULE_ID`, `HARNESS_SI_ANTHROPIC_ORGANIZATION_ID` | Reserved for key-less sign-in to the Anthropic API (provider `claude`); not built in 4.0.0 | none | `[harness_variables] self_improve` | Never in 4.0.0: the doctor reports them as a problem |
 | `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` | The day (YYYY-MM-DD) the Claude subscription token was made; `doctor`, `status` and HX-SELFIMPROVE warn 30 days before its one-year end | none (a note asks for it) | `[harness_variables] self_improve` | With provider `claude-subscription`, each time the token is renewed |
+| `HARNESS_AGENT_RUNNER` | The runner of the self-improvement AI jobs (si-roles, si-code, si-review): `ubuntu-latest`, `ubuntu-26.04` (the agent image's Ubuntu release; any other `ubuntu-*` is refused), or a `harness-agent-*` label (kept for the 4.1 self-hosted runners; never on a pull request event). The AI command line runs there in a container whose only way out is the AI provider. When `ubuntu-latest` moves to a new release, the jobs stop before any AI call until a person moves the agent image | `ubuntu-latest` | By hand | To pin the runner (`ubuntu-26.04`), or for the 4.1 self-hosted runners |
 | `HARNESS_DRILL_REPOS` | Harness repo only: the disposable test repos the scheduled drills run on (`OWNER/REPO`, space separated) | none | By hand | [SETUP-GUIDE 5.9](SETUP-GUIDE.md#59-scheduled-drills-harness-repo-only) |
 
 `HARNESS_GATE_BRANCHES` takes commas or spaces between patterns; a `!` pattern is ignored with a
@@ -1315,6 +1322,17 @@ is new, alert e-mails, on-call SMS, GitHub repo) plus "Does the team run a Forti
 has a recommended default (`RECOMMENDED`), and `--advanced` asks all of them. The local page asks the same
 questions with the same checks.
 
+`repo-baseline init` (each repo's GitHub settings) asks its own questions. Since 4.0.0-beta.5 it also asks the
+questions below. In a repo that already has a `baseline.toml`, init refuses to rebuild it from the template (that
+would drop the team's edits; `--rebuild` does it on purpose). There, `repo-baseline code-owners --owners
+LOGIN[,LOGIN] [--fallback LOGIN] [--repo OWNER/REPO]` adds or updates only `[code_owners]` and the generated
+CODEOWNERS block, and keeps every other line:
+
+| Question | Recorded in | Notes |
+| --- | --- | --- |
+| Code owners (GitHub logins, at least 1) | `[code_owners] owners` in the repo's `baseline.toml` | People only: a bot, the self-improvement App, the Copilot cloud agent or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_SI_WRITER_LOGINS` is refused, and each owner needs write access. They own the integrity and settings paths, in a generated block at the end of `.github/CODEOWNERS` |
+| Fallback (only with one owner) | `[code_owners] single_owner_fallback` | `bypass` (default): the owner may bypass the review ruleset only, never the required checks, and `repo-baseline verify` lists each use. Or a second reviewer's login, named on the integrity paths too. At hand-over, add a second owner with `repo-baseline code-owners` |
+
 ### setup.sh commands and flags
 
 Run from the root of the harness repo, signed in with `az login` and `gh auth login`. `plan` and the
@@ -1340,8 +1358,9 @@ read-only commands change nothing.
 | `harness/azure/setup.sh doctor` | Tools, sign-in, subscription, providers, rights per step |
 | `harness/azure/setup.sh access snapshot` / `access check` | Your role assignments before and after setup |
 | `harness/azure/setup.sh self-improve settings` | 4.0.0, GitHub only: asks the self-improvement answers and writes each repo's `.harness/self-improve.yml` (and, with engine `cloud-agent`, the two Copilot files) into `self-improve-staged/OWNER/REPO/` next to `setup.env`, for a person to merge by pull request |
-| `harness/azure/setup.sh self-improve on` / `off` | Sets the master switch `HARNESS_SELF_IMPROVE`. `on` is refused unless the default-branch `.harness/self-improve.yml` is valid, says `enabled: true` and has the data approval; `off` is never refused |
+| `harness/azure/setup.sh self-improve on` / `off` | Sets the master switch `HARNESS_SELF_IMPROVE`. `on` is refused unless the default-branch `.harness/self-improve.yml` is valid, says `enabled: true` and has the data approval (and, for engine `cloud-agent`, `baseline.toml` records two code owners); `off` is never refused |
 | `harness/azure/setup.sh self-improve status` / `doctor` | Per repo: switch, provider, engine, start policy, roles, credentials (names only), limits, startup smoke, harness channel; `doctor` adds the problems and exits 1 when a repo that is on has one |
+| `harness/azure/setup.sh self-improve identity` | 4.0.0-beta.5, read only: the agent identity floor per repo. FAIL when the self-improvement App has the Workflows or Administration permission, is a code owner or is a ruleset bypass actor, or when the Copilot engine is chosen with one code owner. A permission it cannot read is ERROR: on a personal account, set `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's private key |
 | `harness/azure/setup.sh self-improve-foundry` | Optional, plan only: the what-if of the Microsoft Foundry resource and model deployment for provider `foundry` (deploys nothing; the owner approves the cost and deploys) |
 
 | Flag | Meaning |
@@ -1586,7 +1605,8 @@ and `settings_path_in_repo` (where this file and `.harness/` live, for CODEOWNER
 (`GH-BASELINE`). Tables: `[repo]`, `[harness_variables]` (`gate_branches`, the source of
 `HARNESS_GATE_BRANCHES`), `[security]`, `[branch_ruleset]`, `[tag_ruleset]`, `[environments]` (one
 table per environment, such as `[environments.prod]`), `[actions]`, `[access]`, `[oidc]`, `[codeowners]`,
-`[labels]` (since 4.0.0 `self_improve = true` creates the self-improvement labels). 4.0.0 also adds
+`[code_owners]` (4.0.0-beta.5: the code owners of the integrity and settings paths and, with one owner, the
+fallback; `repo-baseline init` writes it), `[labels]` (since 4.0.0 `self_improve = true` creates the self-improvement labels). 4.0.0 also adds
 `[harness_variables] self_improve` (values for `HARNESS_AGENT_LOGINS`, `HARNESS_FULL_DRAFT_AUTHORS`,
 `HARNESS_SI_WRITER_LOGINS`, `HARNESS_FINDING_ISSUES` and the `HARNESS_SI_*` ids; never a secret and never
 the master switch), the environment `harness-self-improve` (default branch only; a config that widens it
@@ -2564,9 +2584,37 @@ Activity seen while off fails HX-SELFIMPROVE and fires SI-2.
 | `roles.review.copilot_code_review` | `off` (default), `lite`, `balanced`, `max` | Also ask Copilot code review on the pull request |
 
 `setup.sh self-improve status` shows, per role, the model and effort asked for and whether the provider
-honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. A remaining risk
-of engine `runner`: a hosted runner has no outbound network limit, so an injected agent could send repo
-source out; for a private repo with sensitive code use `cloud-agent` (its firewall) instead.
+honours them; `setup.sh self-improve doctor --live` proves each with one tiny call. In beta.5 the
+Copilot CLI provider (`copilot` with engine `runner`) is refused for the AI roles: it needs
+`api.github.com`, which the agent container never reaches (see below). Use `claude`,
+`claude-subscription` or `foundry`; `copilot` with engine `cloud-agent` is not affected.
+
+### Outbound limit of the AI jobs (`egress.yml`)
+
+The AI command line of the jobs si-roles, si-code and si-review runs in an agent container on an
+internal Docker network. Its only way out is an allowlist proxy that reaches the configured provider's
+hosts on port 443, and never a GitHub host. Every GitHub step (checkout, push, comments) runs outside the
+container, and the packages the code role needs are fetched before the AI call and mounted read-only.
+The container has no extra capability and no Docker socket, and never sees the checkout's `.git` (an empty
+read-only folder covers it); the runner builds the patch with a copy of `.git` taken before the call, with
+no filter, hook or driver, and a patch that changes `.gitattributes` or `.gitmodules` is refused. For the code role, Claude Code's command
+sandbox (bubblewrap and socat from the runner) runs inside it with the harness's seccomp profile
+`agent-seccomp.json` (Docker's default plus the namespace calls bubblewrap needs). Each job's summary
+lists every outbound connection; a refused host is a warning, and nothing left the runner. The proxy
+checks the host the AI asks for (`CONNECT`), not the name inside the encrypted connection: a provider
+front end that also serves other names could be reached under the allowed name.
+
+`harness/config/egress.yml` is harness-owned; a team does not edit it.
+
+| Key | What it holds |
+| --- | --- |
+| `providers` | The hosts each provider needs (`foundry`: `{resource}` is `HARNESS_SI_FOUNDRY_RESOURCE`) |
+| `never` | Hosts never allowed, also as a suffix (GitHub's); they are removed from any list |
+| `container_env` | Variables set in the agent container (telemetry and update checks off) |
+
+A team that restores packages from its own mirror lists it in `.harness/self-improve.yml` as
+`egress: {package_mirrors: [nuget.example.com]}` (plain host names; a GitHub host is refused). The
+variable `HARNESS_AGENT_RUNNER` picks the runner of the AI jobs (`ubuntu-latest` by default).
 
 ### The go-ahead: when work may start without a person
 

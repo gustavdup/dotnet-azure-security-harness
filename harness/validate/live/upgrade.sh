@@ -13,7 +13,7 @@
 #     then the same smoke checks; then teardown (Azure by setup.sh teardown all; the repo is
 #     deleted by the owner, by hand). Azure: setup.sh plan all, then setup.sh all.
 # --execute asks the owner before every push, pull request, ruleset apply, Azure change and delete.
-# Every Azure run writes resources W-4 watches: it pages the on-call owner once (said in each step).
+# Every Azure run writes resources W-4 watches: it pages the on-call owner, once per resource type it writes (said in each step).
 # Needs: gh, git, python3.12 with harness/requirements.txt (PYTHON), az for the Azure steps.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -55,7 +55,7 @@ if [ "$KIND" = fresh ]; then
   manual "F2: follow harness/docs/SETUP-GUIDE.md part 1 by hand on $REPO (callers, settings, repo-baseline init, apply); write down every step that was unclear (TO-TEST 4)"
   if [ -n "$AZ" ]; then
     ro "$SETUP" plan all --config "$AZ"
-    rw "Azure install (setup.sh all) into the resource group of $AZ; pages the on-call owner once through W-4" "$SETUP" all --config "$AZ" --yes
+    rw "Azure install (setup.sh all) into the resource group of $AZ; pages the on-call owner through W-4, once per resource type it writes" "$SETUP" all --config "$AZ" --yes
   else
     log "F3 Azure: no --azure-config; part 2 of SETUP-GUIDE not tested"
   fi
@@ -110,7 +110,7 @@ sys.exit(0 if any("harness-install" in (r.get("tags") or {}) and "harness-part" 
       result FAIL "U7 Azure: $AZRG holds an install from before 3.4.0, which has no upgrade path: install 3.4.0 fresh (upgrade.sh fresh)"
     else
       ro "$SETUP" plan upgrade --config "$AZ"
-      rw "upgrade the Azure install of $AZ (github-alerts, github-dashboards; core or notify when their revision rose; pages the on-call owner once through W-4)" \
+      rw "upgrade the Azure install of $AZ (github-alerts, github-dashboards; core or notify when their revision rose; pages the on-call owner through W-4, once per resource type it writes)" \
          "$SETUP" upgrade --config "$AZ" --yes
     fi
   fi

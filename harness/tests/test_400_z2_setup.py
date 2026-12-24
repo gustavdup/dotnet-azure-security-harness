@@ -423,7 +423,10 @@ def test_doctor_an_organization_repo_needs_no_copilot_token(tmp_path):
     box = Box(tmp_path, {}, {REPO: spec})
     p = box.run(["self-improve", "doctor"])
     assert names.SECRET_COPILOT_TOKEN not in p.stdout, p.stdout
-    assert p.returncode == 0, p.stdout + p.stderr
+    # beta.5 (B5F): the Copilot CLI is refused for the AI roles (the agent container never reaches
+    # api.github.com); that is the only problem left.
+    problems = [ln for ln in p.stdout.splitlines() if ln.strip().startswith("- ") and "(information)" not in ln]
+    assert p.returncode == 1 and problems and all("refused for the AI roles in beta.5" in ln for ln in problems), p.stdout
     box = Box(tmp_path / "user", {}, {REPO: {**spec, "owner_type": "User"}})
     p = box.run(["self-improve", "doctor"])
     assert p.returncode == 1 and f"{names.SECRET_COPILOT_TOKEN} MISSING" in p.stdout

@@ -59,9 +59,9 @@ def writer(gh, repo: str, login: str) -> bool:
     data = get(gh, f"/repos/{repo}/collaborators/{urllib.parse.quote(login)}/permission")
     if not isinstance(data, dict):
         raise ApiError("collaborator permission: not an object")
-    role = str(data.get("role_name") or "").lower()
-    perm = str(data.get("permission") or "").lower()
-    return role in WRITE_ROLES if role else perm in ("write", "admin")
+    # `permission` maps maintain to write and triage to read, custom roles included; a custom role's
+    # role_name is its own name (review of #330, S6).
+    return str(data.get("permission") or "").lower() in ("write", "admin")
 
 
 def newest_gate_run(gh, repo: str, head_sha: str, workflow: str = GATE_WORKFLOW) -> str:
@@ -89,7 +89,9 @@ def accepted(label: str, head_sha: str, gh, event: dict, *, cls: tuple | None = 
         labels = {str(x.get("name")) for x in pages(gh, f"/repos/{repo}/issues/{n}/labels", max_pages=5)}
         if label not in labels:
             return Acceptance(False, f"the label {label} is not on the pull request", cls=c, cls_reasons=why)
-        ev = newest_labeled(pages(gh, f"/repos/{repo}/issues/{n}/events", max_pages=EVENT_PAGES), label)
+        events = pages(gh, f"/repos/{repo}/issues/{n}/events", max_pages=EVENT_PAGES)
+        ev = newest_labeled(events, label)
+        moved = [str(e.get("created_at") or "") for e in events if e.get("event") == "base_ref_changed"]
         if ev is None:
             return Acceptance(False, f"no labeled event for {label}", cls=c, cls_reasons=why)
         actor = ev.get("actor") or {}
@@ -114,6 +116,11 @@ def accepted(label: str, head_sha: str, gh, event: dict, *, cls: tuple | None = 
     if parse_time(at) is None or parse_time(at) <= parse_time(run_at):
         return Acceptance(False, f"{label} was added at {at}, before the newest gate run for this commit ({run_at}); "
                           "a person adds it again", login, at, run_at, c, why)
+    # The pull request moved to another base after the label: the person read the diff against the
+    # old one (`edited` starts no gate run, so the run clock does not see it; review of #330, S6).
+    if any(parse_time(m) is None or parse_time(m) >= parse_time(at) for m in moved):
+        return Acceptance(False, f"the pull request moved to another base after {label} was added; a person "
+                          "adds it again", login, at, run_at, c, why)
     if c == agentpr.AGENT:
         return Acceptance(False, "an agent's pull request cannot be accepted", login, at, run_at, c, why)
     if c == agentpr.DEPENDABOT and not dependabot_ok:

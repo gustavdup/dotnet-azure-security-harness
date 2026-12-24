@@ -21,7 +21,8 @@ from .result import FAIL, PASS, Row
 CHECK_ID = "INT-WORKFLOW"
 COMPANION_ID = "addon-integrity"
 
-INTEGRITY_VERDICT_NAME = ("${{ github.event.pull_request.draft && 'Draft integrity verdict' || "
+INTEGRITY_VERDICT_NAME = ("${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || "
+                          "startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || "
                           "github.event.pull_request.base.ref != github.event.repository.default_branch && "
                           "'Branch integrity verdict' || 'Integrity verdict' }}")
 INTEGRITY_JOB = "integrity"
@@ -41,26 +42,46 @@ def reserved_name_problems(files: dict, central: bool) -> list:
 
 def write_scope_problems(files: dict) -> list:
     """checks: write, statuses: write or write-all anywhere (top level or a job)."""
-    from .. import guards
     out = []
     for path, text in sorted(files.items()):
         doc = load(text)
         if doc is None:
             continue
-        what = guards._check_write_scopes(doc.get("permissions"))
+        what = reg.check_write_scopes(doc.get("permissions"))
         if what:
             out.append(f"{path}: top-level {what}")
         for jid, job in (doc.get("jobs") or {}).items():
             if isinstance(job, dict):
-                what = guards._check_write_scopes(job.get("permissions"))
+                what = reg.check_write_scopes(job.get("permissions"))
                 if what:
                     out.append(f"{path}:{jid}: {what}")
     return out
 
 
+def unreadable_problems(files: dict) -> list:
+    """A workflow file the rules below cannot read (review of #330, M1). PyYAML refuses some text GitHub
+    runs (a plain `=`, for example), and a rule that skips such a file passes it. Like WF-01's wf-yaml,
+    it is a problem: a person makes it readable."""
+    out = []
+    for path, text in sorted(files.items()):
+        doc = load(text)
+        if doc is None:
+            out.append(f"{path}: not readable YAML (a mapping with a jobs mapping): the rules cannot judge it; "
+                       "a person fixes it")
+            continue
+        jobs = doc.get("jobs")
+        if not isinstance(jobs, dict):
+            out.append(f"{path}: jobs is not a mapping: the rules cannot judge it")
+            continue
+        out += [f"{path}:{jid}: the job is not a mapping: the rules cannot judge it"
+                for jid, job in jobs.items() if not isinstance(job, dict)]
+    return out
+
+
 def unacceptable(files: dict, central: bool) -> list:
     """The lock's SM3 set: problems no label can accept."""
-    return reserved_name_problems(files, central) + write_scope_problems(files) + prt_checkout_problems(files)
+    return (unreadable_problems(files) + reserved_name_problems(files, central) + write_scope_problems(files)
+            + prt_checkout_problems(files))
 
 
 def companion() -> reg.Companion:

@@ -9,7 +9,7 @@
 // harness/azure/setup.sh notify deploys it (after step core: the escalation needs the harness DCR).
 // Each NEW e-mail receiver gets a message from Azure with a one-time confirmation code that must be
 // entered within 30 minutes, or that address gets no alerts. Writing action groups, Logic Apps and
-// rules is an operation rule W-4 watches: a deploy pages the on-call owner once.
+// rules is an operation rule W-4 watches: a deploy pages the on-call owner (once per resource type it writes).
 //
 // Build only here: az bicep build -f harness/azure/notify/notify.bicep
 
@@ -105,10 +105,17 @@ param stepRevision int = 0
 var rulePrefix = 'alert-${installStem}'
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 
-// Each run of page-not-acknowledged looks back its period plus 5 minutes (3.3.0, M29): two runs are
-// never exactly one period apart and a row is not always queryable the second it is ingested.
-var overlapMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
+// 4.0.0-beta.5 (review of #328): page-not-acknowledged never misses a backup page for run timing and
+// pages it once per alert. Each run reads the escalation rows ingested in the last holdMinutes (a run
+// that is late, retried or skipped loses nothing while some run happens within about 1.5 hours), and
+// the rule is stateful with the alert id (dedup_key) as its dimension: Azure fires each alert's backup
+// page once and resolves it by itself about 2 to 3 periods after it leaves the hold (the backup's e-mail
+// and SMS receivers then get a Resolved notice). 3.3.0 (M29) looked back the period plus 5 minutes,
+// stateless: a row in that overlap paged the backup twice, and a run more than 5 minutes late lost one.
+// At most 300 alerts per run and 5,000 fired are evaluated for a stateful rule (Azure limits); more
+// than 250 unacknowledged pages in 2 hours share one overflow key.
+var lagMinutes = 5
+var holdMinutes = 120
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 // ============================================================================ Teams Logic App
@@ -562,7 +569,7 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // The escalation Logic App writes outcome "sent" after the wait; this rule pages the backup.
 // Rows are in HarnessResults_CL, so step core must be deployed first. It runs at the same
 // frequency as the other rules, so the backup is paged escalationWaitMinutes plus up to
-// evaluationFrequencyMinutes (plus ingestion delay) after the first page.
+// evaluationFrequencyMinutes + lagMinutes after the first page (more when a run is late).
 resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (enableEscalation) {
   name: '${rulePrefix}-page-not-acknowledged'
   location: location
@@ -573,12 +580,19 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     enabled: true
     scopes: [ ws ]
     evaluationFrequency: frequency
-    windowSize: 'PT1H'
+    windowSize: 'PT3H'
     criteria: {
       allOf: [
         {
-          query: 'HarnessResults_CL | where ${fresh} | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | project TimeGenerated, check_id, dedup_key'
+          query: 'HarnessResults_CL | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, check_id) by dedup_key | where first_seen > ago(${holdMinutes}m) and first_seen <= ago(${lagMinutes}m) | order by first_seen asc | extend n = row_number() | extend Key = iff(n <= 250, dedup_key, strcat("more than 250 alerts, first seen from ", tostring(bin(first_seen, ${evaluationFrequencyMinutes}m)), ", see the query results")) | project TimeGenerated, Key, check_id, dedup_key, first_seen'
           timeAggregation: 'Count'
+          dimensions: [
+            {
+              name: 'Key'
+              operator: 'Include'
+              values: [ '*' ]
+            }
+          ]
           operator: 'GreaterThan'
           threshold: 0
           failingPeriods: {
@@ -588,7 +602,7 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
         }
       ]
     }
-    autoMitigate: false
+    autoMitigate: true
     actions: {
       actionGroups: [ agBackup.id ]
     }

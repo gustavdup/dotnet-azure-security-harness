@@ -273,7 +273,8 @@ def test_plant_addresses_are_documentation_ranges_only():
 def test_shim_is_a_function_so_the_rules_call_it():
     K = _kql()
     s = K.Tree.shim([K.sign("a@example.com", "198.51.100.1", "United States", 1)])
-    assert s.startswith("let HarnessSignin = () { datatable(TimeGenerated:datetime, User:string")
+    # 4.0.0-beta.5: its own name, not HarnessSignin (a let may not reuse a saved function's name).
+    assert s.startswith(f"let {K.PLANT_FN} = () {{ datatable(TimeGenerated:datetime, User:string")
     assert s.rstrip().endswith("};")
 
 

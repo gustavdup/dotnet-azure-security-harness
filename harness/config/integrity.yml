@@ -22,6 +22,15 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/config/companion-calls.d/**
   - harness/lib/harnesslib/prclass.py
   - harness/lib/harnesslib/wfregistry.py
+  # the rest of the base code the lock and the light job import (a test derives the closure)
+  - harness/lib/harnesslib/ghread.py
+  - harness/lib/harnesslib/__init__.py
+  - harness/lib/harnesslib/paths.py
+  - harness/lib/harnesslib/selfimprove/__init__.py
+  - harness/lib/harnesslib/selfimprove/gh.py
+  - harness/lib/harnesslib/selfimprove/model.py
+  - harness/lib/harnesslib/selfimprove/names.py
+  - harness/lib/harnesslib/selfimprove/sanitize.py
   - harness/config/egress.yml
   - harness/config/agent-seccomp.json
   - harness/validate/sentinel/**

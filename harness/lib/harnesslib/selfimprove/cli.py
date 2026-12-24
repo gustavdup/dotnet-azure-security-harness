@@ -218,6 +218,19 @@ def cmd_switch(a) -> int:
     # token is minted and no alert is read for a detector that is off.
     ms = (getattr(settings, "missed_secrets", None) or {}).get("enabled", True) is not False
     lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}", f"missed_secrets={'on' if ms else 'off'}"]
+    if s.on:
+        # 4.0.0-beta.5 (PR F): the runner of the AI jobs and the hosts their agent container may reach.
+        # A bad HARNESS_AGENT_RUNNER, a refused provider (copilot) or a GitHub host in the list stops the run.
+        from . import egress
+        try:
+            runner = egress.agent_runner(os.environ.get(egress.RUNNER_ENV, ""), os.environ.get("GITHUB_EVENT_NAME", ""))
+            used = egress.ai_providers(settings)
+            hosts = egress.allowlist(egress.load(), used["text"] + used["code"], os.environ.get(egress.FOUNDRY_ENV, ""),
+                                     getattr(settings, "egress_mirrors", ()))
+        except egress.EgressError as exc:
+            print(f"::error title=self-improvement::{exc}", file=sys.stderr)
+            return EXIT_CONFIG
+        lines += [f"agent_runner={runner}", f"egress_hosts={' '.join(hosts)}"]
     print("\n".join(lines))
     if a.github_output and os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

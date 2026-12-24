@@ -63,6 +63,7 @@ jobs:
     permissions: {}
     steps:
       - name: Harness verdict (fix-it summary in the job summary)
+        shell: bash
         env:
           RESULT: ${{ needs.harness.outputs.verdict }}
           SUMMARY: ${{ needs.harness.outputs.fixit-summary }}

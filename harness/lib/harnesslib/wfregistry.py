@@ -36,6 +36,20 @@ _EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
 _SHA_REF = re.compile(r"^([^@\s]+)/\.github/workflows/([^@\s/]+)@([0-9a-f]{40})$")
 _FILE = re.compile(r"^[a-z0-9][a-z0-9._-]*\.ya?ml$")
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# A harness version (as versions.HARNESS_VERSION; kept here so the integrity jobs import no more, M5).
+_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?$")
+
+# The scopes that let a token report a check or a status (WF-01 wf-check-write and the lock's no-label set).
+CHECK_WRITE_SCOPES = ("checks", "statuses")
+
+
+def check_write_scopes(perms) -> str:
+    """The check-reporting scopes a permissions value grants, as text; "" when none."""
+    if isinstance(perms, str) and perms.strip().lower() == "write-all":
+        return "permissions: write-all"
+    if isinstance(perms, dict):
+        return ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
+    return ""
 
 
 class RegistryError(Exception):
@@ -125,7 +139,13 @@ def load_rules(home=None) -> Rules:
                                     "product), a job id and its exact name")
             if any((x.file, x.where, x.job) == (f, w, j) for x in canon):
                 raise RegistryError(f"{where}: the canonical job {f}:{j} ({w}) is already registered")
-            canon.append(Canonical(f, w, j, _names(f"{where} {j} names", c.get("names")), str(c["exact"])))
+            names = _names(f"{where} {j} names", c.get("names"))
+            # A fragment may hand out only the names fragments register, never a core one (review of
+            # #330, S3: a fragment can never loosen a core rule).
+            core = [n for n in names if n.lower() in {r.lower() for r in CORE_RESERVED}]
+            if core:
+                raise RegistryError(f"{where}: canonical job {f}:{j} may not carry the core name {core[0]!r}")
+            canon.append(Canonical(f, w, j, names, str(c["exact"])))
         for f in doc.get("prt_workflows") or []:
             if not isinstance(f, str) or not _FILE.match(f) or f in prt:
                 raise RegistryError(f"{where}: prt_workflows takes distinct workflow file names")
@@ -153,8 +173,7 @@ def load_companions(home=None) -> tuple:
             part = str(c["part"])
             if part.startswith("/") or ".." in part.split("/") or not part.startswith("templates/caller/parts/"):
                 raise RegistryError(f"{where}: companion {cid}: part must be under templates/caller/parts/")
-            from . import versions
-            if versions.parse_harness_version(str(c["from"])) is None:
+            if not _VERSION.match(str(c["from"]).strip().removeprefix("v")):
                 raise RegistryError(f"{where}: companion {cid}: from must be a harness version")
             out.append(Companion(cid, str(c["caller"]), str(c["workflow"]), str(c["call_job"]), part, str(c["from"])))
     return tuple(out)
@@ -177,7 +196,9 @@ def load(text: str):
         doc = yaml.safe_load(text)
     except yaml.YAMLError:
         return None
-    return doc if isinstance(doc, dict) else None
+    if not isinstance(doc, dict) or ("jobs" in doc and not isinstance(doc["jobs"], dict)):
+        return None     # unreadable for the rules: the lock and INT-WORKFLOW fail it (M1)
+    return doc
 
 
 def _on(doc: dict):
@@ -232,12 +253,31 @@ def reserved_name_problems(files: dict, central: bool, rules: Rules | None = Non
                 # verdict rules (guards.verdict_problems).
                 if canon.exact is not None and _name(job.get("name")) != _name(canon.exact):
                     out.append(f"{path}:{jid}: the canonical job must be named exactly {canon.exact!r}")
+                elif canon.exact is None and not _is_verdict_name(job.get("name")):
+                    # The gate's `verdict` job: its own names only, so the core's name expression or a
+                    # plain one of them; never a name that could render an add-on's (review of #330, S3).
+                    hits = reserved_in(job.get("name", ""), rules.reserved) if "name" in job else []
+                    other = [h for h in hits if h.lower() not in {n.lower() for n in canon.names}]
+                    if other:
+                        out.append(f"{path}:{jid}: may carry only {', '.join(map(repr, canon.names))}, not "
+                                   f"{', '.join(map(repr, other))}")
                 continue
             hits = reserved_in(job.get("name", ""), rules.reserved) if "name" in job else []
             if hits:
                 out.append(f"{path}:{jid}: uses the reserved check name(s) {', '.join(repr(h) for h in hits)}; "
                            "only the canonical job may (a second job could satisfy a required check)")
     return out
+
+
+# The gate's `verdict` job name (templates/caller/pr-gate.yml, gate.yml); the call job id may differ.
+VERDICT_NAME = ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || github.event_name == "
+                "'pull_request' && github.event.pull_request.base.ref != github.event.repository.default_branch && "
+                "'Branch verdict' || 'Final verdict' }}")
+_NEEDS_VERDICT = re.compile(r"needs\.[A-Za-z_][A-Za-z0-9_-]*\.outputs\.verdict")
+
+
+def _is_verdict_name(name) -> bool:
+    return isinstance(name, str) and _name(_NEEDS_VERDICT.sub("needs.harness.outputs.verdict", name)) == _name(VERDICT_NAME)
 
 
 def is_canonical(path: str, jid, job: dict, central: bool, rules: Rules | None = None) -> bool:
@@ -344,12 +384,33 @@ def _strip_uses(job: dict) -> dict:
     return j
 
 
-def companion_problems(caller_text: str, part_text: str, comp: Companion) -> list:
+# The top-level keys a gate caller may hold (review of #330, M4). Workflow-level `env` (BASH_ENV, ENV,
+# PYTHON*, LD_*), `defaults` (run.shell) and the like change how every job's steps run, the verdict
+# jobs' included, while each job still equals the template; so they are refused, not compared.
+CALLER_TOP_KEYS = frozenset({"name", "run-name", "on", True, "permissions", "concurrency", "jobs"})
+
+
+def caller_shape_problems(caller_text: str) -> list:
+    """Messages for a gate caller's workflow-level keys outside CALLER_TOP_KEYS (core: WF-01's verdict
+    rule, the pin check and the add-on's companion rule)."""
+    doc = load(caller_text)
+    if doc is None:
+        return ["the gate caller is not readable YAML (a mapping with a jobs mapping)"]
+    extra = sorted(("on" if k is True else str(k)) for k in doc if k not in CALLER_TOP_KEYS)
+    return [f"workflow-level `{k}` changes how every job of the gate caller runs, the verdict jobs' included; "
+            f"remove it (allowed at the top: name, run-name, on, permissions, concurrency, jobs)" for k in extra]
+
+
+def companion_problems(caller_text: str, part_text: str, comp: Companion, source: str | None = None,
+                       sha: str | None = None) -> list:
     """[(finding id, message)] for a caller against one companion's part.
     companion_not_called: no call_job calling the companion workflow at a release commit;
     companion_pin_differs: the companion is called at another repo or sha than the gate workflow;
     companion_shape: a part job is missing or differs from the part (YAML parse, comments ignored;
-    the call job's `uses` is the pin rule's)."""
+    the call job's `uses` is the pin rule's), or the caller has workflow-level keys that change how
+    the part's jobs run (caller_shape_problems). source and sha (the pin check: the judged gate pin):
+    the companion must be called at exactly that repo and commit, whatever other gate call the caller
+    holds (review of #330, S1)."""
     doc = load(caller_text)
     try:
         pjobs = part_jobs(part_text)
@@ -357,18 +418,22 @@ def companion_problems(caller_text: str, part_text: str, comp: Companion) -> lis
         return [("companion_shape", f"the {comp.id} caller part cannot be read")]
     if doc is None:
         return [("companion_not_called", "the gate caller is not readable YAML")]
-    gid, owner_repo, sha = gate_call(doc, comp.caller)
+    gid, owner_repo, gsha = gate_call(doc, comp.caller)
     jobs = doc.get("jobs") or {}
-    out = []
+    out = [("companion_shape", m) for m in caller_shape_problems(caller_text)]
     job = jobs.get(comp.call_job)
     m = _SHA_REF.match(str((job or {}).get("uses") or "").strip()) if isinstance(job, dict) else None
     if not isinstance(job, dict) or not m or m.group(2) != comp.workflow:
         out.append(("companion_not_called", f"no `{comp.call_job}` job calling {comp.workflow} at a release commit"))
+    elif source is not None and sha is not None:
+        if (m.group(1).lower(), m.group(3)) != (source.lower(), sha):
+            out.append(("companion_pin_differs", f"{comp.workflow} is called at {m.group(1)}@{m.group(3)[:12]}, "
+                                                 f"the gate at {source}@{sha[:12]}; both must be the same release"))
     elif not gid:
         out.append(("companion_not_called", f"no {comp.caller} call at a release commit to compare the {comp.workflow} pin with"))
-    elif (m.group(1).lower(), m.group(3)) != (owner_repo.lower(), sha):
+    elif (m.group(1).lower(), m.group(3)) != (owner_repo.lower(), gsha):
         out.append(("companion_pin_differs", f"{comp.workflow} is called at {m.group(1)}@{m.group(3)[:12]}, "
-                                             f"{comp.caller} at {owner_repo}@{sha[:12]}; both must be the same release"))
+                                             f"{comp.caller} at {owner_repo}@{gsha[:12]}; both must be the same release"))
     for jid, pjob in pjobs.items():
         have = jobs.get(jid)
         if not isinstance(have, dict):

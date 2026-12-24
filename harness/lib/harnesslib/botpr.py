@@ -48,7 +48,7 @@ CHECK_ID = "HX-BOTPR"
 DEPENDABOT_LOGIN = "dependabot[bot]"
 # GitHub's own cloud agent identities; the harness App and any machine user are listed by the team
 # in the HARNESS_AGENT_LOGINS variable.
-KNOWN_AGENT_LOGINS = ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")
+from .prclass import KNOWN_AGENT_LOGINS  # noqa: E402 - one list, kept in prclass (core)
 EDITABLE_KIND_CODE_SCANNING = "code-scanning"
 EDITABLE_KIND_ADDITIVE = agentworkflows.KIND
 # Never editable by an agent, whatever their content (by file stem).

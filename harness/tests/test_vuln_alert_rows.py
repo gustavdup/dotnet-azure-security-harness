@@ -120,9 +120,10 @@ def _overdue_base(table: list[dict], now: datetime) -> list[tuple[str, str]]:
     """Python copy of overdueBase in harness/azure/core/results.bicep:
       where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due)
       | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated
-      | summarize arg_max(TimeGenerated, state, due, ...), first_overdue = minif(ingested, overdue_when_sent)
+      | summarize arg_max(TimeGenerated, state, due, ...), first_seen = minif(ingested, overdue_when_sent)
           by repo, dedup_key
-      | where state == "Open" and due < now() and first_overdue > ago(65m)   (60 + overlapMinutes, M29)
+      | where state == "Open" and due < now() and first_seen > ago(240m) and first_seen <= ago(5m)
+        (the hold, 4.0.0-beta.5: the rule is stateful by repo and dedup_key, so Azure fires a key once)
     Keep the two in step if the query changes."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for r in table:
@@ -133,9 +134,25 @@ def _overdue_base(table: list[dict], now: datetime) -> list[tuple[str, str]]:
         latest = max(rs, key=lambda r: r["TimeGenerated"])
         sent_overdue = [r["ingested"] for r in rs if r["due"] < r["TimeGenerated"]]
         first_overdue = min(sent_overdue) if sent_overdue else None
-        if latest["state"] == "Open" and latest["due"] < now and first_overdue and first_overdue > now - timedelta(minutes=65):
+        if latest["state"] == "Open" and latest["due"] < now and first_overdue and now - timedelta(minutes=240) < first_overdue <= now - timedelta(minutes=5):
             hits.append(key)
     return hits
+
+
+def stateful_fired(runs: list[tuple[datetime, bool]], resolve_after: int = 2) -> list[datetime]:
+    """Azure's stateful alert on one key (4.0.0-beta.5): Fired when a run returns the key and it is not
+    fired; resolved after resolve_after runs in a row without it."""
+    fired, on, absent = [], False, 0
+    for now, present in runs:
+        if present:
+            if not on:
+                fired.append(now)
+            on, absent = True, 0
+        elif on:
+            absent += 1
+            if absent >= resolve_after:
+                on = False
+    return fired
 
 
 def test_overdue_rule_fires_once_per_alert_over_nightly_snapshots():
@@ -144,6 +161,7 @@ def test_overdue_rule_fires_once_per_alert_over_nightly_snapshots():
     2027-01-15 nightly, and never again while it stays open."""
     table: list[dict] = []
     fired: list[datetime] = []
+    absent_runs = 2          # stateful model: a key fires when returned after 2 runs without it (resolved)
     start = datetime(2026, 12, 16, 2, 10, tzinfo=timezone.utc)
     for night in range(45):
         run_at = start + timedelta(days=night)
@@ -155,11 +173,14 @@ def test_overdue_rule_fires_once_per_alert_over_nightly_snapshots():
             table.append(az)
         for h in range(24):
             now = run_at + timedelta(minutes=5) + timedelta(hours=h)
-            if ("o/r", "EST-07:dependabot:11") in _overdue_base(table, now):
+            present = ("o/r", "EST-07:dependabot:11") in _overdue_base(table, now)
+            if present and absent_runs is not None and absent_runs >= 2:      # Azure: Fired (resolved before)
                 fired.append(now)
-    # Once, plus at most one repeat in the next run when the row was ingested inside the 5-minute
-    # overlap before a run (3.3.0 M29: a rare second alert, never a missed one).
-    assert 1 <= len(fired) <= 2 and fired[-1] - fired[0] <= timedelta(minutes=65)
+            absent_runs = 0 if present else (absent_runs or 0) + 1
+            if absent_runs >= 2:
+                absent_runs = 2
+    # Exactly once: the key is returned for the hold (4 hourly runs) and is stateful, so it fires once.
+    assert len(fired) == 1
     assert fired[0].date().isoformat() == "2027-01-15"
     # the same row was not overdue when the 2027-01-14 nightly sent it
     assert all(r["due"] >= r["TimeGenerated"] for r in table

@@ -17,16 +17,18 @@ jobs:
 
   integrity-verdict:
     # The second required check: "Integrity verdict" ("Branch integrity verdict" into another base,
-    # "Draft integrity verdict" on a draft). When the gate did not pass it FAILS ("not run: fix the
-    # gate first"); it is never skipped on a pull request.
-    name: "${{ github.event.pull_request.draft && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    # "Draft integrity verdict" when the gate's own answer is a draft one, as the `verdict` job). When
+    # the gate did not pass it FAILS ("not run: fix the gate first"); it is never skipped on a pull
+    # request. On push it is skipped under a name no ruleset requires.
+    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [verdict, integrity]
+    needs: [harness, verdict, integrity]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Integrity verdict
+        shell: bash
         env:
           GATE: ${{ needs.verdict.result }}
           RESULT: ${{ needs.integrity.outputs.result }}

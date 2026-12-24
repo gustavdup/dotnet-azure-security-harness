@@ -2,6 +2,7 @@
 follow-ups: PR-06-SEC and PR-06 suppressions with an approver, the rollout and suppressions
 templates, fix hints for the 3.3.1 reasons, wf-settings-dir in WF_RULES, and the EST-07 suppression
 severity check (F-NEW-4)."""
+import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,6 +43,9 @@ class Gh:
             return 500, None, None
         if path == f"/repos/{REPO}":
             return 200, {"default_branch": self.default}, None
+        if path.startswith(f"/repos/{REPO}/pulls?") and "&head=" in path:   # pull requests from one head (TODO 41)
+            label = urllib.parse.unquote(path.split("&head=", 1)[1].split("&", 1)[0])
+            return 200, [x for x in self.pulls + getattr(self, "siblings", []) if x["head"].get("label") == label], None
         if path.startswith(f"/repos/{REPO}/pulls?"):
             return 200, self.pulls, None
         if path.startswith(f"/repos/{REPO}/activity?"):
@@ -61,18 +65,24 @@ class Gh:
         return 404, None, None
 
 
-def pr(num, head, merge, merged=NOW - timedelta(hours=5)):
-    return {"number": num, "head": {"sha": head}, "merge_commit_sha": merge, "merged_at": _ts(merged),
-            "updated_at": _ts(merged + timedelta(minutes=1))}
+HEAD_REF = "feat"   # the merged pull requests' head branch, in REPO itself
+
+
+def pr(num, head, merge, merged=NOW - timedelta(hours=5), ref=HEAD_REF, base="main"):
+    return {"number": num, "head": {"sha": head, "ref": ref, "label": f"{REPO.split('/')[0]}:{ref}", "repo": {"full_name": REPO}},
+            "base": {"ref": base}, "merge_commit_sha": merge, "merged_at": _ts(merged),
+            "created_at": _ts(merged - timedelta(days=1)), "closed_at": _ts(merged), "updated_at": _ts(merged + timedelta(minutes=1))}
 
 
 def update(after, kind="pr_merge", actor="octo", at=NOW - timedelta(hours=5)):
     return {"after": after, "activity_type": kind, "timestamp": _ts(at), "actor": {"login": actor}}
 
 
-def run(rid, sha, event, path=".github/workflows/pr-gate.yml", status="completed", branch="main", attempt=1):
+def run(rid, sha, event, path=".github/workflows/pr-gate.yml", status="completed", branch=None, attempt=1):
+    """A workflow run; branch: its head branch (a pull_request run: the pull request's head, HEAD_REF)."""
+    branch = branch or ("main" if event == "push" else HEAD_REF)
     return {"id": rid, "head_sha": sha, "event": event, "path": path, "status": status, "head_branch": branch,
-            "run_attempt": attempt}
+            "head_repository": {"full_name": REPO}, "run_attempt": attempt}
 
 
 def final(conclusion="success", name="Final verdict"):

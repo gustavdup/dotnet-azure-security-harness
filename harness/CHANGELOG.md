@@ -56,6 +56,39 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **Alert rules no longer page twice for one row, and a late or skipped run no longer loses one**: W-4
+  paged twice after `setup.sh core` (and the escalation then paged the backup) because its query looked
+  back 20 minutes on a 15-minute schedule (3.3.0 M29), and the same overlap was only 5 minutes of
+  tolerance for a run that starts late. Every event rule is now stateful with a key: each run reads the
+  last 120 minutes of ingestion time (240 for the hourly rules) and Azure fires each key once. Keys:
+  `Slot`, the ingestion period of a row, for the row rules (github part: W-6, verdict failed on main,
+  finding opened, SI-1, SI-2, SI-3, SI-5; estate starter rules W-1, W-2, W-3, N-4, N-5, N-6, N-8, which at
+  the default 5-minute period alerted twice for every row; VPN V-1, V-3b, V-4, V-5, V-6, V-6b; the team
+  rule example); the change for W-4 (CorrelationId, operation, caller and, for a delete, the resource or,
+  for a write, the resource type: every delete pages, a deploy of many rules of one type pages once,
+  and a later change under the same CorrelationId still pages; the alert lists each resource with its
+  row count); the alert for
+  page-not-acknowledged (one backup page per page); the item for the overdue and KEV overdue rules and
+  the run for main-verdict-missing. A run that is late, retried or skipped loses nothing while some run
+  happens within about 1.5 hours (3 hours for the hourly rules). A key resolves by itself about 2 to 3
+  periods after the hold, and e-mail and SMS receivers then get a Resolved notice (the Teams and
+  escalation Logic Apps skip it); the hold is longer than the escalation wait, so a page never resolves
+  before its backup page. Past 250 keys in one run, the newer keys share one overflow key per period
+  of their first row (Azure evaluates at most 300 alerts per run of a stateful rule), so a new item
+  still alerts within a period. A run of `setup.sh core` now pages W-4 once per resource type it writes
+  (the data collection rule and the results table: two pages). VPN V-2 and V-3 read every row
+  ingested 5 minutes ago or earlier, so a spray or two-country sign-ins still going on alert, once per
+  address or user while the pattern lasts; V-2 alerts again when the user signs in from another
+  country (its key is the user and the set of countries). Run `harness/azure/setup.sh upgrade` (github-alerts
+  and notify), then `estate-alerts` and `estate-vpn` where installed; their revisions rose.
+- **SI-4 (weekly run missed) parses**: the rule shipped `extend last = ...`, which Kusto refuses
+  (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
+  (not only the dashboards), so CI fails on a reserved word such as `last` used as a column; it reads
+  `//` comments and strings in one pass (an apostrophe in a comment is no longer an unclosed string)
+  and accepts `$left`/`$right` of a join. It no longer refuses valid KQL it read as a reserved word:
+  `title` as an assigned name (`project title = "a"`, `datatable(title: string)`,
+  `render ... with (title="x")`) and `time` as a column type (`datatable(d: time)`), each parsed live
+  (review of PR 314, R4). `nulls last`, `where kind =~` and `let u = union kind=` were already accepted.
 - **A pull request can no longer pin the harness back to an older release** (FR12-3). The gate of a
   pull request runs from the pull request's own caller, so a pull request that changed only the
   `uses:` line of `pr-gate.yml` back to an older release (for example `# v4.0.0-beta.4`) was judged by

@@ -13,12 +13,12 @@ canonical_jobs:
     where: harness
     job: integrity-verdict
     names: [Integrity verdict, Branch integrity verdict, Draft integrity verdict]
-    exact: "${{ github.event.pull_request.draft && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    exact: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
   - file: pr-gate.yml                  # a product repo's gate caller
     where: product
     job: integrity-verdict
     names: [Integrity verdict, Branch integrity verdict, Draft integrity verdict]
-    exact: "${{ github.event.pull_request.draft && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
+    exact: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict' || 'Integrity verdict' }}"
   - file: addon-integrity-lock.yml
     where: harness
     job: lock

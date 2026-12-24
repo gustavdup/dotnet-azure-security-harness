@@ -135,6 +135,11 @@ DEFAULTS: dict = {
         # ERROR ("no required check can exist"); a non-empty reason here accepts that risk and makes
         # them NOT_CONFIGURED (never PASS).
         "rulesets_unavailable_reason": "",
+        # 4.0.0-beta.5 (B5E): the review ruleset (R-review) holds the code-owner review (the pull_request rule
+        # with the approvals above). This ruleset (R-verdicts) keeps the required checks, force push, deletion and
+        # "pull request required", with no bypass ever. A bypass covers every rule of its ruleset, so the
+        # single-owner bypass ([code_owners] single_owner_fallback) can only live in the review ruleset.
+        "review_name": "baseline-code-owner-review",
     },
     "tag_ruleset": {
         "name": "baseline-release-tags",
@@ -181,6 +186,14 @@ DEFAULTS: dict = {
         "expect_default_subject_template": True,
     },
     "codeowners": {"owners": [], "paths": []},
+    # 4.0.0-beta.5 (B5E): the code owners of the integrity and settings paths (GitHub user logins, never a bot or
+    # agent), recorded by repo-baseline init. With one owner, single_owner_fallback says how that owner's own pull
+    # requests get past code-owner review: "owner_bypass_review_ruleset" (the owner alone may bypass the review
+    # ruleset, through a pull request, each use listed by verify) or "second_reviewer:<login>" (that login is
+    # named in the integrity block too, and there is no bypass). Empty owners: not recorded (verify FAILs).
+    # note: an optional comment written after each line of the generated CODEOWNERS block (the lab marks its
+    # sample owner "TEST REPO"); a seed value, never a core one.
+    "code_owners": {"owners": [], "single_owner_fallback": "", "note": ""},
     # Who can sign in: verify checks that an organisation owner requires two-factor authentication.
     # A personal-account repo has no such setting; the row is NOT_CONFIGURED there, never PASS.
     "access": {"require_two_factor": True},
@@ -390,6 +403,7 @@ def validate(cfg: dict) -> None:
         errors.append("tag_ruleset.admin_bypass needs restrict_creation = true (the bypass is on the creation "
                       "ruleset only; nobody bypasses update or deletion)")
     errors += floor_problems(cfg)
+    errors += code_owners_problems(cfg)
     for name, env in cfg["environments"].items():
         if env["deploy_from"] not in ("default_branch", "any"):
             errors.append(f"environments.{name}.deploy_from must be default_branch or any")
@@ -424,6 +438,148 @@ def validate(cfg: dict) -> None:
         errors.append("access.require_two_factor must be true or false")
     if errors:
         raise ConfigError("invalid config:\n  - " + "\n  - ".join(errors))
+
+
+# ---------------------------------------------------------------- code owners (4.0.0-beta.5, B5E)
+
+FALLBACK_BYPASS = "owner_bypass_review_ruleset"
+FALLBACK_SECOND = "second_reviewer:"
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+# Logins that are agents or bots whatever the repo variables say: GitHub Actions, the Copilot cloud agent
+# (copilot-swe-agent, Copilot, ...), and every App's bot login (<slug>[bot]).
+AGENT_PREFIXES = ("copilot",)
+AGENT_LOGINS = ("github-actions", "github-actions[bot]", "dependabot", "dependabot[bot]")
+
+
+def norm_login(x) -> str:
+    """A login as compared everywhere here: lower case, `@` dropped."""
+    return str(x or "").strip().lstrip("@").lower()
+
+
+def is_agent_login(login: str, agent_logins=()) -> bool:
+    """A bot, the Copilot cloud agent, GitHub Actions or a configured agent login (with or without [bot])."""
+    x = norm_login(login)
+    bare = x[:-5] if x.endswith("[bot]") else x
+    agents = {norm_login(a) for a in agent_logins or () if str(a).strip()}
+    agents |= {a[:-5] for a in list(agents) if a.endswith("[bot]")}
+    return (x.endswith("[bot]") or bare.startswith(AGENT_PREFIXES) or x in AGENT_LOGINS
+            or x in agents or bare in agents)
+
+
+def code_owner_logins(cfg: dict) -> list[str]:
+    """[code_owners] owners, normalised, in order ([] when not recorded)."""
+    out: list[str] = []
+    for x in (cfg.get("code_owners") or {}).get("owners") or []:
+        n = norm_login(x)
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def second_reviewer(cfg: dict) -> str:
+    fb = str((cfg.get("code_owners") or {}).get("single_owner_fallback") or "")
+    return norm_login(fb[len(FALLBACK_SECOND):]) if fb.startswith(FALLBACK_SECOND) else ""
+
+
+def review_bypass_owner(cfg: dict) -> str:
+    """The single owner who may bypass the review ruleset (owner_bypass_review_ruleset); "" for none."""
+    owners = code_owner_logins(cfg)
+    fb = str((cfg.get("code_owners") or {}).get("single_owner_fallback") or "")
+    return owners[0] if len(owners) == 1 and fb == FALLBACK_BYPASS else ""
+
+
+def integrity_block_owners(cfg: dict) -> list[str]:
+    """Who the generated CODEOWNERS block names: the recorded owners, plus the second reviewer (fallback)."""
+    owners = code_owner_logins(cfg)
+    sr = second_reviewer(cfg)
+    return owners + ([sr] if sr and sr not in owners else [])
+
+
+def code_owners_problems(cfg: dict) -> list[str]:
+    co = cfg.get("code_owners")
+    if not isinstance(co, dict):
+        return ["code_owners must be a table"]
+    errors: list[str] = []
+    owners = co.get("owners")
+    if not isinstance(owners, list) or not all(isinstance(x, str) for x in owners):
+        return ["code_owners.owners must be a list of GitHub logins"]
+    for x in owners:
+        n = norm_login(x)
+        if PLACEHOLDER in x:
+            continue
+        if not LOGIN_RE.match(n):
+            errors.append(f"code_owners.owners: {x!r} is not a GitHub user login (no teams, no bots)")
+        elif is_agent_login(n):
+            errors.append(f"code_owners.owners: {x!r} is a bot or agent; an agent is never a code owner")
+    n_owners = len(code_owner_logins(cfg))
+    fb = co.get("single_owner_fallback", "")
+    if not isinstance(fb, str):
+        errors.append("code_owners.single_owner_fallback must be text")
+    elif n_owners == 1:
+        if fb == FALLBACK_BYPASS:
+            pass
+        elif fb.startswith(FALLBACK_SECOND):
+            sr = second_reviewer(cfg)
+            if not LOGIN_RE.match(sr) or is_agent_login(sr):
+                errors.append(f"code_owners.single_owner_fallback: {fb!r} needs a person's GitHub login")
+            elif sr in code_owner_logins(cfg):
+                errors.append("code_owners.single_owner_fallback: the second reviewer must not be the owner")
+        else:
+            errors.append(f"code_owners.single_owner_fallback must be \"{FALLBACK_BYPASS}\" or "
+                          f"\"{FALLBACK_SECOND}<login>\" with one owner (GitHub does not let an owner approve their "
+                          "own pull request)")
+    elif n_owners > 1 and fb:
+        errors.append("code_owners.single_owner_fallback applies to one owner only; with two or more owners leave it "
+                      "empty (no bypass on the review ruleset)")
+    name = cfg["branch_ruleset"].get("review_name")
+    if not isinstance(name, str) or not name.strip() or name == cfg["branch_ruleset"]["name"]:
+        errors.append("branch_ruleset.review_name must be a non-empty name other than branch_ruleset.name")
+    return errors
+
+
+def is_harness_repo(cfg: dict) -> bool:
+    """The harness repo itself (its settings folder is harness/config; a product repo uses .harness/)."""
+    return settings_dir_in_repo(cfg) == "harness/config"
+
+
+# The checks the integrity work adds to R-verdicts (4.0.0-beta.5). Each is required only once its workflow is on
+# the default branch (MF1): a required check that no workflow reports blocks every merge. (check, workflow file,
+# text the file must hold: the caller's job, or the job name.)
+INTEGRITY_VERDICT = "Integrity verdict"
+LOCK_CHECK = "Integrity files unchanged (base branch)"
+PIN_CHECK = "Pin not older than the base"
+
+
+# Open core (design-for-upstream rule 4): the add-on's workflows may carry the addon- prefix. A check is ready when
+# its job is in either file; the check names stay (rulesets match check names, not file names).
+WORKFLOW_ALIASES = {".github/workflows/integrity-lock.yml": (".github/workflows/addon-integrity-lock.yml",)}
+
+
+# The Integrity add-on's checks (open core): required only when the add-on is installed, that is its
+# workflow-rules.d fragment is present, as well as the caller carrying the job. The harness repo: the fragment on
+# the default branch (read with the workflows). A product repo calls the central gate of this harness release, so
+# the fragment in this harness folder counts. The pin check is the core's and needs no fragment.
+ADDON_CHECKS = (INTEGRITY_VERDICT, LOCK_CHECK)
+ADDON_FRAGMENT = "config/workflow-rules.d/addon-integrity.yml"
+HARNESS_HOME = Path(__file__).resolve().parents[3]
+
+
+def addon_fragment_on_branch(cfg: dict) -> str | None:
+    """The repo path of the add-on fragment to read on the default branch (the harness repo), else None."""
+    return f"harness/{ADDON_FRAGMENT}" if is_harness_repo(cfg) else None
+
+
+def addon_fragment_local(home: Path | None = None) -> bool:
+    """The add-on fragment is in this harness folder (what a product repo's central gate runs)."""
+    return ((home or HARNESS_HOME) / ADDON_FRAGMENT).is_file()
+
+
+def integrity_checks(cfg: dict) -> list[tuple[str, str, str]]:
+    if is_harness_repo(cfg):
+        return [(INTEGRITY_VERDICT, ".github/workflows/gate.yml", "integrity-verdict:"),
+                (LOCK_CHECK, ".github/workflows/integrity-lock.yml", LOCK_CHECK)]
+    return [(INTEGRITY_VERDICT, ".github/workflows/pr-gate.yml", "integrity-verdict:"),
+            (PIN_CHECK, ".github/workflows/pin-check.yml", PIN_CHECK)]
 
 
 def floor_problems(cfg: dict) -> list[str]:

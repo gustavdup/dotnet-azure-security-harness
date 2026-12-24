@@ -52,8 +52,9 @@ components:
       products: [".NET", ".NET Core", "ASP.NET Core"]
       product_patterns: ['^\.NET 10\.0\b', '^ASP\.NET Core 10\.0\b']
       # KEV text: ".NET Core and Visual Studio", ".NET and Visual Studio", ".NET Framework and .NET",
-      # "ASP.NET Core", "Kestrel". Not ".NET Framework" alone (not run here).
-      kev_product_patterns: ['(?<![\w.])\.NET\b(?! Framework$)', '\bASP\.NET Core\b', '\bKestrel\b']
+      # "ASP.NET Core", "Kestrel". Never ".NET Framework" (not run here), also not inside a list such as
+      # ".NET Framework, SharePoint, Visual Studio" (CVE-2020-1147, a false page in 4.0.0-beta.4).
+      kev_product_patterns: ['(?<![\w.])\.NET\b(?!\s*Framework\b)', '\bASP\.NET Core\b', '\bKestrel\b']
       cpe: ["microsoft:.net", "microsoft:asp.net_core"]
       dotnet_channel: "10.0"
       # Runtime packs are per RID. App Service OS (Windows or Linux) is not

@@ -262,6 +262,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/config/integrity.yml`
 - `harness/lib/harnesslib/prclass.py`
 - `harness/lib/harnesslib/ghread.py`
+- `harness/lib/harnesslib/__init__.py`
 - `harness/lib/harnesslib/wfregistry.py`
 - `harness/config/workflow-rules.d/**`
 - `harness/config/companion-calls.d/**`

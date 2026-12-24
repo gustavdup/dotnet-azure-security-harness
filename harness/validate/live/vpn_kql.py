@@ -3,14 +3,20 @@
 parsers (harness/azure/estate/vpn-function.bicep), run read-only on a Log Analytics workspace, in the
 style of rules_kql.py. Nothing is written and the workspace's own rows are not read:
 
-- rule plants: `let HarnessSignin = () { datatable(...) }` shadows the workspace function, so the
-  planted rows run through the rule queries exactly as deployed (settings below);
+- rule plants: the planted rows go in `let PlantedSignin = () { datatable(...) }`, and each rule
+  query runs as deployed (settings below) with one change: its `HarnessSignin()` calls read
+  `PlantedSignin()`. A `let` cannot reuse the name of a saved workspace function (Azure: SEM0001
+  "Callable with the name 'HarnessSignin' already exists in current scope"), and an estate with the
+  VPN kit has that function, so the plants use a name of their own;
 - parser plants: `let SigninLogs`, `let CommonSecurityLog`, `let Syslog` shadow the source tables
   with made-up rows (documentation address ranges only), and the parser must return the expected
   User, Result and Service.
 
 ingestion_time() becomes TimeGenerated (a datatable has no ingestion time); a planted row's Ingested
-equals its TimeGenerated.
+is its TimeGenerated, or FRESH_AGE_MIN minutes ago when that is older: the row rules count a row once
+its ingestion slot ended lagMinutes ago (4.0.0-beta.5), so a row ingested just now is not read until a
+later run. Plants with real=True keep Ingested equal to TimeGenerated (V-2 and V-3 read every row
+ingested lagMinutes ago or earlier, also while rows keep coming).
 
   vpn_kql.py --tree <harness checkout> --workspace-id <customerId> --subscription <id>
   vpn_kql.py --tree <harness checkout> --print        (the substituted queries, no Azure)
@@ -57,6 +63,11 @@ SETTINGS = {
 
 DOC_NETS = ("192.0.2.", "198.51.100.", "203.0.113.")
 
+# The planted stand-in for HarnessSignin(). Not the function's own name: a `let` may not reuse the
+# name of a saved workspace function, and the VPN kit saves HarnessSignin (vpn-function.bicep).
+PLANT_FN = "PlantedSignin"
+CALL_RE = re.compile(r"\bHarnessSignin\(\)")
+
 
 def ago(**kw):
     return (NOW - timedelta(**kw)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -91,17 +102,21 @@ class Tree:
     # ---- rule queries, substituted as vpn.bicep does -----------------------------------------
     def tokens(self):
         s = self.settings
-        fresh_min = s["evaluationFrequencyMinutes"] + 5
+        lag = int(re.search(r"^var lagMinutes = (\d+)$", self.rules_src, re.M).group(1))
+        hold = int(re.search(r"^var holdMinutes = (\d+)$", self.rules_src, re.M).group(1))
+        f = s["evaluationFrequencyMinutes"]
         return {
-            "__FRESH__": f"Ingested > ago({fresh_min}m)",
-            "__FRESHMIN__": str(fresh_min),
+            "__FRESH__": (f"Ingested > ago({hold}m) and bin(Ingested, {f}m) + {f}m <= ago({lag}m) "
+                          f"| extend Slot = tostring(bin(Ingested, {f}m))"),
+            "__CUTOFF__": f"Ingested <= ago({lag}m)",
+            "__FAILWIN__": str(hold + 60),
             "__PEOPLE__": '("vpn", "entra")',
             "__ALLOWED__": json.dumps(s["allowedCountries"]),
             "__ADMINS__": json.dumps([u.lower() for u in s["adminUsers"]]),
             "__FAILS__": str(s["failureThreshold"]),
-            "__FAILMIN__": str(s["failureWindowMinutes"]),
+            "__FAILMIN__": str(s["failureWindowMinutes"] + lag),
             "__SPRAY__": str(s["sprayUserThreshold"]),
-            "__SPRAYMIN__": str(s["sprayWindowMinutes"]),
+            "__SPRAYMIN__": str(s["sprayWindowMinutes"] + lag),
             "__TRAVELH__": str(s["travelHours"]),
             "__START__": str(s["workStartHour"]),
             "__END__": str(s["workEndHour"]),
@@ -149,7 +164,16 @@ class Tree:
     # ---- running -------------------------------------------------------------------------------
     @staticmethod
     def shim(rows):
-        return f"let HarnessSignin = () {{ {datatable(COLUMNS, rows)} }};\n"
+        return f"let {PLANT_FN} = () {{ {datatable(COLUMNS, rows)} }};\n"
+
+    @staticmethod
+    def planted(q):
+        """The rule query with its HarnessSignin() calls reading PLANT_FN() instead: the one change
+        to the deployed text. Fails if the query has no such call, or names HarnessSignin otherwise."""
+        out, n = CALL_RE.subn(f"{PLANT_FN}()", q)
+        assert n, "the rule query does not call HarnessSignin()"
+        assert "HarnessSignin" not in out, "the rule query names HarnessSignin other than as HarnessSignin()"
+        return out
 
     def query(self, q):
         q = q.replace("ingestion_time()", "TimeGenerated")
@@ -159,13 +183,27 @@ class Tree:
             return "ERR " + re.sub(r"\s+", " ", p.stderr)[-400:]
         return json.loads(p.stdout or "[]")
 
+    def plant_query(self, rule, rows):
+        return self.shim(rows) + self.planted(self.rules[rule])
+
+    def chain_query(self, rule, tbl, rows):
+        """Raw Syslog rows through the real parser (as PLANT_FN) into the real rule."""
+        return (f"let Syslog = {datatable(SYSLOG_COLS, rows)};\n"
+                f"let {PLANT_FN} = () {{ {self.parser('fortigate-syslog', tbl)} }};\n" + self.planted(self.rules[rule]))
+
     def run(self, rule, rows):
-        return self.query(self.shim(rows) + self.rules[rule])
+        return self.query(self.plant_query(rule, rows))
 
 
-def sign(user, ip, country, minutes, result="success", service="vpn", source="CommonSecurityLog", trust="unknown"):
+# How old a planted row's ingestion time is at least, in minutes: its slot ended lagMinutes ago
+# (30 >= 15 + 5) and it is inside the hold (30 < 120).
+FRESH_AGE_MIN = 30
+
+
+def sign(user, ip, country, minutes, result="success", service="vpn", source="CommonSecurityLog", trust="unknown",
+         real=False):
     t = ago(minutes=minutes)
-    return dict(TimeGenerated=t, Ingested=t, User=user, SrcIp=ip, Country=country, Result=result, Reason="",
+    return dict(TimeGenerated=t, Ingested=t if real else ago(minutes=max(minutes, FRESH_AGE_MIN)), User=user, SrcIp=ip, Country=country, Result=result, Reason="",
                 Device="", IsAdmin=service == "firewall-admin", Service=service, Source=source, DeviceTrust=trust)
 
 
@@ -179,7 +217,7 @@ V4_SETTINGS = {
 def rule_plants():
     """(name, rule suffix, rows, fires) for every V rule: a plant that fires and a control that does not."""
     us, other = "United States", "Elsewhere"
-    fail = lambda u, ip, m: sign(u, ip, us, m, result="failure")  # noqa: E731
+    fail = lambda u, ip, m, real=False: sign(u, ip, us, m, result="failure", real=real)  # noqa: E731
     beat = lambda m: sign("", "", "", m, result="info", service="heartbeat")  # noqa: E731
     return [
         ("P-V1 success from a country outside the allowed list", "v1-vpn-country-not-allowed",
@@ -192,6 +230,15 @@ def rule_plants():
          [sign("b@example.com", "198.51.100.11", us, 60), sign("b@example.com", "198.51.100.12", us, 3)], False),
         ("P-V3 12 failures for one user in 10 minutes", "v3-vpn-repeated-failures",
          [fail("c@example.com", "203.0.113.20", m) for m in range(1, 13)], True),
+        # Review of #328 (M1): rows still coming in. A failure every minute, the newest 1 minute old with
+        # its real ingestion time: the rows ingested 5 minutes ago or earlier are 15 in the window.
+        ("P-V3-ongoing failures every minute for 30 minutes, still going on", "v3-vpn-repeated-failures",
+         [fail("c2@example.com", "203.0.113.21", m, real=True) for m in range(1, 31)], True),
+        ("P-V3-burst 12 failures, the newest 6 minutes old (real ingestion times)", "v3-vpn-repeated-failures",
+         [fail("c3@example.com", "203.0.113.22", m, real=True) for m in range(6, 18)], True),
+        ("P-V2-ongoing one user, two countries, signing in every 3 minutes (real ingestion times)", "v2-vpn-impossible-travel",
+         [sign("b2@example.com", "198.51.100.13", us, m, real=True) for m in range(1, 60, 3)]
+         + [sign("b2@example.com", "203.0.113.13", other, m, real=True) for m in range(2, 60, 3)], True),
         ("C-V3 control: 3 failures", "v3-vpn-repeated-failures",
          [fail("c@example.com", "203.0.113.20", m) for m in (1, 2, 3)], False),
         ("P-V3s password spray: 8 users failing from one address", "v3-vpn-repeated-failures",
@@ -326,8 +373,9 @@ def admin_login_line(addr, status="success"):
 
 def chain_plants():
     """(name, forwarder table, Syslog rows, rule suffix, fires): raw syslog lines through the parser
-    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login."""
-    t = ago(minutes=3)
+    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login.
+    The parser's Ingested is the row's TimeGenerated here, so the row is FRESH_AGE_MIN minutes old."""
+    t = ago(minutes=FRESH_AGE_MIN)
     row = lambda m: dict(TimeGenerated=t, SyslogMessage=m)  # noqa: E731
     return [
         # Documentation ranges (203.0.113.0/24) have no country in geo_info_from_ip_address, so these use
@@ -377,8 +425,7 @@ def main() -> int:
     for name, tbl, rows, rule, fires in chain_plants():
         # The raw FortiGate line goes through the real parser into the real rule (the parser takes the
         # address, the rule needs its country).
-        r = t.query(f"let Syslog = {datatable(SYSLOG_COLS, rows)};\n"
-                    f"let HarnessSignin = () {{ {t.parser('fortigate-syslog', tbl)} }};\n" + t.rules[rule])
+        r = t.query(t.chain_query(rule, tbl, rows))
         if isinstance(r, str):
             out.append((name, "ERROR", r))
             continue

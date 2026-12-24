@@ -106,7 +106,9 @@ def test_every_job_has_a_timeout_and_its_own_permissions():
     for name, job in doc["jobs"].items():
         assert "timeout-minutes" in job, name
         assert isinstance(job.get("permissions"), dict) and job["permissions"], name
-        assert job.get("runs-on") == "ubuntu-24.04", name
+        # beta.5 (B5F): the AI jobs run on the validated HARNESS_AGENT_RUNNER (si-switch output).
+        want = "${{ needs.si-switch.outputs.agent_runner }}" if name in AI_JOBS else "ubuntu-24.04"
+        assert job.get("runs-on") == want, name
 
 
 # --------------------------------------------------------------------------- the kill switch
@@ -158,6 +160,9 @@ def test_ai_jobs_get_only_the_credentials_of_the_providers_in_use():
     for name in AI_JOBS:
         env = _jobs()[name]["env"]
         which = "code_provider" if name == "si-code" else "text_providers"
+        # beta.5 (B5F): the egress mode and the leg name are not credentials.
+        assert env.pop("HARNESS_SI_EGRESS") == "container"
+        env.pop("SI_EGRESS_LEG", None)
         assert set(env) == {"HARNESS_SI_ANTHROPIC_API_KEY", "HARNESS_SI_CLAUDE_OAUTH_TOKEN", "HARNESS_SI_COPILOT_TOKEN",
                             "HARNESS_SI_FOUNDRY_RESOURCE", "GITHUB_TOKEN"}
         for k, v in env.items():

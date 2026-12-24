@@ -190,3 +190,20 @@ def test_bwrap_line_proc_and_dev_after_the_root_bind_and_no_environment():
 def test_quick_command_reads_rows_from_standard_output():
     cmd = sandbox.quick_cmd()
     assert cmd[cmd.index("--rows-out") + 1] == "-" and "--quick" in cmd and cmd[1] == "-P"
+
+
+def test_the_copied_gate_helpers_match_scanners():
+    """scanrules keeps copies of three scanners.py helpers (a small lock closure); they must agree."""
+    from harnesslib import scanners
+    assert K.SEMGREP_IGNORE_TEXT == scanners.SEMGREP_IGNORE_TEXT and K._NO_LINES == scanners._NO_LINES
+    src = "a\nvar q = \"x\" + y;\nb\nvar q = \"x\" + y;\n"
+    cases = [{"check_id": "x.y.rule-a", "path": "A.cs", "start": {"line": 2}, "end": {"line": 2}},
+             {"check_id": "rule-a", "path": "A.cs", "start": {"line": 4}, "end": {"line": 4}},
+             {"check_id": "r", "path": "B.cs", "start": {"line": 9}, "extra": {"lines": "requires login"}},
+             {"check_id": "r", "path": "B.cs", "extra": {"lines": "  z = 1  "}}, {}]
+    for r in cases:
+        assert K.finding_fingerprint(r, lambda _p: src) == scanners.finding_fingerprint(r, lambda _p: src), r
+        assert K.finding_fingerprint(r) == scanners.finding_fingerprint(r), r
+    for text in (None, "", "[]", "{}", '{"failed_checks": [{"file": "/m.bicep", "findings": '
+                 '[{"resource": "r1", "check_ids": ["CKV_1", "CKV_2"]}]}]}'):
+        assert K.checkov_baseline_keys_text(text) == scanners.checkov_baseline_keys_text(text), text

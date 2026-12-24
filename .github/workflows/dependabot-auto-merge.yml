@@ -216,9 +216,10 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files?per_page=100" --jq '.[].filename')
-          if grep -q '^\.github/workflows/' <<< "$files"; then
-            echo "::notice title=Dependabot auto-merge::a workflow pin needs a person: the Integrity lock"
+          # Both names of a renamed file (review of #330, S11); `.github/actions/` waits on the lock too.
+          files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          if grep -qE '^\.github/(workflows|actions)/' <<< "$files"; then
+            echo "::notice title=Dependabot auto-merge::a workflow or action pin needs a person: the Integrity lock"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"

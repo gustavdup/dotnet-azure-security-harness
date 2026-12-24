@@ -132,7 +132,7 @@ step_notify_plan() {
     say " New e-mail receivers: none$( [ "$NEW_EMAILS_UNREAD" = yes ] && echo ' known (the page group could not be read: treat every address as new)')"
   fi
   say " New SMS or voice numbers get a \"you were added\" message from Azure."
-  say " W-4: writing action groups and Logic Apps pages the on-call owner once through W-4 (monitoring changed)."
+  say " W-4: writing action groups and Logic Apps pages the on-call owner through W-4 (monitoring changed), once for each."
   if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
     if [ "$DRY" = 1 ]; then say "NOTE: USE_TEAMS='yes': the real run needs TEAMS_WEBHOOK_URL in the environment (it is never saved)."
     else refuse "USE_TEAMS='yes' needs TEAMS_WEBHOOK_URL in the environment (never saved; nothing asks for it without a terminal).

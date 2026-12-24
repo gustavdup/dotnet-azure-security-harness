@@ -22,7 +22,7 @@ gitleaks.toml extends `/harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.t
 - Gitleaks runs as the gate does: `--ignore-gitleaks-allow` and an empty ignore file. The gate never
   reads a .gitleaksignore (HX-SUPPRESS fails on one), so none is applied here either.
 - Each side's semgrep.baseline.json (fingerprints) and checkov.baseline.json are applied as data, by
-  base code (scanners.finding_fingerprint, scanners.checkov_baseline_keys_text): a baseline entry a pull
+  base code (copies of the gate's scanners.finding_fingerprint and checkov_baseline_keys_text, below): a baseline entry a pull
   request adds that hides a corpus finding is a weakening.
 - Weaker: a base key missing on head, or a head ERROR where base had keys. Head keys base lacks are
   "stricter" and are listed. A base scan that fails or finds nothing is ERROR: the corpus must give
@@ -30,7 +30,9 @@ gitleaks.toml extends `/harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.t
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import secrets
 import subprocess
 import sys
@@ -38,7 +40,55 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import scanners
+
+# ---- three helpers of the gate's scanners.py, copied so the Integrity lock's import closure stays the
+# integrity package (scanners.py pulls in most of harnesslib). test_400_b5c_scanrules checks that each
+# copy gives the same answer as the original, so a change to the gate's version fails a test here.
+
+SEMGREP_IGNORE_TEXT = "# Written by the harness before the scan: no default ignore list (3.3.0 fix A2).\n"
+_NO_LINES = {"", "requires login"}
+
+
+def _fingerprint(rule: str, path: str, lines: str) -> str:
+    norm = re.sub(r"\s+", " ", lines or "").strip()
+    return hashlib.sha256(f"{rule}|{path}|{norm}".encode()).hexdigest()[:24]
+
+
+def _norm_code(code: str) -> str:
+    return re.sub(r"\s+", " ", code or "").strip()
+
+
+def finding_fingerprint(r: dict, read_source=None) -> str:
+    """scanners.finding_fingerprint: the fingerprint a semgrep.baseline.json entry names."""
+    rule = str(r.get("check_id", "")).rsplit(".", 1)[-1]
+    path = str(r.get("path"))
+    code = ""
+    text = read_source(path) if read_source else ""
+    start, end = (r.get("start") or {}).get("line"), (r.get("end") or {}).get("line")
+    nth = 0
+    if text and isinstance(start, int):
+        lines = text.splitlines()
+        end = end if isinstance(end, int) and end >= start else start
+        code = "\n".join(lines[start - 1:end])
+        want, size = _norm_code(code), end - start + 1
+        if want:
+            nth = sum(1 for i in range(0, start - 1) if _norm_code("\n".join(lines[i:i + size])) == want)
+    if not code.strip():
+        extra = str((r.get("extra") or {}).get("lines") or "")
+        code = "" if extra.strip() in _NO_LINES else extra
+    return _fingerprint(rule, path, code + (f"#{nth}" if nth else ""))
+
+
+def checkov_baseline_keys_text(text: str | None) -> set:
+    """scanners.checkov_baseline_keys_text: (file, resource, check id) of each baselined finding."""
+    try:
+        data = json.loads(text or "")
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    return {(str(f.get("file", "")).lstrip("/"), fd.get("resource", ""), cid)
+            for f in data.get("failed_checks") or [] for fd in f.get("findings") or [] for cid in fd.get("check_ids") or []}
 
 GATE_DIR = "harness/github/pr-gate"
 MOUNT = "/harness/github/pr-gate"
@@ -124,7 +174,7 @@ def _keys(scan: str, data, corpus: Path, gate_dir: Path) -> set:
                 return None
         out = set()
         for r in data["results"]:
-            if base_fp and scanners.finding_fingerprint(r, read_source) in base_fp:
+            if base_fp and finding_fingerprint(r, read_source) in base_fp:
                 continue
             out.add((str(r.get("check_id", "")).rsplit(".", 1)[-1], rel(r.get("path")), int((r.get("start") or {}).get("line") or 0)))
         return out
@@ -132,7 +182,7 @@ def _keys(scan: str, data, corpus: Path, gate_dir: Path) -> set:
         reports = data if isinstance(data, list) else [data]
         if not all(isinstance(x, dict) for x in reports):
             raise ValueError("the checkov report is not an object")
-        baseline = scanners.checkov_baseline_keys_text(_read(gate_dir / "PR-07-checkov/checkov.baseline.json"))
+        baseline = checkov_baseline_keys_text(_read(gate_dir / "PR-07-checkov/checkov.baseline.json"))
         out = set()
         for rep in reports:
             res = rep.get("results")
@@ -234,7 +284,7 @@ def build_corpus(base_tree: Path, base_code: Path, out: Path) -> None:
                        capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         raise RuntimeError(f"make_corpus.py failed: {p.stderr.strip()[-300:]}")
-    (Path(out) / ".semgrepignore").write_text(scanners.SEMGREP_IGNORE_TEXT, encoding="utf-8")
+    (Path(out) / ".semgrepignore").write_text(SEMGREP_IGNORE_TEXT, encoding="utf-8")
     # The scanners run as user 65534: the files keep the runner's default modes (umask 022), world readable.
 
 

@@ -10,9 +10,9 @@ The base branch's code judges whether the pull request makes the harness weaker:
 A weakening fails, unless a person accepts it with harness-integrity-loosen (accept.accepted, the one
 rule the lock uses too) and re-runs the failed jobs. A docs-only pull request passes without the runs.
 
-  python -P -m harnesslib integrity sentinel prepare --repo repo --event E --code BASE --work W
-  python -P -m harnesslib integrity sentinel runs    --code BASE --work W --images FILE
-  python -P -m harnesslib integrity sentinel decide  --work W --event E --out int-sentinel.json
+  python -P -m harnesslib.integrity sentinel prepare --repo repo --event E --code BASE --work W
+  python -P -m harnesslib.integrity sentinel runs    --code BASE --work W --images FILE
+  python -P -m harnesslib.integrity sentinel decide  --work W --event E --out int-sentinel.json
 
 The job keeps GH_TOKEN out of `prepare` and `runs` (no process holding a token is alive while a sandbox
 runs: SM5). `decide` reads GitHub only for the acceptance, after every sandbox has ended. Each command
@@ -360,7 +360,7 @@ def cmd_decide(a) -> int:
 # --------------------------------------------------------------------------- CLI
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harnesslib integrity sentinel", description=__doc__,
+    ap = argparse.ArgumentParser(prog="harnesslib.integrity sentinel", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
