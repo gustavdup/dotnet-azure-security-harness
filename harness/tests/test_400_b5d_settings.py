@@ -78,11 +78,11 @@ REL_BT = ".harness/baseline.toml"
     # a bypass added: the single-owner fallback switched to the owner bypass
     (BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice", "bob"]\nsingle_owner_fallback = "owner_bypass_review_ruleset"'),
      BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice", "bob"]\nsingle_owner_fallback = "second_reviewer:carol"')),
-    # fewer recorded code owners (E's key)
-    (BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice"]'),
+    # fewer recorded code owners ([code_owners], E's key, and repo-baseline's [codeowners], read together)
+    (BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice"]').replace('owners = ["@alice", "@bob"]', 'owners = ["@alice"]'),
      BT_TOML.replace('owners = ["alice", "bob"]', 'owners = ["alice", "bob", "carol"]')),
-    # fewer owners in repo-baseline's own [codeowners]; a swapped owner is a removal
-    (BT_TOML.replace('owners = ["@alice", "@bob"]', 'owners = ["@alice", "@mallory"]'),
+    # a swapped owner is a removal; case and @ are ignored
+    (BT_TOML.replace('"bob"', '"mallory"').replace('"@bob"', '"@mallory"'),
      BT_TOML.replace('owners = ["@alice", "@bob"]', 'owners = ["@ALICE", "bob", "@carol"]')),
 ])
 def test_ruleset_floor_lowered_each_field(tmp_path, weaker, stricter):
@@ -96,6 +96,11 @@ def test_ruleset_floor_key_dropped_and_file_deleted(tmp_path):
     assert "ruleset_floor_lowered" in rules(tmp_path / "a", {REL_BT: BT_TOML}, {REL_BT: dropped})
     assert "ruleset_floor_lowered" in rules(tmp_path / "b", {REL_BT: BT_TOML}, {REL_BT: None})
     assert "unreadable" in rules(tmp_path / "c", {REL_BT: BT_TOML}, {REL_BT: "[branch_ruleset\n"})
+
+
+def test_ruleset_floor_owners_moved_between_tables_is_no_finding(tmp_path):
+    head = BT_TOML.replace('[codeowners]\nowners = ["@alice", "@bob"]\n', "[codeowners]\n")
+    assert "ruleset_floor_lowered" not in rules(tmp_path, {REL_BT: BT_TOML}, {REL_BT: head})
 
 
 def test_ruleset_floor_owners_absent_on_both_sides_is_no_finding(tmp_path):

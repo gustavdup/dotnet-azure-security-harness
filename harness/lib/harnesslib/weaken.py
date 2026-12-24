@@ -1287,13 +1287,15 @@ def _rule_ruleset_floor(rel, base, head, out):
     for key in sorted(hx):
         if _more_bypass(bx.get(key), hx[key]):
             out.append(Weakening("ruleset_floor_lowered", rel, f"{key}: a bypass added"))
-    for table in ("code_owners", "codeowners"):
+    # Owners: E's [code_owners] and repo-baseline's [codeowners], read together, so moving an owner from
+    # one table to the other is no finding.
+    tables = ("code_owners", "codeowners")
+    bo = set().union(*(_owner_set(_toml_table(b, t).get("owners")) for t in tables))
+    ho = set().union(*(_owner_set(_toml_table(h, t).get("owners")) for t in tables))
+    if bo - ho:
+        out.append(Weakening("ruleset_floor_lowered", rel, f"owners: {', '.join(sorted(bo - ho))[:120]} removed"))
+    for table in tables:
         bt, ht = _toml_table(b, table), _toml_table(h, table)
-        if "owners" not in bt and "owners" not in ht:
-            continue
-        gone = _owner_set(bt.get("owners")) - _owner_set(ht.get("owners"))
-        if gone:
-            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] owners: {', '.join(sorted(gone))[:120]} removed"))
         if "single_owner_fallback" in ht and "bypass" in str(ht.get("single_owner_fallback")).lower() \
                 and "bypass" not in str(bt.get("single_owner_fallback") or "").lower():
             out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] single_owner_fallback: a bypass chosen"))
