@@ -142,7 +142,8 @@ def test_policy_lock_table_change_is_protected_even_when_larger(tmp_path):
     b, h, ch = trees(tmp_path, {rel: 'LOCKED = frozenset({"A"})\n'}, {rel: 'LOCKED = frozenset({"A", "B"})\n'})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "protected_path"
     b, h, ch = trees(tmp_path / "2", {rel: 'LOCKED = frozenset({"A"})\n'}, {rel: 'LOCKED = frozenset({"A"})\nAPPLIED = {}\n'})
-    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
+    # Not the lock table; but new-gate never changes an existing harness code file (review of #325).
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "check_weakened"
 
 
 # ---------------------------------------------------------------- the workflow exception
