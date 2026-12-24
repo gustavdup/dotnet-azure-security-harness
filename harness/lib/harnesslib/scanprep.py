@@ -20,7 +20,17 @@ scan-prep, run in the scanner's own checkout before any scanner:
    would read as binary but that is text (UTF-16, UTF-32, or UTF-8 with NUL bytes) is written as UTF-8
    to the encoded folder, one folder per blob, for a `gitleaks dir` scan of its own. The manifest maps
    each copy back to its path and commit.
-5. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
+5. A tree file or range blob left as binary that holds NUL bytes (a png, a dll, but also UTF-16 text
+   padded so it reads as neither text nor UTF-16) gets a copy with its NUL bytes removed in the
+   encoded folder, as the pre-commit hook scans staged binaries: an ASCII secret in any UTF-16 or
+   UTF-32 layout is contiguous once the NULs are gone, whatever the padding (review of #307 recheck,
+   n1 to n3, n7). Real binaries give no finding (measured over 666 binaries: .NET and native dlls,
+   executables, fonts, png, pdf, zip). Over NUL_STRIP_MAX bytes only the printable runs of the copy
+   are kept; when those still pass the limit the file is ERROR (`too_large`), never a silent PASS.
+   Every copy in the encoded folder starts with one empty line (map_encoded takes it off the line
+   numbers): Gitleaks dir mode skips a file whose first bytes are a known binary signature (MZ, ELF,
+   PK, %PDF), and a copy must never be skipped for what its text starts with.
+6. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
    text or source file that holds NUL bytes but cannot be read as text is ERROR naming the file (in the
    pull request's own commits; everywhere on a full scan).
 
@@ -31,11 +41,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
 MANIFEST_VERSION = 1
+
+# A NUL-stripped copy of a binary larger than this keeps only its printable runs (step 5).
+NUL_STRIP_MAX = 16 * 1024 * 1024
+# Printable runs this long or longer are kept from a binary over NUL_STRIP_MAX (a secret is longer).
+NUL_STRIP_RUN = 8
+# The empty first line of every copy in the encoded folder (step 5).
+COPY_PREFIX = b"\n"
 
 # Every attribute that changes what git shows or writes for a path. Unset (`!attr`), never set:
 # an unset diff attribute lets git decide binary or text by the content, as for any file.
@@ -144,6 +162,18 @@ def classify(data: bytes, path: str = "") -> tuple[str, bytes | None]:
         # UTF-8 text with NUL bytes in it: git reads it as binary, so the git mode scan skips it.
         return "utf-8-nul", data.replace(b"\0", b"")
     return ("unreadable" if is_text_path(path) else "binary"), None
+
+
+def nul_stripped(data: bytes) -> bytes | None:
+    """The bytes Gitleaks scans for a binary that holds NUL bytes (step 5), or None when even its
+    printable runs pass NUL_STRIP_MAX (ERROR). Up to the limit: the bytes without NULs, what the
+    pre-commit hook scans (`tr -d '\\000'`)."""
+    out = data.replace(b"\0", b"")
+    if len(out) <= NUL_STRIP_MAX:
+        return out
+    runs = re.findall(rb"[\t\n\r\x20-\x7e]{%d,}" % NUL_STRIP_RUN, out)
+    out = b"\n".join(runs)
+    return out if len(out) <= NUL_STRIP_MAX else None
 
 
 # --------------------------------------------------------------------------- git helpers
@@ -293,8 +323,26 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         Path(copies_out).mkdir(parents=True, exist_ok=True)
     else:
         neutralise_attributes(repo)
-    transcoded, unreadable = [], []
+    transcoded, unreadable, too_large = [], [], []
     encoded: dict[str, dict] = {}
+
+    def copy(rel: str, data: bytes, path: str, commit: str, kind: str) -> None:
+        dest = Path(encoded_out) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(COPY_PREFIX + data)
+        encoded[rel] = {"path": path, "commit": commit, "encoding": kind, "line_offset": COPY_PREFIX.count(b"\n")}
+
+    def strip_binary(rel: str, data: bytes, path: str, commit: str) -> None:
+        # Step 5: a binary with NUL bytes gets a NUL-stripped copy (never one without: git mode reads it).
+        if encoded_out is None or b"\0" not in data:
+            return
+        out = nul_stripped(data)
+        if out is None:
+            if path not in too_large:
+                too_large.append(path)
+            return
+        copy(rel, out, path, commit, "nul-stripped")
+
     for path in tracked_files(repo):
         f = repo / path
         try:
@@ -304,7 +352,10 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         except OSError:
             continue
         kind, utf8 = classify(data, path)
-        if kind in ("text", "binary"):
+        if kind == "binary":
+            strip_binary(f"tree/{path}", data, path, "")
+            continue
+        if kind == "text":
             continue
         if kind == "unreadable":
             unreadable.append(path)
@@ -317,11 +368,7 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
             elif not is_text_path(path) and encoded_out is not None:
                 # Not a text or source name (a .pfx, a fixture): the UTF-8 copy goes to the encoded
                 # folder and the file itself stays as it is (the key file check reads it later).
-                rel = f"tree/{path}"
-                dest = Path(encoded_out) / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(utf8)
-                encoded[rel] = {"path": path, "commit": "", "encoding": kind}
+                copy(f"tree/{path}", utf8, path, "", kind)
             else:
                 f.write_bytes(utf8)
         transcoded.append({"path": path, "encoding": kind})
@@ -344,26 +391,23 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
                         # No NUL anywhere: git mode reads this blob as text itself, unless only a
                         # merge commit has it: Gitleaks git mode reads no patch for a merge.
                         if c in merges:
-                            rel = f"{blob[:16]}/{path}"
-                            dest = encoded_out / rel
-                            dest.parent.mkdir(parents=True, exist_ok=True)
-                            dest.write_bytes(data)
-                            encoded[rel] = {"path": path, "commit": c, "encoding": "merge"}
+                            copy(f"{blob[:16]}/{path}", data, path, c, "merge")
                         continue
                     kind, utf8 = classify(data, path)
                     if kind == "unreadable":
                         history_unreadable.append({"path": path, "commit": c})
+                    if kind == "binary":
+                        strip_binary(f"{blob[:16]}/{path}", data, path, c)
                     if utf8 is None:
                         continue
-                    rel = f"{blob[:16]}/{path}"
-                    dest = encoded_out / rel
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(utf8)
-                    encoded[rel] = {"path": path, "commit": c, "encoding": kind}
+                    copy(f"{blob[:16]}/{path}", utf8, path, c, kind)
     if scope_all is None:
         scope_all = in_range is None
     blocking = sorted(set(unreadable if scope_all else [p for p in unreadable if p in (in_range or set())])
                       | {u["path"] for u in history_unreadable})
+    # A binary too large to scan even as printable runs: in the range on a pull request (its tree copy
+    # or a blob a commit added), everywhere on a full scan.
+    big = sorted(set(too_large if scope_all else [p for p in too_large if p in (in_range or set())]))
     return {
         "version": MANIFEST_VERSION,
         "attributes_neutralised": True,
@@ -371,6 +415,7 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
         "transcoded": transcoded,
         "unreadable": sorted(unreadable),
         "blocking_unreadable": blocking,
+        "too_large": big,
         "range": log_opts,
         "encoded": encoded,
     }
@@ -382,6 +427,10 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
 UNREADABLE_ADVICE = ("a text or source file name, but NUL bytes and no UTF-8, UTF-16 or UTF-32 text, so no scanner "
                      "can read it. If it is text, save it as UTF-8; if it is binary (a fixture, a video), give it a "
                      "name that is not a text or source extension.")
+
+TOO_LARGE_ADVICE = (f"a binary with NUL bytes whose printable text alone is over {NUL_STRIP_MAX // (1024 * 1024)} MiB, "
+                    "too large for the secrets scan to read. Keep large binaries out of the repo (a package feed, "
+                    "Git LFS, a release asset).")
 
 
 def safe_name(path: str) -> str:
@@ -408,8 +457,8 @@ def load_manifest(path) -> dict:
 
 
 def map_encoded(findings: list[dict], manifest: dict, prefix: str = "/encoded/") -> list[dict]:
-    """Gitleaks findings from the encoded folder with File set to the repo path and Commit to the
-    commit that added the blob."""
+    """Gitleaks findings from the encoded folder with File set to the repo path, Commit to the commit
+    that added the blob and the lines less the copy's empty first line."""
     enc = manifest.get("encoded") or {}
     out = []
     for f in findings:
@@ -419,7 +468,14 @@ def map_encoded(findings: list[dict], manifest: dict, prefix: str = "/encoded/")
         info = enc.get(rel)
         if info:
             g["File"] = "/repo/" + info["path"]
+            if g.get("StartLine") == 0 and not g.get("EndLine"):
+                # A file-name rule (a .pfx, a key container): its match names the file, not the copy.
+                g["Match"] = "file detected: " + g["File"]
             g["Commit"] = g.get("Commit") or info.get("commit") or ""
+            off = int(info.get("line_offset") or 0)
+            for k in ("StartLine", "EndLine"):
+                if off and isinstance(g.get(k), int) and g[k] > 0:
+                    g[k] = max(1, g[k] - off)
         out.append(g)
     return out
 
@@ -438,11 +494,18 @@ def cmd_scan_prep(a) -> int:
     out.write_text(json.dumps(m, indent=1) + "\n", encoding="utf-8")
     for t in m["transcoded"]:
         print(f"scan-prep: {safe_name(t['path'])} is {t['encoding']}: scanned as UTF-8")
+    stripped = sum(1 for i in m["encoded"].values() if i["encoding"] == "nul-stripped")
+    if stripped:
+        print(f"scan-prep: {stripped} binary file(s) or blob(s) with NUL bytes: scanned from copies without the NULs")
     for rel, info in m["encoded"].items():
+        if info["encoding"] == "nul-stripped":
+            continue
         where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
         how = "only a merge commit has it: scanned from a copy" if info["encoding"] == "merge" \
             else f"is {info['encoding']}: its UTF-8 copy is scanned"
         print(f"scan-prep: {safe_name(info['path'])} {where} {how}")
     for p in m["blocking_unreadable"]:
         print(f"::error title=file not scannable::{safe_name(p)}: {UNREADABLE_ADVICE}")
+    for p in m["too_large"]:
+        print(f"::error title=file not scannable::{safe_name(p)}: {TOO_LARGE_ADVICE}")
     return 0
