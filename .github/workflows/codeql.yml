@@ -1,8 +1,18 @@
-# CodeQL for C# (Tier 1, harness/README.md#tier-switches). Runs only when the repo variable
-# HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought). With it off, the job is skipped
-# and Semgrep CE (pr-gate PR-02) carries static analysis.
+# CodeQL for C#, and for JavaScript and TypeScript when the repo holds any (Tier 1,
+# harness/README.md#tier-switches). Runs only when the repo variable HARNESS_CODE_SECURITY is 'true'
+# (GitHub Code Security bought). With it off, the jobs are skipped and Semgrep CE (pr-gate PR-02)
+# carries static analysis.
 #
 # build-mode: none needs no build and skips generated code. Results go to the Security tab.
+# 4.0.0-beta.5: the `javascript` job looks for tracked .js, .mjs, .cjs, .jsx, .ts, .tsx, .mts, .cts
+# and .vue files (the javascript, typescript and vue extensions of harness/config/tool-capabilities.yml),
+# leaving out what CodeQL leaves out: node_modules, bower_components, *.min.js and *-min.js. With none,
+# the JavaScript analysis is skipped, never failed. It prints only the count: a file name never reaches
+# the log (a name with a line break could start a workflow command). A missing answer runs the analysis.
+# Not analysed: script blocks inside Razor views (.cshtml), and files under a tsconfig.json outDir.
+# GitHub holds a pull request that adds a high or critical alert (the code_scanning rule). EST-07 holds
+# the existing JavaScript alerts until 56 days after the date in harness/config/scan-holds.yml, then
+# counts them like the C# ones.
 # Blocking: repo-baseline adds a code_scanning rule (CodeQL, security alerts high or higher) to the
 # default-branch ruleset when HARNESS_CODE_SECURITY is true (branch_ruleset.require_code_scanning).
 # GitHub holds a merge while the analysis runs, so keep this workflow on every pull request to the
@@ -96,3 +106,63 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:csharp
+
+  # Does the repo hold JavaScript or TypeScript? Reads the file list of the checked-out commit only
+  # (a tree-only checkout: no file contents are fetched outside .github).
+  javascript:
+    name: CodeQL JavaScript and TypeScript files in the repo?
+    needs: [scope]
+    if: vars.HARNESS_CODE_SECURITY == 'true' && needs.scope.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Find JavaScript and TypeScript files
+        id: find
+        shell: python3 -I {0}
+        run: |
+          import os, subprocess
+          EXTENSIONS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".vue")
+          SKIP = {"node_modules", "bower_components"}
+          MINIFIED = (".min.js", "-min.js")
+          out = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"],
+                               check=True, capture_output=True).stdout.decode("utf-8", "replace")
+          files = [f for f in out.split("\0") if f and f.lower().endswith(EXTENSIONS)
+                   and not f.lower().endswith(MINIFIED) and not SKIP.intersection(f.split("/")[:-1])]
+          if files:
+              print(f"{len(files)} JavaScript or TypeScript file(s): CodeQL analyses them")
+          else:
+              print("No JavaScript or TypeScript files: the JavaScript analysis is skipped")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("found=" + ("true" if files else "false") + "\n")
+
+  analyze-javascript:
+    name: CodeQL (JavaScript and TypeScript, build-mode none)
+    needs: [scope, javascript]
+    if: vars.HARNESS_CODE_SECURITY == 'true' && needs.scope.outputs.run == 'true' && needs.javascript.outputs.found != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:javascript-typescript

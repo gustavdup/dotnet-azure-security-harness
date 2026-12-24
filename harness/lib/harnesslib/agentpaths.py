@@ -120,6 +120,10 @@ LOCKED_PATTERNS = (
     # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
     "harness/config/release.yml",
     "**/estate.yml",
+    # SI-off PR-4: EST-07's code and its 56-day hold for a new core CodeQL language (a later date weakens EST-07)
+    "harness/lib/harnesslib/estate.py",
+    "harness/lib/harnesslib/scanholds.py",
+    "harness/config/scan-holds.yml",
 )
 # policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
 # refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).

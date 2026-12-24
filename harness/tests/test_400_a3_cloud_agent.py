@@ -86,7 +86,7 @@ def open_pr(f, head, body, sha="a" * 40, actor="copilot-swe-agent[bot]", files=(
 def test_assign_sends_the_documented_request_and_leaves_auto_out():
     f, n = world()
     a = f.as_actor("alice")
-    out = copilotapi.assign(a, REPO, n, "auto", "main", "do it <!-- hidden --> now​")
+    out = copilotapi.assign(a, REPO, n, "auto", "main", "do it <!-- hidden --> now\u200b")
     sent = f.writes("POST")[-1]
     assert sent[0] == "alice" and sent[2] == f"/repos/{REPO}/issues/{n}/assignees"
     assert sent[3]["assignees"] == [copilotapi.AGENT_ASSIGNEE]
@@ -109,7 +109,7 @@ def test_assign_refuses_when_github_leaves_the_agent_out():
 def test_instructions_are_capped_and_cleaned():
     text = copilotapi.clean("a" * 20000)
     assert len(text) <= copilotapi.MAX_INSTRUCTIONS and text.endswith("[cut: the issue holds the full text]")
-    assert copilotapi.clean("x\x00y‮z<!--\nsecret note\n-->") == "xyz"
+    assert copilotapi.clean("x\x00y\u202ez<!--\nsecret note\n-->") == "xyz"
 
 
 @pytest.mark.parametrize("actor", ["github-actions[bot]", "harness-app[bot]"])

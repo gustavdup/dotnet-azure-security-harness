@@ -1,0 +1,11 @@
+# 4.0.0-beta.5 PR D: INT-SETTINGS (settings no weaker than base) and INT-BASETESTS (an agent pull
+# request keeps every base test; static) (b5d_settings.py, in process, offline).
+suites:
+  b5d-settings:
+    script: b5d_settings.py
+    scenarios:
+      - int-agent-suppression-added
+      - int-agent-test-skipped
+      - int-person-suppression-added
+      - int-agent-new-test
+      - int-codeowners-owner-removed-agent

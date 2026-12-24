@@ -77,7 +77,7 @@ def with_canary(props: str, fragment: str) -> str:
 
 def solution_projects(sln_text: str, sln_dir: str = "") -> list[str]:
     """Repo-relative .csproj paths listed in a .sln or .slnx (forward slashes)."""
-    rx = _SLNX_PROJECT if sln_text.lstrip("﻿ \r\n\t").startswith("<") else _SLN_PROJECT
+    rx = _SLNX_PROJECT if sln_text.lstrip("\ufeff \r\n\t").startswith("<") else _SLN_PROJECT
     out = set()
     for m in rx.finditer(sln_text):
         p = m.group("path").replace("\\", "/")

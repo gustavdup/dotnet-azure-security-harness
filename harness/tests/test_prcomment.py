@@ -249,7 +249,7 @@ def test_finding_text_cannot_mention_people_or_break_the_table(tmp_path, config_
                  {"PR-07": [{"file": "infra/a|b.bicep", "line": 3, "rule": "CKV_X", "message": "ping @octocat <img src=x> | `x`"}]})
     body = P.render(v, _hints(), _ctx())
     line = next(x for x in body.splitlines() if "octocat" in x)
-    assert "@octocat" not in body and "@​octocat" in line
+    assert "@octocat" not in body and "@\u200boctocat" in line
     assert "<img" not in body and "&lt;img src=x&gt;" in line
     assert len(re.split(r"(?<!\\)\|", line.strip())) == 6  # 4 cells, nothing extra
 

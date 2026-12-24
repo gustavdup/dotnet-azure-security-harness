@@ -55,15 +55,15 @@ _MARK_FINDING_RE = re.compile(r"<!-- harness-si:finding check=([A-Z][A-Z0-9-]{1,
 
 def one_line(value, limit: int = 300) -> str:
     """Control characters and line breaks become spaces, runs of spaces collapse, capped."""
-    s = re.sub(r"[\x00-\x1f\x7f  ]+", " ", str(value if value is not None else ""))
+    s = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", str(value if value is not None else ""))
     return re.sub(r" {2,}", " ", s).strip()[:limit]
 
 
 def _defuse(s: str) -> str:
     """No mention, issue reference, HTML (so no hidden marker) or heading survives."""
     s = s.replace("<", "&lt;").replace(">", "&gt;")
-    s = re.sub(r"@(?=[A-Za-z0-9])", "@​", s)
-    s = re.sub(r"#(?=\d)", "#​", s)
+    s = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", s)
+    s = re.sub(r"#(?=\d)", "#\u200b", s)
     return s
 
 
@@ -332,6 +332,11 @@ def _affected_text(signal: Signal) -> str:
     return "\n".join(f"- {code_span(a)}" for a in signal.affected[:50]) or "Not listed."
 
 
+# The rendered start of the create_issue explanation. The summary before it is one line, so it can
+# never hold this (it starts with a blank line): roles.issue_outside cuts the screened copy here.
+EXPLANATION_HEADER = "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n"
+
+
 def render(signal, settings, text: IssueText | None = None) -> tuple:
     """(title, body) of the task issue for a model.Signal; body starts with names.issue_marker()."""
     signal.validate()
@@ -342,7 +347,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     what = one_line(signal.summary, 2000) if signal.summary else title
     if text.explanation:
-        what += "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n" + ai_text(text.explanation)
+        what += EXPLANATION_HEADER + ai_text(text.explanation)
 
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
@@ -856,7 +861,28 @@ def role_columns(rec: dict | None, spec=None) -> dict:
 
 # Why a text role gave no answer, as the row's reason: the record's own code when it is one of these,
 # else provider_error (the provider ran and failed or its answer was refused).
-ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved")
+ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved", "injection_suspected")
+
+
+INJECTION_SUSPECTED = "injection_suspected"
+INJECTION_STOP_TEXT = ("The harness has not started this task: outside content the AI would have read (issue or "
+                       "comment text, advisory or changelog text, tool output) holds hidden bidi or tag characters or "
+                       "text that addresses an AI, so nothing was sent ({detail}). A person reads it and takes over; "
+                       "the text roles are not asked again while this stop is in effect.")
+
+
+def injection_stop(gh, repo: str, n: int, records: dict | None) -> bool:
+    """A text role was refused with injection_suspected (beta.5): write the stop record, then hand the
+    issue to a person (record first, R2). True when it did."""
+    from . import ghfacts
+    hit = next((r for r in (records or {}).values() if isinstance(r, dict) and r.get("refused") == INJECTION_SUSPECTED), None)
+    if hit is None:
+        return False
+    ghfacts.record(gh, repo, n, "stop", INJECTION_STOP_TEXT.format(detail=one_line(hit.get("detail") or "", 200)),
+                   reason=INJECTION_SUSPECTED)
+    issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
+    _hand_to_person(gh, repo, n, [x.get("name") for x in issue.get("labels") or [] if isinstance(x, dict)])
+    return True
 
 
 def role_failure_reason(rec: dict | None) -> str:
@@ -930,6 +956,7 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
               outcome="error", reason=role_failure_reason(records.get(role)), issue_number=issue_number,
               dedup_key=signal.fingerprint, category=signal.category, repo=repo,
               **role_columns(records.get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: records.get(r) for r in (failed or {})})
     return body
 
 
@@ -1003,6 +1030,7 @@ def publish_plan(gh, repo: str, issue_number: int, settings, outputs: dict, task
         audit(stage="plan", outcome="error", reason=role_failure_reason((records or {}).get(role)),
               issue_number=issue_number, dedup_key=fp, category=cat or None, repo=repo,
               **role_columns((records or {}).get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: (records or {}).get(r) for r in (failed or {})})
     return body
 
 

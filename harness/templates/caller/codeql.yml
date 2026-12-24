@@ -1,5 +1,5 @@
-# Security harness: CodeQL for C# (Tier 1, runs only when HARNESS_CODE_SECURITY is true), run by
-# the central harness at a pinned release. Copy to .github/workflows/codeql.yml.
+# Security harness: CodeQL for C#, and for JavaScript and TypeScript when the repo holds any (Tier 1,
+# runs only when HARNESS_CODE_SECURITY is true), run by the central harness at a pinned release. Copy to .github/workflows/codeql.yml.
 # Keep it on every pull request (no branches or paths filter): the ruleset's
 # code_scanning rule (repo-baseline, Tier 1) holds a merge until CodeQL has reported.
 name: CodeQL code scan

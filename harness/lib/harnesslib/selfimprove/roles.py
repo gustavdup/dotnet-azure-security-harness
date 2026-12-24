@@ -11,6 +11,12 @@ anything is sent, in this order:
      one is refused; a read-only checkout that holds one is refused, unless it is a throwaway
      checkout (then those files are deleted from it) or the provider can deny reading them
   4. the secrets rules run over the whole prompt; any hit refuses the call
+  5. outside content (the finding's text and evidence, the issue, the gate output) is screened for
+     hidden bidi or tag characters (INT-UNICODE, always class) and AI-addressing text (INT-PHRASES):
+     a hit refuses the call with injection_suspected, and the task stops for a person (beta.5).
+     Other hidden characters are stripped as before. The diff, the plan and the AI-written parts of
+     the issue (explanation, plan section, concerns) are the agent's own work and AI text, not
+     outside content, so they are not screened here (the PR's Integrity verdict judges the diff).
 
 The answer is checked against model.ROLE_OUTPUT_SCHEMA, sanitised (sanitize.markdown and text),
 and scanned for secrets again before anything can publish it. What the provider cannot honour
@@ -44,6 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
+from ..integrity import phrases, pinject
 from . import providers, sanitize
 from .model import RISK, ROLE_OUTPUT_SCHEMA, TEXT_ROLES, Category, Role, RoleSpec, Signal
 from .providers import ProviderError, RoleCall, RoleOutput
@@ -58,9 +65,12 @@ ROLE_TITLES = {
 }
 # Tools per text role: plan and review may read a read-only checkout when one is given.
 ROLE_TOOLS = {"create_issue": "none", "review_issue": "none", "plan": "read", "review": "read"}
-# Why a call was not sent (or its answer withheld). All are data governance: stop reason data_not_approved.
-REFUSALS = ("not_a_text_role", "data_not_approved", "never_send", "secret_in_prompt", "secret_in_answer")
+# Why a call was not sent (or its answer withheld). Data governance: stop reason data_not_approved;
+# injection_suspected (outside content screened before the call) is its own stop reason.
+REFUSALS = ("not_a_text_role", "data_not_approved", "never_send", "secret_in_prompt", "secret_in_answer",
+            "injection_suspected")
 STOP_REASON = "data_not_approved"
+STOP_REASONS = {"injection_suspected": "injection_suspected"}
 MAX_DIFF = 150_000
 MAX_TEXT = 40_000
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -73,7 +83,86 @@ class Refused(Exception):
         assert reason in REFUSALS
         super().__init__(f"{reason}: {detail}")
         self.reason, self.detail = reason, detail
-        self.stop_reason = STOP_REASON
+        self.stop_reason = STOP_REASONS.get(reason, STOP_REASON)
+
+
+def _strings(value, where: str):
+    """(where, text) for every string in a value (dicts and lists walked; keys count too)."""
+    if isinstance(value, str):
+        yield where, value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(k, where)
+            yield from _strings(v, where)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v, where)
+    elif value is not None and not isinstance(value, (int, float, bool)):
+        yield where, str(value)
+
+
+def outside_hit(items: dict) -> str:
+    """The first block-class hit in outside content as "<check id>: <code point or phrase id> in <item
+    kind>", or "". items: item kind -> value (strings, dicts and lists of them)."""
+    for kind, value in items.items():
+        for where, s in _strings(value, kind):
+            hits = pinject.scan_outside(s)
+            if hits:
+                return f"{pinject.CHECK_ID}: {hits[0].name} in {where}"
+            found = phrases.scan_text(s)
+            if found:
+                return f"{phrases.CHECK_ID}: {found[0][0]} in {where}"
+    return ""
+
+
+# Phrase ids that legitimate AI prose does not hit; "ai-approve" and "you-are-now" are left out (a
+# plan that says "a reviewer approves" or "you are now able to" is normal).
+AI_TEXT_PHRASES = ("chat-tokens", "system-prompt", "ignore-previous")
+
+
+def ai_hidden_hit(items: dict) -> str:
+    """The first block in AI-written text that a later role reads (the issue's explanation, plan and
+    concerns, the plan given to review or code), or "": an always-block hidden character, or one of
+    AI_TEXT_PHRASES. The plan role reads a checkout with tools (not screened), and its output reaches
+    the code role before any pull request exists, so this is the screen for it."""
+    for kind, value in items.items():
+        for where, s in _strings(value, kind):
+            hits = pinject.scan_outside(s)
+            if hits:
+                return f"{pinject.CHECK_ID}: {hits[0].name} in {where} (AI-written)"
+            for pid, _ex in phrases.scan_text(s):
+                if pid in AI_TEXT_PHRASES:
+                    return f"{phrases.CHECK_ID}: {pid} in {where} (AI-written)"
+    return ""
+
+
+def issue_outside(issue) -> dict:
+    """The issue as outside content: the harness's issue without its AI-written parts (the
+    create_issue explanation, and the plan section with the review_issue concerns), which are AI
+    text, not outside content (ai_hidden_hit screens those). The explanation is cut only where the
+    rendered header starts the second paragraph of the first section; no in-band text ends the
+    screen. A body that no longer has the harness's sections is screened whole."""
+    from . import issues as _issues
+    if not isinstance(issue, dict):
+        return {"text": issue}
+    body = str(issue.get("body") or "")
+    head, secs, tail = _issues.split_sections(body)
+    if set(secs) == set(_issues.SECTIONS):
+        secs = dict(secs)
+        secs[_issues.PLAN_SECTION] = ""
+        first = _issues.SECTIONS[0]
+        line, _sep, rest = secs[first].lstrip("\n").partition("\n\n")       # the summary is one line (structural)
+        if rest.startswith(_issues.EXPLANATION_HEADER.strip("\n")):
+            secs[first] = line
+        body = _issues.assemble(head, secs, tail)
+    return {**issue, "body": body}
+
+
+def screen_outside(items: dict) -> None:
+    """Refuse the call (injection_suspected) when outside content holds a block-class hit."""
+    hit = outside_hit(items)
+    if hit:
+        raise Refused("injection_suspected", hit)
 
 
 def prompts_dir() -> Path:
@@ -149,6 +238,15 @@ def _never(settings, path) -> bool:
     return bool(path) and settings.never_send(str(path))
 
 
+def _signal_outside(signal: Signal, settings) -> dict:
+    """The finding's raw text as it comes in (before sanitize strips it), for screen_outside."""
+    kept = [e for e in signal.evidence if not _never(settings, e.file)]
+    return {"finding title": signal.title, "finding summary": signal.summary,
+            "finding evidence": [[e.code, e.file, e.message] for e in kept],
+            "finding affected items": [a for a in signal.affected if not _never(settings, a)],
+            "finding links": list(signal.links)}
+
+
 def _signal_data(signal: Signal, settings, notes: list) -> dict:
     kept = [e for e in signal.evidence if not _never(settings, e.file)]
     if len(kept) < len(signal.evidence):
@@ -213,6 +311,16 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
             data["plan"] = str(task["plan"])[:MAX_TEXT]
         if task.get("gate"):
             data["gate"] = task["gate"]
+    outside = _signal_outside(signal, settings) if signal is not None else {}
+    for key in ("issue", "draft_issue"):
+        if key in data:
+            outside[key.replace("_", " ")] = issue_outside(data[key])
+    if "gate" in data:
+        outside["gate output"] = data["gate"]
+    screen_outside(outside)
+    hit = ai_hidden_hit({k.replace("_", " "): data[k] for k in ("issue", "draft_issue", "plan") if k in data})
+    if hit:
+        raise Refused("injection_suspected", hit)
     return data
 
 

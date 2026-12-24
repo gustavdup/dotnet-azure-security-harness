@@ -289,7 +289,7 @@ def _plain_scalars(node, out, key=False):
 
 def parse(text: str) -> dict:
     """The workflow as one mapping, read strictly (see the module text). Raises Refused."""
-    if text.startswith("﻿"):
+    if text.startswith("\ufeff"):
         raise Refused("a byte order mark")
     if "\r" in text:
         raise Refused("a carriage return")

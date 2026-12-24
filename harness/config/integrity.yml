@@ -31,6 +31,7 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/lib/harnesslib/selfimprove/model.py
   - harness/lib/harnesslib/selfimprove/names.py
   - harness/lib/harnesslib/selfimprove/sanitize.py
+  - harness/lib/harnesslib/weaken.py            # INT-SETTINGS and INT-BASETESTS (B5D)
   - harness/config/egress.yml
   - harness/config/agent-seccomp.json
   - harness/validate/sentinel/**
@@ -41,6 +42,9 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/templates/caller/**
   - harness/bin/req-check.sh
   - harness/bin/setup-job.sh
+  - harness/lib/harnesslib/estate.py
+  - harness/lib/harnesslib/scanholds.py
+  - harness/config/scan-holds.yml
   - .harness/baseline.toml
 new_fragment_paths:    # a person's pull request may ADD files here without the label (listed in the lock's table)
   - harness/validate/plants/manifest.d/*.yml
@@ -55,5 +59,17 @@ docs_only:             # C: a PR whose every changed path matches is docs-only
 docs_never:            # never docs-only, even if matched above
   - "**/agents.md"
   - "**/claude.md"
-phrases_exempt: []     # B fills by person PR, exact paths only
+phrases_exempt:        # file content holding AI-addressing text on purpose (test fixtures); exact paths only
+  - harness/tests/test_331_C_nightly.py
+  - harness/tests/test_400_a1_providers.py
+  - harness/tests/test_400_a1_sanitize.py
+  - harness/tests/test_400_b5b_phrases.py
+  - harness/tests/test_400_b5b_stop.py
+  - harness/tests/test_400_c1_loop.py
+  - harness/tests/test_400_fxr1b_si10.py
+  - harness/tests/test_400_r1_drills.py
+  - harness/tests/test_400_s1_claude_subscription.py
+  - harness/tests/test_estate.py
+  - harness/validate/plants/b5b_pinject.py
+  - harness/validate/plants/si_signals.py
 labels: {change: harness-integrity-change, loosen: harness-integrity-loosen}
