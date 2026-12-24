@@ -408,7 +408,7 @@ cmd_access() {  # cmd_access snapshot|check
       n=$((n + 1))
       if ! have="$(az role assignment list --assignee "$pid" --scope "$scope" --query "[].roleDefinitionName" -o tsv 2>/dev/null)"; then
         printf '   %-30s %-30s %s\n      %s\n' "$who" "$role" "UNREADABLE (WARN: no right to read that scope)" "$scope"
-      elif printf '%s\n' "$have" | grep -Fxq "$role"; then printf '   %-30s %-30s OK\n      %s\n' "$who" "$role" "$scope"
+      elif grep -Fxq -- "$role" <<< "$have"; then printf '   %-30s %-30s OK\n      %s\n' "$who" "$role" "$scope"
       elif [ "$scope" = /providers/Microsoft.aadiam ]; then printf '   %-30s %-30s %s\n      %s\n' "$who" "$role" "WARN: not granted (a Global Administrator's task; EST-08's Entra half reports NOT_CONFIGURED)" "$scope"
       else printf '   %-30s %-30s MISSING (run the step again; assignments can take minutes to show)\n      %s\n' "$who" "$role" "$scope"; fi
     done < <(access_identity_roles)

@@ -74,7 +74,7 @@ case "$cmd" in
       jq --arg b "$default" '{workflow_run: ., repository: {default_branch: $b}}' <<< "$run" > "$d/event.json"
       gh run download "$id" --repo "$repo" --pattern 'harness-*' --dir "$d/results" >/dev/null 2>&1 || true
       if [ "$(jq -r '.run_attempt // 1' <<< "$run")" = 1 ]; then
-        GITHUB_OUTPUT=/dev/null rerun "$d/results" "$d/event.json" | grep -q '^rerun=yes$' && continue
+        if ro="$(GITHUB_OUTPUT=/dev/null rerun "$d/results" "$d/event.json")" && grep -q '^rerun=yes$' <<< "$ro"; then continue; fi
       fi
       set +e
       "$py" -P -m harnesslib self-improve detect --only dependabot --event "$d/event.json" --results "$d/results" \

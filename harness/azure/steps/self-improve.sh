@@ -271,7 +271,7 @@ si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the va
   say "   details (provider, roles, credentials by name, limits, channel): harness/azure/setup.sh self-improve status"
 }
 
-cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor
+cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor|identity
   if [ "${SI_LIVE:-0}" = 1 ] && [ "${1:-}" != doctor ]; then echo "--live applies only to: self-improve doctor" >&2; exit 2; fi
   case "${1:-}" in
     settings) si_settings ;;

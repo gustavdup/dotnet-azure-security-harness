@@ -272,3 +272,13 @@ def test_a_crash_is_could_not_run_not_stale(tmp_path, monkeypatch):
     home = _home(tmp_path)
     (home / "templates" / "agents" / "self-improve-agent.md").unlink()
     assert _main(monkeypatch, home, root, check=True) == 2
+
+
+def test_r13_m4_the_check_fix_hint_names_harness_repo_root(tmp_path, monkeypatch, capsys):
+    """Review r13 M4: run from a harness clone, the fix command must write the product repo's files."""
+    import shlex
+    root = _repo(tmp_path)
+    assert _main(monkeypatch, _home(tmp_path), root, check=True) == 1
+    out = capsys.readouterr().out
+    want = f"HARNESS_REPO_ROOT={shlex.quote(str(root.resolve()))} python -m harnesslib agents-md --write"
+    assert f"AGENTS.md: missing (run {want})" in out and f"run {want} and merge the change" in out, out

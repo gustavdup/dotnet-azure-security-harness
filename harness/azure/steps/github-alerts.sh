@@ -150,7 +150,9 @@ step_github_alerts_check() {
   have="$(az monitor scheduled-query list $(S) -g "$RG" --query "[].name" -o tsv)" || die "could not list the alert rules in $RG"
   for n in $(github_alerts_names); do
     count=$((count + 1))
-    printf '%s\n' "$have" | grep -qixF "$n" || missing="$missing $n"
+    # A here-string, not printf | grep -q: under pipefail an early grep exit gives printf SIGPIPE (141), a false
+    # "missing" (review r13 I1).
+    grep -qixF -- "$n" <<< "$have" || missing="$missing $n"
   done
   [ -z "$missing" ] || die "github-alerts: rules missing after the deployment:$missing"
   say "   $count harness rules in $RG$( [ "$GA_W4" = yes ] && echo ', W-4 included' || echo ', no W-4 (no Activity Log in the workspace)')"
