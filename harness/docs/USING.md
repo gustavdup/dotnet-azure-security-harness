@@ -642,9 +642,11 @@ longer calls the harness `pr-gate.yml` that the base branch calls (WF-01's
 than the base" belongs in the default branch ruleset beside "Final verdict", once the caller is on the
 default branch ([SETUP-GUIDE 1.8](SETUP-GUIDE.md#18-make-final-verdict-the-required-check)). An
 intentional rollback of the harness passes it: a pull request opened by a person (not a bot or a login
-in `HARNESS_AGENT_LOGINS`) with the label `harness-pin-rollback` (create it in the repo the first time),
+in `HARNESS_AGENT_LOGINS`) with the label `harness-pin-rollback` (`repo-baseline plan --apply` creates it),
 added by someone with write access or more. In a public repository allow `pull_request_target` for
-this file only (Settings > Actions > Policies), or the required check never starts.
+this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:
+`pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
+check required there; leave the merge queue off (the harness rulesets do not use one).
 
 #### `gate.yml`
 

@@ -48,6 +48,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -129,7 +130,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=PASS PASSED=93 TOTAL=93 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
+STATUS=PASS PASSED=94 TOTAL=94 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
 
 ## Run 2: drift
 
@@ -164,6 +165,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -245,7 +247,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=FAIL PASSED=84 TOTAL=93 FAIL=9 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
+STATUS=FAIL PASSED=85 TOTAL=94 FAIL=9 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
 
 ## Run 3: a token without admin rights
 
@@ -280,6 +282,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -334,4 +337,4 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=ERROR PASSED=54 TOTAL=66 FAIL=0 ERROR=12 SKIPPED=5 NOT_CONFIGURED=5 exit=2
+STATUS=ERROR PASSED=55 TOTAL=67 FAIL=0 ERROR=12 SKIPPED=5 NOT_CONFIGURED=5 exit=2

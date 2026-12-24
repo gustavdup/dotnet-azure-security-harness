@@ -293,3 +293,44 @@ def test_main_without_a_harness_source_never_passes(monkeypatch, tmp_path):
     _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
     (tmp_path / "home" / "SOURCE").unlink()
     assert PC.main() == 3
+
+
+# ---------------------------------------------------------------- GH-GATEPROOF: a warning, no status change
+
+def test_gateproof_names_a_pin_that_moved_back_on_the_default_branch():
+    import test_331_N_gateproof as N
+
+    from harnesslib import gateproof as GP
+    old_tip, new_tip = "c" * 40, "d" * 40
+    files = FakeGitHub({old_tip: callers(B5, "4.0.0-beta.5"), new_tip: downgraded()})
+
+    class Gh(N.Gh):
+        def __call__(self, path):
+            if "/contents/" in path or "/commits/" in path:
+                code, body = files(path.replace(f"/repos/{N.REPO}/", f"/repos/{REPO}/"))
+                return code, body, None
+            return super().__call__(path)
+    gh = Gh(pulls=[N.pr(7, "h7", new_tip)], activity=[dict(N.update(new_tip), before=old_tip)],
+            runs={"h7": [N.run(1, "h7", "pull_request")], new_tip: [N.run(2, new_tip, "push")]}, jobs={1: N.final()})
+    o = GP.check(gh, N.REPO, N.NOW, source=SRC)
+    assert o.status == "PASS" and "a harness pin moved back" in o.detail and "v4.0.0-beta.4" in o.detail, o.detail
+    assert "moved back" not in GP.check(gh, N.REPO, N.NOW).detail          # no source (the harness repo): nothing read
+    files.trees[new_tip] = callers(B10, "4.0.0-beta.10")
+    assert "moved back" not in GP.check(gh, N.REPO, N.NOW, source=SRC).detail
+
+
+def test_repo_baseline_creates_the_rollback_label():
+    import sys
+    sys.path.insert(0, str(ROOT / "harness/github/repo-baseline"))
+    from repobaseline import config as RB
+    assert G.PIN_ROLLBACK_LABEL in {x["name"] for x in RB.HARNESS_LABELS}
+    cfg = RB.parse_config({"labels": {"self_improve": False}}, "")
+    assert G.PIN_ROLLBACK_LABEL in {x["name"] for x in cfg["labels"]["required"]}
+    assert all(len(x["description"]) <= 100 for x in RB.HARNESS_LABELS)
+
+
+def test_the_pin_check_code_is_agent_locked():
+    from harnesslib import agentpaths
+    for path in ("harness/lib/harnesslib/pincheck.py", ".github/workflows/pin-check.yml",
+                 "harness/templates/caller/pin-check.yml"):
+        assert agentpaths.locked_by(path, harness_repo=True), path

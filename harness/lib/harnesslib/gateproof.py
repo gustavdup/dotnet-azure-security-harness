@@ -26,6 +26,9 @@ nightly's job token has all three), never the check list, so a posted check prov
   job token armed (actor github-actions[bot]) starts no workflow at all (GitHub does not start
   runs for events of the job token), so its push run is never there; it passes when that pull
   request's own head has a real green "Final verdict", and the detail notes it.
+- 4.0.0-beta.5 (FR12-3): in a product repo, a harness pin on the default branch older (by its version
+  comment) than before the window's first update is named in the detail as a warning; it changes no
+  status (the pin check and WF-01 refuse a downgrade at pull request time).
 - A window with nothing merged and nothing pushed is PASS 1 of 1 (the window was read; 3.3.1 F-02).
 - A run that has not finished yet counts as present; updates from the last SETTLE_MINUTES are left
   for the next night.
@@ -204,8 +207,32 @@ WHY = {"NONE": "no gate run",
        "CANCELLED": "the gate run was cancelled", "SKIPPED": f"the gate's '{FINAL}' was skipped"}
 
 
-def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS) -> Outcome:
-    """get_page(path) -> (status, JSON, next path or None)."""
+def pin_moved_back(get_page, repo: str, updates: list[dict], source: str) -> str:
+    """4.0.0-beta.5 (FR12-3), a warning in the detail only: a harness pin on the default branch older,
+    by its version comment, than before the window's first update (the oldest `before` against the
+    newest `after`; two commits, read through the contents API). '' when none, or when it cannot be
+    read (the pin check and WF-01 are what refuse a downgrade; this only makes one visible)."""
+    if not source or not updates:
+        return ""
+    newest, oldest = str(updates[0].get("after") or ""), str(updates[-1].get("before") or "")
+    if len(newest) != 40 or len(oldest) != 40 or newest == oldest:
+        return ""
+    from . import guards, pincheck
+
+    def get(path):
+        status, body, _ = get_page(path)
+        return status, body
+    try:
+        after, before = pincheck.workflow_files(get, repo, newest), pincheck.workflow_files(get, repo, oldest)
+    except pincheck.CheckFailed:
+        return ""
+    probs = guards.pin_downgrade_problems(after, before, source)
+    return ("warning, a harness pin moved back: " + "; ".join(str(p) for p in probs[:2])) if probs else ""
+
+
+def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS, source: str = "") -> Outcome:
+    """get_page(path) -> (status, JSON, next path or None). source: the harness source (a product repo),
+    for the pin warning."""
     cutoff = now - timedelta(days=days)
     settled = now - timedelta(minutes=SETTLE_MINUTES)
     notes: list[str] = []
@@ -291,6 +318,9 @@ def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS) -> Outcom
                          "it); its pull request head had a real green verdict")
             continue
         no_run.append(f"{branch} {sha[:12]} ({kind.replace('_', ' ')} by {actor}, {str(a.get('timestamp'))[:16]})")
+    moved = pin_moved_back(get_page, repo, updates, source)
+    if moved:
+        notes.insert(0, moved)
     total = checked + len(infra)
     head = f"{len(merged)} merged pull requests and {len(updates)} updates of {branch} in the last {days} days"
     tail = ("; " + "; ".join(notes[:3])) if notes else ""
@@ -326,7 +356,9 @@ def main(argv=None) -> int:
     if not 1 <= a.days <= 30:
         ap.error("--days must be 1 to 30")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
-    return M._with_start(CHECK_ID, lambda: check(M.gh_get_page, repo, datetime.now(timezone.utc), a.days))
+    from . import paths
+    source = "" if paths.is_central() else paths.source()
+    return M._with_start(CHECK_ID, lambda: check(M.gh_get_page, repo, datetime.now(timezone.utc), a.days, source))
 
 
 if __name__ == "__main__":

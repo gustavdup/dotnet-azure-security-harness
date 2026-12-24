@@ -75,6 +75,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login)
     with the label `harness-pin-rollback`, added by someone with write access or more (Triage can add
     labels, so the label alone is not enough). A pin that is no release is never excused.
+    `repo-baseline` now creates that label in every repo (the harness's own labels, besides the
+    self-improvement ones).
+  - GH-GATEPROOF names, as a warning in its detail (no status change), a harness pin on the default
+    branch older than before the night's window. A repo that uses a merge queue cannot keep the pin
+    check required (`pull_request_target` does not run on `merge_group`): leave the merge queue off.
+  - The pin check's code (`pincheck.py`) is agent-locked, as `guards.py` is (the agent instructions
+    block and the agent guard hooks list it).
 - **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
   dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
   `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,
