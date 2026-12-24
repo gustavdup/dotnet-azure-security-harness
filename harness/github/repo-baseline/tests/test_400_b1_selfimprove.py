@@ -479,7 +479,7 @@ class CodeownersAgentFloorTests(unittest.TestCase):
         cfg = base_cfg()
         self.assertEqual(self.floor(G.codeowners(cfg)).status, V.PASS)
         cfg2 = base_cfg(config_path_in_repo=".harness/baseline.toml")
-        block = I.codeowners_block(I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec",
+        block = I.codeowners_block(I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec",
                                                    "required_approvals": 1, "prod_reviewers": ["a", "b"],
                                                    "plan": "enterprise"}), ".harness")
         rows, _ = run(cfg2, lambda r: r.__setitem__(CO, codeowners_response(block)))
@@ -498,7 +498,7 @@ class CodeownersAgentFloorTests(unittest.TestCase):
 
 class OwnersYmlTests(unittest.TestCase):
     def test_rerun_keeps_routes(self):
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec", "required_approvals": 1,
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "required_approvals": 1,
                             "prod_reviewers": ["rel1", "@rel2"], "plan": "enterprise"})
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -514,7 +514,7 @@ class OwnersYmlTests(unittest.TestCase):
         self.assertEqual(text.count("owners:"), 1)
 
     def test_fresh_file_has_no_extra_blocks(self):
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec", "required_approvals": 1,
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "required_approvals": 1,
                             "prod_reviewers": ["rel1", "@rel2"], "plan": "enterprise"})
         self.assertEqual(I.owners_yml(a), I.owners_yml(a, ""))
         self.assertTrue(I.owners_yml(a).endswith('"[Network owner]": "@acme/sec"\n'))
