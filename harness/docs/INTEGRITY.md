@@ -192,7 +192,8 @@ counts only when it is new. Files are read as raw blobs, never as diff text, so 
 -diff` hides nothing. Code, agent-read and text files are read in each encoding they could be, and
 the worst reading counts. Binary files (by extension, or by content for an unknown kind) are skipped
 with a WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person
-looks at it.
+looks at it. A code or text file none of whose readings is text is read all the same and also
+counts as binary in that way.
 
 **Right-to-left text and emoji.** In code files, the joiners and direction marks that Arabic, Hebrew,
 Persian and other right-to-left scripts need between two letters only warn, and so does a ZWJ inside

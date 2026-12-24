@@ -102,10 +102,11 @@ def judge(changes, new_paths, events, exempt_paths=(), binary_is_hit=False) -> l
         if exempt(path, exempt_paths):
             continue
         codecs_ = pinject.codecs_for(head, path)
-        if not codecs_:
+        if not codecs_ or pinject.no_text_reading(head, codecs_):
             if binary_is_hit:
                 hits.append(f"binary file not read in an agent pull request: {pinject.show(path)}")
-            continue
+            if not codecs_:
+                continue
         found: dict = {}
         for c in codecs_:
             btext = pinject.decode_as(base, c) if base is not None else None
