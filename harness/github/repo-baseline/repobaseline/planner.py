@@ -305,7 +305,7 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
                 f"{owner} may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode "
                 "pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The "
                 "required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). "
-                "At hand-over: add a second owner (repo-baseline init) and this bypass goes.")
+                "At hand-over: add a second owner (repo-baseline code-owners) and this bypass goes.")
         steps.append(review_step)
         verdicts = _ruleset_step("Default-branch ruleset (R-verdicts: required checks, no bypass)",
                                  P.branch_ruleset_payload(cfg, ctx), ctx, existing)
@@ -326,6 +326,20 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
                     kept.append(f"pull_request.{key} {have} -> {want[key]} (now in R-review)")
             elif have is True and want[key] is not True:
                 kept.append(f"pull_request.{key} true -> false (now in R-review)")
+        # A bypass on R-review that the live R-review lacks covers the moved rules: the move loosens them (review
+        # MF-1), so the moved rules stay WEAKER and apply needs --allow-weaker.
+        live_r = (existing.ruleset_detail.get(review["name"]) if existing else None) or {}
+        def _actors(rs):
+            return {(a.get("actor_type"), str(a.get("actor_id")), a.get("bypass_mode", "always"))
+                    for a in rs.get("bypass_actors") or []}
+        new_bypass = _actors(review) - _actors(live_r)
+        if new_bypass:
+            for key in P.REVIEW_PARAMS:
+                have = live_pr.get(key)
+                if (key == "required_approving_review_count" and isinstance(have, int) and have > 0) or have is True:
+                    line = f"pull_request.{key} moves to R-review, which the single owner may bypass"
+                    if not any(x.startswith(f"pull_request.{key} ") for x in kept):
+                        kept.append(line)
         verdicts.weaker = kept
         steps.append(verdicts)
         pending = P.pending_integrity_checks(cfg, ctx)

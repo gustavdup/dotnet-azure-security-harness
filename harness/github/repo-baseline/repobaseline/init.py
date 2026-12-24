@@ -255,7 +255,7 @@ def check_owners(runner, owner_name: str, repo: str, a: Answers) -> tuple[list[s
     if len(a.code_owners) == 1 and a.single_owner_fallback == C.FALLBACK_BYPASS:
         warnings.append(f"one code owner ({a.code_owners[0]}): GitHub does not let an owner approve their own pull "
                         "request, so the plan gives that owner a bypass of the review ruleset only (each use listed by "
-                        "verify). At hand-over: add a second owner and run init again; the bypass goes")
+                        "verify). At hand-over: add a second owner (repo-baseline code-owners); the bypass goes")
     vis = str(m.get("visibility") or "private")
     if a.prod_reviewers and vis != "public" and a.plan != "enterprise":
         warnings.append("prod reviewers on a private repo need GitHub Enterprise; on other plans GitHub ignores them")
@@ -293,6 +293,57 @@ def set_key(text: str, section: str, key: str, value, mark: str = "") -> str:
             lines[i:end + 1] = [f"{key} = {_toml_value(value)}" + (f"  # {mark}" if mark else "")]
             return "\n".join(lines)
     raise InitError(f"baseline template has no {section + '.' if section else ''}{key}")
+
+
+def upsert_key(text: str, section: str, key: str, value) -> str:
+    """set_key, but a missing key is added at the end of its table and a missing table at the end of the file.
+    Every other line is kept (design-for-upstream rule 7: a seed file is never rebuilt wholesale)."""
+    try:
+        return set_key(text, section, key, value)
+    except InitError:
+        pass
+    line = f"{key} = {_toml_value(value)}"
+    lines = text.rstrip("\n").split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == f"[{section}]"), None)
+    if start is None:
+        return "\n".join(lines + ["", f"[{section}]", line]) + "\n"
+    end = start + 1
+    while end < len(lines) and not (lines[end].strip().startswith("[") and "=" not in lines[end]):
+        end += 1
+    while end - 1 > start and not lines[end - 1].strip():
+        end -= 1
+    lines[end:end] = [line]
+    return "\n".join(lines) + "\n"
+
+
+def set_code_owners(repo_root: Path, settings_rel: str, owners, fallback: str = "") -> list[Path]:
+    """`repo-baseline code-owners` (the upgrade step, review MF-3): add or update only [code_owners] in the existing
+    <settings>/baseline.toml and only the generated block in .github/CODEOWNERS. Nothing else is touched."""
+    settings_rel = settings_rel.strip("/") or ".harness"
+    bfile = repo_root / settings_rel / "baseline.toml"
+    if not bfile.is_file():
+        raise InitError(f"{bfile} does not exist: run repo-baseline init first")
+    a = Answers(dev_lead="@x", security_owner="@x", code_owners=owners, single_owner_fallback=fallback)
+    validate_code_owners(a)
+    old = bfile.read_text(encoding="utf-8")
+    t = upsert_key(old, "code_owners", "owners", list(a.code_owners))
+    t = upsert_key(t, "code_owners", "single_owner_fallback", a.single_owner_fallback)
+    try:
+        cfg = C.parse_config(tomllib.loads(t))
+    except (C.ConfigError, tomllib.TOMLDecodeError) as exc:
+        raise InitError(f"the updated baseline would not load: {exc}") from None
+    out = []
+    if t != old:
+        bfile.write_text(t, encoding="utf-8")
+        out.append(bfile)
+    co = repo_root / ".github" / "CODEOWNERS"
+    co_old = co.read_text(encoding="utf-8") if co.exists() else ""
+    co_new = O.merge(co_old, O.integrity_block(cfg))
+    if co_new != co_old:
+        co.parent.mkdir(parents=True, exist_ok=True)
+        co.write_text(co_new, encoding="utf-8")
+        out.append(co)
+    return out
 
 
 def harness_pattern(source: str) -> str:
@@ -355,7 +406,7 @@ def owners_yml(a: Answers, existing: str = "") -> str:
     """owners.yml with the three roles. Every other top-level block of an existing file (routes:, read by
     self-improvement routing) is kept as it was, so re-running init never drops it."""
     return "\n".join([
-        "# Who owns what in this repo. Written by repo-baseline init; re-run init to change it.",
+        "# Who owns what in this repo. Written by repo-baseline init (init --rebuild writes it again).",
         "# The harness shows these in place of the role names in checks, gates and alert routes.",
         "version: 1",
         "owners:",
@@ -746,9 +797,16 @@ def set_caller_branches(repo_root: Path, branch: str) -> tuple[list[Path], list[
 
 
 def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path: Path, runner,
-        answers: Answers | None, yes: bool, inp=input, harness_source: str = "") -> tuple[int, Path | None]:
+        answers: Answers | None, yes: bool, inp=input, harness_source: str = "",
+        rebuild: bool = False) -> tuple[int, Path | None]:
     """Returns (exit code, path of the written baseline.toml or None)."""
     settings_rel = settings_rel.strip("/") or ".harness"
+    existing = repo_root / settings_rel / "baseline.toml"
+    if existing.is_file() and not rebuild:
+        # Design-for-upstream rule 7 (review MF-3): the team's baseline.toml is never rebuilt wholesale by default.
+        raise InitError(f"{existing} exists: init would rebuild it from the template and drop your other edits. To "
+                        "add the code owners only, run: repo-baseline code-owners --owners LOGIN[,LOGIN] (the upgrade "
+                        "step). To start again from the template on purpose, pass --rebuild")
     if answers is None:
         if not sys.stdin.isatty():
             raise InitError("no terminal: pass --config ANSWERS.toml --yes")
@@ -779,7 +837,7 @@ def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path
             print(f"wrote {p} (branches: [{branch}], the default branch)")
         if missing:
             print(f"default branch: {branch}. When you copy {', '.join(missing)} from harness/templates/caller/, set "
-                  f"its `branches: [main]` lines to [{branch}] (or run init again after copying).")
+                  f"its `branches: [main]` lines to [{branch}].")
     else:
         print("WARNING: could not read the default branch; check the callers' `branches:` lines by hand.")
     return 0, repo_root / settings_rel / "baseline.toml"

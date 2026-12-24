@@ -1270,12 +1270,16 @@ is new, alert e-mails, on-call SMS, GitHub repo) plus "Does the team run a Forti
 has a recommended default (`RECOMMENDED`), and `--advanced` asks all of them. The local page asks the same
 questions with the same checks.
 
-`repo-baseline init` (each repo's GitHub settings) asks its own questions. Since 4.0.0-beta.5 it also asks:
+`repo-baseline init` (each repo's GitHub settings) asks its own questions. Since 4.0.0-beta.5 it also asks the
+questions below. In a repo that already has a `baseline.toml`, init refuses to rebuild it from the template (that
+would drop the team's edits; `--rebuild` does it on purpose). There, `repo-baseline code-owners --owners
+LOGIN[,LOGIN] [--fallback LOGIN] [--repo OWNER/REPO]` adds or updates only `[code_owners]` and the generated
+CODEOWNERS block, and keeps every other line:
 
 | Question | Recorded in | Notes |
 | --- | --- | --- |
 | Code owners (GitHub logins, at least 1) | `[code_owners] owners` in the repo's `baseline.toml` | People only: a bot, the self-improvement App, the Copilot cloud agent or a login in `HARNESS_AGENT_LOGINS` or `HARNESS_SI_WRITER_LOGINS` is refused, and each owner needs write access. They own the integrity and settings paths, in a generated block at the end of `.github/CODEOWNERS` |
-| Fallback (only with one owner) | `[code_owners] single_owner_fallback` | `bypass` (default): the owner may bypass the review ruleset only, never the required checks, and `repo-baseline verify` lists each use. Or a second reviewer's login, named on the integrity paths too. At hand-over, add a second owner and run init again |
+| Fallback (only with one owner) | `[code_owners] single_owner_fallback` | `bypass` (default): the owner may bypass the review ruleset only, never the required checks, and `repo-baseline verify` lists each use. Or a second reviewer's login, named on the integrity paths too. At hand-over, add a second owner with `repo-baseline code-owners` |
 
 ### setup.sh commands and flags
 

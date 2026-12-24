@@ -265,3 +265,43 @@ def test_gate_without_baseline_argument_is_unchanged(tmp_path, monkeypatch):
     s = tmp_path / "self-improve.yml"
     s.write_text("code_engine: cloud-agent\n")
     assert SIS.cmd_gate(SimpleNamespace(settings=str(s))) == 0
+
+
+# ------------------------------------------------------------------------------- review 334 regressions
+
+
+def test_mf2_per_role_engine_is_refused_with_one_owner(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(SIS, "gate", lambda p: (0, "ok"))
+    s = tmp_path / "self-improve.yml"
+    s.write_text("code_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n")
+    b = tmp_path / "baseline.toml"
+    b.write_text(baseline(["lead"]))
+    assert SIS.cmd_gate(SimpleNamespace(settings=str(s), baseline=str(b))) == 1
+    assert "second owner" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("owners", [["gustavdup", "GustavDup"], ["lead", "@lead"], ["lead", "CHANGE-ME-owner"]])
+def test_mf2_duplicate_or_placeholder_owners_count_once(owners, tmp_path, monkeypatch):
+    assert _gate(tmp_path, monkeypatch, "cloud-agent", baseline(owners)) == 1
+
+
+def test_mf2_identity_reads_the_per_role_engine(capsys):
+    from harnesslib.selfimprove import names
+    files = {".github/CODEOWNERS": CO, ".harness/baseline.toml": baseline(["lead"]),
+             f".harness/{names.SETTINGS_FILE}": "code_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n"}
+    code, out = run_identity(FakeGh(files=files), capsys=capsys)
+    assert code == 1 and "second owner" in out
+
+
+def test_s1_unreadable_codeowners_or_variable_is_error(capsys):
+    gh = FakeGh(files={".harness/baseline.toml": baseline(["lead", "sec"])}, fail=(f"repos/{REPO}/contents/.github",))
+    code, out = run_identity(gh, capsys=capsys)
+    assert code == 2 and "could not read" in out
+
+    class VarFails(FakeGh):
+        def __call__(self, args):
+            if args[0] == "variable":
+                return 1, "HTTP 401: Bad credentials"
+            return super().__call__(args)
+    code, out = run_identity(VarFails(files={".github/CODEOWNERS": CO}), capsys=capsys)
+    assert code == 2 and "variable" in out

@@ -5,6 +5,9 @@
     verify    read-only drift report and harness result file
     generate  write dependabot.yml and CODEOWNERS templates to out/
     oidc      print the Entra federated-credential subjects (exact prefix read from GitHub)
+    code-owners --owners A,B [--fallback F] [--repo O/R] [--repo-root DIR]
+              the upgrade step: add or update only [code_owners] in the existing baseline.toml and the
+              generated CODEOWNERS block (every other line kept)
     owners-block --codeowners FILE [--check]
               write (or check) the generated integrity block at the end of a CODEOWNERS file from
               [code_owners] in --config (the harness repo, which has no init; init writes it elsewhere)
@@ -17,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -309,6 +313,33 @@ def cmd_owners_block(args, cfg) -> int:
     return 0
 
 
+def cmd_code_owners(args, _cfg) -> int:
+    """4.0.0-beta.5 (B5E, review MF-3): the upgrade step. Adds or updates only [code_owners] in the existing
+    baseline.toml and only the generated CODEOWNERS block; with --repo, checks each login on GitHub first (read only)."""
+    from . import init as I
+    owners = [x for x in re.split(r"[\s,]+", args.owners or "") if x]
+    try:
+        if args.repo:
+            owner, repo = C.parse_repo(args.repo)
+            a = I.Answers(dev_lead="@x", security_owner="@x", code_owners=owners, single_owner_fallback=args.fallback)
+            I.validate_code_owners(a)
+            errors = I.check_code_owners(GhRunner(allow_writes=False), owner, repo, a)
+            if errors:
+                for e in errors:
+                    print(f"error: {e}", file=sys.stderr)
+                print("Nothing was written.", file=sys.stderr)
+                return 3
+        written = I.set_code_owners(Path(args.repo_root), args.settings_dir, owners, args.fallback)
+    except I.InitError as exc:
+        return _err(str(exc), 3)
+    for p in written:
+        print(f"wrote {p}")
+    if not written:
+        print("Nothing to change: [code_owners] and the CODEOWNERS block already match.")
+    print("Next: merge these by a person's pull request, then run repo-baseline plan and apply the printed ruleset changes.")
+    return 0
+
+
 def cmd_init(args, _cfg) -> int:
     from . import init as I
     owner, repo = C.parse_repo(args.repo)
@@ -322,7 +353,8 @@ def cmd_init(args, _cfg) -> int:
                         "pass --harness-source OWNER/REPO", 3)
         I.harness_pattern(source)
         code, written = I.run(owner, repo, Path(args.repo_root), args.settings_dir, Path(args.template),
-                              GhRunner(allow_writes=False), answers, args.yes, harness_source=source)
+                              GhRunner(allow_writes=False), answers, args.yes, harness_source=source,
+                              rebuild=args.rebuild)
     except I.InitError as exc:
         return _err(str(exc), 3)
     if code or written is None:
@@ -370,6 +402,13 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--offline", action="store_true", help="do not call GitHub; print the classic subject form")
     o.add_argument("--allow-assumed", action="store_true",
                    help="with --subject-only: print the classic form when the prefix cannot be read (exit 0)")
+    co = sub.add_parser("code-owners", help="upgrade step: add or update only [code_owners] and the CODEOWNERS block")
+    co.add_argument("--owners", required=True, help="GitHub user logins, comma or space separated (at least 1)")
+    co.add_argument("--fallback", default="", help="one owner only: 'owner_bypass_review_ruleset' (default) or a "
+                    "second reviewer's login")
+    co.add_argument("--repo", default="", help="OWNER/REPO: check each login on GitHub first (read only)")
+    co.add_argument("--repo-root", default=".", help="the repo checkout (default: current folder)")
+    co.add_argument("--settings-dir", default=".harness", help="settings folder in the repo (default .harness)")
     ob = sub.add_parser("owners-block", help="write or check the generated integrity block in a CODEOWNERS file")
     ob.add_argument("--codeowners", required=True, help="the CODEOWNERS file (for example .github/CODEOWNERS)")
     ob.add_argument("--check", action="store_true", help="exit 1 when the file differs; write nothing")
@@ -381,6 +420,8 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--yes", action="store_true", help="no questions: write the files (needs --config); with --apply, "
                    "also skip the typed confirmation")
     i.add_argument("--apply", action="store_true", help="after writing, run plan --apply")
+    i.add_argument("--rebuild", action="store_true", help="rebuild an existing baseline.toml from the template (your "
+                   "other edits in it are lost; to add the code owners only, use code-owners)")
     i.add_argument("--repo-root", default=".", help="the product repo checkout (default: current folder)")
     i.add_argument("--settings-dir", default=".harness", help="settings folder in the repo (default .harness)")
     i.add_argument("--template", default=str(DEFAULT_CONFIG), help="baseline template (default: the shipped baseline.toml)")
@@ -400,13 +441,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "init":
             return cmd_init(args, None)
+        if args.cmd == "code-owners":
+            return cmd_code_owners(args, None)
         cfg = C.load_config(args.config)
         if getattr(args, "tier", None):
             cfg["tier"] = args.tier
         if getattr(args, "gh_plan", None):
             cfg["plan"] = args.gh_plan
         return {"plan": cmd_plan, "verify": cmd_verify, "generate": cmd_generate,
-                "oidc": cmd_oidc, "owners-block": cmd_owners_block}[args.cmd](args, cfg)
+                "oidc": cmd_oidc, "owners-block": cmd_owners_block,
+                "code-owners": cmd_code_owners}[args.cmd](args, cfg)
     except C.ConfigError as exc:
         if args.cmd == "verify":
             floor = [ln.strip()[2:] for ln in str(exc).splitlines() if ln.strip().startswith("- floor:")]

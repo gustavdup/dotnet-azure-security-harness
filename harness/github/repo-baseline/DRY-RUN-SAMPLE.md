@@ -98,7 +98,7 @@ why: not applicable: private vulnerability reporting is offered for public repos
 
 ### [07] Default-branch review ruleset (R-review: code-owner review)
 needs: repo admin
-note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline init) and this bypass goes.
+note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline code-owners) and this bypass goes.
 ```
 gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON'
 {
@@ -1100,7 +1100,7 @@ why: not applicable: private vulnerability reporting is offered for public repos
 
 ### [09] Default-branch review ruleset (R-review: code-owner review)
 needs: repo admin
-note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline init) and this bypass goes.
+note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline code-owners) and this bypass goes.
 ```
 gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON'
 {

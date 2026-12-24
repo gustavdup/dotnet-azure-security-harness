@@ -386,3 +386,93 @@ class VerifyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------- review 334 regressions
+
+
+class Review334Tests(unittest.TestCase):
+    def ctx(self):
+        c = P.Context("o", "r", "private", "enterprise", "ghas", "main")
+        c.user_ids["lead"] = 9
+        c.integrity_ready = {}
+        return c
+
+    def live_single(self, cfg, c):
+        """The live state before beta.5: one default-branch ruleset holding the approvals, no R-review."""
+        live = P.branch_ruleset_payload(cfg, c)
+        pr = next(r for r in live["rules"] if r["type"] == "pull_request")["parameters"]
+        pr.update(required_approving_review_count=1, require_code_owner_review=True, require_last_push_approval=True)
+        return live
+
+    def verdict_step(self, cfg, existing):
+        return next(s for s in PL.build_plan(cfg, self.ctx(), existing) if "R-verdicts" in s.why)
+
+    def test_mf1_move_into_a_bypassable_review_ruleset_is_weaker(self):
+        cfg = cfg_with(["lead"], C.FALLBACK_BYPASS)
+        live = self.live_single(cfg, self.ctx())
+        ex = PL.Existing(rulesets={"baseline-default-branch": 5}, ruleset_detail={"baseline-default-branch": live})
+        weaker = self.verdict_step(cfg, ex).weaker
+        for key in P.REVIEW_PARAMS:
+            self.assertTrue(any(w.startswith(f"pull_request.{key} moves to R-review") for w in weaker), weaker)
+
+    def test_mf1_same_bypass_already_live_or_two_owners_is_not_weaker(self):
+        cfg = cfg_with(["lead"], C.FALLBACK_BYPASS)
+        c = self.ctx()
+        live = self.live_single(cfg, c)
+        review = P.review_ruleset_payload(cfg, c)
+        ex = PL.Existing(rulesets={"baseline-default-branch": 5, review["name"]: 6},
+                         ruleset_detail={"baseline-default-branch": live, review["name"]: copy.deepcopy(review)})
+        self.assertEqual(self.verdict_step(cfg, ex).weaker, [])
+        cfg2 = cfg_with(["lead", "sec"])
+        live2 = self.live_single(cfg2, c)
+        ex2 = PL.Existing(rulesets={"baseline-default-branch": 5}, ruleset_detail={"baseline-default-branch": live2})
+        self.assertEqual(self.verdict_step(cfg2, ex2).weaker, [])
+
+    def test_mf3_code_owners_keeps_every_other_line(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / ".harness").mkdir()
+            team = ('tier = "free"\nplan = "team"\n# the team\'s own note\n[branch_ruleset]\n'
+                    'required_status_checks = ["Final verdict", "Team check"]\n[environments.dev]\n')
+            (root / ".harness" / "baseline.toml").write_text(team)
+            (root / ".github").mkdir()
+            (root / ".github" / "CODEOWNERS").write_text("/src/ @someone\n")
+            I.set_code_owners(root, ".harness", ["Lead", "sec"])
+            text = (root / ".harness" / "baseline.toml").read_text()
+            self.assertTrue(text.startswith(team.rstrip("\n")), text)
+            self.assertEqual(tomllib.loads(text)["code_owners"], {"owners": ["lead", "sec"], "single_owner_fallback": ""})
+            co = (root / ".github" / "CODEOWNERS").read_text()
+            self.assertTrue(co.startswith("/src/ @someone\n") and co.rstrip().endswith(O.END))
+            # Again with one owner: the table is updated in place, nothing else moves.
+            I.set_code_owners(root, ".harness", ["lead"])
+            text2 = (root / ".harness" / "baseline.toml").read_text()
+            self.assertEqual(text2.count("[code_owners]"), 1)
+            self.assertEqual(tomllib.loads(text2)["code_owners"]["single_owner_fallback"], C.FALLBACK_BYPASS)
+            self.assertTrue(text2.startswith(team.rstrip("\n")))
+            with self.assertRaises(I.InitError):
+                I.set_code_owners(root, ".harness", ["copilot-swe-agent"])
+
+    def test_mf3_code_owners_cli_and_init_refuses_to_rebuild(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / ".harness").mkdir()
+            (root / ".harness" / "baseline.toml").write_text('tier = "free"\n')
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = cli.main(["code-owners", "--owners", "lead,sec", "--repo-root", str(root)])
+            self.assertEqual(code, 0)
+            self.assertIn("[code_owners]", (root / ".harness" / "baseline.toml").read_text())
+            with self.assertRaises(I.InitError) as cm:
+                I.run("o", "r", root, ".harness", TEMPLATE, FakeRunner({}), answers(), True)
+            self.assertIn("code-owners", str(cm.exception))
+
+    def test_s2_bypass_use_login_case(self):
+        routes = {f"{B}/rulesets/rule-suites?ref=refs/heads/main&time_period=month&rule_suite_result=bypass&per_page=100":
+                  Response(200, [{"actor_name": "Lead", "pushed_at": "2026-12-01T00:00:00Z", "after_sha": "abc"}])}
+        self.assertEqual(V.bypass_uses_row(FakeRunner(routes), B, "main", "lead").status, V.NOT_CONFIGURED)
+
+    def test_s3_review_ruleset_must_cover_the_default_branch(self):
+        cfg = cfg_with(["lead", "sec"])
+        routes = compliant_routes(cfg)
+        routes[f"{B}/rulesets/4"].data["conditions"] = {"ref_name": {"include": ["refs/heads/other"], "exclude": []}}
+        self.assertNotEqual(rows_of(cfg, routes)["ruleset.branch.floor.approvals"].status, V.PASS)

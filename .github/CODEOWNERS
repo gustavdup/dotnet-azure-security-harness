@@ -45,7 +45,7 @@ action.yaml                              @gustavdup  # TEST REPO
 /**/assign-roles-*.sh                    @gustavdup  # TEST REPO
 
 # BEGIN harness integrity owners (generated)
-# Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run init.
+# Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run repo-baseline code-owners.
 # Last in this file on purpose: later lines win in CODEOWNERS.
 /harness/config/                         @gustavdup  # TEST REPO
 /.harness/baseline.toml                  @gustavdup  # TEST REPO

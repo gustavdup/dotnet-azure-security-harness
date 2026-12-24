@@ -349,7 +349,9 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[st
     # branch, so the floor holds when either ruleset has them; R-review's count only while nobody can bypass it,
     # or the one bypass is the single owner's (Q18): then NOT_CONFIGURED, never PASS, with each use listed.
     rpr = None
-    if isinstance(review, dict) and review.get("enforcement") == "active":
+    rinc = (((review or {}).get("conditions") or {}).get("ref_name") or {}).get("include") or []
+    if (isinstance(review, dict) and review.get("enforcement") == "active" and review.get("target", "branch") == "branch"
+            and any(x in ("~DEFAULT_BRANCH", "~ALL", f"refs/heads/{default_branch}") for x in rinc)):   # review S3: it must cover the default branch
         rpr = {r.get("type"): (r.get("parameters") or {}) for r in review.get("rules") or []}.get("pull_request")
     rn = (rpr or {}).get("required_approving_review_count", 0) or 0
     rcor = (rpr or {}).get("require_code_owner_review") is True
@@ -1075,7 +1077,8 @@ def bypass_uses_row(runner, base: str, branch: str, owner: str) -> Row:
             for x in r.data if isinstance(x, dict)]
     if not uses:
         return Row(rid, NOT_CONFIGURED, f"single code owner {owner} may bypass the review ruleset; no bypass in the last month")
-    others = sorted({str(x.get("actor_name")) for x in r.data if isinstance(x, dict)} - {owner})
+    others = sorted({str(x.get("actor_name")) for x in r.data if isinstance(x, dict)
+                     if C.norm_login(str(x.get("actor_name"))) != C.norm_login(owner)})
     head = f"{len(uses)}{'+' if len(uses) >= 100 else ''} bypass(es) in the last month: {'; '.join(uses[:20])}"
     if others:
         return Row(rid, FAIL, f"{head}; by someone other than the single owner: {', '.join(others)}")
@@ -1104,7 +1107,7 @@ def code_owner_rows(runner, base: str, branch: str, cfg: dict, admin: bool) -> l
     recorded = C.code_owner_logins(cfg)
     if not recorded or any(C.PLACEHOLDER.lower() in x for x in recorded):
         rows.append(Row("code_owners.recorded", FAIL, "no code owners recorded in [code_owners] of baseline.toml: run "
-                                                      "repo-baseline init and answer the code-owner question"))
+                                                      "repo-baseline code-owners --owners LOGIN[,LOGIN]"))
     else:
         fb = str(cfg["code_owners"].get("single_owner_fallback") or "")
         rows.append(Row("code_owners.recorded", PASS, f"owners {', '.join(recorded)}" + (f"; one owner, fallback {fb}" if fb else "")))
@@ -1127,7 +1130,7 @@ def code_owner_rows(runner, base: str, branch: str, cfg: dict, admin: bool) -> l
                     "a change to the integrity paths)" if bad else f"{where}: no agent or bot is a code owner"))
     rid = "codeowners.integrity_block"
     if not recorded:
-        rows.append(Row(rid, FAIL, "no recorded code owners to build the block from: run repo-baseline init"))
+        rows.append(Row(rid, FAIL, "no recorded code owners to build the block from: run repo-baseline code-owners"))
         return rows
     try:
         want = O.integrity_block(cfg)
@@ -1136,7 +1139,7 @@ def code_owner_rows(runner, base: str, branch: str, cfg: dict, admin: bool) -> l
         return rows
     _pre, have, _post = O.split(text)
     if have is None:
-        rows.append(Row(rid, FAIL, f"{where} has no '{O.BEGIN}' block: run repo-baseline init, then merge the CODEOWNERS "
+        rows.append(Row(rid, FAIL, f"{where} has no '{O.BEGIN}' block: run repo-baseline code-owners, then merge the CODEOWNERS "
                                    "change by pull request"))
         return rows
     after = O.owner_lines_after(text)
@@ -1150,13 +1153,13 @@ def code_owner_rows(runner, base: str, branch: str, cfg: dict, admin: bool) -> l
         if sets != {wanted}:
             shown = sorted(", ".join(sorted(x)) for x in sets)
             rows.append(Row(rid, FAIL, f"{where}: the block names {shown}, the recorded owners are "
-                                       f"{', '.join(sorted(wanted))}: run repo-baseline init"))
+                                       f"{', '.join(sorted(wanted))}: run repo-baseline code-owners"))
         else:
             hl, wl = set(have.splitlines()), set(want.splitlines())
             diff = [f"-{x.split()[0]}" for x in sorted(wl - hl) if x.strip() and not x.startswith("#")]
             diff += [f"+{x.split()[0]}" for x in sorted(hl - wl) if x.strip() and not x.startswith("#")]
             rows.append(Row(rid, FAIL, f"{where}: the block differs from what init writes ({', '.join(diff[:8]) or 'comments'}): "
-                                       "run repo-baseline init"))
+                                       "run repo-baseline code-owners"))
         return rows
     rows.append(Row(rid, PASS, f"{where}: the integrity block is last and names {', '.join(C.integrity_block_owners(cfg))}"))
     return rows

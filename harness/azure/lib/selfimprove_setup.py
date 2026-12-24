@@ -192,8 +192,7 @@ def cmd_gate(a) -> int:
     rc, why = gate(Path(a.settings))
     if rc == 0 and getattr(a, "baseline", None) is not None:
         # Q17 (B5E): the Copilot cloud-agent engine needs two code owners. --baseline "" : not on the default branch.
-        settings_text = Path(a.settings).read_text(encoding="utf-8") if Path(a.settings).is_file() else ""
-        if re.search(r"(?m)^\s*code_engine:\s*[\"']?cloud-agent\b", settings_text):
+        if uses_copilot_engine(Path(a.settings)):
             bp = Path(a.baseline) if a.baseline else None
             refusal = copilot_engine_refusal(recorded_owners(bp.read_text(encoding="utf-8") if bp and bp.is_file() else None))
             if refusal:
@@ -381,7 +380,12 @@ def recorded_owners(baseline_text: str | None) -> list[str] | None:
     owners = (data.get("code_owners") or {}).get("owners")
     if not isinstance(owners, list):
         return None
-    return [_login(x) for x in owners if str(x).strip()]
+    out: list[str] = []
+    for x in owners:   # distinct people only (GitHub logins are case-insensitive); a placeholder is nobody
+        n = _login(x)
+        if n and "change-me" not in n and n not in out:
+            out.append(n)
+    return out
 
 
 def is_agent_login(login: str, agent_logins) -> bool:
@@ -485,16 +489,33 @@ def _gh(args: list[str]) -> tuple[int, str]:
     return p.returncode, p.stdout if p.returncode == 0 else (p.stderr or p.stdout)
 
 
+class Unreadable(Exception):
+    """A file or variable gh could not read (not a 404): the identity floor reports ERROR, never treats it as absent."""
+
+
+def _absent(out: str) -> bool:
+    low = (out or "").lower()
+    return "404" in low or "not found" in low
+
+
 def _gh_file(repo: str, path: str, gh=_gh) -> str | None:
+    """The default branch's file; None when absent (404); Unreadable on any other failure."""
     rc, out = gh(["api", f"repos/{repo}/contents/{path}", "-H", "Accept: application/vnd.github.raw"])
-    return out if rc == 0 else None
+    if rc == 0:
+        return out
+    if _absent(out):
+        return None
+    raise Unreadable(f"{path}: {out.strip()[:120] or 'gh failed'}")
 
 
 def _gh_var(repo: str, name: str, gh=_gh) -> str:
+    """The variable (environment harness-self-improve first, then the repo); "" when not set; Unreadable otherwise."""
     for extra in (["--env", names_env()], []):
         rc, out = gh(["variable", "get", name, "--repo", repo, *extra])
         if rc == 0 and out.strip():
             return out.strip()
+        if rc != 0 and not _absent(out):
+            raise Unreadable(f"variable {name}: {out.strip()[:120] or 'gh failed'}")
     return ""
 
 
@@ -565,7 +586,14 @@ def read_rulesets(repo: str, gh=_gh) -> list[dict] | None:
 
 
 def gather_identity(repo: str, gh=_gh, env=None, fetch=None) -> list[tuple[str, str]]:
-    """Read what identity_floor needs (read only) and judge it."""
+    """Read what identity_floor needs (read only) and judge it. Anything unreadable is ERROR."""
+    try:
+        return _gather_identity(repo, gh, env, fetch)
+    except Unreadable as exc:
+        return [(ID_ERROR, f"could not read {exc} (gh signed in as a repo admin?): the identity floor cannot be judged")]
+
+
+def _gather_identity(repo: str, gh=_gh, env=None, fetch=None) -> list[tuple[str, str]]:
     _c, _h, names = _lib()
     app_ref = _gh_var(repo, names.VAR_APP_ID, gh)
     agents = [x.strip() for x in (_gh_var(repo, names.VAR_AGENT_LOGINS, gh) + "," +
@@ -585,12 +613,19 @@ def gather_identity(repo: str, gh=_gh, env=None, fetch=None) -> list[tuple[str, 
     return identity_floor(app, co, owners, rulesets, agents)
 
 
+def uses_copilot_engine(settings_file: Path | None) -> bool:
+    """Whether the code role runs on the Copilot cloud agent, read with the harness's own loader (code_engine,
+    roles.code.engine and the central defaults alike). Raises the loader's PolicyError on an invalid file."""
+    config, _h, _n = _lib()
+    return config.load(settings_file if settings_file and settings_file.is_file() else None).role("code").engine == "cloud-agent"
+
+
 def copilot_engine_refusal(owners: list[str] | None) -> str:
     """Q17: the Copilot cloud-agent engine needs two code owners (one owner cannot approve the agent's pull requests
     and the single-owner bypass would let them merge unreviewed). "" when allowed."""
     if owners is None:
         return ("the Copilot engine needs a second owner to approve its pull requests: no [code_owners] owners are "
-                "recorded in .harness/baseline.toml on the default branch (run repo-baseline init)")
+                "recorded in .harness/baseline.toml on the default branch (run repo-baseline code-owners)")
     if len(owners) < 2:
         return "the Copilot engine needs a second owner to approve its pull requests"
     return ""
@@ -626,11 +661,23 @@ def cmd_identity(a, gh=_gh, env=None, fetch=None) -> int:
     """beta.5 (B5E, S7, Q17): the identity floor of one repo, read only. Exit 0 pass, 1 a FAIL, 2 an ERROR."""
     found = gather_identity(a.repo, gh, env, fetch)
     config, _h, names = _lib()
-    settings_text = _gh_file(a.repo, f".harness/{names.SETTINGS_FILE}", gh)
-    if settings_text and re.search(r"(?m)^\s*code_engine:\s*[\"']?cloud-agent\b", settings_text):
-        why = copilot_engine_refusal(recorded_owners(_gh_file(a.repo, ".harness/baseline.toml", gh)))
-        if why:
-            found.append((ID_FAIL, f"engine cloud-agent refused: {why}"))
+    import tempfile
+    try:
+        settings_text = _gh_file(a.repo, f".harness/{names.SETTINGS_FILE}", gh)
+        with tempfile.TemporaryDirectory() as t:
+            f = None
+            if settings_text is not None:
+                f = Path(t) / names.SETTINGS_FILE
+                f.write_text(settings_text, encoding="utf-8")
+            copilot = uses_copilot_engine(f)
+        if copilot:
+            why = copilot_engine_refusal(recorded_owners(_gh_file(a.repo, ".harness/baseline.toml", gh)))
+            if why:
+                found.append((ID_FAIL, f"engine cloud-agent refused: {why}"))
+    except Unreadable as exc:
+        found.append((ID_ERROR, f"could not read {exc}: the Copilot engine rule (Q17) cannot be judged"))
+    except config.PolicyError as exc:
+        found.append((ID_ERROR, f".harness/{names.SETTINGS_FILE} is not valid ({str(exc)[:160]}): Q17 cannot be judged"))
     print(f"  identity floor for {a.repo}:")
     for level, line in found:
         print(f"    {level}: {line}")
