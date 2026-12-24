@@ -143,7 +143,7 @@ def _scan_dirs(tmp_path: Path, infra: str = ""):
                                           "version": "4.8.5", "severity": "High", "advisory": "https://github.com/advisories/GHSA-x",
                                           "message": "NU1903 System.Data.SqlClient 4.8.5"}])
     result.finish(res, "PR-06-SEC", "FAIL", "no_security_tests_found", 0, 1, new_findings=1, detail="no security test project")
-    for c in ("PR-01-MED", "PR-01-CA", "PR-04-KEYS", "PR-05", "WF-01", "HX-SUPPRESS", "PR-09", "PR-07-BASICAUTH"):
+    for c in ("PR-01-MED", "PR-01-CA", "PR-04-KEYS", "PR-05", "WF-01", "HX-SUPPRESS", "PR-09", "PR-07-BASICAUTH", "PR-07-DOCKER"):
         result.finish(res, c, "PASS", "ok", 1, 1)
     if infra:
         result.finish(res, "PR-07", "ERROR", infra, 0, 1, detail="checkov canary failed")

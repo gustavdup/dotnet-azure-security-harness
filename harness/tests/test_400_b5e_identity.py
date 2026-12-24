@@ -204,7 +204,7 @@ def test_identity_unreadable_rulesets_is_error(capsys):
 def test_identity_refuses_cloud_agent_with_one_owner(capsys):
     from harnesslib.selfimprove import names
     files = {".github/CODEOWNERS": CO, ".harness/baseline.toml": baseline(["lead"]),
-             f".harness/{names.SETTINGS_FILE}": "code_engine: cloud-agent\n"}
+             f".harness/{names.SETTINGS_FILE}": "provider: copilot\ncode_engine: cloud-agent\n"}
     code, out = run_identity(FakeGh(files=files), capsys=capsys)
     assert code == 1 and "the Copilot engine needs a second owner to approve its pull requests" in out
     files[".harness/baseline.toml"] = baseline(["lead", "sec"])
@@ -244,7 +244,7 @@ def test_app_jwt_bad_key_raises(tmp_path):
 def _gate(tmp_path, monkeypatch, engine, baseline_text):
     monkeypatch.setattr(SIS, "gate", lambda p: (0, "ok"))
     s = tmp_path / "self-improve.yml"
-    s.write_text(f"enabled: true\ncode_engine: {engine}\n")
+    s.write_text(f"enabled: true\nprovider: copilot\ncode_engine: {engine}\n")
     b = None
     if baseline_text is not None:
         b = tmp_path / "baseline.toml"
@@ -263,7 +263,7 @@ def test_gate_refuses_cloud_agent_with_one_owner(tmp_path, monkeypatch, capsys):
 def test_gate_without_baseline_argument_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(SIS, "gate", lambda p: (0, "ok"))
     s = tmp_path / "self-improve.yml"
-    s.write_text("code_engine: cloud-agent\n")
+    s.write_text("provider: copilot\ncode_engine: cloud-agent\n")
     assert SIS.cmd_gate(SimpleNamespace(settings=str(s))) == 0
 
 
@@ -273,7 +273,7 @@ def test_gate_without_baseline_argument_is_unchanged(tmp_path, monkeypatch):
 def test_mf2_per_role_engine_is_refused_with_one_owner(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(SIS, "gate", lambda p: (0, "ok"))
     s = tmp_path / "self-improve.yml"
-    s.write_text("code_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n")
+    s.write_text("provider: copilot\ncode_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n")
     b = tmp_path / "baseline.toml"
     b.write_text(baseline(["lead"]))
     assert SIS.cmd_gate(SimpleNamespace(settings=str(s), baseline=str(b))) == 1
@@ -288,7 +288,7 @@ def test_mf2_duplicate_or_placeholder_owners_count_once(owners, tmp_path, monkey
 def test_mf2_identity_reads_the_per_role_engine(capsys):
     from harnesslib.selfimprove import names
     files = {".github/CODEOWNERS": CO, ".harness/baseline.toml": baseline(["lead"]),
-             f".harness/{names.SETTINGS_FILE}": "code_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n"}
+             f".harness/{names.SETTINGS_FILE}": "provider: copilot\ncode_engine: runner\nroles:\n  code:\n    engine: cloud-agent\n"}
     code, out = run_identity(FakeGh(files=files), capsys=capsys)
     assert code == 1 and "second owner" in out
 

@@ -115,7 +115,7 @@ def test_other_bot_author_is_agent():
 
 
 def test_agent_commit_already_on_default_branch_is_not_counted():
-    gh = gh_with([commit("9" * 40, author=AGENT)])
+    gh = gh_with([commit("9" * 40, author=AGENT), commit()])          # the second is the head commit
     rules_route(gh, "link-main", protected=False)
     gh.routes[f"/repos/{REPO}/compare/main...{'9' * 40}"] = {"status": "behind"}
     assert agentpr.classify(event(head_ref="link-main", base_ref="feature/v4"), gh)[0] == "person"

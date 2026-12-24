@@ -43,11 +43,17 @@ def test_dependency_fix_in_the_harness_repo_cannot_touch_gate_code(path):
 
 
 @pytest.mark.parametrize("path", [
-    "harness/requirements.txt", "harness/requirements-dev.in", "harness/github/advisory-watch/requirements.txt",
+    "harness/requirements-dev.in", "harness/github/advisory-watch/requirements.txt",
     "fixture-app/src/App/App.csproj", "fixture-app/Directory.Packages.props", "fixture-app/web/package-lock.json",
 ])
 def test_dependency_fix_in_the_harness_repo_may_change_dependency_files(path):
     assert AP.allowed("dependency-fix", path, harness_repo=True)
+
+
+@pytest.mark.parametrize("path", ["harness/requirements.txt", "harness/requirements-dev.txt"])
+def test_the_harness_own_requirements_are_agent_locked(path):
+    # Round 13, I4: they decide what the Group 2 venvs install; a person changes them.
+    assert not AP.allowed("dependency-fix", path, harness_repo=True)
 
 
 def test_dependency_fix_in_a_product_repo_is_unchanged():

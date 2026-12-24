@@ -167,6 +167,7 @@ merges it. The gate runs these checks:
 - `PR-06-SEC` Security tests
 - `PR-07` Azure infrastructure settings
 - `PR-07-BASICAUTH` Basic-auth publishing on web apps
+- `PR-07-DOCKER` Container files
 - `PR-09` .NET SDK version
 - `WF-01` Security gate wiring
 - `WF-02` Workflow hygiene
@@ -261,6 +262,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/integrity/**`
 - `harness/config/integrity.yml`
 - `harness/lib/harnesslib/prclass.py`
+- `harness/lib/harnesslib/unicodeclass.py`
 - `harness/lib/harnesslib/ghread.py`
 - `harness/lib/harnesslib/__init__.py`
 - `harness/lib/harnesslib/wfregistry.py`
@@ -268,6 +270,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/config/companion-calls.d/**`
 - `harness/config/egress.yml`
 - `harness/config/agent-seccomp.json`
+- `harness/requirements*.txt`
 - `harness/validate/sentinel/**`
 - `harness/validate/plants/**`
 - `harness/validate/release-suite.sh`

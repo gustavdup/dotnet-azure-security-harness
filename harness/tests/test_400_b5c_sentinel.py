@@ -54,7 +54,8 @@ def event(author="alice", head_sha=HEAD, number=7):
 def gh_for(*, label_on=True, labeled_at="2026-12-24T10:05:00Z", actor="bob", actor_type="User", role="write",
            runs=("2026-12-24T10:00:00Z",), commit_author="alice"):
     gh = FakeGh()
-    gh.routes[f"/repos/{REPO}/pulls/7/commits"] = [{"sha": "1" * 40, "author": {"login": commit_author},
+    # GitHub's list holds the head commit (prclass.commits checks it).
+    gh.routes[f"/repos/{REPO}/pulls/7/commits"] = [{"sha": HEAD, "author": {"login": commit_author},
                                                     "committer": {"login": "web-flow"}}]
     gh.routes[f"/repos/{REPO}/rules/branches/fix/thing"] = [{"type": "deletion"}]
     gh.routes[f"/repos/{REPO}/issues/7/labels"] = [{"name": LABEL}] if label_on else [{"name": "other"}]

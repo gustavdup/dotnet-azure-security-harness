@@ -238,7 +238,7 @@ def test_the_docs_no_longer_say_a_same_repo_pull_request_is_a_person():
 
 # ================================================================ SEC10-6: requirements files
 
-REQ = "harness/requirements.txt"
+REQ = "harness/github/advisory-watch/requirements.txt"   # harness/requirements*.txt are agent-locked (round 13, I4)
 H1, H2, H3 = "ab" * 32, "cd" * 32, "ef" * 32
 BASE_REQ = ("#\n# pip-compile output\n#\ncertifi==2026.11.20 \\\n    --hash=sha256:" + H1 + " \\\n    --hash=sha256:" + H2
             + "\n    # via requests\npyyaml==6.0.5 \\\n    --hash=sha256:" + H3 + "\n    # via -r requirements.in\n")
@@ -279,7 +279,7 @@ def test_a_go_ahead_category_may_add_a_hash_pinned_package_but_never_an_index(tm
     assert "option line" in texts(out)
 
 
-@pytest.mark.parametrize("rel", ["harness/requirements-dev.txt", "harness/github/advisory-watch/requirements.txt",
+@pytest.mark.parametrize("rel", ["harness/github/advisory-watch/requirements-dev.txt", "harness/requirements.in",
                                  "src/tools/requirements/base.txt", "constraints.txt"])
 def test_every_requirements_file_is_read(tmp_path, rel):
     out = _dep(tmp_path, "--extra-index-url https://packages.example.net/simple\n" + BASE_REQ, rel=rel)

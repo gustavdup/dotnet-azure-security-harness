@@ -21,6 +21,7 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/config/workflow-rules.d/**
   - harness/config/companion-calls.d/**
   - harness/lib/harnesslib/prclass.py
+  - harness/lib/harnesslib/unicodeclass.py
   - harness/lib/harnesslib/wfregistry.py
   # the rest of the base code the lock and the light job import (a test derives the closure)
   - harness/lib/harnesslib/ghread.py
@@ -46,6 +47,9 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/lib/harnesslib/scanholds.py
   - harness/config/scan-holds.yml
   - .harness/baseline.toml
+  # what the lock, light, sentinel and pin-check venvs install (round 13, I4); every harness/requirements*.txt
+  - harness/requirements.txt
+  - harness/requirements-dev.txt
 new_fragment_paths:    # a person's pull request may ADD files here without the label (listed in the lock's table)
   - harness/validate/plants/manifest.d/*.yml
   - harness/validate/plants/*.py

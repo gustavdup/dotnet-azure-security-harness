@@ -884,7 +884,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                 if sev not in ("high", "critical"):
                     continue
                 inst = a.get("most_recent_instance") or {}
-                until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
+                # r13 I2: a core hold (scanholds.Windows) also reads the alert's own creation date.
+                if hasattr(scan_windows, "alert_until"):
+                    until = scan_windows.alert_until(a, today)
+                else:
+                    until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
                 if until:
                     held.setdefault(until, []).append(f"#{a.get('number')}"
                                                       + (" overdue" if (now - _parse_ts(a["created_at"])).days > days[sev] else ""))

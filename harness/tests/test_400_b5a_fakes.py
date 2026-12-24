@@ -55,8 +55,16 @@ def commit(sha="1" * 40, author="alice", committer="web-flow", verified=True):
             "commit": {"verification": {"verified": verified, "reason": "valid" if verified else "unsigned"}}}
 
 
+def at_head(commits: list, head: str = HEAD) -> list:
+    """GitHub's pulls/{n}/commits always holds the head commit (prclass.commits checks it, review of
+    #345 S2): the fake's last commit is the event's head unless one already is."""
+    if not isinstance(commits, list) or not commits or any((c or {}).get("sha") == head for c in commits):
+        return commits
+    return [*commits[:-1], {**commits[-1], "sha": head}]
+
+
 def commits_route(gh: FakeGh, commits: list, number=7, repo=REPO):
-    gh.routes[f"/repos/{repo}/pulls/{number}/commits"] = commits
+    gh.routes[f"/repos/{repo}/pulls/{number}/commits"] = at_head(commits)
 
 
 def rules_route(gh: FakeGh, ref: str, protected: bool, repo=REPO):
