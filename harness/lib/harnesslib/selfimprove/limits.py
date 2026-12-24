@@ -51,7 +51,8 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
             in_flight.add(("issue", int(issue["number"])))
         recs = ghfacts.records(gh, repo, int(issue["number"]), writers)
         for r in recs:
-            if r.kind == "start" and r.fields.get("by") == "policy":
+            # An edited start (R2) counts as automatic: an edit never lowers a counter.
+            if r.kind == "start" and (r.fields.get("by") == "policy" or r.edited):
                 c.auto_starts_today += r.at >= day
                 c.auto_starts_week += r.at >= week
         c.spend_today_usd += ghfacts.usage_of(recs, since=day).usd

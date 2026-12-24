@@ -575,7 +575,7 @@ def _started(gh, repo: str, n: int, labels: list) -> bool:
     if names.LABEL_WORKING in labels:
         return True
     from . import ghfacts
-    return any(r.kind in ghfacts.WORK_START_KINDS for r in ghfacts.records(gh, repo, n))
+    return any(r.kind in ghfacts.WORK_START_KINDS or r.edited for r in ghfacts.records(gh, repo, n))   # edited: started (R2)
 
 
 def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> int:
