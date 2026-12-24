@@ -393,7 +393,10 @@ missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-ga
 adds or changes a workflow that has no finished green or skipped run of its own on the head commit,
 SEC6-3), `record_edited` (a harness record comment on the issue was edited after the harness wrote it;
 the stop names each comment, see section 7, "Edited harness comments are not trusted"; no label lifts
-it), `record_missing` (the label timeline shows a record comment that was deleted; the same). What a person does next: raise a limit with a raise label, give a new
+it), `record_missing` (the label timeline shows a record comment that was deleted, or a work record has
+no start before it; the same). Labels never lift a stop: every step that moves a task on checks the stop
+record first and otherwise refuses with `not_started` or `working_label_not_harness` (section 7, "The
+records decide, labels are never authority"; a `misuse` row `not_working` when the labels say working). What a person does next: raise a limit with a raise label, give a new
 go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
@@ -609,7 +612,10 @@ quarantined test only.
   the comments API keeps no trace of it, but the label timeline (which nobody can edit or delete) does.
   When the harness put `harness-needs-human` on and no harness login took it off since, a stop record
   from that time must be there; and the harness puts `harness-working` on once for each start or resume
-  record. Either one failing stops the task with `record_missing` (handled as `record_edited`). The
+  record. A resume, attempt, review, ready, confirm or done record with no start record before it also
+  means a start was deleted (a stranded-run recovery writes a stop and a resume while `harness-working`
+  stays on, so the label count alone would miss it). Any of these stops the task with `record_missing`
+  (handled as `record_edited`), and the counts never start again from zero. The
   harness writes each stop, start and resume record before the label that goes with it, so a write that
   fails between the two never looks like a deleted record. Every usage record carries the running
   totals of spend and minutes (`cum=`, `cmin=`) and every review record its round, and each stop and
@@ -617,6 +623,22 @@ quarantined test only.
   nothing a later record (or the label rules) can show; only usage written after the newest stop or
   resume can be lost by deleting it. The push job refuses a `harness-working` label that someone other
   than the harness put on, and says so once on the issue.
+- **The records decide, labels are never authority.** Anyone with Triage access can take a label off or
+  put one on, so no label moves a task on. A task's state comes from its records: a stop in effect (the
+  newest stop with no start, resume or re-plan after it) is needs-human whatever the labels say, and work
+  is going on only when the newest start, resume, stop or re-plan record is a start or resume. Every step
+  that moves a task on (the judge, apply-review, marking ready, done, the push, the code role, the
+  cloud-agent hand-off and its run approval) first asks one check, `advance_refusal`, and does nothing
+  while it gives a reason: `record_edited`, `record_unverified` or `record_missing` (above); the reason
+  of the stop in effect (a stop is lifted only by a start, resume or re-plan record, which the harness
+  writes only for a person allowed to give the go-ahead, raise the limit or ask for `/replan`);
+  `not_started` (nothing started since the last re-plan: a re-plan clears a stop but is no permission to
+  work); or `working_label_not_harness` (`harness-working` was put on by someone other than the
+  harness). A refusal writes no comment and no stop; when the labels say working it writes a `misuse`
+  row with reason `not_working` (an SI-2 alert). The review's usage is still recorded. The labels can
+  only hold a task back: a `harness-needs-human` label a person adds stops work, while taking
+  `harness-working` off a running task neither frees a slot in the open agent work count nor starts it
+  a second time, and `/replan` waits until the work ends.
 - **Which logins count as the harness.** Records and labels count only from a harness identity: the
   workflow token's `github-actions[bot]` and the harness App's bot login (`HARNESS_SI_WRITER_LOGINS`).
   `github-actions[bot]` is also the identity of any workflow run's job token, so a write collaborator
