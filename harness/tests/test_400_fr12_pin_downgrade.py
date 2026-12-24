@@ -283,6 +283,41 @@ def test_s5_a_decoy_gate_and_tag_or_branch_calls_are_refused():
         assert code == 1 and "not a release commit" in text(lines), (ref, lines)
 
 
+def test_g_the_old_gate_through_a_wrapper_repo_with_a_decoy_or_a_skipped_call_is_refused():
+    # PoC G: pr-gate.yml calls a wrapper in another repository (which calls the old gate), and a decoy
+    # calls the new gate on workflow_dispatch. PoC G2: the new gate's call stays, skipped by if: false.
+    import re
+    base = callers(B5, "4.0.0-beta.5")
+    wrap = "uses: someuser/ci-wrap/.github/workflows/g.yml@" + "e" * 40 + "\n"
+    g = re.sub(r"uses: %s/\.github/workflows/pr-gate\.yml@\S+ # \S+\n    with:\n      settings-dir: \.harness\n"
+               r"      draft-quick-checks: true[^\n]*\n" % re.escape(SRC), wrap, base[".github/workflows/pr-gate.yml"])
+    assert "ci-wrap" in g
+    decoy = dict(base)
+    decoy[".github/workflows/pr-gate.yml"] = g
+    decoy[".github/workflows/0.yml"] = ("on: workflow_dispatch\npermissions: {}\njobs:\n  harness:\n"
+                                        f"    uses: {SRC}/.github/workflows/pr-gate.yml@{B5} # v4.0.0-beta.5\n")
+    skipped = dict(base)
+    skipped[".github/workflows/pr-gate.yml"] = g.replace("\n  verdict:\n", f"\n  keep:\n    if: false\n    uses: {SRC}/.github/"
+                                                         f"workflows/pr-gate.yml@{B5} # v4.0.0-beta.5\n\n  verdict:\n", 1)
+    for head in (decoy, skipped):
+        for drop_caller in (False, True):
+            h = {k: v for k, v in head.items() if not (drop_caller and k == PCF)}
+            code, lines = run(h, ev=event(), **ROLLBACK)
+            assert code == 1 and "no longer does" in text(lines), lines
+
+
+def test_m1_staged_padding_then_a_deleted_caller_is_refused():
+    # PoC stage 1: a first pull request adds only 1,000 padding files and a decoy (it may merge); the next
+    # deletes pin-check.yml. With git trees the default branch's caller is still seen, so the second fails.
+    pad = [{"path": f"{i:04d}.txt", "type": "blob", "mode": "100644", "sha": "x"} for i in range(1000)]
+    base = callers(B5, "4.0.0-beta.5")
+    head = {k: v for k, v in base.items() if k != PCF}
+    gh = gh_for(head, base)
+    gh.extra = {BASE: pad, MERGE: pad}
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 1 and "no workflow calls" in text(lines), lines
+
+
 def test_s6_a_branch_that_only_lags_behind_the_default_branch_passes():
     # The head commit still has beta.4 (the default branch moved on), but the merge commit, which the gate
     # runs on, has the default branch's beta.5: no downgrade.

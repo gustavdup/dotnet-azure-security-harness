@@ -78,8 +78,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
     (upgrade step 12).
   - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
     this release on (an older release's gate cannot know the rule, which is why the pin check exists).
-  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). Approve, then re-run the pin check (the gate: push or
-    close and reopen). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
+  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). Approve, then re-run the failed pin check (a new push
+    needs a new approval). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
     older gate refuses its `pull_request_target`). A pin that is no release is never excused.
     `repo-baseline` now creates that label in every repo (the harness's own labels, besides the
     self-improvement ones).
@@ -456,6 +456,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
    safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
+   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
+   then `plan --apply`, or add the label by hand.
 12. After the pull request of step 11 is merged, make the pin check required: add
    `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
    `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
@@ -463,9 +466,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    never reports and a required check would hold every pull request. In a public repo first allow
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
-   caller does. The same `plan --apply` creates the label `harness-pin-rollback`. To keep GH-BASELINE
-   green from the bump on (it requires that label from beta.5), run `repo-baseline plan --apply` from the
-   new release's clone once before the pull request of step 11 is merged: it creates the label.
+   caller does.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

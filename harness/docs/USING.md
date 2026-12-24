@@ -1887,6 +1887,9 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
    safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
+   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
+   then `plan --apply`, or add the label by hand.
 12. After the pull request of step 11 is merged, make the pin check required: add
    `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
    `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
@@ -1894,9 +1897,7 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    never reports and a required check would hold every pull request. In a public repo first allow
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
-   caller does. The same `plan --apply` creates the label `harness-pin-rollback`. To keep GH-BASELINE
-   green from the bump on (it requires that label from beta.5), run `repo-baseline plan --apply` from the
-   new release's clone once before the pull request of step 11 is merged: it creates the label.
+   caller does.
 
 ### Beta releases (opt in)
 
