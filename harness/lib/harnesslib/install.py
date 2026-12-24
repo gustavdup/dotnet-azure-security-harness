@@ -15,8 +15,10 @@ in harness/templates/caller/ it writes `<repo-dir>/.github/workflows/<name>.yml`
   from that release; elsewhere the tag is read from GitHub. A version without a tag is refused.
 - A caller the repo does not have yet is copied from the template (`self-improve.yml` only with
   --self-improve); its `branches: [...] # your default branch` lines take the branch the repo's
-  other callers already name. A caller the repo has is only re-pinned: the rest of the file is the
-  team's, and the command says when it differs from the new template so you can compare.
+  other callers already name. A caller the repo has is re-pinned, and in a caller of the gate the
+  `verdict` job is written as the release's template has it (WF-01 and the pin check accept only that
+  job, so a team edit there has no use; review r13 C1). The rest of the file is the team's, and the
+  command says when it differs from the new template so you can compare.
 - A `uses:` line that names another harness repo is left alone and reported (`other`), unless that
   repo is given with --replace-source (for example after the harness repo was renamed or moved). When
   no caller calls this harness and at least one calls another, nothing is written and the run is
@@ -278,6 +280,87 @@ def _add_parts(name: str, text: str, home: Path, src: str, sha: str, version: st
     return text
 
 
+_JOBS = re.compile(r"^jobs:[ \t]*(?:#.*)?$")
+VERDICT_JOB = "verdict"
+
+
+def _job_blocks(lines: list) -> tuple:
+    """(job indent, {job id: (first line, end line)}) of the top-level `jobs:` block of a workflow's lines
+    (line ends stripped); (0, {}) when there is no plain `jobs:` block. A job runs up to the next job or
+    top-level key; blank lines and comments at or left of the job indent at its end (the next job's
+    heading comments) are left out. A job id seen twice, or a heading that is not a plain `id:`, maps to None."""
+    start = next((i for i, ln in enumerate(lines) if _JOBS.match(ln)), None)
+    if start is None:
+        return 0, {}
+    ind, heads, stop = 0, [], len(lines)
+
+    def lead(ln: str) -> int:
+        return len(ln) - len(ln.lstrip(" "))
+    for i in range(start + 1, len(lines)):
+        ln = lines[i]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        if lead(ln) == 0:
+            stop = i
+            break
+        ind = ind or lead(ln)
+        if lead(ln) < ind:
+            return 0, {}
+        if lead(ln) == ind:
+            m = re.match(r"^ *([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$", ln)
+            heads.append((i, m.group(1) if m else ""))
+    blocks: dict = {}
+    for n, (first, name) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else stop
+        while end - 1 > first and (not lines[end - 1].strip()
+                                   or (lines[end - 1].lstrip().startswith("#") and lead(lines[end - 1]) <= ind)):
+            end -= 1
+        blocks[name] = None if name in blocks or not name else (first, end)
+    return ind, blocks
+
+
+def set_verdict(rel: str, text: str, template: str) -> tuple:
+    """(new text, changed) with the caller's `verdict` job replaced by the template's, as text (the
+    template's comments come with it; the rest of the file is kept byte for byte). Unchanged when the job
+    already reads as the template's. Refused when the job cannot be found as one plain block, or the
+    result does not read as the template's job: then nothing is guessed."""
+    import yaml
+    try:
+        want = ((yaml.safe_load(template) or {}).get("jobs") or {}).get(VERDICT_JOB)
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        return text, False
+    if not isinstance(want, dict) or not isinstance(doc, dict):
+        return text, False
+    jobs = doc.get("jobs") or {}
+    if jobs.get(VERDICT_JOB) == want:
+        return text, False
+    hint = (f"copy the `{VERDICT_JOB}` job of harness/templates/caller/pr-gate.yml over yours by hand (WF-01 and the "
+            "pin check accept only that job), commit, and run again. Nothing was written")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    ind, blocks = _job_blocks(lines)
+    t_lines = template.replace("\r\n", "\n").split("\n")
+    t_ind, t_blocks = _job_blocks(t_lines)
+    have, tb = blocks.get(VERDICT_JOB), t_blocks.get(VERDICT_JOB)
+    if not have or not tb or ind < t_ind:
+        raise Refused(f"{rel}: the `{VERDICT_JOB}` job was not found as one plain job block; {hint}")
+    pad = " " * (ind - t_ind)
+    body = [(pad + ln) if ln.strip() else ln for ln in t_lines[tb[0]:tb[1]]]
+    new_lines = lines[:have[0]] + body + lines[have[1]:]
+    new = nl.join(new_lines)
+    try:
+        got = yaml.safe_load(new) or {}
+    except yaml.YAMLError:
+        got = {}
+    gj = got.get("jobs") if isinstance(got, dict) else None
+    if not isinstance(gj, dict) or gj.get(VERDICT_JOB) != want or \
+            {k: v for k, v in gj.items() if k != VERDICT_JOB} != {k: v for k, v in jobs.items() if k != VERDICT_JOB} or \
+            {k: v for k, v in got.items() if k != "jobs"} != {k: v for k, v in doc.items() if k != "jobs"}:
+        raise Refused(f"{rel}: the `{VERDICT_JOB}` job could not be written as the template's; {hint}")
+    return new, True
+
+
 def _gate_job_refusal(rel: str, text: str, src: str, movable: set = frozenset()) -> str:
     """'' or why a caller that calls the gate cannot be re-pinned as is: the job that calls pr-gate.yml
     must be named `harness`, the job the release's verdict jobs read (review of #330, N2; the pin
@@ -402,6 +485,19 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.lines.append(f"other  {rel}: calls {', '.join(sorted(set(foreign)))} (not changed)")
         return new
 
+    gate_tpl = next((_tpl(t) for t in templates if t.name == "pr-gate.yml"), "")
+
+    def _gate_verdict(target: Path, text: str) -> str:
+        """A caller of this harness's gate gets the release template's verdict job (review r13 C1)."""
+        if not gate_tpl or not any(m.group("wf") == "pr-gate.yml" and m.group("src").lower() == src.lower()
+                                   for m in _pins(text, workflows)):
+            return text
+        new, changed = set_verdict(_rel(target, repo), text, gate_tpl)
+        if changed:
+            out.writes[target] = new
+            out.lines.append(f"verdict {_rel(target, repo)}: the verdict job written as the v{version} template has it")
+        return new
+
     for t in templates:
         target = wf_dir / t.name
         rel = _rel(target, repo)
@@ -432,6 +528,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if why:
             raise Refused(why)
         new = repin(target, old)
+        new = _gate_verdict(target, new)
         added = _add_parts(t.name, new, home, src, sha, version, workflows)
         if added != new:
             out.writes[target] = new = added
@@ -446,6 +543,7 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if why:
             raise Refused(why)
         new = repin(wf_dir / name, old)
+        new = _gate_verdict(wf_dir / name, new)
         if any(m.group("wf") in optional_wfs for m in _pins(new, workflows)):
             for t in templates:
                 if t.name in OPTIONAL:

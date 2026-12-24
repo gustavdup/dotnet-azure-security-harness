@@ -124,6 +124,9 @@ CHECKS: dict[str, tuple] = {
                        _a("--run", action="store_true", help="start the hosts and write the result")]),
     "licences": ("harnesslib.licences", "main", "N3", "PR-11: licences from the build's SBOM",
                  [_a("--check", default="PR-11", choices=("PR-11",)), _a("--sbom-out", default="")]),
+    "container-scan": ("harnesslib.containerscan", "main", "C2", "PR-07-DOCKER: Dockerfiles (Checkov) and compose files",
+                       [_a("--list", default="", help="write the Dockerfiles to scan here, one a line, and stop"),
+                        _a("--report", default="", help="Checkov's dockerfile report (JSON)")]),
     "agents-md": ("harnesslib.agentsmd", "main", "I1", "write or check the generated block in AGENTS.md",
                   [_a("--write", action="store_true"), _a("--check", action="store_true")]),
 }

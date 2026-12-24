@@ -7,7 +7,7 @@
 # The harness never merges or approves a pull request; a person always reviews and merges.
 version: 1
 enabled: false
-provider: copilot               # copilot | claude | claude-subscription | foundry (default for every role)
+provider: claude-subscription   # claude-subscription | claude | copilot | foundry (default for every role)
 code_engine: runner             # runner | cloud-agent (cloud-agent: provider copilot only)
 start: never                    # never for the first week; then low-risk. never | low-risk | always
 roles:

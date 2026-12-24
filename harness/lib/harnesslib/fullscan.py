@@ -44,7 +44,7 @@ AREAS = {
     "Dependencies": ("PR-01", "PR-01-MED"),
     "Code": ("PR-02-HX", "PR-05", "PR-02", "PR-01-CA", "HX-SHELLCHECK"),
     "Tests": ("PR-06-SEC",),
-    "Infrastructure": ("PR-07", "PR-07-BASICAUTH"),
+    "Infrastructure": ("PR-07", "PR-07-BASICAUTH", "PR-07-DOCKER"),
     "Pipeline and exceptions": ("HX-SUPPRESS", "WF-01", "PR-09"),
 }
 EXPECTED = tuple(c for checks in AREAS.values() for c in checks)
@@ -55,7 +55,7 @@ AREA_OF = {c: a for a, checks in AREAS.items() for c in checks}
 # Severity of a finding when its scanner gives none.
 DEFAULT_SEVERITY = {"PR-04-KEYS": "critical", "PR-02-HX": "high", "PR-05": "high", "PR-06-SEC": "high",
                     "HX-SUPPRESS": "high", "PR-01": "high", "PR-01-MED": "medium", "PR-01-CA": "medium", "PR-02": "medium",
-                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "WF-01": "medium", "PR-09": "low",
+                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "PR-07-DOCKER": "medium", "WF-01": "medium", "PR-09": "low",
                     "HX-SHELLCHECK": "medium"}
 SEMGREP_SEVERITY = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 ROTATE_NOW = "Rotate now, then remove from code"

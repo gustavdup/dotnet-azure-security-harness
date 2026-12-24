@@ -338,7 +338,7 @@ def load(repo_file: Path | None = None, central_file: Path | None = None, today:
         raise PolicyError("self-improve settings: roles.code.engine cloud-agent needs provider copilot"
                           " (the Copilot cloud agent runs on GitHub with Copilot; claude, claude-subscription and foundry use code_engine runner)")
     return Settings(
-        enabled=bool(m.get("enabled", False)), provider=m.get("provider", "copilot"), code_engine=m.get("code_engine", "runner"),
+        enabled=bool(m.get("enabled", False)), provider=m.get("provider", "claude-subscription"), code_engine=m.get("code_engine", "runner"),
         start=m.get("start", "low-risk"), roles=m.get("roles") or {}, categories=m.get("categories") or {},
         per_issue=m["per_issue"], limits=m["limits"], go_ahead_by=tuple(m.get("go_ahead_by") or ()),
         handoff_to=tuple(m.get("handoff_to") or ()), data=m.get("data") or {},

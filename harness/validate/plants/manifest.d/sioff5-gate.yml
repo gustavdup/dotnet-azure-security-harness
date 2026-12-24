@@ -1,0 +1,14 @@
+# 4.0.0-beta.5 SI-off PR-5: PR-07-DOCKER on Dockerfiles and compose files (C2) (sioff5_gate.py).
+suites:
+  sioff5-gate:
+    script: sioff5_gate.py
+    scenarios:
+      - 'sioff5 docker: compose privileged with the Docker socket'
+      - 'sioff5 docker: compose on the host network'
+      - 'sioff5 docker: Dockerfile Checkov finding'
+      - 'sioff5 docker: Dockerfile Checkov does not scan'
+      - 'sioff5 docker: unlisted in rollout.yml warns then blocks'
+      - 'sioff5 docker: Containerfile and lower-case dockerfile hidden by name'
+      - 'sioff5 docker: compose privileged behind a YAML merge key'
+      - 'sioff5 docker: compose file under another name'
+      - 'control: sioff5 docker clean Dockerfile and compose file'

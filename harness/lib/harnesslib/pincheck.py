@@ -234,7 +234,9 @@ def gate_caller_problems(head: dict[str, str], base: dict[str, str], source: str
             keys = sorted(k for k in set(want) | set(have if isinstance(have, dict) else {})
                           if not isinstance(have, dict) or want.get(k) != have.get(k))
             out.append(guards._P("wf-verdict-template", path, f"{path}: the `verdict` job differs from the release "
-                                 f"template ({TEMPLATE} at {sha[:12]}) in: {', '.join(map(str, keys))}"))
+                                 f"template ({TEMPLATE} at {sha[:12]}) in: {', '.join(map(str, keys))}; run install-callers "
+                                 "--version X --apply (X: that release) on this pull request's branch and push (a Dependabot "
+                                 "pin bump moves only the pin, so fix it there before it merges)"))
     return out
 
 
