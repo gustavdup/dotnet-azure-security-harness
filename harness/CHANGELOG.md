@@ -158,26 +158,6 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **An added Dependabot entry with its job passes the harness's own tests**: `test_updates.py` and
   `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
   a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
-- **Round 11 release review fixes** (FIX11):
-  - `harness/bin/req-check.sh` no longer has a ShellCheck finding (SC2020) that counted as new against
-    `main`, so the release pull request's HX-SHELLCHECK is not blocked (0 new against beta.4).
-  - Full security scan: a binary too large to scan for secrets now fails the run, is named under "Not
-    checked" ("secrets in large binaries") and is no longer a count in the headline, as README says. A
-    secret found only in a UTF-8 copy of a file in the current tree (UTF-16 with a name that is not a
-    text or source extension, or a NUL-stripped binary) is shown as still in the current code (rotate
-    now), no longer as history only.
-  - The upgrade list from beta.4 is the same in this file and in USING section 11 (a test keeps them
-    equal). It gains a step before the bump that lists the UTF-16 and unreadable files the gate now reads,
-    the `install-hooks.sh` re-run for the new pre-commit hook and the Issues tables redeploy; the
-    `agents-md` step uses `HARNESS_REPO_ROOT` (run as written before, it checked the harness clone, not the
-    product repo); the dashboard step no longer tells you to redeploy `estate-dashboard` (refused on an
-    installed estate; `--replace` throws away the team's edits). The `agent_instructions_stale` fix hint,
-    USING, SETUP-GUIDE 1.15 step 7 and TO-CONFIGURE give the `HARNESS_REPO_ROOT` form too.
-  - Harness repo only: the selftest job pulls the pinned Gitleaks image from the ghcr.io mirror, and the
-    Docker tests run it with `--pull never` (skipped when the image is not there; a Gitleaks run that
-    fails is a failed test, never a missing report). The job's limit is 40 minutes (it took 18 to 23 of 30).
-  - Harness repo only: the agent guard hook and the generated agent instructions list the harness repo's
-    Dockerfile and Containerfile lock, which HX-BOTPR already applied.
 
 ### Breaking changes
 
@@ -202,6 +182,26 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Since beta.4
 
+- **Round 11 release review fixes** (FIX11):
+  - `harness/bin/req-check.sh` no longer has a ShellCheck finding (SC2020) that counted as new against
+    `main`, so the release pull request's HX-SHELLCHECK is not blocked (0 new against beta.4).
+  - Full security scan: a binary too large to scan for secrets now fails the run, is named under "Not
+    checked" ("secrets in large binaries") and is no longer a count in the headline, as README says. A
+    secret found only in a UTF-8 copy of a file in the current tree (UTF-16 with a name that is not a
+    text or source extension, or a NUL-stripped binary) is shown as still in the current code (rotate
+    now), no longer as history only.
+  - The upgrade list from beta.4 is the same in this file and in USING section 11 (a test keeps them
+    equal). It gains a step before the bump that lists the UTF-16 and unreadable files the gate now reads,
+    the `install-hooks.sh` re-run for the new pre-commit hook and the Issues tables redeploy; the
+    `agents-md` step uses `HARNESS_REPO_ROOT` (run as written before, it checked the harness clone, not the
+    product repo); the dashboard step no longer tells you to redeploy `estate-dashboard` (refused on an
+    installed estate; `--replace` throws away the team's edits). The `agent_instructions_stale` fix hint,
+    USING, SETUP-GUIDE 1.15 step 7 and TO-CONFIGURE give the `HARNESS_REPO_ROOT` form too.
+  - Harness repo only: the selftest job pulls the pinned Gitleaks image from the ghcr.io mirror, and the
+    Docker tests run it with `--pull never` (skipped when the image is not there; a Gitleaks run that
+    fails is a failed test, never a missing report). The job's limit is 40 minutes (it took 18 to 23 of 30).
+  - Harness repo only: the agent guard hook and the generated agent instructions list the harness repo's
+    Dockerfile and Containerfile lock, which HX-BOTPR already applied.
 - **No test of the harness depends on the day it runs** (FIX10-1). HX-SELFTEST would have gone red in the
   harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
   that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set

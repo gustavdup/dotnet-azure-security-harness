@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -103,7 +104,8 @@ def test_the_scan_prep_command_of_step_1_changes_nothing_in_the_repo(tmp_path):
     t = tmp_path / "t"
     p = subprocess.run([sys.executable, "-m", "harnesslib", "scan-prep", "--dir", str(repo), "--scope-all",
                         "--copies-out", str(t / "copies"), "--attributes-out", str(t / "attrs"), "--manifest", str(t / "prep.json")],
-                       cwd=HARNESS / "lib", capture_output=True, text=True, timeout=120)
+                       cwd=HARNESS / "lib", capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "PYTHONPATH": str(HARNESS / "lib")})
     assert p.returncode == 0, p.stderr
     assert "old.sql is utf-16-le: scanned as UTF-8" in p.stdout and "file not scannable::bad.json" in p.stdout
     assert git("status", "--porcelain").stdout == "" and not (repo / ".git" / "info" / "attributes").exists()
