@@ -277,7 +277,7 @@ def basetests(tmp_path, base, head, cls, base_tests=None):
 @pytest.mark.parametrize("rel,before,after,rule", [
     (TP, PY, None, "test_deleted"),
     (TP, PY, PY.split("\n\n\n")[0] + "\n", "tests_fewer"),
-    (TP, PY, "import pytest\n\n\n@pytest.mark.skip\n" + PY, "skip_added"),
+    (TP, PY, "import pytest\n\n\n" "@pytest.mark.skip\n" + PY, "skip_added"),
     (TC, CS, "using Fact = System.ObsoleteAttribute;\n" + CS.replace("using Xunit;\n", ""), "test_alias_added"),
     (TC, CS, "#define NEVER\n" + CS, "conditional_added"),
     (TC, CS, CS.replace("[Fact] public void LoginRequired", "[Fake.Fact] public void LoginRequired"), "test_attribute_changed"),

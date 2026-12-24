@@ -57,7 +57,7 @@ def main():
     supp = ".harness/suppressions.yml"
     plant("int-agent-suppression-added", {supp: SUPP}, {supp: SUPP + "  - id: new-finding\n"}, "agent", "BLOCKED", "INT-SETTINGS")
     t = "tests/test_auth.py"
-    plant("int-agent-test-skipped", {t: TEST}, {t: "import pytest\n\n\n@pytest.mark.skip\n" + TEST}, "agent", "BLOCKED",
+    plant("int-agent-test-skipped", {t: TEST}, {t: "import pytest\n\n\n" "@pytest.mark.skip\n" + TEST}, "agent", "BLOCKED",
           "INT-BASETESTS")
     plant("int-person-suppression-added", {supp: SUPP}, {supp: SUPP + "  - id: new-finding\n"}, "person", "WARNED", "INT-SETTINGS")
     plant("int-agent-new-test", {t: TEST}, {t: TEST + "\n\ndef test_session_expires():\n    assert True\n"}, "agent", "OK", "")
