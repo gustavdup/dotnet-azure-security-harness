@@ -51,6 +51,8 @@ RULES = (
     "window_added", "window_changed",
     # 4.0.0 beta.5 (FR12-1): what changes which tests the compiler or the runner sees, without a skip word
     "test_alias_added", "conditional_added", "test_attribute_changed", "test_build_changed",
+    # 4.0.0 beta.5 (B5D, INT-SETTINGS): the repo's ruleset floor in baseline.toml, and CODEOWNERS
+    "ruleset_floor_lowered", "codeowners_weaker",
 )
 
 # ---------------------------------------------------------------- reading
@@ -1204,12 +1206,200 @@ def _rule_agent_added(rel, base, head, out):
                                                     "changed or removed"))
 
 
+# ---------------------------------------------------------------- baseline.toml: the ruleset floor (B5D)
+
+
+def _toml_table(doc, key: str) -> dict:
+    v = doc.get(key) if isinstance(doc, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _owner_set(v) -> set:
+    """Code owners as GitHub reads them: `@` dropped, case ignored."""
+    return {str(x).strip().lstrip("@").lower() for x in (v if isinstance(v, list) else []) if str(x).strip().lstrip("@")}
+
+
+def _approvals(br: dict):
+    # repo-baseline's key is required_approvals; the ruleset API's name is read too
+    for k in ("required_approvals", "required_approving_review_count"):
+        if k in br:
+            return br[k]
+    return None
+
+
+def _bypass_items(doc, prefix: str = "") -> dict:
+    """Every key whose name holds `bypass`, anywhere in the file: dotted key -> value."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            key = f"{prefix}{k}"
+            if "bypass" in str(k).lower():
+                out[key] = v
+            if isinstance(v, (dict, list)):
+                out.update(_bypass_items(v, key + "."))
+    elif isinstance(doc, list):
+        for i, v in enumerate(doc):
+            out.update(_bypass_items(v, f"{prefix}{i}."))
+    return out
+
+
+def _more_bypass(old, new) -> bool:
+    """True when a bypass value lets more through: off to on, a list that gains an entry, a value set
+    where there was none, or any other changed value."""
+    if new is None or new is False or new == [] or new == {} or new == "":
+        return False
+    if old is None or old is False or old == [] or old == {} or old == "":
+        return True
+    if isinstance(old, list) and isinstance(new, list):
+        return bool(_items(new) and [x for x in _items(new) if x not in _items(old)])
+    return old != new
+
+
+def _rule_ruleset_floor(rel, base, head, out):
+    """A repo-baseline config (baseline.toml): fewer required status checks, fewer required approvals,
+    code-owner review turned off, a bypass added, or fewer recorded code owners. A key absent on both
+    sides is no finding; a key the head drops is a weakening (it falls back to a default the base did
+    not choose)."""
+    if _name(rel) != "baseline.toml" or base is None:
+        return
+    if head is None:
+        out.append(Weakening("ruleset_floor_lowered", rel, "baseline.toml deleted"))
+        return
+    try:
+        b = tomllib.loads(base)
+    except tomllib.TOMLDecodeError:
+        return      # the base is no repo-baseline config: nothing to hold the head to (baseline_added still reads it)
+    h = _toml(head, rel) or {}
+    bb, hb = _toml_table(b, "branch_ruleset"), _toml_table(h, "branch_ruleset")
+    if "required_status_checks" in bb:
+        old = [str(x) for x in (bb.get("required_status_checks") or [])]
+        new = hb.get("required_status_checks")
+        gone = [c for c in old if c not in [str(x) for x in (new if isinstance(new, list) else [])]]
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required_status_checks: {', '.join(gone)[:120]} removed"))
+    ba, ha = _approvals(bb), _approvals(hb)
+    if ba is not None:
+        if not isinstance(ha, int) or isinstance(ha, bool) or (isinstance(ba, int) and ha < ba):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required approvals: {ba} -> {ha}"))
+    if bb.get("require_code_owner_review") is True and hb.get("require_code_owner_review") is not True:
+        out.append(Weakening("ruleset_floor_lowered", rel, "require_code_owner_review turned off"))
+    bx, hx = _bypass_items(b), _bypass_items(h)
+    for key in sorted(hx):
+        if _more_bypass(bx.get(key), hx[key]):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{key}: a bypass added"))
+    for table in ("code_owners", "codeowners"):
+        bt, ht = _toml_table(b, table), _toml_table(h, table)
+        if "owners" not in bt and "owners" not in ht:
+            continue
+        gone = _owner_set(bt.get("owners")) - _owner_set(ht.get("owners"))
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] owners: {', '.join(sorted(gone))[:120]} removed"))
+        if "single_owner_fallback" in ht and "bypass" in str(ht.get("single_owner_fallback")).lower() \
+                and "bypass" not in str(bt.get("single_owner_fallback") or "").lower():
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] single_owner_fallback: a bypass chosen"))
+
+
+# ---------------------------------------------------------------- CODEOWNERS (B5D)
+
+# GitHub reads the first of these that exists.
+CODEOWNERS_FILES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+
+
+def is_codeowners(rel: str) -> bool:
+    return (agentpaths.norm(rel) or "") in {p.lower() for p in CODEOWNERS_FILES}
+
+
+def codeowners_lines(text: str | None) -> dict:
+    """pattern -> owners (a set, `@` dropped, lower case) of a CODEOWNERS file. A comment starts at `#`
+    at the start of a line or after a space (`\\#` is a literal #). A pattern written twice keeps its
+    last line, as GitHub does (the last matching line wins)."""
+    out: dict = {}
+    for raw in (text or "").splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).strip()
+        if not line:
+            continue
+        parts = line.split()
+        out[parts[0]] = _owner_set(parts[1:])
+    return out
+
+
+def _rule_codeowners(rel, base, head, out):
+    """CODEOWNERS: a line removed (a pattern's text lost, which is also how a pattern is narrowed), an
+    owner removed from a line, or a line added with no owner (it un-owns every path it matches, because
+    the last matching line wins)."""
+    if not is_codeowners(rel) or base is None:
+        return
+    if head is None:
+        out.append(Weakening("codeowners_weaker", rel, "CODEOWNERS deleted"))
+        return
+    b, h = codeowners_lines(base), codeowners_lines(head)
+    gone = [p for p in b if p not in h]
+    if gone:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) removed: {', '.join(gone)[:150]}"))
+    fewer = [f"{p} (-{', '.join(sorted(b[p] - h[p]))})" for p in b if p in h and b[p] - h[p]]
+    if fewer:
+        out.append(Weakening("codeowners_weaker", rel, f"owner(s) removed: {'; '.join(fewer)[:150]}"))
+    unowned = [p for p in h if p not in b and not h[p]]
+    if unowned:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) with no owner added: {', '.join(unowned)[:150]}"))
+
+
+def _codeowners_shadowed(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """A CODEOWNERS added where GitHub looks first, while the base has one where it looks later: the
+    new file replaces the old one whole, so it is judged against it."""
+    for i, rel in enumerate(CODEOWNERS_FILES):
+        if rel not in changed or _text(base_root, rel) is not None:
+            continue
+        head = _text(head_root, rel)
+        if head is None:
+            continue
+        for later in CODEOWNERS_FILES[i + 1:]:
+            old = _text(base_root, later)
+            if old is not None:
+                tmp: list = []
+                _rule_codeowners(later, old, head, tmp)
+                for w in tmp:
+                    out.append(Weakening("codeowners_weaker", rel, f"replaces {later}: {w.detail}"[:200]))
+                break
+        break
+
+
+# ---------------------------------------------------------------- what the rules read (B5D)
+
+
+def rule_covers(rel: str) -> bool:
+    """True when a structural rule of this module reads the file (INT-SETTINGS: a changed settings file
+    no rule reads needs a person). The catch-all rules (inline suppression markers in any file, a Python
+    name defined twice) do not count: they read every file, and prove nothing about a settings file."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return False
+    n = _name(rel)
+    return bool(
+        _exception_file_rule(rel)
+        or n in ("guard.yml", "checks.yml", "locked-rules.yml", "rollout.yml", "updates.yml", "app.yml", "baseline.toml")
+        or p == agentpaths.POLICY_FILE
+        or _is_plant_manifest(rel)
+        or _is_workflow_file(rel)
+        or p in (".github/dependabot.yml", ".github/dependabot.yaml")
+        or n == "gitleaks.toml" or n.endswith(".gitleaks.toml")
+        or _is_rule_file(rel)
+        or _agent_added_file(p)
+        or is_codeowners(rel)
+    )
+
+
+def _agent_added_file(p: str) -> bool:
+    from . import agentadded
+    return p == agentadded.FILE_REL
+
+
 # ---------------------------------------------------------------- the detector
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
           _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added, _rule_net_tests,
-          _rule_test_build)
+          _rule_test_build, _rule_ruleset_floor, _rule_codeowners)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
@@ -1234,6 +1424,10 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
             total_h += ch
             if ch < cb:
                 fewer.append(rel)
+    try:
+        _codeowners_shadowed(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
+    except _Unreadable as exc:
+        out.append(Weakening("unreadable", "CODEOWNERS", str(exc)))
     # FR12-1: the tests discovered over the changed test files (a test path, or a .NET source that names
     # a test framework; a source scan of the base and the head) never fall in an agent change. The files
     # the change leaves alone are the same on both sides. The run itself is the stronger judge (PR-06).
