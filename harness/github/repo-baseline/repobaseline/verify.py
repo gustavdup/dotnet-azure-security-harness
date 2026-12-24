@@ -1027,10 +1027,14 @@ def integrity_ready(runner, base: str, branch: str, cfg: dict) -> tuple[dict | N
     """{check: its workflow is on the default branch} (MF1), or (None, why) when a file could not be read."""
     out: dict = {}
     for check, wf, needle in C.integrity_checks(cfg):
-        kind, text, why = read_text(runner, base, wf, branch)
-        if kind == "error":
-            return None, why
-        out[check] = kind == "ok" and needle in (text or "")
+        out[check] = False
+        for path in (wf, *C.WORKFLOW_ALIASES.get(wf, ())):
+            kind, text, why = read_text(runner, base, path, branch)
+            if kind == "error":
+                return None, why
+            if kind == "ok" and needle in (text or ""):
+                out[check] = True
+                break
     return out, ""
 
 

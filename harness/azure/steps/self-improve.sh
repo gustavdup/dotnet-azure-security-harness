@@ -155,7 +155,7 @@ si_switch_on() {  # all or nothing: refused for every repo when one is not ready
     # Q17 (B5E): the default branch's baseline.toml, for the code-owner count (cloud-agent needs two owners).
     local bl=() brc=0
     si_file_get "$r" .harness/baseline.toml "$d/baseline.toml" || brc=$?
-    case "$brc" in 0) bl=(--baseline "$d/baseline.toml") ;; 3) bl=(--baseline "") ;; esac
+    case "$brc" in 0) bl=(--baseline "$d/baseline.toml") ;; *) bl=(--baseline "") ;; esac  # unreadable: never a pass
     rc=0; why="$(si_py gate --settings "$d/self-improve.yml" ${bl[@]+"${bl[@]}"})" || rc=$?
     if [ "$rc" != 0 ]; then refuse "$r: $why"; continue; fi
     # The environment holds every self-improvement secret: only the default branch may use it (FX-R1a, SETUP-4).

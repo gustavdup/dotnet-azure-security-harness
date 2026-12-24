@@ -548,6 +548,11 @@ LOCK_CHECK = "Integrity files unchanged (base branch)"
 PIN_CHECK = "Pin not older than the base"
 
 
+# Open core (design-for-upstream rule 4): the add-on's workflows may carry the addon- prefix. A check is ready when
+# its job is in either file; the check names stay (rulesets match check names, not file names).
+WORKFLOW_ALIASES = {".github/workflows/integrity-lock.yml": (".github/workflows/addon-integrity-lock.yml",)}
+
+
 def integrity_checks(cfg: dict) -> list[tuple[str, str, str]]:
     if is_harness_repo(cfg):
         return [(INTEGRITY_VERDICT, ".github/workflows/gate.yml", "integrity-verdict:"),

@@ -90,11 +90,11 @@ class InitCodeOwnerTests(unittest.TestCase):
     def test_lookup_refuses_bot_agent_missing_and_no_write(self):
         routes = {
             "users/lead": Response(200, {"id": 1, "type": "User"}),
-            f"repos/acme/app/collaborators/lead/permission": Response(200, {"permission": "write"}),
+            "repos/acme/app/collaborators/lead/permission": Response(200, {"permission": "write"}),
             "users/robot": Response(200, {"id": 2, "type": "Bot"}),
             "users/agentperson": Response(200, {"id": 3, "type": "User"}),
             "users/reader": Response(200, {"id": 4, "type": "User"}),
-            f"repos/acme/app/collaborators/reader/permission": Response(200, {"permission": "read"}),
+            "repos/acme/app/collaborators/reader/permission": Response(200, {"permission": "read"}),
             "repos/acme/app/actions/variables/HARNESS_AGENT_LOGINS": Response(200, {"value": "agentperson, x[bot]"}),
         }
         a = answers(code_owners=["lead", "robot", "agentperson", "ghost", "reader"])
@@ -254,6 +254,14 @@ class PlanTests(unittest.TestCase):
         text = "\n".join(f"{s.why} {s.note}" for s in steps)
         self.assertIn("MF1", text)
         self.assertIn("add after the caller is on the default branch", text)
+
+    def test_lock_check_ready_in_the_addon_named_workflow(self):
+        cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")
+        routes = {f"{B}/contents/.github/workflows/gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
+                  f"{B}/contents/.github/workflows/addon-integrity-lock.yml?ref=main":
+                      codeowners_response(f"    name: {C.LOCK_CHECK}\n")}
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertEqual(ready, {"Integrity verdict": True, C.LOCK_CHECK: True})
 
     def test_harness_repo_checks(self):
         cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")
