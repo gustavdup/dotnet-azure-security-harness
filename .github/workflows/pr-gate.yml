@@ -1174,6 +1174,9 @@ jobs:
                  -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR
                  -u HARNESS_CENTRAL -u HARNESS_BASE_REF)
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
+          # The Gitleaks image setup-job.sh pulled (FIX11-6, as the selftest job): an added Docker-marked test
+          # runs here, and a skip would fail HX-SELFTEST.
+          clean+=("HARNESS_TEST_GITLEAKS_REF=${GITLEAKS_IMAGE:-}")
           for pair in harness=harness advisory-watch=harness/github/advisory-watch repo-baseline=harness/github/repo-baseline; do
             suite="${pair%%=*}" dir="${pair#*=}"
             files=()

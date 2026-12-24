@@ -1801,7 +1801,7 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    new tag, with the product repo's clone (APP) on its default branch: `cd dotnet-azure-security-harness/harness/lib`,
    then `t=$(mktemp -d); ~/.venvs/harness/bin/python -m harnesslib scan-prep --dir ../../../APP --scope-all
    --copies-out "$t/copies" --attributes-out "$t/attrs" --manifest "$t/prep.json"` (it changes nothing in
-   APP). A line "is utf-16-le: scanned as UTF-8" (or another UTF-16 or UTF-32 form) names a file that
+   APP; no output means nothing to do). A line "is utf-16-le: scanned as UTF-8" (or another UTF-16 or UTF-32 form) names a file that
    PR-04 now reads on every pull request, whether the pull request touches it or not (an SSMS script, a
    PowerShell `>` output): an old secret in it blocks every pull request from the bump on, and secrets
    have no exception route. Look in each one for a password, key or connection string; rotate and remove
@@ -1823,8 +1823,8 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    test fixture), give it a name that is not a text or source extension.
 5. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
    binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
-   did at the pull request. The hook is a copy in the product repo's `.githooks/`: re-run
-   `harness/bin/install-hooks.sh --target APP` from the harness clone at the new tag and commit the
+   did at the pull request. The hook is a copy in the product repo's `.githooks/`: from the root of the harness clone at
+   the new tag, re-run `harness/bin/install-hooks.sh --target ../APP` and commit the
    changed `.githooks/` files (step 10 says what else this brings), or developers keep the beta.4 hook.
    To pass it, remove the file from the commit, or keep it out of the repo.
 6. A settings file in your settings folder that writes a key twice no longer loads: remove the

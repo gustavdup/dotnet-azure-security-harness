@@ -81,7 +81,7 @@ def test_the_beta5_upgrade_list_says_what_the_round11_review_found():
     steps = " ".join(_changelog_list())
     assert "scan-prep --dir ../../../APP --scope-all" in steps and "PR-02, PR-02-HX and PR-05" in steps
     assert "HARNESS_REPO_ROOT=../../../APP" in steps and "PYTHONPATH=harness/lib" not in steps
-    assert "install-hooks.sh --target APP" in steps
+    assert "install-hooks.sh --target ../APP" in steps and "no output means nothing to do" in steps
     assert "Issues tables" in steps and "estate-dashboard --replace" in steps
     assert "steps `github-dashboards` and `estate-dashboard`" not in steps
     # The locked patterns the step names are the ones a product repo's block shows.
@@ -215,10 +215,16 @@ def _gate() -> dict:
 
 def test_the_selftest_job_pulls_gitleaks_from_the_mirror_and_hands_it_to_the_tests():
     assert versions.JOB_IMAGES["selftest"] == ("actionlint", "gitleaks")
-    job = _gate()["jobs"]["selftest"]
-    run = next(s["run"] for s in job["steps"] if s.get("name") == "Harness, advisory watch and repo-baseline tests")
-    # After the *_IMAGE variables are dropped, under a name that does not end in _IMAGE.
-    assert run.index("grep '_IMAGE$'") < run.index('clean+=("HARNESS_TEST_GITLEAKS_REF=${GITLEAKS_IMAGE:-}")')
+    assert versions.JOB_IMAGES["selftest-added"] == ("gitleaks",)
+    jobs = _gate()["jobs"]
+    # Every step that runs the pull request's tests (selftest and selftest-added): a Docker-marked test that
+    # skips fails HX-SELFTEST, so both get the image the job pulled.
+    runs = [s["run"] for j in ("selftest", "selftest-added") for s in jobs[j]["steps"]
+            if "python -m pytest" in s.get("run", "") and "--collect-only" not in s.get("run", "")]
+    assert len(runs) == 2
+    for run in runs:
+        # After the *_IMAGE variables are dropped, under a name that does not end in _IMAGE.
+        assert run.index("grep '_IMAGE$'") < run.index('clean+=("HARNESS_TEST_GITLEAKS_REF=${GITLEAKS_IMAGE:-}")')
     assert not "HARNESS_TEST_GITLEAKS_REF".endswith("_IMAGE")
 
 
