@@ -219,7 +219,7 @@ def _unreadable_workflows(d: Path) -> str:
     for f in sorted(d.iterdir()):
         if f.is_file() and f.suffix in (".yml", ".yaml"):
             try:
-                doc = yaml.safe_load(f.read_text())
+                doc = _strict(f.read_text())
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 return f.name
             if not isinstance(doc, dict):
@@ -304,7 +304,7 @@ def load(path: Path, checks_path: Path | None = None, today: date | None = None)
     if not path.exists():
         return AgentAdded()
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = _strict(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise P.PolicyError(f"cannot read {path}: {exc}") from exc
     if today is None:
@@ -402,11 +402,18 @@ def _read(root, rel: str) -> str | None:
         return None
 
 
+def _strict(text):
+    """The reader that refuses a key written twice (SEC11-1): agent-added.yml and checks.yml are
+    agent-writable (new-gate)."""
+    from .weaken import strict_load
+    return strict_load(text)
+
+
 def _y(text: str | None):
     if text is None:
         return None
     try:
-        return yaml.safe_load(text)
+        return _strict(text)
     except yaml.YAMLError:
         return None
 
@@ -494,7 +501,7 @@ def _entries(text: str | None) -> tuple[list, str]:
     if text is None:
         return [], ""
     try:
-        return parse(yaml.safe_load(text), need_owner=False).entries, ""   # the date rule below says what is wrong
+        return parse(_strict(text), need_owner=False).entries, ""   # the date rule below says what is wrong
     except (yaml.YAMLError, P.PolicyError) as exc:
         return [], str(exc)[:200]
 
@@ -848,7 +855,7 @@ def _basename(rel: str) -> str:
 
 def registry_entries_json(text: str | None) -> list[str]:
     """Each raw entry of a registry text as canonical JSON (weaken.window_changed compares them)."""
-    doc = yaml.safe_load(text) if text else None
+    doc = _strict(text) if text else None
     out = []
     if isinstance(doc, dict):
         for kind in SECTIONS:

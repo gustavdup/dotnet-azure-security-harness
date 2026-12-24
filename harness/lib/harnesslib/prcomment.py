@@ -113,7 +113,8 @@ class Hints:
 
     @staticmethod
     def load(path: Path) -> "Hints":
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        from .weaken import strict_load     # SEC11-1: fix-hints.yml is agent-writable (new-gate)
+        data = strict_load(Path(path).read_text(encoding="utf-8")) or {}
         if not isinstance(data, dict):
             raise ValueError(f"{path}: not a mapping")
         out = Hints()

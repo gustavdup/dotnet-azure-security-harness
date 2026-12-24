@@ -1485,7 +1485,8 @@ def _manifest_components(text: str) -> list[tuple[str, str]]:
     import yaml
 
     try:
-        data = yaml.safe_load(text)
+        from .weaken import strict_load     # SEC11-1: a key written twice is refused, never the last copy
+        data = strict_load(text)
     except yaml.YAMLError as exc:
         raise ValueError(f"not YAML ({str(exc)[:80]})") from None
     comps = (data or {}).get("components") if isinstance(data, dict) else None

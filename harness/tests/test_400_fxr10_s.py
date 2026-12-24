@@ -869,7 +869,9 @@ def test_a_binary_without_nul_bytes_gets_no_copy_and_local_mode_copies_to_encode
     commit(r, "add")
     before = git(r, "status", "--porcelain")
     m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc", copies_out=tmp_path / "co", attributes_out=tmp_path / "attr")
-    assert sorted(i["path"] for i in m["encoded"].values()) == ["b.dat", "b.dat"]
+    assert sorted(i["path"] for i in m["encoded"].values() if i["encoding"] != "sniffed") == ["b.dat", "b.dat"]
+    # SEC11-2: a.dat starts with a control byte, so its tree copy is scanned too (dir mode may sniff it).
+    assert [i["path"] for i in m["encoded"].values() if i["encoding"] == "sniffed"] == ["a.dat"]
     assert not (tmp_path / "co" / "b.dat").exists() and git(r, "status", "--porcelain") == before
 
 
