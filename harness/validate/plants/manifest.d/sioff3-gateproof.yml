@@ -1,0 +1,11 @@
+# 4.0.0-beta.5 SI-off PR-3: GH-GATEPROOF with two pull requests on one head (TODO 41) and a hotfix
+# head with an open pull request into another branch (TODO 42) (sioff3_gateproof.py).
+suites:
+  gateproof-heads:
+    script: sioff3_gateproof.py
+    scenarios:
+      - 'sioff3 gateproof: fake Final verdict from a closed pull request on the same head'
+      - 'sioff3 gateproof: fake Final verdict from another branch or fork at the same commit'
+      - 'sioff3 gateproof: hotfix head with an open pull request into develop'
+      - 'control: sioff3 gateproof pull request on the same head opened after the real run'
+      - 'control: sioff3 gateproof fake Final verdict from an open pull request on the same head'

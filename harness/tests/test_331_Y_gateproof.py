@@ -48,7 +48,7 @@ def test_a_quiet_window_with_an_unreadable_listing_is_still_error():
 
 def test_a_run_whose_pull_request_targets_another_branch_is_not_the_gate():
     gh = good_repo()
-    fake = run(9, "h7", "pull_request", branch="feature")
+    fake = run(9, "h7", "pull_request")
     fake["pull_requests"] = [{"number": 7, "base": {"ref": "evil"}, "head": {"sha": "h7"}}]
     gh.runs["h7"] = [fake]
     gh.jobs = {9: final()}
