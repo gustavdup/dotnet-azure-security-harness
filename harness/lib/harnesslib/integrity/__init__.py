@@ -21,11 +21,10 @@ The check module contract (B, C, D):
     from harnesslib.integrity.result import Row, PASS, WARN, FAIL, ERROR
     def run(ctx: Context) -> list[Row]: ...
 
-- run() reports every finding as FAIL (or WARN when it never blocks anyone), whatever ctx.cls is.
-  The runner (light.run_checks) applies the check's `binds` from integrity.yml to the rows:
-  agent: rows of a person or dependabot PR become PASS ("not binding"); agent_block_person_warn: FAIL
-  becomes WARN; agent_block_person_notice: FAIL becomes PASS with "notice:"; everyone: unchanged.
-  NOT_BUILT and ERROR are never changed.
+- run() returns FINAL statuses for this pull request's class (ctx.cls): the module decides what a
+  person's or Dependabot's finding is. The runner (light.run_check) never lowers a status. It only
+  raises one: for an agent pull request, a WARN of a check whose binds is not `everyone` becomes FAIL.
+- An exception out of run() is an ERROR row for that check. A missing module is a NOT_BUILT row.
 - Row ids start with the check id ("INT-LOCKS" or "INT-LOCKS: <detail>").
 - An exception out of run() is an ERROR row for that check. A missing module is a NOT_BUILT row.
 - Trees are read only. Nothing under ctx.head_tree is ever executed or imported.
@@ -57,6 +56,7 @@ class Context:
     config: Config | None = None
     gh: object = None           # a read-only selfimprove.gh client (None offline: checks needing it ERROR)
     tree_findings: list = field(default_factory=list)   # trees.Finding from both exports
+    base_tests: object = None   # optional, for INT-BASETESTS (no collector in v1)
 
     @property
     def repo_name(self) -> str:

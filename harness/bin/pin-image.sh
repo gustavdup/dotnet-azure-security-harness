@@ -8,7 +8,7 @@
 # rewritten; one that is not (a line that drifted from the exact form) fails the script, and so does
 # finding fewer than MIN_PINNED files. harnesslib.releasecheck checks the same on the tag.
 set -euo pipefail
-MIN_PINNED=6   # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve
+MIN_PINNED=8   # pr-gate, repo-nightly, repo-watch, dependabot-auto-merge, full-scan, self-improve, pin-check, integrity
 ref="${1:?image reference with @sha256 digest}"
 [[ "$ref" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || { echo "not image:tag@sha256:<digest>: $ref" >&2; exit 2; }
 files=()

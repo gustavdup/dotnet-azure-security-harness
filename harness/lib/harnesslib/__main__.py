@@ -699,10 +699,35 @@ def _agent_pr() -> bool:
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
+    # 4.0.0-beta.5 (PR325b-S4): integrity/agentpr.classify, commit authors and committers included, when
+    # the step has the event and a read token (GH_TOKEN). It can only make the rule stricter: a failed
+    # read is an agent's pull request (classify fails closed).
+    if _classified_agent():
+        return True
     facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
                           author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
                           head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
     return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
+def _classified_agent() -> bool:
+    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
+    if not event_path or not token:
+        return False
+    from .integrity import agentpr
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(event, dict) or "pull_request" not in event:
+        return False
+    from .selfimprove import gh as ghmod
+    try:
+        gh = ghmod.client(token_env="GH_TOKEN", read_only=True)
+    except ghmod.GitHubError:
+        return True
+    cls, _ = agentpr.classify(event, gh)
+    return cls == agentpr.AGENT
 
 
 def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
@@ -1077,6 +1102,14 @@ def cmd_wf_guard(a):
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
                 guards.gate_settings_dirs(base_files), used))
+            # FR12-3: no harness pin older than the base commit's (an intentional rollback: a person's pull
+            # request with the rollback label, added by someone with write access).
+            if source and not source.startswith("unknown"):
+                down = guards.pin_downgrade_problems(files, base_files, source)
+                if down and getattr(a, "event_path", None):
+                    ok, _why = _pin_rollback(a.event_path)
+                    down = [] if ok else down
+                both = guards.with_problems(both, down)
         event_path = getattr(a, "event_path", None)
         if event_path is not None and not event_path.strip():
             # The workflow passes --event-path only on a pull request: empty means the payload is missing (K4).
@@ -1094,6 +1127,24 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
     return 0
+
+
+def cmd_pin_check(a):
+    from . import pincheck
+    return pincheck.main()
+
+
+def _pin_rollback(event_path: str) -> tuple[str, str]:
+    """guards.pin_rollback_allowed for this pull request's event (a read that fails: not allowed)."""
+    from . import botpr
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return "", f"the pull request event could not be read ({type(exc).__name__})"
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or str(((event or {}).get("repository") or {}).get("full_name") or "")
+    head_sha = str((((event or {}).get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    return guards.pin_rollback_allowed(event, guards._release_lookup(harness=False), repo,
+                                       botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "") + " " + os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")), head_sha)
 
 
 def _pr_skip_ci_problems(event_path: str, base: str) -> list:
@@ -2003,6 +2054,12 @@ def cmd_history(a):
 
 
 def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "integrity":
+        # 4.0.0-beta.5: `integrity light|lock|sentinel|unicode-report ...` (Group 2). Its own parser:
+        # harnesslib/integrity/__main__.py (exit 4 NOT_BUILT for a part this release does not have).
+        from .integrity import __main__ as integrity_main
+        return integrity_main.main(args[1:])
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)
@@ -2075,6 +2132,8 @@ def main(argv=None) -> int:
     s.add_argument("--event-path", default=None, help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
                                                     "checks its title, body and commits for skip-CI markers")
     s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("pin-check", help="the harness pin check (pin-check.yml, pull_request_target): no harness pin older than the base branch's")
+    s.set_defaults(fn=cmd_pin_check)
     s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")
     s.add_argument("--base-ref", default=""); s.set_defaults(fn=cmd_scope_changes)
     s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")

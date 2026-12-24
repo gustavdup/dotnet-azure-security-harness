@@ -285,12 +285,22 @@ def dependabot_labels(text: str) -> list[str]:
     return out
 
 
+# Labels the harness reads in every repo, self-improvement or not (4.0.0-beta.5, FR12-3: the pin
+# check's intentional rollback, harnesslib/guards.py PIN_ROLLBACK_LABEL).
+HARNESS_LABELS = (
+    {"name": "harness-pin-rollback", "color": "b60205",
+     "description": "Intentional harness rollback: the pin check accepts an older harness pin (added by write access)"},
+)
+
+
 def required_labels(cfg: dict, dependabot_text: str | None) -> list[dict]:
-    """[{name, color, description}] the repo must have: configured labels plus Dependabot's."""
+    """[{name, color, description}] the repo must have: the harness's own labels, configured labels plus Dependabot's."""
     lab = cfg["labels"]
     si = {x["name"]: x for x in SI.labels()} if lab.get("self_improve") is True else {}
     by_name = {x["name"]: {"name": x["name"], "color": str(x.get("color") or lab["default_color"]).lstrip("#").lower(),
                            "description": str(x.get("description") or "")} for x in lab["label"]}
+    for x in HARNESS_LABELS:
+        by_name[x["name"]] = dict(x)
     for n, x in si.items():
         # The contract's colour and description, so a task label means the same in every repo.
         by_name[n] = dict(x)

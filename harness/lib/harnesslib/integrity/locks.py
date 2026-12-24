@@ -23,6 +23,8 @@ def locked(changed: list, central: bool) -> list:
 
 
 def run(ctx) -> list:
+    if ctx.cls != "agent":
+        return [Row(CHECK_ID, PASS, f"not binding ({ctx.cls} pull request): the Integrity lock and code-owner review bind people")]
     hits = locked(ctx.changed, ctx.central)
     if not hits:
         return [Row(CHECK_ID, PASS, f"{len(ctx.changed)} changed path(s), none agent-locked")]

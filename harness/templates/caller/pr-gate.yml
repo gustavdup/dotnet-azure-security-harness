@@ -2,8 +2,10 @@
 # Copy to .github/workflows/pr-gate.yml. Replace OWNER and the SHA with the release you install
 # (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
 # WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below (shown as
-# "Final verdict", or "Draft verdict" on a draft) is the only required status check; the fix-it
-# summary is on "Security checks / Results and fix-it summary".
+# "Final verdict", or "Draft verdict" on a draft) is the gate's required status check; the fix-it
+# summary is on "Security checks / Results and fix-it summary". From 4.0.0-beta.5 the
+# `integrity-verdict` job ("Integrity verdict") is the second one: call integrity.yml at the same
+# release SHA as pr-gate.yml (the pin check refuses anything else; harness/docs/INTEGRITY.md).
 # `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
 # repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
 name: Security gate (pull requests and main)

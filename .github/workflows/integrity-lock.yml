@@ -47,12 +47,13 @@ jobs:
         run: |
           set -euo pipefail
           home="$GITHUB_WORKSPACE/base/harness"
-          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
           python -P -m venv "$RUNNER_TEMP/int-venv"
+          bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
           "$RUNNER_TEMP/int-venv/bin/python" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
           { echo "PYTHONPATH=$home/lib"; echo "INT_PY=$RUNNER_TEMP/int-venv/bin/python"; } >> "$GITHUB_ENV"
       - name: Integrity files unchanged
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
         run: '"$INT_PY" -P -m harnesslib integrity lock --event "$GITHUB_EVENT_PATH"'
