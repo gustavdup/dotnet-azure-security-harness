@@ -699,14 +699,35 @@ def _agent_pr() -> bool:
     author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
     if not author or not _base():
         return False
-    # 4.0.0-beta.5: the class an earlier step judged with integrity/agentpr.classify (commit authors
-    # included) before any app code ran, when the workflow passes it. It can only make the rule stricter.
-    if os.environ.get("HARNESS_PR_CLASS", "").strip().lower() == "agent":
+    # 4.0.0-beta.5 (PR325b-S4): integrity/agentpr.classify, commit authors and committers included, when
+    # the step has the event and a read token (GH_TOKEN). It can only make the rule stricter: a failed
+    # read is an agent's pull request (classify fails closed).
+    if _classified_agent():
         return True
     facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
                           author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
                           head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
     return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
+def _classified_agent() -> bool:
+    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
+    if not event_path or not token:
+        return False
+    from .integrity import agentpr
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(event, dict) or "pull_request" not in event:
+        return False
+    from .selfimprove import gh as ghmod
+    try:
+        gh = ghmod.client(token_env="GH_TOKEN", read_only=True)
+    except ghmod.GitHubError:
+        return True
+    cls, _ = agentpr.classify(event, gh)
+    return cls == agentpr.AGENT
 
 
 def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:

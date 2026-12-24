@@ -474,3 +474,28 @@ def test_wf01_product_caller_with_the_template_integrity_jobs_passes_and_an_edit
     assert not [p for p in guards.reserved_name_problems(files, central=False)]
     files[".github/workflows/pr-gate.yml"] = good.replace('[ "$RESULT" = "pass" ]', '[ "$RESULT" = "pass" ] || true;')
     assert [p.rule for p in guards.integrity_caller_problems(files)] == ["wf-integrity-caller"]
+
+
+# ---------------------------------------------------------------- PR-06 (PR325b-S4, review A4)
+
+
+def test_pr06_a_person_pr_with_agent_commits_is_an_agent_pr_when_the_step_has_a_token(monkeypatch, tmp_path):
+    import json as _json
+
+    from harnesslib import __main__ as M
+    from harnesslib.integrity import agentpr
+    from harnesslib.selfimprove import gh as ghmod
+    ev = tmp_path / "event.json"
+    ev.write_text(_json.dumps({"pull_request": {"number": 1, "user": {"login": "alice", "type": "User"}}}))
+    for k, v in {"HARNESS_PR_AUTHOR": "alice", "HARNESS_PR_AUTHOR_TYPE": "User", "HARNESS_PR_HEAD_REF": "fix/deps",
+                 "HARNESS_AGENT_LOGINS": "", "GITHUB_EVENT_PATH": str(ev), "GH_TOKEN": "x"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(M, "_base", lambda: "b" * 40)
+    monkeypatch.setattr(ghmod, "client", lambda **k: object())
+    monkeypatch.setattr(agentpr, "classify", lambda event, gh, *a: (agentpr.AGENT, ["agent commit"]))
+    assert M._agent_pr() is True
+    monkeypatch.setattr(agentpr, "classify", lambda event, gh, *a: (agentpr.PERSON, []))
+    assert M._agent_pr() is False
+    monkeypatch.delenv("GH_TOKEN")                       # no token: the env rule alone (a person)
+    monkeypatch.setattr(agentpr, "classify", lambda *a: pytest.fail("no read without a token"))
+    assert M._agent_pr() is False
