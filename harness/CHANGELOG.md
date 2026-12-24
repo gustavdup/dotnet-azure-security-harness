@@ -56,6 +56,36 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **HX-BOTPR refuses agent changes that switch unit tests off without a skip word** (FR12-1): an agent
+  pull request that starts with no person (missing-test, dependency-fix) could add one file with
+  `global using FactAttribute = System.ObsoleteAttribute;` (every `[Fact]` of the project stopped being a
+  test) or wrap a test in `#if`. HX-BOTPR's weakening detector now refuses, in .NET test sources, an added
+  using alias, global alias, VB `Imports` alias, F# type abbreviation, `extern alias` or type named like a
+  test attribute (`test_alias_added`), an added `#if`, `#elif`, `#else`, `#define` or `#undef`
+  (`conditional_added`), and a test attribute qualified with a namespace that is not a test framework's
+  (`test_attribute_changed`); in project, `Directory.Build.props`/`.targets` and `.slnf` files an added
+  `DefineConstants`, `Compile Remove`, `Exclude=`, `<Using ... Alias=>`, test filter, `Target`, `Import` or
+  `Exec`, and any change to a `.runsettings`, `testconfig.json` or `xunit.runner.json` file
+  (`test_build_changed`). More skip forms count as `skip_added`: `pytestmark`, `importorskip`,
+  `SkipTest`, `mark.skip` after `from pytest import mark`, `__test__ = False`, `[Skip...]`, `Skippable`
+  tests, `SkipUnless=`/`SkipWhen=` and `Assert.Skip`/`Ignore`/`Inconclusive`. The test count is now the
+  tests a runner would discover by a scan of the source, base against head, per file and over every
+  changed file: Python by its syntax tree (a test class renamed so pytest no longer collects it counts as
+  fewer tests), .NET by its test attributes (qualified ones too) outside `#if` blocks.
+- **new-gate's "may only add" is judged on code, not lines** (FR12-2): one line inserted inside an
+  existing function (an early return in `parse_gitleaks`) passed as an addition. For an existing Python
+  file of a new-gate or repo-config change, every existing top-level statement (a whole function or class
+  with its body) must be unchanged and in order (compared as syntax trees), and added statements may only
+  be new functions, classes, imports or assignments to new names that do not bind, change or reach an
+  existing name (no `LOCKED -= ...`, no second `parse_gitleaks` under `if True:` or a decorator, no
+  `setattr`, `global` or `__globals__`). Shell scripts may only gain new functions at the end of the file;
+  other code files only lines at the end.
+- **`req-check.sh` and HX-BOTPR read requirements files as pip does** (FR12-9): pip joins a line ending
+  in a backslash with the next one before it reads options, so `--hash=sha256:... \` followed by
+  `  x -r evil.txt` hid an include from `req-check.sh`. Both now join continuation lines first (then drop
+  comments, in pip's order), and `req-check.sh` also refuses any option after a requirement other than
+  `--hash=sha256:<64 hex>`.
+
 - **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
   write access can edit the harness bot's record comments on a task issue (the author stays the bot)
   and so add `wall=reset` to a resume, forge a re-plan's old plan hash, or turn a usage or other bot

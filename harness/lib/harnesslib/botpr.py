@@ -29,6 +29,7 @@ exact path. Added steps only use pinned, listed actions; nothing that exists is 
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -493,16 +494,18 @@ def parse_requirements(text: str | None, rel: str = "") -> tuple:
     options: list = []
     problems: list = []
     pinned_file = rel.lower().endswith(".txt")
-    logical, buf = [], ""
+    # pip's order (FR12-9): join_lines first (a line ending in a backslash takes the next one on, unless it
+    # is a comment line; nothing is put between), then ignore_comments on the joined line.
+    joined, buf = [], ""
     for raw in (text or "").splitlines():
-        line = re.sub(r"(^|\s)#.*$", "", raw).rstrip()
-        if line.endswith("\\"):
-            buf += line[:-1] + " "
+        if raw.endswith("\\") and not re.match(r"^\s*#", raw):
+            buf += raw.strip("\\")
             continue
-        logical.append((buf + line).strip())
+        joined.append(buf + raw)
         buf = ""
-    if buf.strip():
-        logical.append(buf.strip())
+    if buf:
+        joined.append(buf)
+    logical = [re.sub(r"(^|\s)#.*$", "", x).strip() for x in joined]
     for line in logical:
         if not line:
             continue
@@ -641,6 +644,211 @@ def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: boo
     return []
 
 
+# FR12-2: "may only add" judged on lines lets one inserted line rewrite an existing function (an early
+# return in a parser). For an existing code file an add-only change keeps every existing function, class
+# and statement exactly as it was and puts new code in new functions or blocks, or at the end.
+_SHELL_EXT = (".sh", ".bash")
+_CODE_EXT_END_ONLY = (".ps1", ".psm1", ".js", ".mjs", ".cjs", ".ts", ".cs", ".bicep", ".rb", ".go", ".pl")
+_MUTATORS = frozenset({"add", "update", "discard", "remove", "pop", "popitem", "clear", "append", "extend", "insert",
+                       "setdefault", "sort", "reverse", "__setitem__", "__delitem__", "__setattr__", "__ior__",
+                       "__isub__", "__iand__", "__ixor__"})
+_IMPORT_TIME_CALLS = frozenset({"setattr", "delattr", "exec", "eval", "compile", "globals", "vars", "locals",
+                                "__import__"})
+_DUNDER_REACH = frozenset({"__code__", "__dict__", "__globals__", "__defaults__", "__kwdefaults__", "__class__",
+                           "__builtins__", "__wrapped__", "__closure__", "__setattr__", "__setitem__"})
+
+
+def _module_names(stmts) -> set:
+    """The names statements bind at module level (defs, classes, assignments, imports, loop and with
+    targets), not inside function or class bodies."""
+    out: set = set()
+
+    def targets(t):
+        for n in ast.walk(t):
+            if isinstance(n, ast.Name):
+                out.add(n.id)
+    for node in stmts:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            out |= {(a.asname or a.name).split(".")[0] for a in node.names}
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                targets(t)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets(node.target)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            targets(node.target)
+            out |= _module_names(node.body + node.orelse)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for it in node.items:
+                if it.optional_vars is not None:
+                    targets(it.optional_vars)
+            out |= _module_names(node.body)
+        elif isinstance(node, (ast.If, ast.While)):
+            out |= _module_names(node.body + node.orelse)
+        elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+            out |= _module_names(node.body + node.orelse + node.finalbody + [x for h in node.handlers for x in h.body])
+    return out
+
+
+def _root_name(node) -> str:
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _reach_problems(node, existing: set) -> list:
+    """What new code may never do to the code it sits beside: rebind or change an existing module name
+    (global, an attribute or item store, a mutating method call), or reach code objects and namespaces."""
+    out = []
+    for n in ast.walk(node):
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            hit = sorted(set(n.names) & existing)
+            if hit:
+                out.append(f"declares the existing name {hit[0]} global")
+        elif isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            ts = n.targets if isinstance(n, (ast.Assign, ast.Delete)) else [n.target]
+            for t in ts:
+                for x in ast.walk(t):
+                    if isinstance(x, (ast.Attribute, ast.Subscript)) and isinstance(x.ctx, (ast.Store, ast.Del)) \
+                            and _root_name(x) in existing:
+                        out.append(f"changes the existing name {_root_name(x)}")
+        elif isinstance(n, ast.Call):
+            f = n.func
+            if isinstance(f, ast.Name) and f.id in _IMPORT_TIME_CALLS:
+                out.append(f"calls {f.id}()")
+            elif isinstance(f, ast.Attribute) and f.attr in _MUTATORS and _root_name(f.value) in existing:
+                out.append(f"changes the existing name {_root_name(f.value)} ({f.attr})")
+        elif isinstance(n, ast.Attribute) and n.attr in _DUNDER_REACH:
+            out.append(f"reaches {n.attr}")
+        elif isinstance(n, ast.Attribute) and n.attr == "modules" and _root_name(n) == "sys":
+            out.append("reaches sys.modules")
+    return out
+
+
+def _python_add_only(rel: str, base_t: str, head_t: str) -> list:
+    try:
+        b, h = ast.parse(base_t), ast.parse(head_t)
+    except (SyntaxError, ValueError) as exc:
+        return [f"{rel}: does not parse ({getattr(exc, 'msg', None) or type(exc).__name__}), so the add-only rule cannot be checked"]
+    bd = [ast.dump(x) for x in b.body]
+    hd = [ast.dump(x) for x in h.body]
+    i, new = 0, []
+    for k, d in enumerate(hd):                 # every existing top-level statement, unchanged and in order
+        if i < len(bd) and d == bd[i]:
+            i += 1
+        else:
+            new.append(h.body[k])
+    if i < len(bd):
+        what = b.body[i]
+        name = getattr(what, "name", "") or type(what).__name__
+        return [f"{rel}: the existing {name} (line {what.lineno}) changed; an add-only change keeps every existing "
+                "function, class and statement as it is (new code goes into new functions or blocks)"]
+    existing = _module_names(b.body)
+    out = []
+    for node in new:
+        where = f"{rel}: the added code at line {node.lineno}"
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
+            pass
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and all(
+                isinstance(t, ast.Name) for t in (node.targets if isinstance(node, ast.Assign) else [node.target])):
+            pass
+        else:
+            out.append(f"{where} is a {type(node).__name__} statement; an add-only change adds new functions, classes, "
+                       "imports or plain assignments to new names only")
+            continue
+        hit = sorted(_module_names([node]) & existing)
+        if hit:
+            out.append(f"{where} binds the existing name {hit[0]} again (it would replace it)")
+            continue
+        out += [f"{where} {p}" for p in _reach_problems(node, existing)[:2]]
+    return out
+
+
+_SH_FUNC_STRICT = re.compile(r"^\s*(?:function\s+([A-Za-z_][\w:.-]*)\s*(?:\(\s*\))?|([A-Za-z_][\w:.-]*)\s*\(\s*\))\s*\{?\s*$")
+
+
+def _shell_add_only(rel: str, base_t: str, head_t: str) -> list:
+    """Shell: lines may be added at the end of the file only, as new functions (with names the file does
+    not have yet), blank lines or comments. Nothing is inserted between existing lines (top-level code
+    and function bodies both run in order), and nothing is appended that runs at the end."""
+    import difflib
+    bl, hl = base_t.splitlines(), head_t.splitlines()
+    sm = difflib.SequenceMatcher(a=bl, b=hl, autojunk=False)
+    appended: list = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag != "insert" or i1 < len(bl):
+            if all(not x.strip() for x in hl[j1:j2]) and tag == "insert":
+                continue                         # a blank line between existing lines changes nothing
+            return [f"{rel}: lines inserted or changed at line {j1 + 1}, between existing lines; an add-only change "
+                    "to a shell script adds new functions at the end of the file only"]
+        appended = hl[j1:j2]
+    existing = {(m.group(1) or m.group(2)) for m in map(_SH_FUNC_STRICT.match, bl) if m}
+    inside, want_brace = False, False
+    for k, line in enumerate(appended):
+        s = line.strip()
+        if inside:
+            if re.match(r"^\}\s*(?:#.*)?$", line):
+                inside = False
+            continue
+        if want_brace:
+            if s == "{":
+                inside, want_brace = True, False
+                continue
+            return [f"{rel}: an appended function header is not followed by its body"]
+        if not s or s.startswith("#"):
+            continue
+        m = _SH_FUNC_STRICT.match(line)
+        if not m:
+            return [f"{rel}: appended code that runs at the end of the script ({s[:60]!r}); an add-only change "
+                    "appends new functions only"]
+        name = m.group(1) or m.group(2)
+        if name in existing:
+            return [f"{rel}: the appended function {name} has the name of an existing one (it would replace it)"]
+        existing.add(name)
+        if s.endswith("{"):
+            inside = True
+        else:
+            want_brace = True
+    if inside or want_brace:
+        return [f"{rel}: an appended function is not closed by a '}}' line"]
+    return []
+
+
+def _is_shell(rel: str, text: str) -> bool:
+    name = rel.rsplit("/", 1)[-1].lower()
+    if name.endswith(_SHELL_EXT):
+        return True
+    first = (text or "").split("\n", 1)[0]
+    return "." not in name and first.startswith("#!") and bool(re.search(r"\b(?:ba|z|da|k)?sh\b", first))
+
+
+def add_only_code_problem(rel: str, base_t: str | None, head_t: str | None) -> list:
+    """Why an add-only change (new-gate, repo-config) to an existing code file changes existing
+    behaviour ([] when it does not; FR12-2). Python: compared as syntax trees, every existing top-level
+    statement (a whole function or class with its body) unchanged and in order, and the added
+    statements new defs, classes, imports or assignments to new names that touch no existing name.
+    Shell: new functions at the end only. Other code: added lines at the end only. Data files (YAML,
+    JSON, ...) have their own rules (yaml_problem)."""
+    if base_t is None or head_t is None or base_t == head_t:
+        return []
+    name = rel.rsplit("/", 1)[-1].lower()
+    if name.endswith(".py"):
+        return _python_add_only(rel, base_t, head_t)
+    if _is_shell(rel, base_t):
+        return _shell_add_only(rel, base_t, head_t)
+    if name.endswith(_CODE_EXT_END_ONLY):
+        b = base_t.rstrip("\n")
+        if not head_t.startswith(b):
+            return [f"{rel}: lines added between existing lines; an add-only change to this file adds at the end only"]
+    return []
+
+
 def _pytest_block(text: str) -> str:
     """The pytest sections of a settings file, for comparing base and head."""
     out, keep = [], False
@@ -718,6 +926,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails.append(("outside_category", f"{rel}: repo-config may only add to this file"))
         elif cat == "new-gate" and not added and not _doc_or_test(rel) and (deleted or weaken._removed_lines(base_t, head_t)):  # noqa: SLF001
             fails.append(("outside_category", f"{rel}: new-gate may only add to an existing harness file (existing checks keep their behaviour)"))
+        elif cat in ("new-gate", "repo-config") and not added and not _doc_or_test(rel):
+            fails += [("outside_category", why) for why in add_only_code_problem(rel, base_t, head_t)]
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
