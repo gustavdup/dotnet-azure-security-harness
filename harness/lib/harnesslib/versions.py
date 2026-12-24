@@ -96,9 +96,12 @@ _TOOL = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 # listed pulls every mirrored image. test_scanner_mirror.py checks this against the workflows.
 JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "secrets": ("gitleaks",), "history": ("gitleaks",), "semgrep": ("semgrep",), "iac": ("checkov",),
-    "selftest": ("actionlint",),
+    # FIX11-6: the Docker tests of the self-test run the pinned Gitleaks (from the mirror, never Docker Hub).
+    "selftest": ("actionlint", "gitleaks"),
+    # The added test files run here, Docker-marked ones included (a skipped added test fails HX-SELFTEST).
+    "selftest-added": ("gitleaks",),
     # Jobs that run setup-job.sh and no scanner image.
-    "build-test": (), "security-tests": (), "selftest-added": (), "policy": (), "dependency-review": (), "verdict": (),
+    "build-test": (), "security-tests": (), "policy": (), "dependency-review": (), "verdict": (),
     "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
     "merge": (), "estate": (), "rescan": (), "finding-issues": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
     # 4.0.0 (F0): pr-gate js-audit (PR-01-JS) and startup-smoke (PR-10; repo-nightly EST-10 too), and the

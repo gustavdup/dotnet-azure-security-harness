@@ -198,9 +198,15 @@ def _files(report: Path, strip: str = "/repo/") -> set:
     return {f["File"].removeprefix(strip) for f in json.loads(report.read_text())}
 
 
-def _gitleaks(*args, mounts=()) -> subprocess.CompletedProcess:
+def _gitleaks(*args, mounts=(), check=True) -> subprocess.CompletedProcess:
+    """The pinned image already on the machine (--pull never: a test never pulls). check: exit 0 (every call
+    passes --exit-code 0), so a Gitleaks that did not run fails the test instead of leaving no report."""
     m = [x for src, dst in mounts for x in ("-v", f"{src}:{dst}")]
-    return subprocess.run(["docker", "run", "--rm", *m, S._gitleaks_image(), *args], capture_output=True, text=True, timeout=600)
+    p = subprocess.run(["docker", "run", "--rm", "--pull", "never", *m, S._gitleaks_image(), *args], capture_output=True, text=True,
+                       timeout=600)
+    if check:
+        assert p.returncode == 0, f"gitleaks did not run (exit {p.returncode}): {p.stderr[-400:]}"
+    return p
 
 
 @docker
@@ -316,7 +322,7 @@ def test_without_the_vendored_file_gitleaks_stops_instead_of_passing(tmp_path):
     (tmp_path / "scan").mkdir()
     (tmp_path / "scan" / "S.cs").write_text(_secret_line())
     p = _gitleaks("dir", "/repo", "--config", "/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml", "--exit-code", "0", "--no-banner",
-                  mounts=((tmp_path / "scan", "/repo:ro"), (tmp_path / "harness", "/harness:ro")))
+                  mounts=((tmp_path / "scan", "/repo:ro"), (tmp_path / "harness", "/harness:ro")), check=False)
     assert p.returncode != 0 and "failed to load extended config" in p.stderr + p.stdout
 
 

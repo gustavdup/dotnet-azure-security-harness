@@ -404,7 +404,8 @@ changing the repo) does this in the scanner's own throwaway checkout:
   bmp, tiff, svg, pdf, woff, dll, exe, bin), tree and copies alike; a `.pfx` is found by its name, as
   before, once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
   alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
-  scan). Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
+  scan, where it fails the run and is listed under "Not checked" as "secrets in large binaries"). A
+  secret the full scan finds in a copy of a current tree file counts as still in the current code. Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
   type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
   skipped as a binary for what it holds; the lines reported are the file's own;
 - writes such a copy, too, of every plain text tree file that starts like a binary (`MZ`, `%PDF`,

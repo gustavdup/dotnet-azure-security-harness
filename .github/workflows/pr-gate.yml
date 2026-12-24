@@ -1174,6 +1174,9 @@ jobs:
                  -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR
                  -u HARNESS_CENTRAL -u HARNESS_BASE_REF)
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
+          # The Gitleaks image setup-job.sh pulled (FIX11-6, as the selftest job): an added Docker-marked test
+          # runs here, and a skip would fail HX-SELFTEST.
+          clean+=("HARNESS_TEST_GITLEAKS_REF=${GITLEAKS_IMAGE:-}")
           for pair in harness=harness advisory-watch=harness/github/advisory-watch repo-baseline=harness/github/repo-baseline; do
             suite="${pair%%=*}" dir="${pair#*=}"
             files=()
@@ -1204,7 +1207,7 @@ jobs:
     needs: [mode, selftest-added]
     if: inputs.selftest && needs.mode.outputs.light == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30                # 3.4.0: 9 minutes; 23 Dec 2026 runners took 15 to 20 (main 19:54), 20 cancelled it
+    timeout-minutes: 40                # 3.4.0: 9 minutes; 23 Dec 2026 15 to 20 (20 cancelled it); 24 Dec 18 to 23 of 30 (FIX11-6)
     permissions:
       packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
@@ -1340,6 +1343,9 @@ jobs:
           # The checkout's harness/ (the tests read the repo around it), not the image copy.
           src="$GITHUB_WORKSPACE/harness"
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
+          # The Gitleaks image setup-job.sh pulled (the ghcr.io mirror; FIX11-6): the Docker tests run it with
+          # --pull never, so no test pulls from Docker Hub. The tests take it only with the pinned digest.
+          clean+=("HARNESS_TEST_GITLEAKS_REF=${GITLEAKS_IMAGE:-}")
           # No plugin from an installed package's entry points (SEC6-1; requirements-dev.txt needs none).
           pt=(env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:cacheprovider)
           # The added test files are on disk but not collected (the leave-out step's --ignore lists,
