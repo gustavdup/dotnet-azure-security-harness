@@ -649,11 +649,12 @@ def cmd_up(a) -> int:
         raise EgressError("the egress proxy did not start")
     p = subprocess.run(startup_argv(state), capture_output=True, text=True, timeout=180)
     print((p.stdout or "").strip())
+    # The startup checks' own connections are never counted as the AI's (also when a check failed).
+    state["log_offset"] = len(read_log(state["log"]))
+    (state_dir / "state.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
     if p.returncode != 0:
         print((p.stderr or "").strip()[-400:], file=sys.stderr)
         raise EgressError("the egress startup checks failed (see above); no AI call is made")
-    state["log_offset"] = len(read_log(state["log"]))
-    (state_dir / "state.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
     print(f"egress: {names.internal} (internal) -> {names.proxy} -> {', '.join(hosts)}")
     return 0
 
