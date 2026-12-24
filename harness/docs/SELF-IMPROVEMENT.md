@@ -241,9 +241,9 @@ Five roles, each with its own provider, model and effort:
 
 | Provider | Text roles | Code role | Credentials (names only) | Model | Effort |
 |---|---|---|---|---|---|
-| `copilot` (default) | Copilot CLI in a job | engine `runner` or `cloud-agent` | organisation repo: none (`copilot-requests: write`); user-owned repo: `HARNESS_SI_COPILOT_TOKEN`; `cloud-agent` also `HARNESS_SI_AGENT_TOKEN` | yes | text roles and `runner`: through a generated CLI settings file; `cloud-agent`: not honoured (reported) |
+| `copilot` | Copilot CLI in a job | engine `runner` or `cloud-agent` | organisation repo: none (`copilot-requests: write`); user-owned repo: `HARNESS_SI_COPILOT_TOKEN`; `cloud-agent` also `HARNESS_SI_AGENT_TOKEN` | yes | text roles and `runner`: through a generated CLI settings file; `cloud-agent`: not honoured (reported) |
 | `claude` | Claude Code headless | engine `runner` | `HARNESS_SI_ANTHROPIC_API_KEY` (key-less federation is not built in 4.0.0: the doctor reports its variables as a problem) | yes | yes |
-| `claude-subscription` | Claude Code headless, signed in with a Claude subscription token | engine `runner` (`cloud-agent` is refused) | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` (made with `claude setup-token`); variable `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD) for the expiry warning | yes | yes |
+| `claude-subscription` (default) | Claude Code headless, signed in with a Claude subscription token | engine `runner` (`cloud-agent` is refused) | `HARNESS_SI_CLAUDE_OAUTH_TOKEN` (made with `claude setup-token`); variable `HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED` (YYYY-MM-DD) for the expiry warning | yes | yes |
 | `foundry` | Claude Code against the team's Microsoft Foundry resource | engine `runner` | none stored: Azure sign-in with OIDC (`HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_FOUNDRY_RESOURCE`) | a deployed model id (`auto` is a doctor problem) | yes |
 
 `model` is a provider model id or `auto`; `effort` is `low`, `medium`, `high`, `xhigh` or `max`. A

@@ -95,6 +95,7 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Container files | Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name | Pull requests (optional) | <sub>Checkov and compose rules, `PR-07-DOCKER`</sub> |
 | Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
 | Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
 | Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) (optional) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
@@ -151,7 +152,7 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Code security scan (injection, unsafe patterns) | Code security scan (community rules), Code security scan (harness rules), ABP framework rules | <sub>`PR-02`, `PR-02-HX`, `PR-05`</sub> |
 | Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests, Package licences | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`, `PR-11`</sub> |
 | Security tests (access, tenants, secrets) | Security tests | <sub>`PR-06-SEC`</sub> |
-| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps | <sub>`PR-07`, `PR-07-BASICAUTH`</sub> |
+| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps, Container files | <sub>`PR-07`, `PR-07-BASICAUTH`, `PR-07-DOCKER`</sub> |
 | Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners, Agent pull requests cannot weaken the gate | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`, `HX-BOTPR`</sub> |
 | Harness self-test (this repo only) | Harness self-test, Workflow file errors, Shell script problems | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`, `HX-SHELLCHECK`</sub> |
 | npm and yarn audit (PR-01-JS) | Vulnerable npm packages | <sub>`PR-01-JS`</sub> |

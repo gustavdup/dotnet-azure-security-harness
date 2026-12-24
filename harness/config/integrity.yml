@@ -21,6 +21,7 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/config/workflow-rules.d/**
   - harness/config/companion-calls.d/**
   - harness/lib/harnesslib/prclass.py
+  - harness/lib/harnesslib/unicodeclass.py
   - harness/lib/harnesslib/wfregistry.py
   # the rest of the base code the lock and the light job import (a test derives the closure)
   - harness/lib/harnesslib/ghread.py

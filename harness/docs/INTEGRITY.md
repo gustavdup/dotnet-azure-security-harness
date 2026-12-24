@@ -186,8 +186,10 @@ the lock judges is such a change. Each one needs this step.
 ## B. Hidden characters, injection phrases and the outside-content stop
 
 INT-UNICODE and INT-PHRASES run in the light job on every pull request, drafts included. A third
-part screens the outside content that self-improvement gives an AI. The code, the exact sets and
-the phrase list live in the add-on (`harnesslib/integrity/pinject.py` and `phrases.py`).
+part screens the outside content that self-improvement gives an AI. The set of invisible characters
+and its classes are core (`harnesslib/unicodeclass.py`, a lock path); the checks and the phrase list
+live in the add-on (`harnesslib/integrity/pinject.py` and `phrases.py`). Without the add-on,
+self-improvement refuses to send any text to a model (`injection_suspected`): the screen fails closed.
 
 **INT-UNICODE: hidden characters (binds everyone).** The check is default deny: every invisible or
 format character counts, not a hand list. Three classes:
