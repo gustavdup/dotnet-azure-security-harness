@@ -290,11 +290,14 @@ def is_canonical(path: str, jid, job: dict, central: bool, rules: Rules | None =
 # ---------------------------------------------------------------- pull_request_target
 
 
-_HEAD_RUN = re.compile(r"refs/pull/|gh\s+pr\s+checkout|pull_request\.head\.|github\.head_ref|merge_commit_sha")
+_HEAD_RUN = re.compile(r"refs/pull/|gh\s+pr\s+checkout|pull_request\.head\.|github\.head_ref|merge_commit_sha"
+                       r"|\bpull/[^/\s]+/(?:head|merge)\b")
 
 
 def prt_checkout_problems(files: dict) -> list:
-    """A pull_request_target workflow that checks out or fetches the pull request's code."""
+    """A pull_request_target workflow that checks out or fetches the pull request's code. Every string of
+    each step is read (run, env, with), so a head sha passed through env counts too (review of #330, S2).
+    A local reusable workflow it calls is not followed (open, listed in harness/docs/INTEGRITY.md)."""
     out = []
     for path, text in sorted(files.items()):
         doc = load(text)
@@ -311,8 +314,8 @@ def prt_checkout_problems(files: dict) -> list:
                 if uses.split("@")[0].lower() == "actions/checkout" and isinstance(w, dict) and (
                         "ref" in w or "repository" in w):
                     out.append(f"{path}:{jid}: step {i + 1} checks out with ref or repository under pull_request_target")
-                if _HEAD_RUN.search(str(step.get("run") or "")):
-                    out.append(f"{path}:{jid}: step {i + 1} fetches pull request code under pull_request_target")
+                if _HEAD_RUN.search(yaml.safe_dump(step)):
+                    out.append(f"{path}:{jid}: step {i + 1} reaches pull request code under pull_request_target")
     return out
 
 
@@ -337,7 +340,7 @@ def prt_readonly_shape(doc: dict, name: str = "workflow") -> list:
         if not isinstance(perms, dict) or any(str(v).strip().lower() != "read" for v in perms.values()):
             why.append(f"job {jname} holds more than read permissions")
     text = yaml.safe_dump(doc)
-    if "secrets." in text:
+    if re.search(r"\bsecrets\b", text):
         why.append("it uses a secret")
     if prt_checkout_problems({name: text}):
         why.append("it checks out or fetches pull request code")
@@ -378,10 +381,46 @@ def gate_call(doc: dict, gate_workflow: str = PRODUCT_CALLER) -> tuple:
     return "", "", ""
 
 
+GATE_JOB = "harness"     # the core template's gate call job id (the template's jobs read needs.harness.)
+
+
+def gate_call_ids(doc: dict, gate_workflow: str = PRODUCT_CALLER, source: str | None = None,
+                  sha: str | None = None) -> list:
+    """Every job id that calls the gate workflow at a release commit with no `if:` (of source, at sha,
+    each when given). A plain job, or a call with an `if:`, is no gate call (review of #330, N2)."""
+    out = []
+    for jid, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict) or "if" in job:
+            continue
+        m = _SHA_REF.match(str(job.get("uses") or "").strip())
+        if not m or m.group(2) != gate_workflow:
+            continue
+        if source and m.group(1).lower() != source.lower():
+            continue
+        if sha and m.group(3) != sha:
+            continue
+        out.append(str(jid))
+    return out
+
+
+def _needs(job) -> list:
+    n = job.get("needs") if isinstance(job, dict) else None
+    return [n] if isinstance(n, str) else [str(x) for x in (n or [])]
+
+
 def _strip_uses(job: dict) -> dict:
+    """The call job without `uses` and without its settings-dir (the repo's own folder; it must equal the
+    gate call's, checked on its own: review of #330, S4)."""
     j = dict(job)
     j.pop("uses", None)
+    if isinstance(j.get("with"), dict):
+        j["with"] = {k: v for k, v in j["with"].items() if k != "settings-dir"}
     return j
+
+
+def _settings_dir(job) -> str:
+    w = job.get("with") if isinstance(job, dict) and isinstance(job.get("with"), dict) else {}
+    return str(w.get("settings-dir") or ".harness").strip()
 
 
 # The top-level keys a gate caller may hold (review of #330, M4). Workflow-level `env` (BASH_ENV, ENV,
@@ -434,6 +473,15 @@ def companion_problems(caller_text: str, part_text: str, comp: Companion, source
     elif (m.group(1).lower(), m.group(3)) != (owner_repo.lower(), gsha):
         out.append(("companion_pin_differs", f"{comp.workflow} is called at {m.group(1)}@{m.group(3)[:12]}, "
                                              f"{comp.caller} at {owner_repo}@{gsha[:12]}; both must be the same release"))
+    # The jobs the part reads (needs) outside itself: `verdict`, and the gate call the part names
+    # (`harness`). That one must be the pinned gate call: a plain job with that id and an output that
+    # says pass would feed the part's verdict job (review of #330, N2).
+    calls = gate_call_ids(doc, comp.caller, source, sha)
+    outside = sorted({n for pj in pjobs.values() for n in _needs(pj)} - set(pjobs) - {"verdict"})
+    for n in outside:
+        if n not in calls:
+            out.append(("companion_shape", f"`{n}` must be the {comp.caller} call at the release commit (no if:); "
+                                           "the part's jobs read its outputs"))
     for jid, pjob in pjobs.items():
         have = jobs.get(jid)
         if not isinstance(have, dict):
@@ -443,6 +491,10 @@ def companion_problems(caller_text: str, part_text: str, comp: Companion, source
         if jid == comp.call_job:
             if isinstance(pjob, dict) and _strip_uses(have) != _strip_uses(pjob):
                 out.append(("companion_shape", f"the `{jid}` job differs from the {comp.id} part (other than uses)"))
+            gates = {_settings_dir(jobs[g]) for g in calls}
+            if gates and gates != {_settings_dir(have)}:
+                out.append(("companion_shape", f"the `{jid}` job passes settings-dir {_settings_dir(have)!r}, the gate "
+                                               f"call {', '.join(map(repr, sorted(gates)))}"))
         elif have != pjob:
             out.append(("companion_shape", f"the `{jid}` job differs from the {comp.id} part"))
     return out
