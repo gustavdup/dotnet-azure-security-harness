@@ -213,6 +213,18 @@ def test_the_in_flight_count_reads_the_records_not_the_working_label():
     assert before == after == 1
 
 
+def test_a_done_task_counts_only_by_its_open_pull_request():
+    """A task done since its last start is in flight while its pull request is open, never after."""
+    w = W.World()
+    s = W.settings()
+    n = w.task_issue()
+    assert controller.decide(w.step(s), n)["start"] == "yes"
+    w.fake.tick(60)
+    ghfacts.record(w.as_(W.HARNESS), W.REPO, n, "done", "done", sha="a" * 40)
+    w.fake.tick(60)
+    assert limits.counters(w.fake, W.REPO, w.step(s).now, w.step(s).writers).open_agent_prs == 0
+
+
 def test_the_replan_busy_check_reads_the_records():
     w = W.World(people={"triager": "triage"})
     s = W.settings()

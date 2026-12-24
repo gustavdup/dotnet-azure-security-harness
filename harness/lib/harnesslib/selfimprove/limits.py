@@ -49,8 +49,11 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
             continue
         recs = ghfacts.records(gh, repo, int(issue["number"]), writers)
         # Started as the records say (FR12-4), not the harness-working label, which anyone with triage
-        # access can take off to make room for more starts.
-        if issue.get("state") == "open" and ghfacts.stop_record(recs) is None and ghfacts.working_now(recs):
+        # access can take off to make room for more starts. A task done since its last start or resume is
+        # counted by its open pull request below (once merged or closed, no longer).
+        begun = ghfacts.last(recs, "start", "resume", "done")
+        if (issue.get("state") == "open" and ghfacts.stop_record(recs) is None and ghfacts.working_now(recs)
+                and begun is not None and begun.kind != "done"):
             in_flight.add(("issue", int(issue["number"])))
         for r in recs:
             # An edited start (R2) counts as automatic: an edit never lowers a counter.
