@@ -111,9 +111,10 @@ def applies(facts: PrFacts, agent_logins: list) -> bool:
     """True when HX-BOTPR judges this pull request (a bot other than Dependabot, an agent login, an
     agent-authored commit, or a head branch in names.RESERVED_BRANCH_PREFIXES). Labels never count.
     4.0.0-beta.5: when gather asked prclass.classify (agent_class set), its answer decides:
-    an agent as author or committer of any commit, the 250-commit cap or an unreadable commit list is
-    an agent pull request, and a promotion from a protected branch of the same repo is a person's
-    (PR325b-S4, MF3). A reserved head branch is always an agent's."""
+    an agent as author or committer of any commit, or a commit list that cannot be read in full (past
+    the 250-commit cap it is read through the compare API: prclass.commits) is an agent pull request
+    (gather makes an unreadable list a FactsError), and a promotion from a protected branch of the
+    same repo is a person's (PR325b-S4, MF3). A reserved head branch is always an agent's."""
     from .selfimprove import names
     if facts.agent_class:
         head = str(facts.head_ref or "").lower()
@@ -1533,18 +1534,23 @@ def gather(gh, repo: str, event: dict, changed: list, settings, agent_logins=())
         raise FactsError("the event names no pull request author")
     from . import prclass as agentpr
     facts.agent_class, why = agentpr.classify(event, gh, list(agent_logins))
+    unread = [w for w in why if w.startswith(agentpr.UNREAD_REASON)]
+    if unread and not str(facts.head_ref).lower().startswith(tuple(p.lower() for p in names.RESERVED_BRANCH_PREFIXES)):
+        # Not known to be an agent's, only not readable: a clear ERROR, never a verdict on part of the
+        # commit list (SI-off G3, GATE-9). classify's own callers still treat it as an agent's.
+        raise FactsError(unread[0][:600])
     facts.notes.append(f"judged as {'an' if facts.agent_class == 'agent' else 'a'} {facts.agent_class}'s pull request: "
                        + "; ".join(why[:3]))
     if applies(facts, list(agent_logins)):
         commits = []          # judged anyway: an agent's commit authors change nothing (GATE-9)
     else:
+        # Every commit, past GitHub's 250-commit cap of pulls/{n}/commits (the paginated compare API);
+        # a list that stays short is an error, never a judgement on part of it (SI-off G3, GATE-9).
+        from .ghread import ApiError
         try:
-            commits = list(gh.paginate(f"/repos/{repo}/pulls/{facts.pr_number}/commits", max_pages=10))
-        except ghmod.GitHubError as exc:
-            raise FactsError(f"the pull request's commits could not be read ({exc.status})") from None
-        want = pr.get("commits")
-        if isinstance(want, int) and len(commits) < want:
-            raise FactsError(f"{len(commits)} of {want} commits could be read")
+            commits = agentpr.commits(gh, repo, facts.pr_number, event)
+        except ApiError as exc:
+            raise FactsError(f"the pull request's commits could not be read in full ({exc})") from None
     agents = _logins(agent_logins) | set(KNOWN_AGENT_LOGINS)
     default = str((event.get("repository") or {}).get("default_branch") or "")
     base_ref = str((pr.get("base") or {}).get("ref") or "")

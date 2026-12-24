@@ -199,8 +199,13 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,
                                     issue_labels_extra=issue_labels_extra, may_change=may_change, pr_labels=pr_labels)
+    # GitHub's list holds the head commit and the event counts the list (prclass.commits checks both).
+    listed = _f.repo(REPO)["pulls"][str(n)]["commits"]
+    if listed:
+        listed[-1]["sha"] = head
+    _f.save()
     ev = work / "event.json"
-    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body)))
+    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body, commits=len(listed))))
     results = work / "results"
     with env({"HARNESS_HOME": tree / "harness", "HARNESS_REPO_ROOT": repo, "HARNESS_RESULTS_DIR": results,
               "HARNESS_SI_FAKEGH": work / "gh.json", "GITHUB_REPOSITORY": REPO, "HARNESS_CENTRAL": "1" if central else "0",
@@ -386,7 +391,8 @@ SCENARIOS = {
                                                                                 go_ahead=True, edits={
         "harness/config/checks.yml": HX_SCOPE["harness/config/checks.yml"]
         + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
-    "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
+    # Round 13, I4: the harness's own requirements decide what the Group 2 venvs install; agent-locked.
+    "botpr-dependency-fix-harness-requirements-locked": ("BLOCKED:protected_path", dict(base_files=HX_SCOPE, central=True, edits={
         "harness/requirements.txt": "pyyaml==6.0.2\n"})),
     "botpr-additive-new-workflow-ok": ("OK", dict(ADD_KW, edits={ADD_WF: ADDITIVE, REGISTRY: registry(scans=[(ADD_WF, ["ruby"])])})),
     "botpr-additive-run-step": ("BLOCKED:protected_path", dict(ADD_KW, edits={

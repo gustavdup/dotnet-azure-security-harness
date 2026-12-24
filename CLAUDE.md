@@ -269,6 +269,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/config/companion-calls.d/**`
 - `harness/config/egress.yml`
 - `harness/config/agent-seccomp.json`
+- `harness/requirements*.txt`
 - `harness/validate/sentinel/**`
 - `harness/validate/plants/**`
 - `harness/validate/release-suite.sh`

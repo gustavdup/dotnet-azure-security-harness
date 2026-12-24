@@ -1,14 +1,16 @@
 # Core code scanning holds (harnesslib/scanholds.py, 4.0.0-beta.5). Core file: a team's copy never edits it.
 #
 # When the harness starts to analyse a new language in every repo, its existing alerts are backlog the
-# team did not size. EST-07 holds an open alert whose category is listed here until start + 56 days: it
-# is listed as held (a notice, never a FAIL). From that day the normal EST-07 deadlines apply. New alerts
+# team did not size. EST-07 holds an open alert whose category is listed here, first created on or after
+# start, until start + 56 days: it is listed as held (a notice, never a FAIL). The category is the
+# harness's own (harness-codeql/<language>): GitHub default setup and a team's own CodeQL upload
+# /language:<id>, so their alerts are never held, and an alert older than start keeps its deadline. From that day the normal EST-07 deadlines apply. New alerts
 # in code a pull request changes are blocked at once by GitHub's code scanning merge protection.
 #
 # start is one fixed date, the same in every repo (the release that adds the analysis). Read from the
 # harness's own config only, never from a product repo's settings folder.
 version: 1
 holds:
-  - category: /language:javascript-typescript
+  - category: harness-codeql/javascript-typescript
     start: 2026-12-28
     note: "codeql.yml analyze-javascript (4.0.0-beta.5): existing JavaScript and TypeScript alerts count from 2027-02-22"
