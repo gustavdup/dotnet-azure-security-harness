@@ -164,7 +164,7 @@ def test_the_javascript_analysis_matches_the_csharp_job():
     assert cs["permissions"] == js["permissions"] and cs["runs-on"] == js["runs-on"]
     init = {**js["steps"][1]["with"]}
     assert init == {"languages": "javascript-typescript", "build-mode": "none", "queries": "security-extended"}
-    assert js["steps"][2]["with"] == {"category": "/language:javascript-typescript"}
+    assert js["steps"][2]["with"] == {"category": "harness-codeql/javascript-typescript"}
     assert js["steps"][0]["with"] == {"persist-credentials": False}
     # The C# job is unchanged.
     assert cs["steps"][1]["with"]["languages"] == "csharp" and cs["steps"][2]["with"] == {"category": "/language:csharp"}
@@ -207,7 +207,8 @@ from datetime import date, datetime, timezone  # noqa: E402
 from harnesslib import agentadded, estate, scanholds  # noqa: E402
 from harnesslib.policy import PolicyError  # noqa: E402
 
-JS_CAT = "/language:javascript-typescript"
+JS_CAT = "harness-codeql/javascript-typescript"
+GITHUB_CAT = "/language:javascript-typescript"   # default setup and a team's own CodeQL
 
 
 def _alert(n, cat=JS_CAT, key=".github/workflows/codeql.yml:harness/analyze-javascript", created="2026-12-28T08:00:00Z",
@@ -235,8 +236,12 @@ def test_the_shipped_hold_covers_the_javascript_analysis_for_56_days():
     js = _jobs()["analyze-javascript"]["steps"][2]["with"]["category"]
     assert hold.category == js == JS_CAT
     assert hold.start == date(2026, 12, 28) and hold.until == date(2027, 2, 22)
-    assert h.until(JS_CAT, date(2027, 2, 21)) == date(2027, 2, 22) and h.until(JS_CAT, date(2027, 2, 22)) is None
-    assert h.until("/language:csharp", date(2027, 1, 1)) is None
+    new = date(2026, 12, 28)
+    assert h.until(JS_CAT, date(2027, 2, 21), new) == date(2027, 2, 22) and h.until(JS_CAT, date(2027, 2, 22), new) is None
+    assert h.until(JS_CAT, date(2027, 1, 1), date(2026, 12, 27)) is None   # older than the start date
+    assert h.until(JS_CAT, date(2027, 1, 1), None) is None                 # creation date unknown
+    assert h.until("/language:csharp", date(2027, 1, 1), new) is None
+    assert h.until(GITHUB_CAT, date(2027, 1, 1), new) is None
 
 
 def test_est07_holds_existing_javascript_alerts_in_a_product_repo_then_counts_them():
@@ -256,9 +261,41 @@ def test_est07_holds_existing_javascript_alerts_in_a_product_repo_then_counts_th
 def test_est07_other_categories_keep_their_deadlines():
     w = _product_windows()
     now = datetime(2027, 2, 1, tzinfo=timezone.utc)
-    for cat in ("/language:csharp", "/language:javascript", ".github/workflows/x.yml:scan/language:javascript-typescript"):
+    for cat in ("/language:csharp", "/language:javascript", GITHUB_CAT, "harness-codeql/javascript-typescript/x",
+                ".github/workflows/x.yml:scan/language:javascript-typescript", "", None):
         o = _est07([_alert(5, cat=cat)], now, w)
         assert o.status == "FAIL" and "#5" in o.detail, cat
+
+
+@pytest.mark.parametrize("key", [
+    "dynamic/github-code-scanning/codeql:analyze",            # GitHub default setup
+    ".github/workflows/team-own-codeql.yml:analyze",          # a team's own JavaScript CodeQL
+    ".github/workflows/codeql.yml:harness/analyze-javascript",  # even under the harness caller's path
+])
+def test_est07_never_holds_default_setup_or_a_teams_own_javascript_alerts(key):
+    """r13 I2: an alert under GitHub's own /language:javascript-typescript category, overdue or not, keeps its
+    deadline: the hold is for the harness's own category only."""
+    w = _product_windows()
+    o = _est07([_alert(7, cat=GITHUB_CAT, key=key, created="2027-01-02T00:00:00Z", sev="critical")],
+               datetime(2027, 2, 1, tzinfo=timezone.utc), w)
+    assert o.status == "FAIL" and "code scanning #7 critical" in o.detail and "held until" not in o.detail
+
+
+def test_est07_never_holds_an_alert_that_existed_before_the_start_date():
+    """r13 I2: an overdue alert created before 2026-12-28 stays a FAIL, even in the harness category (an
+    earlier run under it, or a moved category); one created on the start date or later is held."""
+    w = _product_windows()
+    now = datetime(2027, 1, 20, tzinfo=timezone.utc)
+    old = _alert(8, created="2026-12-01T00:00:00Z", sev="critical")
+    edge = _alert(9, created="2026-12-27T23:59:59Z")
+    new = _alert(10, created="2026-12-28T00:00:00Z", sev="critical")
+    o = _est07([old, edge, new], now, w)
+    assert o.status == "FAIL" and "code scanning #8 critical" in o.detail and "#9 high" not in o.detail   # #9 not yet due
+    assert "held until 2027-02-22 (new code scanning language" in o.detail and "#10" in o.detail
+    o = _est07([_alert(11, created="2026-12-20T00:00:00Z")], datetime(2027, 2, 1, tzinfo=timezone.utc), w)
+    assert o.status == "FAIL" and "#11 high" in o.detail
+    assert w.alert_until(_alert(12, created="not a date"), date(2027, 1, 5)) is None
+    assert w.alert_until({"number": 13, "most_recent_instance": {"category": JS_CAT}}, date(2027, 1, 5)) is None
 
 
 def test_without_the_file_nothing_is_held(tmp_path):
@@ -280,11 +317,15 @@ def test_the_harness_repo_keeps_the_agent_added_hold_too():
 @pytest.mark.parametrize("text", [
     "version: 2\nholds: []\n",
     "version: 1\nholds: []\nextra: 1\n",
-    "version: 1\nholds:\n  - {category: /language:javascript-typescript}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/javascript-typescript}\n",
     "version: 1\nholds:\n  - {category: javascript, start: 2026-12-28}\n",
-    "version: 1\nholds:\n  - {category: /language:x, start: soon}\n",
-    "version: 1\nholds:\n  - {category: /language:x, start: 2026-12-28, until: 2030-01-01}\n",
-    "version: 1\nholds:\n  - {category: /language:x, start: 2026-12-28}\n  - {category: /language:x, start: 2026-12-29}\n",
+    # GitHub's own category would hold default setup's and a team's alerts (r13 I2)
+    "version: 1\nholds:\n  - {category: /language:javascript-typescript, start: 2026-12-28}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/, start: 2026-12-28}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/a/b, start: 2026-12-28}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/x, start: soon}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/x, start: 2026-12-28, until: 2030-01-01}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/x, start: 2026-12-28}\n  - {category: harness-codeql/x, start: 2026-12-29}\n",
 ])
 def test_a_malformed_holds_file_is_a_configuration_error(tmp_path, text):
     (tmp_path / scanholds.FILE_NAME).write_text(text)
