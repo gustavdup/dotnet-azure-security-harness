@@ -1,4 +1,4 @@
-"""python -m harnesslib integrity unicode-report --tree DIR [--format md|text]
+"""python -m harnesslib.integrity unicode-report --tree DIR [--format md|text]
 
 Scans a whole tree as if every file and path were new, and prints what INT-UNICODE would block,
 warn on or skip (binary), grouped by class and file. It changes nothing and always exits 0 (2 on a
@@ -68,7 +68,7 @@ def render(rep: dict, fmt: str = "text") -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harnesslib integrity unicode-report", description=__doc__,
+    ap = argparse.ArgumentParser(prog="harnesslib.integrity unicode-report", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tree", required=True)
     ap.add_argument("--format", choices=("text", "md"), default="text")

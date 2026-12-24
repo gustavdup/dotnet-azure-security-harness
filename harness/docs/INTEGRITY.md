@@ -176,7 +176,7 @@ is never a hit, but text inside one is matched like any other. `phrases_exempt` 
 `harness/config/integrity.yml` lists files whose content is skipped (exact paths, a person's edit
 under the Integrity lock). It never exempts a path, a commit message, the title or the body.
 
-**The report command.** `python -m harnesslib integrity unicode-report --tree DIR [--format md]`
+**The report command.** `python -m harnesslib.integrity unicode-report --tree DIR [--format md]`
 scans a whole folder as if every file were new and lists what would block, what would warn and what
 was skipped as binary. It changes nothing. Run it over a product repo before making Integrity
 verdict required, and fix or accept each blocking line.
