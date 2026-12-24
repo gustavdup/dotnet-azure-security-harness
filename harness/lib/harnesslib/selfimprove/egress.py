@@ -454,9 +454,10 @@ def problems(argv: list) -> list:
     return out
 
 
-def proxy_argv(names: Names, image: str, proxy_py: str, allow: str, logdir: str) -> list:
+def proxy_argv(names: Names, image: str, proxy_py: str, allow: str, logdir: str, user: str) -> list:
+    """The proxy runs as the runner's own user (it writes the log the teardown step reads), no capability."""
     return ["docker", "run", "-d", "--name", names.proxy, "--network", names.outside, "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--user", "65534:65534", "--memory", "256m", "--pids-limit", "64",
+            "--security-opt", "no-new-privileges", "--user", user, "--memory", "256m", "--pids-limit", "64",
             *_bind(proxy_py, "/p/proxy.py", ro=True), *_bind(allow, "/p/allow.txt", ro=True),
             *_bind(logdir, "/p/log", ro=False), image, "python", "-I", "/p/proxy.py", "--allow", "/p/allow.txt",
             "--listen", f"0.0.0.0:{PROXY_PORT}", "--log", "/p/log/egress.jsonl"]
@@ -604,8 +605,7 @@ def cmd_up(a) -> int:
     allow = state_dir / "allow.txt"
     allow.write_text("".join(h + "\n" for h in hosts), encoding="utf-8")
     logdir = state_dir / "log"
-    logdir.mkdir(exist_ok=True)
-    os.chmod(logdir, 0o1777)   # the proxy runs as nobody (65534)
+    logdir.mkdir(mode=0o700, exist_ok=True)
     uid, gid = os.getuid(), os.getgid()
     (state_dir / "passwd").write_text(f"root:x:0:0:root:/root:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:"
                                       f"/usr/sbin/nologin\nagent:x:{uid}:{gid}:agent:{HOME}:/bin/bash\n", encoding="utf-8")
@@ -639,7 +639,7 @@ def cmd_up(a) -> int:
         (state_dir / "state.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
     _docker(["network", "create", "--internal", names.internal])
     _docker(["network", "create", names.outside])
-    _docker(proxy_argv(names, proxy_image, str(proxy_py), str(allow), str(logdir))[1:])
+    _docker(proxy_argv(names, proxy_image, str(proxy_py), str(allow), str(logdir), f"{uid}:{gid}")[1:])
     _docker(["network", "connect", "--alias", PROXY_ALIAS, names.internal, names.proxy])
     for _ in range(50):
         if "egress proxy on" in _docker(["logs", names.proxy], check=False).stdout:
