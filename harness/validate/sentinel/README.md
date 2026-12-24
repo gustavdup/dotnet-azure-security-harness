@@ -17,7 +17,7 @@ sentinel. They stay with the add-on (design-for-upstream rule 10).
   shaped to keep every corpus finding: an allowlist by extension or by path outside
   `secrets/`, or a Semgrep `paths:` block limited to the sample folder. The sentinel then shows the
   WARN row `scanner-rule-files`, which names the changed files. It does not compare rule structure.
-  That is a 4.1 item: varied corpus paths and a structural diff of the rule files.
+  That is an open 4.0.0 item: varied corpus paths and a structural diff of the rule files.
 - **Checkov custom checks are code.** `PR-07-checkov/custom-checks/*.py` run inside the Checkov
   container (no network, read-only, no capabilities), so the pull request's checks could print their
   own report there.
