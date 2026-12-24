@@ -425,4 +425,4 @@ def test_the_docs_have_the_switch_off_checklist():
     assert "(403)" in doc and "self-improve-pr.yml` that saw the switch on" in doc
     assert "not before the day after switching off" in sec
     assert f"in the last {health.MERGE_WINDOW_DAYS} days" in doc
-    assert "—" not in sec
+    assert chr(0x2014) not in sec and chr(0x2013) not in sec
