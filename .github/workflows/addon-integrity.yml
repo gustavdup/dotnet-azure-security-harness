@@ -1,7 +1,7 @@
 # integrity (4.0.0-beta.5): Group 2, the integrity checks, after the gate. Called by the gate caller's
 # `integrity` job (gate.yml here; harness/templates/caller/pr-gate.yml in a product repo, at the same
 # release sha as pr-gate.yml) only when the gate verdict passed. The caller's `integrity-verdict` job
-# reports "Integrity verdict" ("Branch integrity verdict", "Draft integrity verdict") from `result`.
+# reports "Integrity verdict (base checked)" ("Branch integrity verdict (base checked)", "Draft integrity verdict (base checked)") from `result`.
 # It judges the merge commit the gate tested (head) against its first parent (base), with BASE code:
 # the base branch's harness here, the pinned harness image in a product repo. It never runs code from
 # the pull request, reads no Group 1 artifact, and holds no secret. harness/docs/INTEGRITY.md.

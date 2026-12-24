@@ -197,6 +197,47 @@ def caller_shape_problems(files: dict[str, str], source: str) -> list:
     return out
 
 
+TEMPLATE = "templates/caller/pr-gate.yml"
+
+
+def gate_caller_problems(head: dict[str, str], base: dict[str, str], source: str, harness_get,
+                         templates: bool = True) -> list:
+    """Core (review of #330, N2 and S4), judged from base code the pull request cannot edit:
+    - in each workflow that calls the pinned gate on pull_request, the job `harness` is that call (the
+      pinned reusable workflow, no `if:`) and the `verdict` job equals the pinned release's template job
+      (a plain job named `harness` whose output says pass would feed it otherwise);
+    - the gate's settings-dir is the base commit's (guards.settings_dir_problems).
+    No label excuses them. templates False: a pin is no release (failed already), its template is not read."""
+    from . import wfregistry
+    out = list(guards.settings_dir_problems(guards.gate_settings_dirs(head), guards.gate_settings_dirs(base)))
+    done = set()
+    for path, jname, sha, _c in guards._harness_pins(head, source):
+        if path in done or guards._called_workflow(head, path, jname) != "pr-gate.yml" \
+                or "pull_request" not in _events(head[path]):
+            continue
+        done.add(path)
+        doc = wfregistry.load(head[path])
+        if doc is None:
+            out.append(guards._P("wf-verdict-template", path, f"{path}: not readable YAML"))
+            continue
+        if wfregistry.GATE_JOB not in wfregistry.gate_call_ids(doc, "pr-gate.yml", source, sha):
+            out.append(guards._P("wf-verdict-template", path, f"{path}: the job `{wfregistry.GATE_JOB}` must be the gate call "
+                                 f"({source}/.github/workflows/pr-gate.yml@{sha[:12]}, no if:); the verdict jobs read its outputs"))
+        if not templates:
+            continue
+        tpl = yaml.safe_load(_part_at(harness_get, source, sha, TEMPLATE)) or {}
+        want = (tpl.get("jobs") or {}).get("verdict") if isinstance(tpl, dict) else None
+        if not isinstance(want, dict):
+            raise CheckFailed(f"the caller template of {source}@{sha[:12]} has no verdict job")
+        have = (doc.get("jobs") or {}).get("verdict")
+        if have != want:
+            keys = sorted(k for k in set(want) | set(have if isinstance(have, dict) else {})
+                          if not isinstance(have, dict) or want.get(k) != have.get(k))
+            out.append(guards._P("wf-verdict-template", path, f"{path}: the `verdict` job differs from the release "
+                                 f"template ({TEMPLATE} at {sha[:12]}) in: {', '.join(map(str, keys))}"))
+    return out
+
+
 def merge_commit(repo_get, repo: str, number, head_sha: str, sleep=None, tries: int = 4) -> str:
     """The pull request's merge commit (refs/pull/N/merge), the commit its pull_request gate runs on,
     once GitHub has made it for this head (a parent is head_sha). Raises when it is not there in time
@@ -245,6 +286,7 @@ def check(event: dict, repo: str, base_sha: str, source: str, repo_get, harness_
     hard = list(problems) + unpinned_harness_calls(head, source) + caller_shape_problems(head, source)
     try:
         hard += companion_called(head, source, harness_get)
+        hard += gate_caller_problems(head, base, source, harness_get, templates=not problems)
     except CheckFailed as exc:
         return 3, [f"could not check: {exc}"]
     if gate_called(base, source) and not gate_called(head, source):
