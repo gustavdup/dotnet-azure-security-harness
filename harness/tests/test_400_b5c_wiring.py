@@ -46,8 +46,14 @@ DOCS_TOOLING = {"harness/validate/docs_check.py", "harness/setup-guide/build.py"
 # pattern, a path class, and link targets the PR comment points at. A new hit needs a reason here.
 NOT_READS = {("harness/lib/harnesslib/agentpaths.py", '"docs/codeowners"'),       # a locked-path pattern
              ("harness/lib/harnesslib/botpr.py", '"harness/docs/"'),             # a path class (docs or tests)
-             ("harness/lib/harnesslib/doclinks.py", '"harness/docs/USING.md"')}  # a link URL, never opened
+             ("harness/lib/harnesslib/doclinks.py", '"harness/docs/USING.md"'),  # a link URL, never opened
+             ("harness/lib/harnesslib/weaken.py", '"docs/CODEOWNERS"')}         # GitHub's CODEOWNERS location
 _DOCS_LITERAL = re.compile(r"""["'](?:[^"'\n]*/)?docs/[^"'\n]*["']|["']docs["']\s*[,)/]""")
+
+
+def test_codeowners_files_are_never_docs_only():
+    for p in ("docs/CODEOWNERS", ".github/CODEOWNERS", "CODEOWNERS", "harness/docs/CODEOWNERS"):
+        assert docsonly.decide([p], CFG)[0] is False, p
 
 
 def test_s10_no_code_reads_a_docs_path_at_run_time():
