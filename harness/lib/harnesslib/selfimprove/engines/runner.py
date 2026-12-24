@@ -412,7 +412,8 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
         # trusted, nothing is pushed.
         raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written "
                              "(or whether it was could not be read)")
-    working = ghfacts.last_labeled(ghfacts.label_events(gh, repo, int(issue_number)), names.LABEL_WORKING)
+    events = ghfacts.label_events(gh, repo, int(issue_number))
+    working = ghfacts.last_labeled(events, names.LABEL_WORKING)
     if names.LABEL_WORKING in labels and str(((working or {}).get("actor") or {}).get("login", "")) not in _writers(env):
         # Only the harness puts harness-working on (with its start or resume record; R2).
         err = TaskNotWorking(f"#{issue_number}: {names.LABEL_WORKING} was put on by someone other than the harness")
@@ -424,6 +425,11 @@ def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) ->
         state = newest.kind if newest else "no start record"
         raise TaskNotWorking(f"#{issue_number} is not being worked on ({state}"
                              f"{'' if names.LABEL_WORKING in labels else ', no ' + names.LABEL_WORKING + ' label'})")
+    # The same check as every other step that moves a task on (FR12-4): a stop in effect, no work since a
+    # re-plan, or a record the label timeline says was deleted.
+    why = ghfacts.advance_refusal(recs, events, labels, _writers(env))
+    if why:
+        raise TaskNotWorking(f"#{issue_number} may not move on ({why})")
     # A task that is working, but under a newer workflow run (a resume, a judged attempt or a review
     # written by a later run): this run is an old one, re-run or late, and pushes and stops nothing (FIX4-6).
     this = ghfacts.run_id(env)
@@ -1087,12 +1093,16 @@ def code_facts_from_github(task: dict, issue_number: int, settings, env: dict | 
     task's category (trusted, else the strictest one) and the per-issue AI budget left, which is the
     budget (with a person's raise) minus every usage record since the start. The task file may only
     lower the budget, never raise it."""
-    from .. import controller, gh as ghmod
+    from .. import controller, ghfacts, gh as ghmod
     env = dict(os.environ if env is None else env)
     step = controller.Step.from_env(env, settings=settings, client=ghmod.client(env, read_only=True))
     f = step.facts(int(issue_number))
     if not f.is_task:
         raise EngineError(f"#{int(issue_number)} is not a self-improvement task issue written by the harness")
+    why = ghfacts.refusal_of(f, step.writers)
+    if why:
+        # A stopped task, or one nobody started since a re-plan (FR12-4): no AI call, no hand-over.
+        raise TaskNotWorking(f"#{int(issue_number)} may not move on ({why}): no code is written")
     lim = step.limits_for(f)
     out = dict(task)
     if not out.get("issue"):
@@ -1144,6 +1154,11 @@ def cmd_code(a) -> int:
         task = code_facts_from_github(task, int(a.issue), settings)
         spec = settings.role("code")
         outcome = run_code(settings, _provider(settings, spec), a.workdir, task, a.out_patch, failure)
+    except TaskNotWorking as exc:
+        # Refused before the AI call (FR12-4): no patch and no hand-over (the push job refuses too).
+        print(f"code: {exc}", file=sys.stderr)
+        _outputs({"patch": "", "refused": "not_working"})
+        return EXIT_NO
     except EngineError as exc:
         print(f"code: could not run: {exc}", file=sys.stderr)
         write_handover(a.out_patch, int(a.issue), attempt, "failed", StopReason.PROVIDER_ERROR.value, str(exc))

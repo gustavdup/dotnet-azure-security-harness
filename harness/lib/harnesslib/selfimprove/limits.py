@@ -47,9 +47,11 @@ def counters(gh, repo: str, now, writers=None) -> GlobalCounters:
     for issue in gh.paginate(f"/repos/{repo}/issues", {"state": "all", "labels": names.LABEL_TASK, "since": since}):
         if not ghfacts.is_task_issue(issue, writers):
             continue
-        if issue.get("state") == "open" and names.LABEL_WORKING in ghfacts.labels_of(issue):
-            in_flight.add(("issue", int(issue["number"])))
         recs = ghfacts.records(gh, repo, int(issue["number"]), writers)
+        # Started as the records say (FR12-4), not the harness-working label, which anyone with triage
+        # access can take off to make room for more starts.
+        if issue.get("state") == "open" and ghfacts.stop_record(recs) is None and ghfacts.working_now(recs):
+            in_flight.add(("issue", int(issue["number"])))
         for r in recs:
             # An edited start (R2) counts as automatic: an edit never lowers a counter.
             if r.kind == "start" and (r.fields.get("by") == "policy" or r.edited):

@@ -39,8 +39,14 @@ start, so the task still counts as started and keeps its count); an edited stop 
 its place (its original figures cannot be read back from GitHub). Until a stop with reason
 record_edited is recorded after the edit, the task counts as stopped with that reason (facts()); the
 controller writes that stop naming the comments, and a person takes the task over (no label lifts it).
-A deleted record is found from the label timeline (missing(): record_missing, the same), and usage
-records carry running totals (cum=, cmin=) so deleting older ones lowers no spend.
+A deleted record is found from the label timeline, or from a resume, attempt, review, ready, confirm or
+done record with no start before it (missing(): record_missing, the same), and usage records carry
+running totals (cum=, cmin=) so deleting older ones lowers no spend.
+
+State from records, not labels (FR12-4). A stop in effect (stop_record) makes the task needs-human whatever
+its labels say; work is going on when the newest start, resume, stop or re-plan record is a start or resume
+(working_now). Every step that moves a task on asks advance_refusal first. A label can hold a task back
+(harness-needs-human put on by a person); taking one off or putting harness-working on never moves it on.
 
 Counted facts come from GitHub itself where it has them: attempts are distinct head commits of the
 pull request with a finished gate run, minutes are run durations, wall time starts at the start
@@ -233,8 +239,10 @@ def missing(recs: list[Record], events: list[dict], writers) -> list[str]:
     comment; nobody can edit or delete a timeline event), '' parts left out:
     - the harness put harness-needs-human on, and no harness login took it off since, but no stop record
       was written at that time or later;
-    - the harness put harness-working on more often than there are start and resume records.
-    A record_missing stop that names the gap acknowledges it (its gap= field)."""
+    - the harness put harness-working on more often than there are start and resume records;
+    - a record only a started task has comes with no start before it (orphan_work).
+    A record_missing stop that names the gap acknowledges it (its gap= field); one written after the
+    orphan record acknowledges that."""
     out = []
     def harness(e):
         return str((e.get("actor") or {}).get("login", "")) in writers
@@ -243,6 +251,10 @@ def missing(recs: list[Record], events: list[dict], writers) -> list[str]:
         t = parse_time(nh[-1].get("created_at"))
         if t is not None and not any((r.kind == "stop" or r.was == "stop") and r.at >= t - MISSING_SLACK for r in recs):
             out.append(f"the harness labelled {names.LABEL_NEEDS_HUMAN} at {iso(t)} but no stop record is there for it")
+    orphan = orphan_work(recs)
+    if orphan is not None and not any(r.kind == "stop" and not r.edited and r.fields.get("reason") == RECORD_MISSING
+                                      and r.at >= orphan.at for r in recs):
+        out.append(f"a {orphan.kind} record at {iso(orphan.at)} has no start record before it")
     worked, begun, gap = start_gap(recs, events, writers)
     acked = max((int(r.fields.get("gap") or 0) for r in recs if r.kind == "stop" and not r.edited
                  and r.fields.get("reason") == RECORD_MISSING and str(r.fields.get("gap") or "0").isdigit()), default=-1)
@@ -250,6 +262,25 @@ def missing(recs: list[Record], events: list[dict], writers) -> list[str]:
         out.append(f"the harness labelled {names.LABEL_WORKING} {worked} times but {begun} start or resume "
                    f"records are there (gap {gap})")
     return out
+
+
+# Records only a started task has: one of them with no start before it means the start was deleted (FR12-5).
+# A stop, a usage, a wait, a plan, a re-plan or a scope record may come before any start (a no-plan stop,
+# the text roles' usage), so they are not among them.
+AFTER_START_KINDS = ("resume", "attempt", "review", "ready", "confirm", "done")
+
+
+def orphan_work(recs: list[Record]) -> Record | None:
+    """The first record only a started task has (AFTER_START_KINDS) with no start record before it (None when
+    there is none). The label timeline cannot always show a deleted start: a stranded-run recovery writes a
+    stop and a resume while harness-working stays on, so there is one more record than labeled events."""
+    started = False
+    for r in recs:
+        if r.kind == "start" or r.was == "start":
+            started = True
+        elif not started and (r.kind in AFTER_START_KINDS or r.was in AFTER_START_KINDS):
+            return r
+    return None
 
 
 def start_gap(recs: list[Record], events: list[dict], writers) -> tuple[int, int, int]:
@@ -600,6 +631,56 @@ def stop_record(recs: list[Record]) -> Record | None:
     return stop if stop is not None and stop.kind == "stop" else None
 
 
+NOT_STARTED = "not_started"                       # advance_refusal: no start or resume since the last re-plan
+WORKING_LABEL = "working_label_not_harness"        # advance_refusal: a person put harness-working on
+
+
+def working_now(recs: list[Record]) -> bool:
+    """The records say work is going on: of the start, resume, stop and re-plan records the newest is a start
+    or a resume. A re-plan clears the stop before it but is no permission to work: the next start or resume
+    (decide, after a person's go-ahead or the start policy) is."""
+    r = last(recs, "start", "resume", "stop", "replan")
+    return r is not None and r.kind in ("start", "resume")
+
+
+def advance_refusal(recs: list[Record], events: list[dict] | None, labels, writers) -> str:
+    """Why no step may move this task on now ('' when one may). The one check each step that advances a
+    task asks first (the judge, apply-review, marking ready, done, the push, the code role, the cloud-agent
+    hand-off and its run approval), on the records, never the labels (FR12-4):
+    - a harness record comment was edited (record_edited) or could not be checked (record_unverified), or
+      the label timeline shows one was deleted (record_missing; events None: not checked here);
+    - a stop is in effect (stop_record, its reason): only a start, resume or re-plan written after it lifts
+      it, and the harness writes those only for a person allowed to (decide's go-ahead, raise and retry
+      checks, the re-plan step's person check);
+    - no start or resume since the last re-plan (not_started);
+    - harness-working is on but someone other than the harness put it on (working_label_not_harness).
+    Taking a label off or putting one on can hold work back; it never moves a stopped task on."""
+    if unacked(recs):
+        return RECORD_EDITED
+    if unverified(recs):
+        return RECORD_UNVERIFIED
+    if events is not None and missing(recs, events, writers):
+        return RECORD_MISSING
+    stop = stop_record(recs)
+    if stop is not None:
+        return str(stop.fields.get("reason") or "stop")
+    if not working_now(recs):
+        return NOT_STARTED
+    if names.LABEL_WORKING in list(labels or ()):
+        ev = last_labeled(events or [], names.LABEL_WORKING)
+        if events is not None and str(((ev or {}).get("actor") or {}).get("login", "")) not in writers:
+            return WORKING_LABEL
+    return ""
+
+
+def refusal_of(f: "Facts", writers) -> str:
+    """advance_refusal for a task read by facts() (its stop reason already holds the edited, missing and
+    unverified records)."""
+    if f.task.stop_reason:
+        return f.task.stop_reason
+    return advance_refusal(f.records, f.events, f.labels, writers)
+
+
 def _state(issue: dict, labels: list, pr: dict | None, recs: list) -> str:
     if issue.get("state") == "closed":
         if pr and pr.get("merged"):
@@ -609,9 +690,12 @@ def _state(issue: dict, labels: list, pr: dict | None, recs: list) -> str:
         if names.LABEL_WONTFIX in labels:
             return TaskState.DISMISSED.value
         return TaskState.CLOSED.value
-    if names.LABEL_NEEDS_HUMAN in labels:
+    # The records decide (FR12-4): a stop in effect is needs-human whatever the labels say, and work is
+    # going on when the records say so (working_now), not because harness-working is on. The
+    # needs-human label a person adds only holds the task back.
+    if names.LABEL_NEEDS_HUMAN in labels or stop_record(recs) is not None:
         return TaskState.NEEDS_HUMAN.value
-    if names.LABEL_WORKING in labels:
+    if working_now(recs):
         if pr and pr.get("state") == "open" and not pr.get("draft"):
             return TaskState.READY.value
         a = last(recs, "attempt", "review", "start", "resume")

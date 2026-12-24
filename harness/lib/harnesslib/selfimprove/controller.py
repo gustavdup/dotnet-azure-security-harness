@@ -751,12 +751,14 @@ def _decide(step: Step, n: int, out: dict) -> None:
     if edited_stop(step, f, out):
         out["start"] = "no"
         return
-    if task.state == TaskState.NEEDS_HUMAN.value or (task.stop_reason and names.LABEL_WORKING not in f.labels):
-        # Stopped: the stop record decides, not the needs-human label (anyone with triage access can
-        # take a label off; that never turns a stop into a fresh start).
+    if task.state == TaskState.NEEDS_HUMAN.value or task.stop_reason:
+        # Stopped: the stop record decides, not the needs-human or working label (anyone with triage
+        # access can change a label; that never turns a stop into a fresh start, FR12-4).
         _maybe_resume(step, f, out)
         return
-    if f.started and names.LABEL_WORKING in f.labels:
+    if task.state in ACTIVE_STATES:
+        # Work is going on as the records say (ghfacts.working_now), with or without the working label: a
+        # label taken off never makes a second start.
         stranded = _stranded(step, f)
         if stranded:
             _recover(step, f, out, *stranded)
@@ -765,6 +767,24 @@ def _decide(step: Step, n: int, out: dict) -> None:
         out["started_by"] = task.started_by
         return
     _decide_open(step, f, out)
+
+
+ACTIVE_STATES = (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value)
+
+
+def _refused(step: Step, f: ghfacts.Facts, out: dict, what: str) -> bool:
+    """True (and said, no comment written) when the task may not move on (ghfacts.advance_refusal, FR12-4): a
+    stop in effect that no start, resume or re-plan came after, no work since the last re-plan, or
+    harness-working put on by a person. A label change never lifts a stop, so nothing more happens here."""
+    why = ghfacts.refusal_of(f, step.writers)
+    if not why:
+        return False
+    out["why"] = f"{what}: the task may not move on ({why}); the records decide, not the labels"
+    step.notes.append(out["why"])
+    if names.LABEL_WORKING in f.labels:
+        # The labels say working, the records do not: a label changed by hand (a misuse row, no comment).
+        step.row(Stage.MISUSE.value, "refused", "not_working", f.task)
+    return True
 
 
 def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
@@ -1227,7 +1247,9 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
         return
     if edited_stop(step, f, out):
         return
-    if task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value) or f.pr.get("state") != "open":
+    if _refused(step, f, out, "not judged"):
+        return
+    if task.state not in ACTIVE_STATES or f.pr.get("state") != "open":
         out["why"] = f"the task is {task.state}; nothing to do"
         return
     if str((f.pr.get("head") or {}).get("sha", "")) != sha:
@@ -1379,6 +1401,8 @@ def changed_workflows_red(step: Step, f: ghfacts.Facts, sha: str) -> str:
 
 
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
+    if _refused(step, f, out, "not marked ready"):
+        return
     red = changed_workflows_red(step, f, sha)
     if red:
         _stop(step, f, out, StopReason.WORKFLOW_NOT_GREEN.value, sha[:7], [red])
@@ -1398,6 +1422,8 @@ def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
 
 
 def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> None:
+    if _refused(step, f, out, "not finished"):
+        return
     if not ready and not _ready_call(step, f, out, mark_ready, "mark ready for review"):
         return
     reviewers = request_reviewers(step, f)
@@ -1517,8 +1543,14 @@ def _apply_review(step: Step, n: int, raw, out: dict) -> None:
             ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
         edited_stop(step, f, out)
         return
-    if not f.is_task or f.pr is None or f.pr.get("state") != "open" or \
-            task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value):
+    if f.is_task and ghfacts.refusal_of(f, step.writers):
+        # What the review used is recorded (it was spent); nothing else moves (FR12-4).
+        _review, usage = parse_review(raw)
+        if usage is not None:
+            ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
+        _refused(step, f, out, "the review is not applied")
+        return
+    if not f.is_task or f.pr is None or f.pr.get("state") != "open" or task.state not in ACTIVE_STATES:
         out["why"] = f"nothing to review: the task is {task.state}"
         return
     if _ignored(f):

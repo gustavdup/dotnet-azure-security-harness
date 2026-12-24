@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from harnesslib import botpr
-from harnesslib.selfimprove import config, copilotapi, engines, gh, names
+from harnesslib.selfimprove import config, copilotapi, engines, gh, ghfacts, names
 from harnesslib.selfimprove.engines import cloud_agent as CA
 from harnesslib.selfimprove.model import RoleSpec
 
@@ -51,6 +51,8 @@ def world(person="alice", perm="write"):
                                                          "body": names.issue_marker("a" * 24) + "\nthe task"})
     f.request("POST", f"/repos/{REPO}/issues/{issue['number']}/labels",
               {"labels": [names.LABEL_TASK, names.category_label("missing-test")]})
+    # Started, as decide records it (the agent is asked and its runs approved only for a started task, FR12-4).
+    ghfacts.record(f, REPO, issue["number"], "start", "Work starts (policy).", by="policy", engine="cloud-agent")
     return f, issue["number"]
 
 
@@ -178,7 +180,7 @@ def test_start_refuses_a_provider_other_than_copilot(tmp_path):
     f, n = world()
     with pytest.raises(engines.EngineError, match="provider copilot"):
         CA.CloudAgentEngine().start(f, req(n, spec=dataclasses.replace(SPEC, provider="claude")))
-    assert not f.writes("POST")[2:]
+    assert not f.writes("POST")[3:]           # the issue, its labels and the start record only
 
 
 def test_start_refuses_without_data_approval(tmp_path):
@@ -319,6 +321,21 @@ def test_a_guard_refusal_approves_nothing(tmp_path, monkeypatch):
     out = CA.approve(f, guarded(f.as_actor("alice"), s), REPO, pr, "e" * 40, _base(tmp_path), s, False)
     assert not out["approved"] and out["reason"] == "protected_path" and len(f.writes()) == before
     assert f.repo(REPO)["actions"]["runs"][str(run["id"])]["conclusion"] == "action_required"
+
+
+def test_a_stopped_task_gets_no_run_approval_and_no_agent(tmp_path, monkeypatch):
+    """FR12-4: a stop in effect (no start, resume or re-plan after it) holds the agent and its runs, whatever
+    the labels say; the guard is never asked."""
+    s = settings(tmp_path)
+    f, n = world()
+    pr = _agent_pr(f, n)
+    run = a3_agents.hold_run(f, REPO, "e" * 40, "copilot/fix-parser", pr_number=pr)
+    ghfacts.record(f, REPO, n, "stop", "stopped", reason="limit_attempts")
+    monkeypatch.setattr(botpr, "judge", lambda *a, **k: (_ for _ in ()).throw(AssertionError("guard asked")))
+    out = CA.approve(f, guarded(f.as_actor("alice"), s), REPO, pr, "e" * 40, _base(tmp_path), s, False)
+    assert not out["approved"] and out["reason"] == "not_working" and "limit_attempts" in out["notes"][0]
+    assert f.repo(REPO)["actions"]["runs"][str(run["id"])]["conclusion"] == "action_required"
+    assert CA.task_refusal(f, REPO, n) == "limit_attempts"
 
 
 def test_the_guard_not_built_is_never_an_approval(tmp_path, monkeypatch):
