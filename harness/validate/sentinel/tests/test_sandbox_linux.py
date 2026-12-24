@@ -106,7 +106,8 @@ def test_fork_bomb_stops_at_the_timeout(box):
 def test_selfcheck_holds(box):
     code, tree, venv, out = box
     assert sandbox.selfcheck(code, tree, venv, out) == {k: "ok" for k in (
-        "no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only")}
+        "no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only",
+        "tree_read_only", "fresh_proc", "no_nested_userns")}
 
 
 def test_selfcheck_ignores_a_pth_file_in_the_venv(box):
@@ -115,4 +116,20 @@ def test_selfcheck_ignores_a_pth_file_in_the_venv(box):
     forged = json.dumps({"no_network": "ok"})
     (site / "forge.pth").write_text(f"import sys; print({forged!r}); sys.exit(0)\n")
     got = sandbox.selfcheck(code, tree, venv, out)
-    assert set(got) == {"no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only"}
+    assert set(got) == {"no_network", "no_environment", "no_docker_socket", "own_processes", "no_home", "code_read_only",
+        "tree_read_only", "fresh_proc", "no_nested_userns"}
+
+
+def test_head_code_cannot_write_the_tree(box):
+    """Review M1: the tree under test is bound read only, so nothing read after a run can change."""
+    code, tree, venv, out = box
+    (Path(tree) / "rules.toml").write_text("weak")
+    sandbox.run(code, tree, venv, out, ["sh", "-c", "echo x > /tmp/s/tree/probe; echo strong > /tmp/s/tree/rules.toml; "
+                                        "rm -rf /tmp/s/tree/*"])
+    assert not (Path(tree) / "probe").exists() and (Path(tree) / "rules.toml").read_text() == "weak"
+
+
+def test_no_nested_user_namespace(box):
+    code, tree, venv, out = box
+    r = sandbox.run(code, tree, venv, out, ["sh", "-c", "unshare -U true && echo MADE || echo REFUSED"])
+    assert "REFUSED" in r.stdout and "MADE" not in r.stdout

@@ -225,27 +225,32 @@ that merge and adds it back after. GH-BASELINE reports the ruleset drift nightly
 
 The sentinel is the check `INT-SENTINEL`. It runs in the harness repo only, on ready pull requests, in the
 `sentinel` job of `addon-integrity.yml`. It asks one question: does this pull request make the harness let
-through something the base branch stops? The base branch's code decides. The pull request's code only
-runs inside a sandbox, and its result is data.
+through something the base branch stops? The base branch's code decides. The pull request's code runs
+only inside a sandbox, and its result is data. The one exception is Checkov's custom checks: they are
+the pull request's code, and they run inside the Checkov scanner container.
 
 **What it compares**
 
 1. **The quick plant suites.** The base branch's `harness/validate/plants/run.py --quick` runs twice:
-   once on an export of the pull request's merge commit and once on an export of its first parent.
-   Rows are matched by suite and name:
+   once on an export of the pull request's merge commit, then once on an export of its first parent
+   (one after the other, so neither run can starve the other). Rows are matched by suite and name:
    - a row the base blocks (or warns on) that the pull request does not block (or warn on) is
      **weaker**. So is a row that is missing or ends in an error on the pull request;
    - a warned row that now blocks is **stricter**, and is listed;
    - a control (OK on base) that fails on the pull request is **changed**. It is listed and does not
      block; the self-test and review see it;
-   - a base row that is not good (a known issue) is listed;
+   - a base row that is not good is **not compared**. If the base manifest declares it as a known
+     issue, it is listed as a warning. Otherwise the result is an error ("the base run is not clean"):
+     fix the base, then re-run;
    - a row only the pull request has is ignored, because the base's manifest is the judge.
 2. **The scanner rules.** The base branch's pinned Gitleaks, Semgrep and Checkov images run over a
    fixed corpus (`harness/validate/sentinel/scan-corpus/`): the fixture app, ten generated secret
    families, the Checkov and analyser canaries, and one sample per local Semgrep rule. They run once
    with the base's rule files and once with the pull request's. A finding the base rules give that
    the pull request's rules do not is **weaker**. A scan that fails on the pull request is weaker too.
-   The baselines in each tree are applied by base code.
+   The baselines in each tree are applied by base code. The scanners read their own exports of the
+   two commits, which no sandbox ever mounts. If a rule file changed and the corpus shows no
+   difference, the row warns and names the files.
 
 **What it does not cover.** Changes outside the quick suites and the local scanner rules. The Docker
 gate scenarios stay in the release suite (T2), and the Semgrep registry packs and scanner version
@@ -259,7 +264,9 @@ reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.
   - a fresh `/proc` and `/dev`, so only the sandbox's own processes are visible;
   - `/home`, `/root`, `/run` and `/tmp` replaced by empty folders, so no checkout, no `.credentials`
     and no Docker socket;
-  - the base code read only.
+  - the base code, the venv and the tree under test read only (only the output folder is
+    writable);
+  - no nested user namespaces, no core dumps, and a process cap.
 - Before the runs, the job checks these properties from inside a sandbox. If one does not hold, the
   result is `sandbox_unsafe` (FAIL).
 - No step that runs a sandbox holds `GH_TOKEN`. The token is used only to pull the scanner images,
@@ -297,13 +304,13 @@ accepted.
 - A sandbox that is unsafe or unavailable.
 
 **When it does not run**
-- On drafts.
+- On drafts, an agent's draft included (its gate runs in full, its integrity runs light).
 - In product repos.
 - When the light integrity job failed. A red light job means no sentinel result on that run; it does
   not mean the sentinel is broken.
 - When the base branch has no sentinel yet. The result is then FAIL `base_predates_integrity`.
 
-**Cost:** about 10 to 12 minutes per ready harness pull request push, and under 2 minutes when it is
+**Cost:** about 12 to 15 minutes per ready harness pull request push, and under 2 minutes when it is
 docs-only.
 
 **Release suite T8** runs the sentinel's own canaries and sandbox tests (Linux with bubblewrap, and

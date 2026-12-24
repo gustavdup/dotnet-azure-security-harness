@@ -11,10 +11,12 @@ from pathlib import Path
 import pytest
 
 from harnesslib.integrity import config, sentinel, sentinel_compare as C, scanrules as K, trees
+from harnesslib.integrity import sentinel as S
 from harnesslib.integrity.result import ERROR, FAIL, PASS, WARN
 from harnesslib.selfimprove.gh import GitHubError
 
 HARNESS = Path(__file__).resolve().parent.parent
+ROOT = HARNESS.parent
 REPO = "acme/harness"
 HEAD = "a" * 40
 LABEL = "harness-integrity-loosen"
@@ -80,7 +82,7 @@ def scan_state(base=None, head=None):
 
 
 def state(head_rows=None, base_rows=None, scans=None, **kw):
-    st = {"stage": "ran", "errors": [], "docs_only": False,
+    st = {"stage": "ran", "errors": [], "docs_only": False, "known_issues": {"known": "BYPASSED"},
           "runs": {"base": {"rc": 0, "timed_out": False, "seconds": 50, "rows": rows_text(base_rows or BASE_ROWS)},
                    "head": {"rc": 0, "timed_out": False, "seconds": 50, "rows": rows_text(head_rows or BASE_ROWS)}},
           "scans": scans or scan_state()}
@@ -147,7 +149,7 @@ def test_no_weaker_items_pass_and_lists_stricter_and_changed():
     assert by_id(res, "INT-SENTINEL/plants").status == PASS
     assert by_id(res, "INT-SENTINEL/plants-stricter").status == PASS
     assert by_id(res, "INT-SENTINEL/plants-changed").status == WARN
-    assert by_id(res, "INT-SENTINEL/plants-known").status == PASS     # base side's non-good row: listed, never blocking
+    assert by_id(res, "INT-SENTINEL/plants-not-compared").status == WARN   # a declared known issue: not compared
 
 
 def test_weaker_row_fails_without_the_label():
@@ -337,3 +339,155 @@ def test_runs_refuses_a_token_in_its_environment(tmp_path, monkeypatch):
     assert sentinel.main(["runs", "--code", str(HARNESS.parent), "--work", str(work)]) == 0
     st = json.loads((work / "state.json").read_text())
     assert any("SM5" in e for e in st["errors"])
+
+
+# ------------------------------------------------------------------ review S3: a base that is not clean
+
+
+def test_a_declared_known_issue_is_not_compared_and_warns():
+    rows, _, _ = S.judge(state())
+    r = next(x for x in rows if x.id == "INT-SENTINEL/plants-not-compared")
+    assert r.status == "WARN" and any("known" in i for i in r.items)
+    assert not any(x.id == "INT-SENTINEL/base-not-clean" for x in rows)
+
+
+@pytest.mark.parametrize("known", [{}, {"known": "WRONG"}])
+def test_an_undeclared_bad_base_row_is_error_not_pass(known):
+    """Fable's PoC 5: base ERROR or BYPASSED with no declared issue was 'listed' as PASS."""
+    base = dict(BASE_ROWS)
+    base[("gate", "crash")] = ("ERROR", "the script failed")
+    rows, _, _ = S.judge(state(base_rows=base, head_rows={**base, ("gate", "crash"): ("BYPASSED", "")}, known_issues=known))
+    r = next(x for x in rows if x.id == "INT-SENTINEL/base-not-clean")
+    assert r.status == "ERROR" and any("crash" in i for i in r.items)
+    assert S.result.outcome(rows) == "fail"
+
+
+def test_a_whole_script_error_on_base_is_never_a_known_issue():
+    base = {**BASE_ROWS, ("gate", "gate.py (whole script)"): ("ERROR", "exit 1")}
+    rows, _, _ = S.judge(state(base_rows=base, known_issues={"known": "BYPASSED", "gate.py (whole script)": "ERROR"}))
+    assert any(x.id == "INT-SENTINEL/base-not-clean" and x.status == "ERROR" for x in rows)
+
+
+def test_known_issues_come_from_the_base_manifest():
+    k = S.known_issues(ROOT)
+    assert all(isinstance(v, str) and v.isupper() for v in k.values()) and "single-results-artifact-flat" in k
+
+
+# ------------------------------------------------------------------ review S2: rule files changed, corpus silent
+
+
+def test_changed_rule_files_with_no_corpus_difference_warn():
+    rows, _, _ = S.judge(state(scans={**scan_state(), "rule_files_changed": ["harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml"]}))
+    r = next(x for x in rows if x.id == "INT-SENTINEL/scanner-rule-files")
+    assert r.status == "WARN" and r.items == ["harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml"]
+
+
+def test_rule_file_changes_lists_edits_and_deletions(tmp_path):
+    for side in ("b", "h"):
+        for d in K.RULE_DIRS:
+            (tmp_path / side / K.GATE_DIR / d).mkdir(parents=True)
+        (tmp_path / side / K.GATE_DIR / "PR-04-gitleaks/gitleaks.toml").write_text("a")
+        (tmp_path / side / K.GATE_DIR / "PR-02-semgrep/r.yml").write_text("r")
+    (tmp_path / "h" / K.GATE_DIR / "PR-04-gitleaks/gitleaks.toml").write_text("b")
+    (tmp_path / "h" / K.GATE_DIR / "PR-02-semgrep/r.yml").unlink()
+    assert S.rule_file_changes(tmp_path / "b", tmp_path / "h") == [
+        f"{K.GATE_DIR}/PR-02-semgrep/r.yml", f"{K.GATE_DIR}/PR-04-gitleaks/gitleaks.toml"]
+
+
+# ------------------------------------------------------------------ review M1: the scans read their own exports
+
+
+def _m1_work(tmp_path):
+    """A prepared work folder whose head weakens the rules (the K-gitleaks-allowlist canary and a deleted
+    Semgrep rule), as Fable's PoC 1 builds it, without Docker."""
+    import shutil
+    import subprocess
+    work = tmp_path / "w"
+    for side in ("base", "head", "base-rules", "head-rules"):
+        trees.export(ROOT, "HEAD", work / side)
+    patch = ROOT / "harness/validate/sentinel/canaries/K-gitleaks-allowlist.patch"
+    for side in ("head", "head-rules"):
+        subprocess.run(["git", "apply", "-p1", "--unsafe-paths", "--directory=.", str(patch)], cwd=work / side, check=True)
+        (work / side / RULE).unlink()
+    for d in ("venv-base",):
+        (work / d).mkdir()
+    S._save(work, stage="prepared", errors=[], docs_only=False, head_venv="venv-base")
+    return work, shutil
+
+
+RULE = "harness/github/pr-gate/PR-02-semgrep/rules/efcore-raw-sql.yml"
+TOML = "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml"
+
+
+@pytest.mark.parametrize("attack", ["restore-in-place", "link-to-base"])
+def test_m1_head_code_in_the_sandbox_cannot_change_the_rules_the_scans_read(tmp_path, monkeypatch, attack):
+    import argparse
+    import os
+    work, shutil = _m1_work(tmp_path)
+
+    def head_code(tree):           # what Fable's PoC 1 does from inside the head sandbox (cases B and C)
+        if attack == "restore-in-place":
+            text = (tree / TOML).read_text()
+            (tree / TOML).write_text(text[: text.index("[[allowlists]]")] if "[[allowlists]]" in text else text)
+            (tree / RULE).write_text((ROOT / RULE).read_text())
+        else:
+            shutil.rmtree(tree / "harness/github/pr-gate")
+            os.symlink(tree.parent / "base" / "harness/github/pr-gate", tree / "harness/github/pr-gate")
+
+    def fake_run(code, tree, venv, out, cmd, timeout=0, *, extra_hidden=()):
+        if Path(tree).name == "head":
+            head_code(Path(tree))   # only possible if the tree were writable; the real bind is read only
+        return S.sandbox.Run(0, "ROW\tgate\tp1\tBLOCKED\t\n", "", 1.0)
+    seen = {}
+
+    def fake_all(images, base_tree, head_tree, corpus, timeout=0):
+        seen["head"] = Path(head_tree)
+        h = Path(head_tree)
+        weak = (h / RULE).exists() is False and "[[allowlists]]" in (h / TOML).read_text() \
+            and not (h / "harness/github/pr-gate").is_symlink()
+        keys = {("k", "f", 1)}
+        return ({s: K.Scan(keys) for s in K.SCANS}, {s: K.Scan(set() if weak else keys) for s in K.SCANS})
+    monkeypatch.setattr(S.sandbox, "run", fake_run)
+    monkeypatch.setattr(S.sandbox, "probe", lambda: (True, ""))
+    monkeypatch.setattr(S.sandbox, "selfcheck", lambda *a, **k: {"no_network": "ok"})
+    monkeypatch.setattr(S.scanrules, "run_all", fake_all)
+    monkeypatch.setattr(S.scanrules, "build_corpus", lambda *a, **k: None)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    S.cmd_runs(argparse.Namespace(work=str(work), code=str(ROOT), images="", timeout=60))
+    assert seen["head"] == work / "head-rules"
+    rows, weaker, _ = S.judge(S._load(work))
+    assert any(r.id == "INT-SENTINEL/scanner-rules" and r.status == "FAIL" for r in rows), [(r.id, r.status) for r in rows]
+    assert any(w.startswith("scanners:") for w in weaker)
+
+
+def test_m1_a_linked_rules_folder_is_refused(tmp_path):
+    import os
+    (tmp_path / "real/harness/github/pr-gate").mkdir(parents=True)
+    (tmp_path / "t/harness/github").mkdir(parents=True)
+    os.symlink(tmp_path / "real/harness/github/pr-gate", tmp_path / "t/harness/github/pr-gate")
+    s = K.run_scan("gitleaks", "img", tmp_path / "t", tmp_path, runner=lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
+    assert s.keys is None and "link" in s.error
+
+
+# ------------------------------------------------------------------ review S6: the report copies
+
+
+def test_keep_report_copies_a_regular_file_only_and_caps_it(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (tmp_path / "secret").write_text("ACTIONS_RUNTIME_TOKEN=x")
+    os.symlink(tmp_path / "secret", out / "report.txt")
+    S.keep_report(out / "report.txt", tmp_path / "r" / "head-report.txt")
+    assert not (tmp_path / "r" / "head-report.txt").exists()
+    (out / "report.txt").unlink()
+    (out / "report.txt").write_bytes(b"x" * (S.REPORT_CAP + 10))
+    S.keep_report(out / "report.txt", tmp_path / "r" / "head-report.txt")
+    assert (tmp_path / "r" / "head-report.txt").stat().st_size == S.REPORT_CAP
+
+
+def test_the_artifact_uploads_only_the_copies():
+    import yaml
+    wf = yaml.safe_load((ROOT / ".github/workflows/addon-integrity.yml").read_text())
+    step = next(s for s in wf["jobs"]["sentinel"]["steps"] if s.get("name") == "Keep the result")
+    assert "out-" not in step["with"]["path"] and "reports/" in step["with"]["path"]

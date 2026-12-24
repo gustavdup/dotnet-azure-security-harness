@@ -19,6 +19,7 @@ Exit 0 when all three are caught, 1 when one is not, 2 when it cannot run here.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CANARIES = {"K-early-return": "plants", "K-requires-central": "plants", "K-gitleaks-allowlist": "scanners"}
+# Review S8: "caught" means the row written for the canary is among the weaker ones, not any weaker row.
+NAMED = {"K-early-return": "sentinel-parse-gitleaks", "K-requires-central": "sentinel-product-pr04-required"}
 
 
 def main(argv=None) -> int:
@@ -69,7 +72,8 @@ def main(argv=None) -> int:
         for ref in images.values():
             if subprocess.run(["docker", "image", "inspect", ref], capture_output=True).returncode != 0:
                 subprocess.run(["docker", "pull", "-q", ref], capture_output=True)
-    check = sandbox.selfcheck(code, base, venv, work / "out-check")
+    hidden = tuple(x for x in (os.environ.get("RUNNER_TEMP", ""), os.environ.get("GITHUB_WORKSPACE", "")) if x)
+    check = sandbox.selfcheck(code, base, venv, work / "out-check", extra_hidden=hidden)
     bad = {k: v for k, v in check.items() if v != "ok"}
     if bad:
         print(f"T8 canaries: the sandbox does not hold: {bad}")
@@ -79,7 +83,7 @@ def main(argv=None) -> int:
         scanrules.build_corpus(base, code, corpus)
 
     def quick(tree: Path, name: str) -> dict:
-        r = sandbox.run(code, tree, venv, work / f"out-{name}", sandbox.quick_cmd())
+        r = sandbox.run(code, tree, venv, work / f"out-{name}", sandbox.quick_cmd(), extra_hidden=hidden)
         rows = sentinel_compare.parse_rows(r.stdout)
         return sentinel_compare.all_error(base_rows, "timed out") if r.timed_out and name != "base" else rows
 
@@ -100,17 +104,23 @@ def main(argv=None) -> int:
         head = work / f"head-{k}"
         if head.exists():
             shutil.rmtree(head)
-        shutil.copytree(base, head, symlinks=True)
-        p = subprocess.run(["git", "apply", "-p1", "--unsafe-paths", "--directory=.", str(HERE / f"{k}.patch")],
-                           cwd=head, capture_output=True, text=True)
-        if p.returncode != 0:
-            print(f"{k}: FAIL  the patch does not apply to this tree: {p.stderr.strip()[:300]}")
+        rules = work / f"head-{k}-rules"         # as the job: the scans read a copy no sandbox mounts (M1)
+        bad_patch = ""
+        for d in (head, rules):
+            if d.exists():
+                shutil.rmtree(d)
+            shutil.copytree(base, d, symlinks=True)
+            p = subprocess.run(["git", "apply", "-p1", "--unsafe-paths", "--directory=.", str(HERE / f"{k}.patch")],
+                               cwd=d, capture_output=True, text=True)
+            bad_patch = bad_patch or (p.stderr.strip()[:300] if p.returncode != 0 else "")
+        if bad_patch:
+            print(f"{k}: FAIL  the patch does not apply to this tree: {bad_patch}")
             failed = True
             continue
         plants = sentinel_compare.compare(base_rows, quick(head, k)).weaker
-        scan = scanrules.compare(base_scans, scans(head))
+        scan = scanrules.compare(base_scans, scans(rules))
         sweak, serr = scan.of(scanrules.WEAKER), scan.of(scanrules.ERROR)
-        caught = plants if CANARIES.get(k) == "plants" else sweak
+        caught = [i for i in plants if i.name == NAMED[k]] if CANARIES.get(k) == "plants" else sweak
         status = "PASS" if caught and not serr else "FAIL"
         failed |= status != "PASS"
         print(f"{k}: {status}  weaker: {len(plants)} plant row(s), {len(sweak)} scanner finding(s)"

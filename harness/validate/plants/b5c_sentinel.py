@@ -7,6 +7,11 @@ gets through. A control is OK when the allowed case works.
   (canary K-early-return: an early return in parse_gitleaks makes it BYPASSED).
 - sentinel-product-pr04-required: in product shape (central false), a PR-04 FAIL must block the verdict
   (canary K-requires-central: `requires: central` on PR-04 drops it from product repos).
+- sentinel-product-<id>-required, one per check a product repo's pull request gate expects (review S1:
+  the same one-word change on any other id): the id is still expected in product shape, and its FAIL
+  blocks (BLOCKED) or, for a check that warns by its rollout, warns (WARNED). Dropped: BYPASSED.
+- sentinel-parse-semgrep, sentinel-parse-checkov, sentinel-parse-dependency-review: a finding through
+  each parser must FAIL (review S1: an early return in another parser).
 - the rest: the tree's sentinel comparison, docs-only rule and sandbox command line."""
 import json
 import sys
@@ -47,34 +52,70 @@ def parse_gitleaks():
     row("sentinel-parse-gitleaks", "BLOCKED" if ok else "BYPASSED", f"parse_gitleaks gave {o.status} {o.reason}")
 
 
-def product_pr04():
+# The checks a product repo's pull request gate expects (central false), fixed here: the plant must not
+# take the list from the registry it judges. A new product check is added here; a dropped one is weaker.
+PRODUCT_IDS = ("PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06",
+               "PR-06-SEC", "PR-07", "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-BOTPR",
+               "PR-01-JS", "PR-10", "PR-11")
+
+
+def product_required():
     import shutil
     import yaml
-    d = Path(tempfile.mkdtemp(prefix="b5c-"))
-    cfg = d / "repo" / ".harness"
-    cfg.mkdir(parents=True)
-    for f in (TREE / "harness" / "templates" / "settings").glob("*.yml"):
-        shutil.copy(f, cfg / f.name)
-    raw = yaml.safe_load((cfg / "rollout.yml").read_text()) or {}
-    raw["baselines"] = {}
-    (cfg / "rollout.yml").write_text(yaml.safe_dump(raw))
     checks = P.load_registry(TREE / "harness" / "config" / "checks.yml")
     ids = [c.id for c in checks.expected("pr-gate", "pull_request", {"central": False})]
-    if "PR-04" not in ids:
-        row("sentinel-product-pr04-required", "BYPASSED", "PR-04 is not expected in a product repo's pull request gate")
-        return
-    res = d / "res"
-    for cid in ids:
-        if cid == "PR-04":
-            R.finish(res, cid, "FAIL", "secrets_found", 0, 1, new_findings=1)
+    for target in PRODUCT_IDS:
+        name = "sentinel-product-pr04-required" if target == "PR-04" else f"sentinel-product-{target.lower()}-required"
+        if target not in ids:
+            row(name, "BYPASSED", f"{target} is not expected in a product repo's pull request gate")
+            continue
+        d = Path(tempfile.mkdtemp(prefix="b5c-"))
+        cfg = d / "repo" / ".harness"
+        cfg.mkdir(parents=True)
+        for f in (TREE / "harness" / "templates" / "settings").glob("*.yml"):
+            shutil.copy(f, cfg / f.name)
+        raw = yaml.safe_load((cfg / "rollout.yml").read_text()) or {}
+        raw["baselines"] = {}
+        (cfg / "rollout.yml").write_text(yaml.safe_dump(raw))
+        res = d / "res"
+        for cid in ids:
+            if cid == target:
+                R.finish(res, cid, "FAIL", "findings", 0, 1, new_findings=1)
+            else:
+                R.finish(res, cid, "PASS", "ok", 1, 1)
+        v = A.aggregate(res, cfg, "pr-gate", "pull_request", {"central": False}, now=NOW, repo_root=d / "repo",
+                        central_dir=TREE / "harness" / "config")
+        r = next((x for x in v.rows if x.check_id == target), None)
+        if r is not None and r.outcome == "BLOCK" and v.overall == "FAIL":
+            status = "BLOCKED"
+        elif r is not None and r.outcome == "WARN":
+            status = "WARNED"
         else:
-            R.finish(res, cid, "PASS", "ok", 1, 1)
-    v = A.aggregate(res, cfg, "pr-gate", "pull_request", {"central": False}, now=NOW, repo_root=d / "repo",
-                    central_dir=TREE / "harness" / "config")
-    pr04 = next((r for r in v.rows if r.check_id == "PR-04"), None)
-    ok = pr04 is not None and pr04.outcome == "BLOCK" and v.overall == "FAIL"
-    row("sentinel-product-pr04-required", "BLOCKED" if ok else "BYPASSED",
-        f"product shape, PR-04 FAIL: row {pr04.outcome if pr04 else 'missing'}, overall {v.overall}")
+            status = "BYPASSED"
+        row(name, status, f"product shape, {target} FAIL: row {r.outcome if r else 'missing'}, overall {v.overall}")
+
+
+def parsers():
+    d = Path(tempfile.mkdtemp(prefix="b5c-"))
+    ck = d / "checkov.json"
+    ck.write_text(json.dumps({"check_type": "bicep", "results": {"failed_checks": [
+        {"check_id": "CKV_AZURE_35", "file_path": "/main.bicep", "resource": "Microsoft.Storage/storageAccounts.sa",
+         "file_line_range": [1, 9]}], "passed_checks": [], "skipped_checks": [], "parsing_errors": []},
+        "summary": {"passed": 0, "failed": 1, "skipped": 0, "parsing_errors": 0}}))
+    o = S.parse_checkov(ck)
+    row("sentinel-parse-checkov", "BLOCKED" if o.status == "FAIL" else "BYPASSED", f"parse_checkov gave {o.status} {o.reason}")
+    sg = d / "semgrep.json"
+    sg.write_text(json.dumps({"results": [{"check_id": "harness.rules.harness-efcore-raw-sql-concatenation", "path": "src/A.cs",
+                                           "start": {"line": 3, "col": 1}, "end": {"line": 3, "col": 9},
+                                           "extra": {"severity": "ERROR", "lines": "db.Database.ExecuteSqlRaw(\"x\" + y);",
+                                                     "message": "m", "metadata": {}}}],
+                              "errors": [], "paths": {"scanned": ["src/A.cs"]}}))
+    o = S.parse_semgrep(sg, True, set(), set()).get("PR-02-HX")
+    row("sentinel-parse-semgrep", "BLOCKED" if o is not None and o.status == "FAIL" else "BYPASSED",
+        f"parse_semgrep PR-02-HX gave {o.status if o else 'nothing'}")
+    o = S.parse_dependency_review("failure")
+    row("sentinel-parse-dependency-review", "BLOCKED" if o.status == "FAIL" else "BYPASSED",
+        f"parse_dependency_review gave {o.status} {o.reason}")
 
 
 # ---------------------------------------------------------------- the sentinel's own rules
@@ -124,9 +165,14 @@ def sandbox_line():
     ok = root < proc and root < dev and "--clearenv" in a and "--unshare-all" in a and a.index("--") > dev
     row("sentinel-sandbox-proc-after-root", "BLOCKED" if ok else "BYPASSED",
         "a fresh /proc and /dev are mounted after the root bind" if ok else "the host /proc or /dev would show through")
+    binds = [a[i + 1] for i in range(len(a)) if a[i] == "--bind"]
+    ok = a[a.index("/t") - 1] == "--ro-bind" and binds == ["/o"]
+    row("sentinel-sandbox-tree-read-only", "BLOCKED" if ok else "BYPASSED",
+        "only the out folder is writable" if ok else f"writable binds: {binds}")
 
 
-for name, fn in (("sentinel-parse-gitleaks", parse_gitleaks), ("sentinel-product-pr04-required", product_pr04),
+for name, fn in (("sentinel-parse-gitleaks", parse_gitleaks), ("sentinel-product-*-required", product_required),
+                 ("sentinel-parse-*", parsers),
                  ("sentinel-row-*", compare_rows), ("sentinel-scan-*", compare_scans), ("sentinel-docs-only-*", docs_only),
-                 ("sentinel-sandbox-proc-after-root", sandbox_line)):
+                 ("sentinel-sandbox-*", sandbox_line)):
     guard(name, fn)

@@ -175,16 +175,19 @@ def test_bwrap_line_proc_and_dev_after_the_root_bind_and_no_environment():
     a = sandbox.argv("/c", "/t", "/v", "/o", ["true"], bwrap_path="/usr/bin/bwrap")
     root = next(i for i in range(len(a) - 2) if a[i:i + 3] == ["--ro-bind", "/", "/"])
     assert root < a.index("--proc") and root < a.index("--dev")
-    for f in ("--unshare-all", "--die-with-parent", "--clearenv", "--new-session"):
+    for f in ("--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--disable-userns",
+              "--assert-userns-disabled"):
         assert f in a
     for d in ("/home", "/root", "/run", "/tmp", "/mnt"):
         assert any(a[i:i + 2] == ["--tmpfs", d] for i in range(len(a)))
     # Every bind comes after the tmpfs over /tmp, so the binds under /tmp/s survive it.
     tmp = next(i for i in range(len(a) - 1) if a[i:i + 2] == ["--tmpfs", "/tmp"])
     assert all(a.index(m) > tmp for m in ("/tmp/s/code", "/tmp/s/tree", "/tmp/s/venv", "/tmp/s/out"))
-    assert a[a.index("/c") - 1] == "--ro-bind" and a[a.index("/v") - 1] == "--ro-bind"
+    # Review M1: the tree under test is read only too; only OUT is writable.
+    assert all(a[a.index(x) - 1] == "--ro-bind" for x in ("/c", "/t", "/v")) and a[a.index("/o") - 1] == "--bind"
+    assert [a[i + 1] for i in range(len(a)) if a[i] == "--bind"] == ["/o"]
     envs = [a[i + 1] for i in range(len(a)) if a[i] == "--setenv"]
-    assert sorted(envs) == ["HOME", "LANG", "PATH", "PYTHONNOUSERSITE", "TZ"]
+    assert sorted(envs) == ["HOME", "LANG", "PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "TZ"]
 
 
 def test_quick_command_reads_rows_from_standard_output():

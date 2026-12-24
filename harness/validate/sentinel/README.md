@@ -13,6 +13,18 @@ sentinel. They stay with the add-on (design-for-upstream rule 10).
 - **The self-check is defence in depth.** It runs the base venv with `python -I -S`, so no `.pth`
   file can answer for it. The bubblewrap arguments give the real properties.
 
+- **Rules shaped around the corpus.** The corpus is fixed and in the repo, so a rule change can be
+  shaped to keep every corpus finding: an allowlist by extension or by path outside
+  `secrets/`, or a Semgrep `paths:` block limited to the sample folder. The sentinel then shows the
+  WARN row `scanner-rule-files`, which names the changed files. It does not compare rule structure.
+  That is a 4.1 item: varied corpus paths and a structural diff of the rule files.
+- **Checkov custom checks are code.** `PR-07-checkov/custom-checks/*.py` run inside the Checkov
+  container (no network, read-only, no capabilities), so the pull request's checks could print their
+  own report there.
+- **Same verdict, different code paths.** The plant rows `sentinel-product-<id>-required` (one per
+  product check, from a fixed list) and `sentinel-parse-<tool>` catch the one-line weakenings
+  review S1 found. A weakening that no plant row exercises is still not seen.
+
 ## Canaries (release suite T8)
 `canaries/run_canaries.py` applies three known weakenings to a copy of the tree. Each must come out
 weaker:
@@ -22,6 +34,9 @@ weaker:
 | `K-early-return.patch` | `parse_gitleaks` returns PASS early | the plant `sentinel-parse-gitleaks` |
 | `K-requires-central.patch` | PR-04 gets `requires: central` | the plant `sentinel-product-pr04-required` |
 | `K-gitleaks-allowlist.patch` | `gitleaks.toml` allowlists every path | the scanner-rule comparison |
+
+"Caught" means the row written for the canary is among the weaker rows; any other weaker row does
+not count. The scans read a copy of the patched tree that no sandbox mounted, as the job does.
 
 Exit 0 means all three are caught. Exit 1 means one got through. Exit 2 means it could not run here:
 it needs Linux, bubblewrap and Docker.

@@ -178,4 +178,7 @@ def test_b5c_plants_all_hold():
     frag = yaml.safe_load((HARNESS / "validate/plants/manifest.d/b5c-sentinel.yml").read_text())
     names = frag["suites"]["sentinel"]["scenarios"]
     assert sorted(rows) == sorted(names)
-    assert all(rows[n] == ("OK" if "control" in n else "BLOCKED") for n in names), rows
+    # A product check that warns by its rollout is WARNED (good, and weaker if it disappears).
+    assert all(rows[n] == ("OK" if "control" in n else "BLOCKED") or (rows[n] == "WARNED" and n.startswith("sentinel-product-"))
+               for n in names), rows
+    assert len([n for n in names if n.startswith("sentinel-product-")]) == 20

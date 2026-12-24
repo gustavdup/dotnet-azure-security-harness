@@ -6,7 +6,8 @@ against the pull request's tree and once against the base tree. Each run is one 
     bwrap --unshare-all --die-with-parent --new-session --clearenv
           --ro-bind / /  --proc /proc --dev /dev                      # a fresh /proc and /dev (SM5)
           --tmpfs /home --tmpfs /root --tmpfs /run --tmpfs /tmp --tmpfs /mnt [--tmpfs <hidden>...]
-          --ro-bind CODE /tmp/s/code  --bind TREE /tmp/s/tree  --ro-bind VENV /tmp/s/venv  --bind OUT /tmp/s/out
+          --ro-bind CODE /tmp/s/code  --ro-bind TREE /tmp/s/tree  --ro-bind VENV /tmp/s/venv  --bind OUT /tmp/s/out
+          --disable-userns --assert-userns-disabled                  # no nested user namespaces (bwrap 0.8+)
           --dir /tmp/home --setenv PATH ... --setenv HOME /tmp/home --setenv LANG C.UTF-8 --setenv TZ UTC
           /tmp/s/venv/bin/python -P /tmp/s/code/harness/validate/plants/run.py --tree /tmp/s/tree --quick ...
 
@@ -20,7 +21,11 @@ against the pull request's tree and once against the base tree. Each run is one 
 - The tmpfs over /home hides the runner's work folder, its `.credentials` files and the checkout;
   /run hides the Docker socket (/var/run is a link to /run on Ubuntu; a tmpfs is put on /var/run only
   when it is a real folder, because bubblewrap cannot mount on a link).
-- The code is read only; the tree under test and OUT are writable copies that judge nothing.
+- The code, the venv and the tree under test are read only (review M1: head code must not change the
+  tree that anything reads afterwards; PYTHONDONTWRITEBYTECODE, so no .pyc write is tried). Only OUT
+  is writable, and base code reads from it only the rows (standard output) and a capped report copy.
+- `--disable-userns`: head code cannot make nested user namespaces (no CAP_SYS_ADMIN inside one).
+  prlimit sets no core dumps and a process cap.
 
 A sandbox is not a guarantee against code that targets the sentinel: head code runs inside the plant
 scripts' own processes and can print rows. The sentinel catches mistakes and plain weakenings; review
@@ -65,7 +70,8 @@ def bwrap() -> str:
 
 def argv(code, tree, venv, out, cmd: list[str], *, extra_hidden: tuple = (), bwrap_path: str = "") -> list[str]:
     """The bubblewrap command line (no prlimit, no timeout). cmd runs inside, from /."""
-    a = [bwrap_path or bwrap(), "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+    a = [bwrap_path or bwrap(), "--unshare-all", "--unshare-user", "--disable-userns", "--assert-userns-disabled", "--die-with-parent",
+         "--new-session", "--clearenv",
          "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"]
     for d in HIDDEN:
         a += ["--tmpfs", d]
@@ -75,10 +81,11 @@ def argv(code, tree, venv, out, cmd: list[str], *, extra_hidden: tuple = (), bwr
         d = str(d)
         if d and os.path.isdir(d) and not os.path.islink(d) and not any(d == h or d.startswith(h + "/") for h in HIDDEN):
             a += ["--tmpfs", d]
-    a += ["--ro-bind", str(code), CODE, "--bind", str(tree), TREE, "--ro-bind", str(venv), VENV, "--bind", str(out), OUT,
+    a += ["--ro-bind", str(code), CODE, "--ro-bind", str(tree), TREE, "--ro-bind", str(venv), VENV, "--bind", str(out), OUT,
           "--dir", HOME, "--chdir", "/",
           "--setenv", "PATH", f"{VENV}/bin:/usr/bin:/bin", "--setenv", "HOME", HOME,
-          "--setenv", "LANG", "C.UTF-8", "--setenv", "TZ", "UTC", "--setenv", "PYTHONNOUSERSITE", "1"]
+          "--setenv", "LANG", "C.UTF-8", "--setenv", "TZ", "UTC", "--setenv", "PYTHONNOUSERSITE", "1",
+          "--setenv", "PYTHONDONTWRITEBYTECODE", "1"]
     return a + ["--", *cmd]
 
 
@@ -90,7 +97,7 @@ def quick_cmd() -> list[str]:
 
 def _limited(cmd: list[str]) -> list[str]:
     pl = shutil.which("prlimit")
-    return [pl, f"--nproc={NPROC}:{NPROC}", "--", *cmd] if pl else cmd
+    return [pl, f"--nproc={NPROC}:{NPROC}", "--core=0:0", "--", *cmd] if pl else cmd
 
 
 def run(code, tree, venv, out, cmd: list[str], timeout: float = QUICK_TIMEOUT_S, *, extra_hidden: tuple = ()) -> Run:
@@ -146,7 +153,8 @@ def net():
     finally:
         s.close()
 def env():
-    bad = [k for k in os.environ if k not in ("PATH", "HOME", "LANG", "TZ", "PYTHONNOUSERSITE", "PWD", "LC_CTYPE")]
+    bad = [k for k in os.environ if k not in ("PATH", "HOME", "LANG", "TZ", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE",
+                                             "PWD", "LC_CTYPE")]
     return ("variables present: " + ", ".join(sorted(bad))[:200]) if bad else ""
 def sock():
     there = [p for p in ("/var/run/docker.sock", "/run/docker.sock") if os.path.exists(p)]
@@ -162,25 +170,39 @@ def procs():
 def home():
     left = [p for p in ("/home", "/root") if os.listdir(p)]
     return ("not empty: " + ", ".join(left)) if left else ""
-def code_ro():
+def read_only(path):
+    def f():
+        try:
+            open(path + "/.sentinel-write-probe", "w").write("x")
+            return path + " is writable"
+        except OSError:
+            return ""
+    return f
+def top_proc():
+    # The root bind carries the host's /proc mount underneath; the one at /proc that is seen must be
+    # the last one mounted there, a proc of this PID namespace (own_processes checks what it shows).
+    last = [ln.split(" - ")[1].split()[0] for ln in open("/proc/self/mountinfo") if ln.split()[4] == "/proc"]
+    return "" if last and last[-1] == "proc" else f"/proc is not a fresh proc mount: {last}"
+def no_userns():
     try:
-        open("/tmp/s/code/.sentinel-write-probe", "w").write("x")
-        return "the code folder is writable"
-    except OSError:
+        os.unshare(os.CLONE_NEWUSER)
+        return "a nested user namespace could be made"
+    except (OSError, AttributeError):
         return ""
 for n, f in (("no_network", net), ("no_environment", env), ("no_docker_socket", sock), ("own_processes", procs),
-             ("no_home", home), ("code_read_only", code_ro)):
+             ("no_home", home), ("code_read_only", read_only("/tmp/s/code")), ("tree_read_only", read_only("/tmp/s/tree")),
+             ("fresh_proc", top_proc), ("no_nested_userns", no_userns)):
     check(n, f)
 print(json.dumps(r))
 '''
 
 
-def selfcheck(code, tree, venv, out, timeout: float = 120) -> dict:
+def selfcheck(code, tree, venv, out, timeout: float = 120, *, extra_hidden: tuple = ()) -> dict:
     """{property: "ok" | why} from inside a sandbox; {"sandbox": why} when it did not answer."""
     import json
     # -I -S: no site, no .pth file, no user or environment paths, so nothing installed in the venv runs
     # before the check (the caller passes the BASE venv; the pull request chooses its own wheels).
-    r = run(code, tree, venv, out, [f"{VENV}/bin/python", "-I", "-S", "-c", SELFCHECK], timeout)
+    r = run(code, tree, venv, out, [f"{VENV}/bin/python", "-I", "-S", "-c", SELFCHECK], timeout, extra_hidden=extra_hidden)
     try:
         data = json.loads(r.stdout.strip().splitlines()[-1])
         return data if isinstance(data, dict) else {"sandbox": "no answer"}

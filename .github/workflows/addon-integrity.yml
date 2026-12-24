@@ -250,7 +250,7 @@ jobs:
           path: |
             ${{ runner.temp }}/int-sentinel.json
             ${{ runner.temp }}/s/state.json
-            ${{ runner.temp }}/s/out-*/report.txt
+            ${{ runner.temp }}/s/reports/*-report.txt
           retention-days: 7
           if-no-files-found: ignore
       - name: Fail on bootstrap

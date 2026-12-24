@@ -26,7 +26,6 @@ import os
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import accept, config, docsonly, result, sandbox, scanrules, sentinel_compare, trees
@@ -142,6 +141,10 @@ def cmd_prepare(a) -> int:
         findings = trees.export(repo, trees.HEAD_REV, work / "head")
         if findings:
             _save(work, tree_findings=[f"{f.path}: {f.kind} {f.detail}" for f in findings][:MAX_ITEMS])
+        # Review M1: the scanners read their own exports, which no sandbox ever mounts, so nothing the
+        # pull request's code does inside a sandbox can change the rules that are compared.
+        trees.export(repo, trees.BASE_REV, work / "base-rules")
+        trees.export(repo, trees.HEAD_REV, work / "head-rules")
     except trees.TreeError as exc:
         errors.append(f"tree export: {exc}")
     if not errors:
@@ -149,16 +152,77 @@ def cmd_prepare(a) -> int:
         why = make_venv(work / "venv-base", work / "base", checker, check=False)
         if why:
             errors.append(f"the base venv: {why}")
-        why = make_venv(work / "venv-head", work / "head", checker, check=True)
-        if why:
-            _save(work, head_requirements_refused=why)
+        changed_req = [f for f in REQ_FILES if _bytes(work / "base" / f) != _bytes(work / "head" / f)]
+        if not changed_req:
+            _save(work, head_venv="venv-base")           # the same pins: the base venv serves both sides
+        else:
+            _save(work, head_venv="venv-head", head_requirements_changed=changed_req)
+            why = make_venv(work / "venv-head", work / "head", checker, check=True)
+            if why:
+                _save(work, head_requirements_refused=why)
     _save(work, errors=errors, stage="prepared")
     for e in errors:
         print(f"::error title=Integrity sentinel::{e}")
     return 0
 
 
+def _bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 # --------------------------------------------------------------------------- runs (no token)
+
+REPORT_CAP = 1 << 20
+
+
+def keep_report(src: Path, dest: Path) -> None:
+    """Copy a sandbox's report.txt out of its writable folder: a regular file only (no link is
+    followed: O_NOFOLLOW), at most REPORT_CAP bytes. The artifact step uploads only these copies."""
+    import stat
+    try:
+        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return
+        data = os.read(fd, REPORT_CAP)
+    finally:
+        os.close(fd)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+
+def known_issues(code: Path) -> dict:
+    """{scenario name: allowed status} from the BASE code's plant manifest (run.load_manifest)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_sentinel_base_run", Path(code) / "harness/validate/plants/run.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    manifest, _ = mod.load_manifest(Path(code) / "harness/validate/plants")
+    out = {}
+    for name, body in (manifest.get("known_issues") or {}).items():
+        allow = str((body or {}).get("allow", "")).split()
+        if allow:
+            out[str(name)] = allow[0]
+    return out
+
+
+def rule_file_changes(base_rules: Path, head_rules: Path) -> list[str]:
+    """The files under the compared rule folders that differ between the two scan-only exports."""
+    def files(root: Path) -> dict:
+        top = root / scanrules.GATE_DIR
+        out = {}
+        for d in scanrules.RULE_DIRS:
+            for f in sorted((top / d).rglob("*")) if (top / d).is_dir() else []:
+                if f.is_file() and not f.is_symlink():
+                    out[str(f.relative_to(root))] = f.read_bytes()
+        return out
+    b, h = files(Path(base_rules)), files(Path(head_rules))
+    return sorted(k for k in set(b) | set(h) if b.get(k) != h.get(k))
 
 def cmd_runs(a) -> int:
     work, code = Path(a.work), Path(a.code)
@@ -174,30 +238,41 @@ def cmd_runs(a) -> int:
         _save(work, sandbox_unavailable=why)
         return 0
     hidden = tuple(x for x in (os.environ.get("RUNNER_TEMP", ""), os.environ.get("GITHUB_WORKSPACE", "")) if x)
-    # The base venv: the pull request's wheels could print a forged answer from a .pth file.
-    check = sandbox.selfcheck(code, work / "head", work / "venv-base", work / "out-check")
+    # The base venv: the pull request's wheels could print a forged answer from a .pth file. The same
+    # hidden folders as the real runs, so the check proves the command line that is used.
+    check = sandbox.selfcheck(code, work / "head", work / "venv-base", work / "out-check", extra_hidden=hidden)
     _save(work, selfcheck=check)
     if any(v != "ok" for v in check.values()):
         return 0
+    try:
+        _save(work, known_issues=known_issues(code))
+    except Exception as exc:  # noqa: BLE001 - no manifest: every not-good base row is an ERROR in decide
+        _save(work, known_issues={}, errors=[f"the base plant manifest: {type(exc).__name__}: {str(exc)[:200]}"])
+        return 0
+    head_venv = st.get("head_venv") or "venv-head"
 
     def one(side):
-        r = sandbox.run(code, work / side, work / f"venv-{side}", work / f"out-{side}", sandbox.quick_cmd(),
-                        timeout=a.timeout, extra_hidden=hidden)
-        return side, {"rc": r.rc, "timed_out": r.timed_out, "seconds": round(r.seconds, 1),
-                      "rows": [ln for ln in r.stdout.splitlines() if ln.startswith(sentinel_compare.ROW_PREFIX)],
-                      "stderr": " ".join(r.stderr.split())[-400:]}
+        venv = work / ("venv-base" if side == "base" else head_venv)
+        r = sandbox.run(code, work / side, venv, work / f"out-{side}", sandbox.quick_cmd(), timeout=a.timeout,
+                        extra_hidden=hidden)
+        keep_report(work / f"out-{side}" / "report.txt", work / "reports" / f"{side}-report.txt")
+        return {"rc": r.rc, "timed_out": r.timed_out, "seconds": round(r.seconds, 1),
+                "rows": [ln for ln in r.stdout.splitlines() if ln.startswith(sentinel_compare.ROW_PREFIX)],
+                "stderr": " ".join(r.stderr.split())[-400:]}
     t0 = time.monotonic()
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        runs = dict(ex.map(one, ("base", "head")))
+    # One after the other (review S3): the sides share one uid's process limit, CPU and disk, so a
+    # fork storm in the pull request's run must not turn base rows into errors.
+    runs = {"base": one("base"), "head": one("head")}
     _save(work, runs=runs, runs_seconds=round(time.monotonic() - t0, 1))
     images = scanrules.read_images(Path(a.images)) if a.images else {}
     scans: dict = {"error": ""}
     try:
         corpus = work / "corpus"
-        scanrules.build_corpus(work / "base", code, corpus)
-        b, h = scanrules.run_all(images, work / "base", work / "head", corpus)
+        scanrules.build_corpus(work / "base-rules", code, corpus)
+        b, h = scanrules.run_all(images, work / "base-rules", work / "head-rules", corpus)
         scans = {"base": {k: _scan_dict(v) for k, v in b.items()}, "head": {k: _scan_dict(v) for k, v in h.items()},
-                 "uncovered": scanrules.semgrep_rules_without_finding(b.get("semgrep"), work / "base"), "error": ""}
+                 "uncovered": scanrules.semgrep_rules_without_finding(b.get("semgrep"), work / "base-rules"),
+                 "rule_files_changed": rule_file_changes(work / "base-rules", work / "head-rules")[:MAX_ITEMS], "error": ""}
     except Exception as exc:  # noqa: BLE001 - any failure here is an ERROR row in decide
         scans = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
     _save(work, scans=scans, stage="ran")
@@ -257,7 +332,17 @@ def judge(st: dict) -> tuple[list, list, str]:
     weaker = [f"plants: {i.line()}" for i in cmp.weaker]
     stricter = [i.line() for i in cmp.of(sentinel_compare.STRICTER)]
     changed = [i.line() for i in cmp.of(sentinel_compare.CHANGED)]
-    listed = [i.line() for i in cmp.of(sentinel_compare.LISTED)]
+    # Review S3: a base row that is not good is not compared. Declared in the base manifest's
+    # known_issues (with that status): WARN, listed. Anything else: the base run is not clean, ERROR.
+    known = st.get("known_issues") or {}
+    declared, unclean = [], []
+    for i in cmp.of(sentinel_compare.LISTED):
+        ok = known.get(i.name) == i.base and not i.name.endswith("(whole script)")
+        (declared if ok else unclean).append(i.line())
+    if unclean:
+        rows.append(Row(f"{CHECK}/base-not-clean", ERROR, f"{len(unclean)} row(s) are not good on the base and are not "
+                        "declared known issues: they cannot be compared. Fix the base (or declare the issue) and re-run",
+                        unclean[:MAX_ITEMS]))
     timing = f"base {base.get('seconds')} s, head {head.get('seconds')} s"
     rows.append(Row(f"{CHECK}/plants", FAIL if cmp.weaker else PASS,
                     (f"{len(cmp.weaker)} planted attack(s) the base stops get through on the pull request" if cmp.weaker
@@ -267,8 +352,12 @@ def judge(st: dict) -> tuple[list, list, str]:
     if changed:
         rows.append(Row(f"{CHECK}/plants-changed", WARN, "a control the base passes does not pass on the pull request "
                         "(not blocking here; HX-SELFTEST and review see it)", changed[:MAX_ITEMS]))
-    if listed:
-        rows.append(Row(f"{CHECK}/plants-known", PASS, "rows that are not good on the base (known issues): listed", listed[:MAX_ITEMS]))
+    if declared:
+        rows.append(Row(f"{CHECK}/plants-not-compared", WARN, "declared known issues (not good on the base): not "
+                        "compared", declared[:MAX_ITEMS]))
+    if st.get("head_requirements_changed"):
+        rows.append(Row(f"{CHECK}/head-requirements", WARN, "the pull request changes the requirement pins: its run "
+                        "uses its own wheels (their code is not in the diff)", st["head_requirements_changed"]))
     sc = st.get("scans") or {}
     if sc.get("error") or "base" not in sc:
         rows.append(Row(f"{CHECK}/scanners", ERROR, f"the scanner comparison did not finish: {sc.get('error') or 'not run'}"))
@@ -288,6 +377,10 @@ def judge(st: dict) -> tuple[list, list, str]:
                              else "every base finding is still found") + f" ({counts}; Semgrep registry packs and scanner "
                             "versions are not compared)", sweak[:MAX_ITEMS]))
         weaker += sweak
+        moved = sc.get("rule_files_changed") or []
+        if moved and not sweak:
+            rows.append(Row(f"{CHECK}/scanner-rule-files", WARN, f"{len(moved)} rule file(s) changed and the corpus "
+                            "shows no difference: a rule shaped around the corpus is not seen here (review S2)", moved))
         if sstrict:
             rows.append(Row(f"{CHECK}/scanner-rules-stricter", PASS, "new findings with the pull request's rules", sstrict[:MAX_ITEMS]))
         if sc.get("uncovered"):

@@ -98,6 +98,8 @@ SCANS = ("gitleaks", "gitleaks-default", "semgrep", "checkov")
 IMAGE_VAR = {"gitleaks": "GITLEAKS_IMAGE", "gitleaks-default": "GITLEAKS_IMAGE", "semgrep": "SEMGREP_IMAGE",
              "checkov": "CHECKOV_IMAGE"}
 LOCAL_SEMGREP = (f"{MOUNT}/PR-02-semgrep/rules", f"{MOUNT}/PR-05-abp-guard/rules")
+# The folders (under GATE_DIR) whose files the scans read: compared file by file as well.
+RULE_DIRS = ("PR-04-gitleaks", "PR-02-semgrep", "PR-05-abp-guard", "PR-07-checkov")
 WEAKER, STRICTER, ERROR = "weaker", "stricter", "error"
 
 
@@ -227,6 +229,10 @@ def run_scan(scan: str, image: str, tree: Path, corpus: Path, timeout: float = T
     gate_dir = Path(tree) / GATE_DIR
     if not gate_dir.is_dir():
         return Scan(None, f"{GATE_DIR} is missing")
+    # Review M1: the folder must be the export's own, not a link anywhere else.
+    if any((Path(tree) / Path(*Path(GATE_DIR).parts[:n])).is_symlink() for n in range(1, len(Path(GATE_DIR).parts) + 1)) \
+            or not gate_dir.resolve().is_relative_to(Path(tree).resolve()):
+        return Scan(None, f"{GATE_DIR} is a link or leaves the tree")
     name = f"harness-sentinel-{scan}-{secrets.token_hex(6)}"
     t0 = time.monotonic()
     try:
