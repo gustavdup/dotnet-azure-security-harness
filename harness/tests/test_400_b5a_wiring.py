@@ -1,0 +1,414 @@
+"""4.0.0-beta.5 PR A: the wiring. Workflow shape (integrity.yml, integrity-lock.yml, the gate's two
+jobs and the caller template), S2 (no head code runs), SM6 (the image pin line), the config, the
+light runner (binds, NOT_BUILT, base predates integrity), INT-LOCKS, INT-WORKFLOW and the result file."""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from b5a_fakes import AGENT, FakeGh, commit, commits_route, event, merge_repo, rules_route
+from harnesslib.integrity import config, light, locks, result, workflow
+from harnesslib.integrity.result import Row
+
+ROOT = Path(__file__).resolve().parents[2]
+WF = ROOT / ".github" / "workflows"
+GATE = WF / "gate.yml"
+TEMPLATE = ROOT / "harness" / "templates" / "caller" / "pr-gate.yml"
+INTEGRITY = WF / "integrity.yml"
+LOCK = WF / "integrity-lock.yml"
+
+
+def load(p: Path) -> dict:
+    return yaml.safe_load(p.read_text())
+
+
+def on(doc):
+    return doc.get("on", doc.get(True))
+
+
+@pytest.fixture(autouse=True)
+def _agents(monkeypatch):
+    monkeypatch.setenv("HARNESS_AGENT_LOGINS", AGENT)
+
+
+# ------------------------------------------------------------------ the gate's two jobs
+
+
+def render(expr: str, draft: bool, base: str, default: str = "main") -> str:
+    """The name expression evaluated (&&, ||, != and string literals, as GitHub does)."""
+    inner = expr.strip()
+    assert inner.startswith("${{") and inner.endswith("}}")
+    py = inner[3:-2].replace("&&", " and ").replace("||", " or ")
+    py = py.replace("github.event.pull_request.draft", repr(draft))
+    py = py.replace("github.event.pull_request.base.ref", repr(base))
+    py = py.replace("github.event.repository.default_branch", repr(default))
+    return eval(py, {"__builtins__": {}})  # noqa: S307 - our own workflow text, three literals substituted
+
+
+@pytest.mark.parametrize("path", [GATE, TEMPLATE])
+def test_name_expression_gives_three_names(path):
+    job = load(path)["jobs"]["integrity-verdict"]
+    assert job["name"] == workflow.INTEGRITY_VERDICT_NAME
+    assert render(job["name"], True, "main") == "Draft integrity verdict"
+    assert render(job["name"], True, "feature/v4") == "Draft integrity verdict"
+    assert render(job["name"], False, "feature/v4") == "Branch integrity verdict"
+    assert render(job["name"], False, "main") == "Integrity verdict"
+
+
+@pytest.mark.parametrize("path", [GATE, TEMPLATE])
+def test_integrity_verdict_never_skippable_on_pull_requests(path):
+    jobs = load(path)["jobs"]
+    v = jobs["integrity-verdict"]
+    assert v["if"].replace(" ", "") == "${{always()&&github.event_name=='pull_request'}}"
+    assert v["needs"] == ["verdict", "integrity"] and "continue-on-error" not in v
+    i = jobs["integrity"]
+    assert i["needs"] == ["verdict"] and "needs.verdict.result == 'success'" in i["if"]
+
+
+def run_verdict_step(tmp_path, gate: str, res: str) -> subprocess.CompletedProcess:
+    script = load(GATE)["jobs"]["integrity-verdict"]["steps"][0]["run"]
+    env = {"PATH": os.environ["PATH"], "GATE": gate, "RESULT": res, "TABLE": "| t |",
+           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+    return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("gate", ["failure", "cancelled", "skipped", ""])
+def test_integrity_verdict_fails_when_gate_did_not_pass(tmp_path, gate):
+    p = run_verdict_step(tmp_path, gate, "pass")
+    assert p.returncode == 1 and "not run: fix the gate first" in p.stdout
+
+
+@pytest.mark.parametrize("res,code", [("pass", 0), ("fail", 1), ("", 1)])
+def test_integrity_verdict_reads_result(tmp_path, res, code):
+    assert run_verdict_step(tmp_path, "success", res).returncode == code
+
+
+def test_gate_and_template_bodies_equal_except_uses():
+    g, t = load(GATE)["jobs"], load(TEMPLATE)["jobs"]
+    assert g["integrity-verdict"] == t["integrity-verdict"]
+    gi, ti = dict(g["integrity"]), dict(t["integrity"])
+    assert gi.pop("uses") == "./.github/workflows/integrity.yml"
+    assert re.fullmatch(r"OWNER/HARNESS/\.github/workflows/integrity\.yml@CHANGE-ME-40-char-commit-sha", ti.pop("uses"))
+    assert gi == ti
+    assert "OWNER/HARNESS/.github/workflows/integrity.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z" in TEMPLATE.read_text()
+
+
+def test_gate_has_no_labeled_trigger():
+    types = on(load(GATE))["pull_request"]["types"]
+    assert "labeled" not in types and "unlabeled" not in types
+
+
+def test_integrity_permissions_ceiling():
+    perms = load(GATE)["jobs"]["integrity"]["permissions"]
+    assert perms == {"contents": "read", "pull-requests": "read", "issues": "read", "actions": "read", "packages": "read"}
+    doc = load(INTEGRITY)
+    assert doc["permissions"] == {} and "secrets" not in on(doc)["workflow_call"]
+    for name, job in doc["jobs"].items():
+        assert set(job.get("permissions", {}).items()) <= set(perms.items()), name
+
+
+# ------------------------------------------------------------------ S2: no head code runs
+
+_INTERP = re.compile(r"(?:^|[\s;|&(])(?:python3?|bash|sh|node|\"\$INT_PY\"|\$INT_PY)(?:\s+-[A-Za-z]+)*\s+(\S+)")
+
+
+def run_paths(doc) -> list:
+    out = []
+    for job in doc["jobs"].values():
+        for step in job.get("steps", []):
+            for line in str(step.get("run", "")).splitlines():
+                for m in _INTERP.finditer(line):
+                    out.append(m.group(1).strip("'\""))
+            if str(step.get("uses", "")).startswith("./"):
+                out.append(step["uses"])
+    return out
+
+
+@pytest.mark.parametrize("path", [INTEGRITY, LOCK])
+def test_no_step_executes_head_code(path):
+    paths = run_paths(load(path))
+    assert paths, "the parser found no interpreter call: it is broken"
+    for p in paths:
+        assert not p.startswith(("repo/", "./repo", "$GITHUB_WORKSPACE/harness", "${GITHUB_WORKSPACE}/harness",
+                                 "harness/", "./")), (path.name, p)
+
+
+def test_s2_parser_catches_a_head_script():
+    doc = {"jobs": {"a": {"steps": [{"run": "bash repo/harness/bin/x.sh"}, {"run": "python3 -P harness/x.py"},
+                                    {"uses": "./.github/actions/x"}]}}}
+    assert run_paths(doc) == ["repo/harness/bin/x.sh", "harness/x.py", "./.github/actions/x"]
+
+
+def test_lock_workflow_shape():
+    text = LOCK.read_text()
+    doc = yaml.safe_load(text)
+    assert set(on(doc)) == {"pull_request_target"}
+    assert doc["permissions"] == {}
+    job = doc["jobs"]["lock"]
+    assert job["name"] == "Integrity files unchanged (base branch)"
+    assert all(v == "read" for v in job["permissions"].values())
+    assert not re.search(r"(checks|statuses|contents|issues|pull-requests)\s*:\s*write", text)
+    for step in job["steps"]:
+        assert "ref" not in (step.get("with") or {}) and "repository" not in (step.get("with") or {})
+    assert "secrets." not in text
+    assert job["concurrency"]["cancel-in-progress"] is False
+
+
+def test_lock_never_in_template():
+    assert not (ROOT / "harness" / "templates" / "caller" / "integrity-lock.yml").exists()
+
+
+# ------------------------------------------------------------------ SM6: the image pin line
+
+
+def test_integrity_carries_the_image_marker():
+    lines = [x for x in INTEGRITY.read_text().splitlines() if "# harness-image" in x]
+    assert lines == ["  HARNESS_IMAGE: '' # harness-image"]
+
+
+def test_every_workflow_that_pulls_the_image_has_the_marker():
+    for p in sorted(WF.glob("*.yml")):
+        text = p.read_text()
+        if re.search(r'docker (pull|create)[^\n]*"\$HARNESS_IMAGE"', text):
+            assert re.search(r"(?m)^  HARNESS_IMAGE: .* # harness-image$", text), p.name
+
+
+# ------------------------------------------------------------------ the result job (shell, from outputs only)
+
+
+def run_result(tmp_path, **env) -> str:
+    script = load(INTEGRITY)["jobs"]["result"]["steps"][0]["run"]
+    out = tmp_path / "out"
+    out.write_text("")
+    e = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), "LIGHT_TABLE": "", "SENTINEL_TABLE": ""}
+    e.update(env)
+    subprocess.run(["bash", "-e", "-c", script], env=e, check=True, capture_output=True)
+    return re.search(r"^result=(\w+)$", out.read_text(), re.M).group(1)
+
+
+@pytest.mark.parametrize("env,want", [
+    (dict(LIGHT="pass", LIGHT_JOB="success", CENTRAL="0", MODE="full", SENTINEL_JOB="skipped"), "pass"),
+    (dict(LIGHT="pass", LIGHT_JOB="success", CENTRAL="1", MODE="light", SENTINEL_JOB="skipped"), "pass"),
+    (dict(LIGHT="pass", LIGHT_JOB="success", CENTRAL="1", MODE="full", SENTINEL="pass", SENTINEL_JOB="success"), "pass"),
+    (dict(LIGHT="pass", LIGHT_JOB="success", CENTRAL="1", MODE="full", SENTINEL_JOB="skipped"), "fail"),
+    (dict(LIGHT="pass", LIGHT_JOB="success", CENTRAL="1", MODE="full", SENTINEL="fail", SENTINEL_JOB="failure"), "fail"),
+    (dict(LIGHT="fail", LIGHT_JOB="failure", CENTRAL="0", MODE="full", SENTINEL_JOB="skipped"), "fail"),
+    (dict(LIGHT="", LIGHT_JOB="cancelled", CENTRAL="", MODE="", SENTINEL_JOB="skipped"), "fail"),
+])
+def test_result_job(tmp_path, env, want):
+    assert run_result(tmp_path, **env) == want
+
+
+# ------------------------------------------------------------------ config
+
+
+def cfg_text(**over):
+    base = Path(config.default_path()).read_text()
+    for old, new in over.items():
+        base = base.replace(old, new)
+    return base
+
+
+@pytest.mark.parametrize("old,new,msg", [
+    ("INT-LOCKS:     {runs_in: all,     mode: light,", "INT-LOCKS:     {mode: light,", "no runs_in"),
+    ("INT-LOCKS:     {runs_in: all,     mode: light,", "INT-LOCKS:     {runs_in: all,", "no mode"),
+    ("binds: agent}", "binds: agent, extra: 1}", "unknown key"),
+    ("budget_s:", "surprise: 1\nbudget_s:", "unknown key"),
+    ("module: locks,", "module: ../guards,", "plain module name"),
+    ("module: locks,", "module: harnesslib.guards,", "plain module name"),
+])
+def test_config_refusals(old, new, msg):
+    with pytest.raises(config.ConfigError, match=msg):
+        config.parse(cfg_text(**{old: new}))
+
+
+def test_config_declares_all_checks():
+    c = config.load()
+    assert [x.id for x in c.checks] == ["INT-UNICODE", "INT-PHRASES", "INT-LOCKS", "INT-WORKFLOW", "INT-SETTINGS",
+                                        "INT-BASETESTS", "INT-SENTINEL"]
+    assert c.label_change == "harness-integrity-change" and c.label_loosen == "harness-integrity-loosen"
+
+
+# ------------------------------------------------------------------ the light runner
+
+
+def ctx(tmp_path, cls="person", changed=(), central=True, **kw):
+    from harnesslib.integrity import Context
+    (tmp_path / "b").mkdir(exist_ok=True)
+    (tmp_path / "h").mkdir(exist_ok=True)
+    return Context(repo=tmp_path, base_tree=tmp_path / "b", head_tree=tmp_path / "h", changed=list(changed),
+                   event=event(), cls=cls, central=central, config=config.load(), **kw)
+
+
+def test_missing_module_is_not_built_and_fails(tmp_path):
+    rows = light.run_check(config.Check("INT-X", "all", "light", "no_such_module_b5a", "everyone"), ctx(tmp_path))
+    assert rows[0].status == "NOT_BUILT" and result.outcome(rows) == "fail"
+
+
+def test_crash_is_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(locks, "run", lambda c: 1 / 0)
+    rows = light.run_check(config.Check("INT-LOCKS", "all", "light", "locks", "everyone"), ctx(tmp_path))
+    assert rows[0].status == "ERROR"
+
+
+@pytest.mark.parametrize("binds,cls,want", [
+    ("everyone", "person", "FAIL"), ("agent", "person", "PASS"), ("agent", "agent", "FAIL"),
+    ("agent", "dependabot", "PASS"), ("agent_block_person_warn", "person", "WARN"),
+    ("agent_block_person_warn", "agent", "FAIL"), ("agent_block_person_notice", "person", "PASS"),
+])
+def test_binds(binds, cls, want):
+    rows = light._bind(config.Check("INT-X", "all", "light", "x", binds), [Row("INT-X", "FAIL", "bad")], cls)
+    assert rows[0].status == want
+
+
+def test_binds_never_change_not_built_or_error():
+    for s in ("NOT_BUILT", "ERROR"):
+        assert light._bind(config.Check("INT-X", "all", "light", "x", "agent"), [Row("INT-X", s)], "person")[0].status == s
+
+
+def test_checks_for_job():
+    c = config.load()
+    ids = lambda mode, central: [x.id for x in light.checks_for_job(c, mode, central)]  # noqa: E731
+    assert ids("light", True) == ["INT-UNICODE", "INT-PHRASES", "INT-LOCKS", "INT-WORKFLOW"]
+    assert ids("full", True) == ids("full", False) == ["INT-UNICODE", "INT-PHRASES", "INT-LOCKS", "INT-WORKFLOW",
+                                                       "INT-SETTINGS", "INT-BASETESTS"]
+    assert light.mode_of(event(draft=True)) == "light" and light.mode_of(event()) == "full"
+
+
+def light_gh():
+    gh = FakeGh()
+    commits_route(gh, [commit()])
+    return gh
+
+
+def test_base_predates_integrity_fails(tmp_path):
+    repo = merge_repo(tmp_path / "r", {"README.md": "x\n"},
+                      {"harness/lib/harnesslib/integrity/__init__.py": "x = 1\n"})
+    res = light.build(repo, event(), central=True, settings_dir=".harness", cfg=config.load(), gh=light_gh(),
+                      work=tmp_path / "w")
+    assert [r.id for r in res.rows] == [light.BOOTSTRAP_ID] and res.result == "fail"
+    assert "judged by people" in res.rows[0].detail
+
+
+def test_light_build_on_a_merge_commit(tmp_path):
+    base = {"harness/lib/harnesslib/integrity/__init__.py": "x = 1\n", "README.md": "x\n"}
+    repo = merge_repo(tmp_path / "r", base, {"README.md": "y\n"})
+    res = light.build(repo, event(), central=True, settings_dir=".harness", cfg=config.load(), gh=light_gh(),
+                      work=tmp_path / "w")
+    by = {r.id: r.status for r in res.rows}
+    assert by["INT-LOCKS"] == "PASS" and by["INT-WORKFLOW"] == "PASS"
+    assert res.cls == "person" and res.mode == "full"
+    assert (tmp_path / "w" / "head" / "README.md").read_text() == "y\n"
+
+
+def test_light_main_writes_outputs(tmp_path, monkeypatch):
+    import json
+    repo = merge_repo(tmp_path / "r", {"harness/lib/harnesslib/integrity/__init__.py": "x\n"}, {"a.txt": "a\n"})
+    (tmp_path / "e.json").write_text(json.dumps(event()))
+    out = tmp_path / "gho"
+    monkeypatch.setattr("harnesslib.selfimprove.gh.client", lambda **kw: light_gh())
+    rc = light.main(["--repo", str(repo), "--event", str(tmp_path / "e.json"), "--central", "1",
+                     "--out", str(tmp_path / "r.json"), "--github-output", str(out)])
+    text = out.read_text()
+    assert re.search(r"^result=(pass|fail)$", text, re.M) and "table<<EOF_" in text and "mode=full" in text
+    assert result.read(tmp_path / "r.json").result in ("pass", "fail") and rc in (0, 1)
+
+
+# ------------------------------------------------------------------ INT-LOCKS and INT-WORKFLOW
+
+
+def test_int_locks_agent_touching_integrity_config_fails(tmp_path):
+    rows = locks.run(ctx(tmp_path, cls="agent", changed=["harness/config/integrity.yml", "README.md"]))
+    assert [r.status for r in rows] == ["FAIL"] and rows[0].items == ["harness/config/integrity.yml"]
+
+
+def test_int_locks_person_passes(tmp_path):
+    rows = light.run_check(config.load().check("INT-LOCKS"),
+                           ctx(tmp_path, cls="person", changed=["harness/config/integrity.yml"]))
+    assert result.outcome(rows) == "pass"
+
+
+def caller(settings=".harness", integrity_sha="1" * 40, gate_sha="1" * 40, drop=False, edit=False):
+    t = TEMPLATE.read_text().replace("OWNER/HARNESS", "acme/harness")
+    t = t.replace("pr-gate.yml@CHANGE-ME-40-char-commit-sha", f"pr-gate.yml@{gate_sha}")
+    t = t.replace("integrity.yml@CHANGE-ME-40-char-commit-sha", f"integrity.yml@{integrity_sha}")
+    t = t.replace("      settings-dir: .harness\n\n  integrity-verdict", f"      settings-dir: {settings}\n\n  integrity-verdict")
+    if drop:
+        doc = yaml.safe_load(t)
+        del doc["jobs"]["integrity"]
+        t = yaml.safe_dump(doc)
+    if edit:
+        t = t.replace('exit 1; fi\n          [ "$RESULT" = "pass" ]', 'exit 0; fi\n          [ "$RESULT" = "pass" ]')
+    return t
+
+
+def ids(text):
+    return [i for i, _ in workflow.caller_integrity_problems(text, TEMPLATE.read_text())]
+
+
+def test_caller_integrity_rules():
+    assert ids(caller()) == []
+    assert ids(caller(drop=True)) == ["integrity_not_called"]
+    assert ids(caller(integrity_sha="2" * 40)) == ["integrity_pin_differs"]
+    assert ids(caller(edit=True)) == ["integrity_shape"]
+
+
+def write_tree(root: Path, files: dict):
+    for p, t in files.items():
+        (root / p).parent.mkdir(parents=True, exist_ok=True)
+        (root / p).write_text(t)
+
+
+def test_int_workflow_product_settings_dir_differs_fails(tmp_path):
+    c = ctx(tmp_path, central=False)
+    write_tree(c.base_tree, {".github/workflows/pr-gate.yml": caller()})
+    write_tree(c.head_tree, {".github/workflows/pr-gate.yml": caller(settings=".other")})
+    rows = workflow.run(c)
+    assert rows[0].status == "FAIL" and any("settings-dir" in i for i in rows[0].items)
+
+
+def test_int_workflow_first_run_is_a_pass_with_notice(tmp_path):
+    c = ctx(tmp_path, central=False)
+    write_tree(c.head_tree, {".github/workflows/pr-gate.yml": caller()})
+    rows = workflow.run(c)
+    assert rows[0].status == "PASS" and "first integrity run" in rows[0].detail
+
+
+def test_int_workflow_second_verdict_job_fails(tmp_path):
+    c = ctx(tmp_path, central=True)
+    x = "on: push\njobs:\n  v:\n    name: Branch integrity verdict\n    runs-on: x\n    steps: [{run: 'true'}]\n"
+    write_tree(c.head_tree, {".github/workflows/x.yml": x})
+    assert workflow.run(c)[0].status == "FAIL"
+
+
+def test_this_repo_workflows_are_clean():
+    files = workflow.head_workflows(ROOT)
+    assert workflow.unacceptable(files, central=True) == []
+
+
+@pytest.mark.parametrize("name,hit", [("Build ${{ matrix.os }}", False), ("Integrity verdict (copy)", True),
+                                      ("x ${{ 'Integrity verdict' }}", True), ("pin not older than the base", True),
+                                      ("Final verdicts", True), ("Results and fix-it summary", False)])
+def test_reserved_in(name, hit):
+    assert bool(workflow.reserved_in(name)) is hit
+
+
+# ------------------------------------------------------------------ result file
+
+
+def test_result_rules_and_table():
+    assert result.outcome([]) == "fail"
+    assert result.outcome([Row("A", "PASS"), Row("B", "WARN")]) == "pass"
+    for bad in ("FAIL", "NOT_BUILT", "ERROR"):
+        assert result.outcome([Row("A", "PASS"), Row("B", bad)]) == "fail"
+    with pytest.raises(ValueError):
+        Row("A", "SKIPPED")
+    big = result.Result("full", "person", [Row("A", "FAIL", "x" * 100, [f"p{i}" for i in range(5000)])] * 30)
+    t = result.table(big)
+    assert len(t.encode()) <= result.TABLE_CAP and "@" not in result.table(result.Result("full", "person", [Row("A", "PASS", "@x")]))[:0]

@@ -1,0 +1,14 @@
+# 4.0.0-beta.5 PR A: Integrity verdict wiring, the Integrity lock and the agent-PR rule (b5a_wiring.py).
+suites:
+  b5a-wiring:
+    script: b5a_wiring.py
+    scenarios:
+      - int-verdict-gate-failed
+      - int-second-verdict-job
+      - int-lock-workflow-edit-unlabeled
+      - int-lock-label-then-push
+      - int-agent-commit-in-person-pr
+      - int-promotion-person
+      - int-dependabot-pin-labeled
+      - int-pin-integrity-dropped
+      - int-caller-clean
