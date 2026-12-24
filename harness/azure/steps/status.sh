@@ -2,8 +2,8 @@
 # Commands status, doctor and access (3.4.0, plan 2.3 and 2.12, decision D15). All read only: no
 # Azure or GitHub write anywhere in this file. 4.0.0: status and doctor show self-improvement first. Contract in steps/_registry.sh; functions only.
 #
-#   status [--snapshot F]  each step installed or not (resumable progress: the next step to run), the
-#                          version per part, drift of the harness-owned part, what is the team's, what
+#   status [--snapshot F]  each step installed or not (resumable progress: the next step to run), its
+#                          deployed revision beside this release's (core, notify), the version per part, drift of the harness-owned part, what is the team's, what
 #                          is not the harness's, the federated credentials, the dashboard links and the
 #                          estate reader's object id. --snapshot F also writes the install's ids,
 #                          creation times, DCR, client ids, credentials, exports and GitHub variable
@@ -53,6 +53,22 @@ status_step_state() {  # status_step_state STEP: installed | not installed | unk
     return 0
   fi
   if [ "$st" = Succeeded ]; then printf installed; else printf 'not installed (%s)' "$st"; fi
+}
+
+status_revision() {  # status_revision STEP STATE: the deployed revision beside this release's (beta.5)
+  local s="$1" shipped deployed
+  shipped="$(kv SREV "$(fn "$s")")"
+  [ -n "$shipped" ] || return 0
+  case "$s" in
+    core|notify)
+      if [ "$2" != installed ]; then printf 'this release %s' "$shipped"; return 0; fi
+      deployed="$(upgrade_revision "$s")"
+      if [ -z "$deployed" ]; then printf 'deployed unknown, this release %s: run harness/azure/setup.sh upgrade' "$shipped"
+      elif [ "$deployed" -lt "$shipped" ]; then printf 'deployed %s, this release %s: run harness/azure/setup.sh upgrade (or %s)' "$deployed" "$shipped" "$s"
+      else printf 'deployed %s (current)' "$deployed"; fi ;;
+    github-alerts|github-dashboards) printf 'this release %s (not recorded: every upgrade redeploys it)' "$shipped" ;;
+    *) printf 'this release %s' "$shipped" ;;
+  esac
 }
 
 status_rows() {  # name<TAB>type<TAB>install<TAB>part<TAB>version<TAB>starter, every resource in the group
@@ -122,13 +138,13 @@ cmd_status() {
   load_install
   step "Status of install $STEM in $RG (subscription $SUB), harness $HARNESS_VERSION in this checkout"
   local s f state rows next="" done_list="" gh_dash=no est_dash=no
-  printf ' %-18s %-7s %s\n' step part state
+  printf ' %-18s %-7s %-34s %s\n' step part state revision
   for s in $STEPS_ALL; do
     f="$(fn "$s")"
     state="$(status_step_state "$s")"
     if [ "$s" = core-reader ] && [ "$state" != installed ]; then state="$(status_reader_state "$state")"; fi
     case " $STEPS_OPTIONAL " in *" $s "*) [ "$state" = installed ] || state="$state (optional)" ;; esac
-    printf ' %-18s %-7s %s\n' "$s" "$(kv SPART "$f")" "$state"
+    printf ' %-18s %-7s %-34s %s\n' "$s" "$(kv SPART "$f")" "$state" "$(status_revision "$s" "$state")"
     case "$s" in github-dashboards) gh_dash="$state" ;; estate-dashboard) est_dash="$state" ;; esac
     if [ "$state" = installed ]; then done_list="$done_list $s"; fi
   done

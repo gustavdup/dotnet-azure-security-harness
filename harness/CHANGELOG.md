@@ -100,6 +100,25 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **The `file_not_scannable` message and fix hint** say to give a binary file a name that is not a
   text or source extension, not only to save it as UTF-8. The README notes the one encoding scan-prep
   cannot detect (EBCDIC and other code pages without ASCII letters).
+- **Two Issues panels failed to parse** on the Harness health dashboard: "Issues that need a person, and
+  why" and "Open harness issues (oldest first)" read the column `title`, a Kusto reserved word. The
+  column is now `issue_title`, and the offline dashboard check (`build_dashboard.lint`, run on every panel
+  query by the tests) refuses the Kusto words that do not parse as a column, as probed on a workspace (`RESERVED_WORDS`:
+  `title`, `accumulate`, `time`, `first`, `last`, `flags`, `set`, `sample` used as a reference, also
+  after a dot; `kind` as an assigned column name).
+- **`panel_queries.py --si-plants`** compared the text `"50"` that `az` returns with the number 50 in
+  "Tasks per category", so that panel was reported WRONG; every check now compares as `az` returns
+  cells. The planted checks now cover all nine Issues panels: "Issues opened and closed per week",
+  "Agent pull request outcomes per week" and "Open harness issues (oldest first)" were not checked, and
+  the two title panels check the title.
+- **`setup.sh status`** shows each step's deployed revision beside this release's (core and notify record
+  it; the GitHub part is redeployed by every upgrade), and names `setup.sh upgrade` when core or notify
+  is behind.
+- **USING section 11, beta.3 to beta.4 step 4** said no core redeploy is needed; that holds only for an
+  estate already at schema 4. It now says an estate on the 3.x core runs `setup.sh core` first (or the
+  Issues and Self-improvement panels error), that `setup.sh upgrade` also redeploys `github-alerts`, and
+  `core` or `notify` when their revision rose, and that `setup.sh github-dashboards` alone is the narrow
+  path.
 - **HX-COVERAGE no longer reports the harness repo's templates, fixture app and test fixtures as build
   or Dependabot gaps**: `harness/config/coverage-exclusions.yml` lists them, each with why,
   and applies to the build-scope and ecosystem areas in the harness repo only. The file is read from the
@@ -180,7 +199,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    repeated key.
 6. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
    revisions are raised): the check names table lists HX-SHELLCHECK.
-7. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
+7. The same dashboard redeploy (`github-dashboards` revision 8 to 9) fixes the two Issues tables that
+   list titles; without it they keep failing. Use `setup.sh upgrade` or `setup.sh github-dashboards` alone,
+   the narrow path, from a clone of the release. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3)
+   runs `setup.sh core` first, or `setup.sh upgrade`, which redeploys core because its revision rose.
+   `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
+   github-dashboards` alone does not.
+8. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 
