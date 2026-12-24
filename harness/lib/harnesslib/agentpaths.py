@@ -68,6 +68,8 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",
+    # FR12-3: the pin check (its reusable workflow is under .github/workflows/**, its caller template under templates/caller/**)
+    "harness/lib/harnesslib/pincheck.py",
     "harness/lib/harnesslib/selfimprove/**",
     "harness/lib/harnesslib/aggregate.py",
     "harness/lib/harnesslib/result.py",
