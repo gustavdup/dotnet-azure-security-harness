@@ -344,7 +344,8 @@ def test_a08_the_next_call_gets_what_is_left_and_nothing_once_it_is_used(tmp_pat
     calls = len(w.provider_calls("code"))
     rc, patch, pd = w.code(n, w.head(pr), 3, failure=w.write_json("f.md", "x"))
     assert rc == 1 and len(w.provider_calls("code")) == calls
-    assert json.loads((pd / "change.patch.json").read_text())["refused"] == "limit_budget"
+    # Refused as a stopped task (FR12-4): no patch and no hand-over (the push job refuses a stopped task too).
+    assert not (pd / "change.patch").exists() and not (pd / "change.patch.json").exists()
 
 
 def test_a08_a_task_file_can_only_lower_the_budget(tmp_path):

@@ -390,20 +390,31 @@ def _say(step, n: int, text: str) -> None:
     step.gh.request("POST", f"/repos/{step.repo}/issues/{n}/comments", {"body": text})
 
 
+REPLY_SCAN_PAGES = 30      # _answered_lately reads at most this many pages of 100 comments
+
+
 def _answered_lately(step, n: int, login: str) -> bool:
     """True when the harness already told this person, in the last day, that their /replan does not
     count (one answer a day each: a stranger's comments cannot make the bot write on and on)."""
     from . import issues
     since = (step.now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        cs = step.reader.request("GET", f"/repos/{step.repo}/issues/{n}/comments?since={since}&per_page=100") or []
-    except Exception:  # noqa: BLE001 - unknown: answer (the default before this rule)
-        return False
     who = issues.code_span(login or "unknown", 60)
     day = step.now - timedelta(days=1)
-    return any(str((c.get("user") or {}).get("login", "")) in step.writers
-               and (ghfacts.parse_time(c.get("created_at")) or day) > day
-               and str(c.get("body") or "").startswith(f"`{COMMAND}` was not applied for {who}:") for c in cs)
+    seen = 0
+    try:
+        # Every page since a day ago (FR12-10): the comments come oldest first, so a hundred others written
+        # before the answer would push it off the first page. More than REPLY_SCAN_PAGES pages in a day: the
+        # harness stays quiet (a flood of comments never makes it write on).
+        for c in step.reader.paginate(f"/repos/{step.repo}/issues/{n}/comments", {"since": since},
+                                      max_pages=REPLY_SCAN_PAGES):
+            seen += 1
+            if (str((c.get("user") or {}).get("login", "")) in step.writers
+                    and (ghfacts.parse_time(c.get("created_at")) or day) > day
+                    and str(c.get("body") or "").startswith(f"`{COMMAND}` was not applied for {who}:")):
+                return True
+    except Exception:  # noqa: BLE001 - unknown: answer (the default before this rule)
+        return False
+    return seen >= REPLY_SCAN_PAGES * 100
 
 
 def run(step, n: int, event: dict) -> dict:
@@ -469,7 +480,9 @@ def run(step, n: int, event: dict) -> dict:
                               "lift; a person takes it over (or raises the limit it stopped on).")
             return out
     busy = ""
-    if names.LABEL_WORKING in f.labels:
+    if (ghfacts.stop_record(f.records) is None and ghfacts.working_now(f.records)) or names.LABEL_WORKING in f.labels:
+        # Work is going on as the records say (FR12-4), with or without the harness-working label; the label
+        # alone only holds the re-plan back.
         busy = "work on this task is in progress"
     elif f.pr and f.pr.get("state") == "open":
         busy = (f"the task pull request #{int(f.pr['number'])} is open. Work goes on there with the current plan when "

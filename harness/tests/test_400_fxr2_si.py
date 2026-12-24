@@ -790,7 +790,7 @@ def test_si17_the_concurrency_group_lists_exactly_the_routes_that_act():
     (["start"], True, True),
     (["start", "stop", "resume"], True, True),
     (["start", "stop"], True, False),          # an old run re-run after the task stopped
-    (["start"], False, False),
+    (["start"], False, True),                  # the records decide: a label taken off changes nothing (FR12-4)
     ([], True, False),
 ])
 def test_si16_push_requires_a_working_task(records, label, ok):

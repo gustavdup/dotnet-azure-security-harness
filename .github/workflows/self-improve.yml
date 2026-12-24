@@ -1644,6 +1644,7 @@ jobs:
       contents: read
       packages: read         # pull the harness image when its package is private
       actions: read
+      issues: read           # the task issue, its record comments and label timeline (the stop check, FR12-4)
       pull-requests: read
     steps:
       - # The settings are read from the default branch only (plan 3.3): never a pull request's.
