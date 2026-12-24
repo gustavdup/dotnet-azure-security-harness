@@ -402,8 +402,9 @@ changing the repo) does this in the scanner's own throwaway checkout:
   .NET and native dlls, executables, fonts, png, pdf, zip); a `.pfx` is found by its name, as before,
   once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
   alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
-  scan). Every copy starts with an empty line so Gitleaks never skips it for a binary signature at
-  its start (`MZ`, `PK`, `%PDF`); the lines reported are the file's own.
+  scan). Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
+  type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
+  skipped as a binary for what it holds; the lines reported are the file's own.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if

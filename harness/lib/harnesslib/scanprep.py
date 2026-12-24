@@ -27,9 +27,10 @@ scan-prep, run in the scanner's own checkout before any scanner:
    n1 to n3, n7). Real binaries give no finding (measured over 666 binaries: .NET and native dlls,
    executables, fonts, png, pdf, zip). Over NUL_STRIP_MAX bytes only the printable runs of the copy
    are kept; when those still pass the limit the file is ERROR (`too_large`), never a silent PASS.
-   Every copy in the encoded folder starts with one empty line (map_encoded takes it off the line
-   numbers): Gitleaks dir mode skips a file whose first bytes are a known binary signature (MZ, ELF,
-   PK, %PDF), and a copy must never be skipped for what its text starts with.
+   Every copy in the encoded folder starts with one blank line of 64 KiB (map_encoded takes it off
+   the line numbers): Gitleaks dir mode skips a file its type sniffing reads as a binary (MZ, ELF, PK
+   or %PDF at the start, ustar at byte 257, DICM at 128, CD001 at 32769), and a copy must never be
+   skipped for what its own bytes hold.
 6. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
    text or source file that holds NUL bytes but cannot be read as text is ERROR naming the file (in the
    pull request's own commits; everywhere on a full scan).
@@ -52,8 +53,10 @@ MANIFEST_VERSION = 1
 NUL_STRIP_MAX = 16 * 1024 * 1024
 # Printable runs this long or longer are kept from a binary over NUL_STRIP_MAX (a secret is longer).
 NUL_STRIP_RUN = 8
-# The empty first line of every copy in the encoded folder (step 5).
-COPY_PREFIX = b"\n"
+# The blank first line of every copy in the encoded folder (step 5): longer than any binary signature
+# Gitleaks' type sniffing reads (the farthest, ISO 9660, sits at byte 32769), so none of the copy's own
+# bytes can make it look like a binary. One line: map_encoded takes 1 off the line numbers.
+COPY_PREFIX = b" " * 65535 + b"\n"
 
 # Every attribute that changes what git shows or writes for a path. Unset (`!attr`), never set:
 # an unset diff attribute lets git decide binary or text by the content, as for any file.

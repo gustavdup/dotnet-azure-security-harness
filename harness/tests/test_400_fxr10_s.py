@@ -139,7 +139,7 @@ def test_prepare_neutralises_attributes_rewrites_the_tree_and_copies_range_blobs
     assert set(copies) == {"lib/S.cs", "lib/Gone.cs"}
     assert copies["lib/S.cs"]["commit"] == c_u and copies["lib/Gone.cs"]["commit"] == c_g
     for rel, v in m["encoded"].items():
-        assert (enc / rel).read_text() == "\n" + secret_cs() and rel.endswith("/" + v["path"])
+        assert (enc / rel).read_bytes() == scanprep.COPY_PREFIX + secret_cs().encode() and rel.endswith("/" + v["path"])
     assert c_b and m["blocking_unreadable"] == []
 
 
@@ -812,6 +812,10 @@ def _recheck_cases() -> dict[str, tuple[str, bytes]]:
         "n3-pem-both-sides": ("src/k.pem", _secret_line() + _u16pad("Ā", 12) + _u16pad("é", 1)),
         "mz-pem": ("src/k.pem", "MZ".encode("utf-16-le") + _u16pad("日", 200) + _secret_line()),
         "mz-cs": ("src/S.cs", ("MZ\n" + secret_cs()).encode("utf-16-le")),
+        # Signatures Gitleaks' type sniffing finds past the start, where they land in a copy: DICM at
+        # 128, ustar at 257, CD001 at 32769 (review of #316).
+        "sig-pem-dicm": ("src/k.pem", _u16pad("日", 63) + "DICM".encode("utf-16-le") + _u16pad("日", 200) + _secret_line()),
+        "sig-cs-tar-dicm": ("src/S.cs", ("a" * 127 + "DICM" + "a" * 126 + "ustar\n" + secret_cs()).encode("utf-16-le")),
     }
 
 
@@ -823,7 +827,7 @@ def test_recheck_cases_are_binary_or_transcoded_as_before():
     # The fix is in prepare(), not classify(): these are still what they were.
     for case, (path, data) in _recheck_cases().items():
         kind = scanprep.classify(data, path)[0]
-        assert kind == ("utf-16-le" if case.startswith("mz-cs") else "binary"), (case, kind)
+        assert kind == ("utf-16-le" if path.endswith(".cs") else "binary"), (case, kind)
     assert scanprep.classify(_n7_bytes(), "src/x.dat")[0] == "binary"
 
 
@@ -837,7 +841,7 @@ def test_recheck_tree_binary_gets_a_nul_stripped_copy(tmp_path, case):
     m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
     copies = {rel: i for rel, i in m["encoded"].items() if i["path"] == path}
     assert copies and all(TOKEN.encode() in (tmp_path / "enc" / rel).read_bytes() for rel in copies), (case, copies)
-    if not case.startswith("mz-cs"):
+    if not path.endswith(".cs"):
         assert {i["encoding"] for i in copies.values()} == {"nul-stripped"}
         assert copies[f"tree/{path}"]["commit"] == "" and {i["commit"] for i in copies.values()} == {"", c}
     if not path.endswith(".cs"):
@@ -855,7 +859,7 @@ def test_recheck_n7_binary_added_then_deleted_gets_a_copy(tmp_path):
     m = scanprep.prepare(r, f"{base}..HEAD", tmp_path / "enc")
     [(rel, info)] = list(m["encoded"].items())
     assert info == {"path": "src/x.dat", "commit": c, "encoding": "nul-stripped", "line_offset": 1}
-    assert (tmp_path / "enc" / rel).read_bytes() == b"\n" + _n7_bytes().replace(b"\0", b"")
+    assert (tmp_path / "enc" / rel).read_bytes() == scanprep.COPY_PREFIX + _n7_bytes().replace(b"\0", b"")
 
 
 def test_a_binary_without_nul_bytes_gets_no_copy_and_local_mode_copies_to_encoded(tmp_path):
