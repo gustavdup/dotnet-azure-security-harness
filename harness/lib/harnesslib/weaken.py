@@ -76,6 +76,9 @@ class _NoDuplicateKeys(yaml.SafeLoader):
 
 
 def _no_duplicates(loader, node, deep=False):
+    if not isinstance(node, yaml.MappingNode):
+        # `!!map xy` (a tag on a scalar or a list): construct_mapping raises the YAML error (review of #320 M1).
+        return loader.construct_mapping(node, deep=deep)
     seen = set()
     merges = 0
     for key_node, _ in node.value:
@@ -100,18 +103,43 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+class NotYaml(yaml.YAMLError):
+    """Text the reader fails on with a Python error, not a YAML error: an integer over Python's digit
+    limit, nesting deeper than the recursion limit, a value that cannot be built (review of #320 M1).
+    A yaml.YAMLError, so every caller that refuses unreadable YAML refuses this too (fail closed)."""
+
+    def __init__(self, exc: BaseException):
+        super().__init__(f"{type(exc).__name__}")
+        self.problem = type(exc).__name__
+
+
 def strict_load(text: str):
     """yaml.safe_load with a key written twice refused (ConstructorError, a yaml.YAMLError): for every
     config file an agent pull request may touch (SEC10-4, SEC11-1), so the last copy of a repeated key
-    never silently wins at runtime."""
-    return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    never silently wins at runtime. Any other failure to read is a yaml.YAMLError too (NotYaml)."""
+    try:
+        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(exc) from None
+
+
+def strict_load_all(text: str) -> list:
+    """Every document of the text, read as strict_load reads one."""
+    try:
+        return list(yaml.load_all(text, Loader=_NoDuplicateKeys))  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(exc) from None
 
 
 def _yaml(text: str | None):
     if text is None:
         return None
     try:
-        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+        return strict_load(text)
     except yaml.constructor.ConstructorError as exc:
         if "written twice" in str(exc.problem or ""):
             raise _Unreadable(f"not valid YAML: {exc.problem}") from None
@@ -445,15 +473,21 @@ def _decorator_name(d) -> str:
     return d.attr if isinstance(d, ast.Attribute) else (d.id if isinstance(d, ast.Name) else "")
 
 
+def _no_bom(text: str) -> str:
+    """Without one leading UTF-8 byte order mark: Python compiles a file saved with one (Visual Studio
+    does), ast.parse of the decoded text does not (review of #320 M3)."""
+    return text[1:] if text.startswith("\ufeff") else text
+
+
 def _top_level_defs(text: str | None, rel: str) -> Counter:
     """How often each top-level function or class name is bound at the top of a Python module (a
     def, a class, or a plain assignment to the same name)."""
     if text is None:
         return Counter()
     try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return Counter()     # a file that does not parse fails its own tests; nothing to compare here
+        tree = ast.parse(_no_bom(text))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return Counter()     # a changed head that does not parse is unreadable (_rule_python_redefined)
     defs = Counter()
     names = set()
     for node in tree.body:
@@ -477,8 +511,8 @@ def _rule_python_redefined(rel, base, head, out):
         return
     if head != base:
         try:
-            ast.parse(head)
-        except (SyntaxError, ValueError) as exc:
+            ast.parse(_no_bom(head))
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
             # SEC11-1 audit: a file the guard cannot parse cannot be compared (an empty count would pass
             # it), so it is unreadable, never a pass.
             raise _Unreadable(f"Python file does not parse ({getattr(exc, 'msg', None) or type(exc).__name__})") from None

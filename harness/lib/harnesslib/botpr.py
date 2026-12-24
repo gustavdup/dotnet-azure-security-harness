@@ -249,8 +249,7 @@ def _code_scanning_problems(base_text: str | None, head_text: str | None, rel: s
         return ["a workflow may not be added or deleted"]
     try:
         # The strict reader (SEC11-1): a key written twice or a recursive anchor is not a valid workflow.
-        b = yaml.load(base_text, Loader=weaken._NoDuplicateKeys)   # noqa: S506,SLF001 - a SafeLoader subclass
-        h = yaml.load(head_text, Loader=weaken._NoDuplicateKeys)   # noqa: S506,SLF001
+        b, h = weaken.strict_load(base_text), weaken.strict_load(head_text)
     except yaml.YAMLError:
         return ["the workflow is not valid YAML"]
     if not (is_code_scanning(b) and is_code_scanning(h)):
@@ -621,7 +620,7 @@ def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: boo
     # (a self-referencing anchor, a tag, a syntax error) cannot be judged, and yaml.safe_load at runtime
     # may still read it (and keep the last copy of a repeated key): never a pass.
     try:
-        head = list(yaml.load_all(head_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001 - a SafeLoader subclass
+        head = weaken.strict_load_all(head_t)
     except yaml.constructor.ConstructorError as exc:
         if "written twice" in str(exc.problem or ""):
             return [("check_weakened", f"{rel}: {exc.problem} (the loader keeps the last copy, so the added "
@@ -633,7 +632,7 @@ def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: boo
     if not add_only or base_t is None:
         return []
     try:
-        base = list(yaml.load_all(base_t, Loader=weaken._NoDuplicateKeys))   # noqa: S506,SLF001
+        base = weaken.strict_load_all(base_t)
     except yaml.YAMLError as exc:
         # The add-only rule cannot be judged against a base the strict reader cannot read: refused.
         return [("outside_category", f"{rel}: the base file is not valid YAML for the strict reader "

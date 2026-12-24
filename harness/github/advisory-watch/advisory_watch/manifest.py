@@ -63,9 +63,19 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+class NotYaml(yaml.YAMLError):
+    """A Python error while reading (an integer over the digit limit, nesting past the recursion limit)."""
+
+
 def strict_load(text: str):
-    """yaml.safe_load, but a key written twice (or a recursive anchor) is a yaml.YAMLError."""
-    return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    """yaml.safe_load, but a key written twice (or a recursive anchor) is a yaml.YAMLError, and so is any
+    other failure to read (review of #320 M1): the caller's ConfigError, never a crash."""
+    try:
+        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(f"not valid YAML ({type(exc).__name__})") from None
 
 
 def _list(value, where: str) -> list:
