@@ -1,0 +1,39 @@
+# Security harness: the harness pin check (4.0.0-beta.5), run by the central harness at a pinned release.
+# Copy to .github/workflows/pin-check.yml with the other callers; same pin (install-callers adds it).
+# A pull request may not move a harness pin back to an older release: the gate of a pull request runs
+# from the pull request's own caller, so an older release's gate would judge it. pull_request_target
+# runs THIS file and its pin from the default branch, which the pull request cannot change. The harness
+# reads the head's workflow files through the API as data; it never checks out the pull request.
+# Make its check a required status check of the default branch ruleset, beside "Final verdict":
+#   Harness pin check / Pin not older than the base
+# (repo-baseline: add it to branch_ruleset.required_status_checks in .harness/baseline.toml, then apply.)
+# An intentional rollback: a person's pull request with the label harness-pin-rollback whose latest
+# commit someone else with write access approved; then re-run the check. Keep this file as it is:
+# WF-01 and the check refuse it on another trigger, with an if:, another job or another job name.
+# GitHub blocks pull_request_target in public repositories by default: there an owner adds an Actions
+# policy that allows the event for this workflow file only (Settings > Actions > Policies), or the
+# required check never starts and no pull request can merge. WF-01 accepts pull_request_target here
+# only while every job is this one pinned call with no steps of its own.
+name: Harness pin check
+run-name: "Harness pin check (PR #${{ github.event.pull_request.number }})"
+
+on:
+  pull_request_target:
+    # labeled, unlabeled: the rollback label; edited: a retitled or retargeted pull request.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  harness:
+    name: Harness pin check
+    permissions:
+      contents: read           # the base and head workflow files, read through the API
+      issues: read             # who added the rollback label
+      pull-requests: read
+      packages: read           # pull the harness image when its package is private
+    uses: OWNER/HARNESS/.github/workflows/pin-check.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    secrets:
+      # Only for a private harness repo: a read-only token for it (the release lookup). Not set: the job token.
+      # It reaches runs for fork pull requests too; it only reads the harness releases, no pull request code runs.
+      HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}

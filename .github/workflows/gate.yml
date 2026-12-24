@@ -4,8 +4,9 @@
 # That run is the integration test. On push to main (and for a fork pull request, which may not push
 # packages) the called jobs use this checkout's harness/ instead. HX-SELFTEST and HX-ACTIONLINT run
 # here because this checkout holds the harness (harness/config/checks.yml).
-# The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the only required status check (ruleset); the fix-it summary is on
-# "Security checks / Results and fix-it summary".
+# The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the gate's required status check (ruleset); the fix-it summary is on
+# "Security checks / Results and fix-it summary". The `integrity-verdict` job ("Integrity verdict", 4.0.0-beta.5) is the
+# second: Group 2, after the gate (harness/docs/INTEGRITY.md).
 name: "Security gate: harness repo (pull requests and main)"
 # The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
 run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || github.event.pull_request.base.ref == github.event.repository.default_branch && 'full checks' || 'full or light checks, see Gate mode') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"

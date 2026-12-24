@@ -7,7 +7,9 @@ agent when any of these holds:
   - the author is an agent login (HARNESS_AGENT_LOGINS plus botpr.KNOWN_AGENT_LOGINS, with and without
     "[bot]");
   - the author is a Bot other than dependabot[bot];
-  - any commit in pulls/{n}/commits has an agent login as author or committer;
+  - any commit in pulls/{n}/commits has an agent login as author or committer (a commit the API proves
+    is already on the default branch, in a pull request into another branch, is not counted: it was
+    reviewed and merged there; as botpr.gather);
   - the head ref starts with a reserved prefix (selfimprove.names.RESERVED_BRANCH_PREFIXES);
   - the commit list holds 250 entries (GitHub's cap: the rest cannot be read);
   - the commit list cannot be read (fail closed).
@@ -72,6 +74,26 @@ def commits(gh, repo: str, number: int) -> list:
     return pages(gh, f"/repos/{repo}/pulls/{number}/commits", max_pages=3)
 
 
+def on_default_branch(gh, event: dict, sha: str) -> bool:
+    """True only when the API proves the commit is reachable from the default branch and the pull
+    request does not target it. Unknown counts as not (the commit is then counted: fail closed)."""
+    repo = (event.get("repository") or {})
+    name = str(repo.get("full_name") or "")
+    default = str(repo.get("default_branch") or "")
+    base_ref = str(((event.get("pull_request") or {}).get("base") or {}).get("ref") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False
+    try:
+        if not default:     # the event may not carry it: read it from the API
+            default = str((get(gh, f"/repos/{name}") or {}).get("default_branch") or "")
+        if not default or base_ref == default:
+            return False
+        cmp_ = get(gh, f"/repos/{name}/compare/{urllib.parse.quote(default, safe='/')}...{sha}")
+    except ApiError:
+        return False
+    return str((cmp_ or {}).get("status") or "") in ("behind", "identical")
+
+
 def is_promotion(gh, event: dict) -> tuple:
     """(True, reason) when the head branch is a protected branch of the base repo (MF3). Any read
     failure is (False, why)."""
@@ -132,6 +154,10 @@ def classify(event: dict, gh, agent_logins_extra=None) -> tuple:
                                    "is not Dependabot's")
             else:
                 hits = sorted({x for x in (a, cm) if x in agents})
+                if hits and on_default_branch(gh, event, str(c.get("sha") or "")):
+                    # Already on the default branch: reviewed and merged there (a branch that merges the
+                    # default branch in carries it). Not this pull request's agent work (as botpr.gather).
+                    continue
                 if hits:
                     reasons.append(f"commit {sha} has an agent as author or committer ({', '.join(hits)})")
     if dependabot:

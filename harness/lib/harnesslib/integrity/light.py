@@ -40,22 +40,12 @@ def checks_for_job(cfg: config.Config, mode: str, central: bool) -> list:
 
 
 def _bind(check: config.Check, rows: list, cls: str) -> list:
-    if check.binds == "everyone" or cls == agentpr.AGENT:
+    """binds may only raise a status, never lower one (the module decides for a person; contract with
+    B, C, D). For an agent pull request, a WARN of a check that blocks agents (agent,
+    agent_block_person_warn, agent_block_person_notice) becomes FAIL. Nothing else changes."""
+    if check.binds == "everyone" or cls != agentpr.AGENT:
         return rows
-    out = []
-    for r in rows:
-        if r.status in (NOT_BUILT, ERROR):
-            out.append(r)
-        elif check.binds == "agent":
-            out.append(Row(r.id, PASS, f"not binding ({cls} pull request): {r.detail}".rstrip(": "), r.items)
-                       if r.status in (FAIL, WARN) else r)
-        elif check.binds == "agent_block_person_warn":
-            out.append(Row(r.id, WARN, r.detail, r.items) if r.status == FAIL else r)
-        elif check.binds == "agent_block_person_notice":
-            out.append(Row(r.id, PASS, f"notice: {r.detail}", r.items) if r.status in (FAIL, WARN) else r)
-        else:
-            out.append(r)
-    return out
+    return [Row(r.id, FAIL, r.detail, r.items) if r.status == WARN else r for r in rows]
 
 
 def run_check(check: config.Check, ctx: Context) -> list:

@@ -88,10 +88,10 @@ def test_wf01_refuses_a_second_job_named_verdict():
         fv[".github/workflows/fake.yml"] = files[".github/workflows/fake.yml"].replace("name: verdict\n", f"name: {name}\n")
         o = _wf01(fv)
         assert o.status == "FAIL" and "2 jobs are named verdict or Final verdict" in o.detail, (name, o.detail)
-    # "Draft verdict" is not the required check: another job may use it (it satisfies nothing).
+    # 4.0.0-beta.5: "Draft verdict" is a reserved check name too (wf-reserved-name): no other job may use it.
     dv = dict(files)
     dv[".github/workflows/fake.yml"] = files[".github/workflows/fake.yml"].replace("name: verdict\n", "name: Draft verdict\n")
-    assert _wf01(dv).status == "PASS", _wf01(dv).detail
+    assert _wf01(dv).status == "FAIL" and "reserved check name" in _wf01(dv).detail, _wf01(dv).detail
     # The harness repo itself: only gate.yml may hold it.
     central = {f".github/workflows/{n}.yml": (ROOT / ".github" / "workflows" / f"{n}.yml").read_text() for n in REUSABLE + ("gate",)}
     assert G.workflow_hardening(central).status == "PASS"

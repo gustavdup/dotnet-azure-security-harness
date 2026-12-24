@@ -19,6 +19,8 @@ The harness never adds or removes a label (S1).
 """
 from __future__ import annotations
 
+import os
+
 import urllib.parse
 from dataclasses import dataclass, field
 
@@ -91,7 +93,13 @@ def accepted(label: str, head_sha: str, gh, event: dict, *, cls: tuple | None = 
             return Acceptance(False, f"no labeled event for {label}", cls=c, cls_reasons=why)
         actor = ev.get("actor") or {}
         login, at = str(actor.get("login") or ""), str(ev.get("created_at") or "")
-        if str(actor.get("type")) != "User" or not login:
+        # A person, as the pin check's rollback rule (#324 R1): a User account, no [bot] login, not an
+        # agent login (KNOWN_AGENT_LOGINS, HARNESS_AGENT_LOGINS, HARNESS_FULL_DRAFT_AUTHORS).
+        from .agentpr import agent_logins
+        drafts = os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")
+        not_people = agent_logins() | agent_logins(drafts)
+        if (str(actor.get("type")) != "User" or not login or login.lower().endswith("[bot]")
+                or login.lower() in not_people):
             return Acceptance(False, f"{label} was added by {login or 'an unknown actor'}, not a person", login, at,
                               cls=c, cls_reasons=why)
         if not writer(gh, repo, login):
