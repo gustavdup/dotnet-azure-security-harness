@@ -359,7 +359,8 @@ def test_reserved_list_is_parser_keywords_only():
     (Kusto.Language SyntaxFacts.cs, no canBeIdentifier) and failed a live parse probe (PR 314)."""
     for w in ("last", "first", "title", "time", "set", "flags", "sample", "accumulate"):
         assert w in B.RESERVED_WORDS
-        assert B.reserved_refs(f"T | extend {w} = 1") == [w]
+        assert B.reserved_refs(f"T | extend {w} = 1") == ([] if w == "title" else [w])   # title = parses live
+        assert B.reserved_refs(f"T | project x = {w}") == [w]
         assert B.reserved_refs(f"T | extend ['{w}'] = 1") == []
     # keywords the parser accepts as an identifier are not listed (bin, count, id, step, ...)
     for w in ("bin", "count", "id", "step", "order", "range", "nulls", "with", "typeof"):

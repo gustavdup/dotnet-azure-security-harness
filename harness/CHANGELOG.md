@@ -81,7 +81,10 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
   (not only the dashboards), so CI fails on a reserved word such as `last` used as a column; it reads
   `//` comments and strings in one pass (an apostrophe in a comment is no longer an unclosed string)
-  and accepts `$left`/`$right` of a join.
+  and accepts `$left`/`$right` of a join. It no longer refuses valid KQL it read as a reserved word:
+  `title` as an assigned name (`project title = "a"`, `datatable(title: string)`,
+  `render ... with (title="x")`) and `time` as a column type (`datatable(d: time)`), each parsed live
+  (review of PR 314, R4). `nulls last`, `where kind =~` and `let u = union kind=` were already accepted.
 - **A pull request can no longer pin the harness back to an older release** (FR12-3). The gate of a
   pull request runs from the pull request's own caller, so a pull request that changed only the
   `uses:` line of `pr-gate.yml` back to an older release (for example `# v4.0.0-beta.4`) was judged by

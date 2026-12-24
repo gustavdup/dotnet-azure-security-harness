@@ -2344,7 +2344,8 @@ def _operator_parameter(before: str) -> bool:
 
 def reserved_refs(q: str) -> list[str]:
     """Reserved words used as an identifier, outside strings and ['quoted'] names and not a function
-    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name."""
+    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name; `title` is
+    accepted as an assigned name and `time` as a column type (both parse live)."""
     s = _kql_code(q)
     out = []
     for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\b(?!\s*\()", s):
@@ -2364,6 +2365,11 @@ def reserved_refs(q: str) -> list[str]:
             continue                                       # order by x desc nulls last
         if w == "flags" and assigned and _operator_parameter(before):
             continue                                       # parse kind=regex flags=i
+        if w == "title" and assigned:
+            continue                                       # project title = "a", datatable(title: string),
+                                                           # render ... with (title="x"): parse live (PR 314 R4)
+        if w == "time" and re.search(r"(?<!:):\s*$", before) and re.match(r"\s*[,)]", after):
+            continue                                       # a column type: datatable(d: time)
         out.append(w)
     return out
 
