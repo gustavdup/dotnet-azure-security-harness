@@ -135,8 +135,8 @@ require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
 # "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
-# 4.0.0-beta.5: plan adds "Integrity verdict (base checked)" (the caller pr-gate.yml's integrity-verdict job) and "Pin not older
-# than the base" (the caller pin-check.yml) on its own, each only once its workflow is on the default branch
+# 4.0.0-beta.5: plan adds "Integrity verdict (base checked)" (the caller pr-gate.yml's integrity-verdict job) and "Harness pin
+# check / Pin not older than the base" (the caller pin-check.yml) on its own, each only once its workflow is on the default branch
 # (a required check that nothing reports blocks every merge). Do not list them here.
 required_status_checks = ["Final verdict"]
 # The app the required checks must come from: 15368 is GitHub Actions. Without it any other app
