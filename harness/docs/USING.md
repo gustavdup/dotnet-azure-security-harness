@@ -1335,8 +1335,8 @@ request; a new route needs a matching Azure rule to page.
 
 Nightly settings. Keys: `kev` (`max_catalogue_age_days` 14, `min_entries` 1000), `dotnet_currency`
 (`grace_days` 0, `eol_warn_days` 60), `github_alerts` (`deadlines` in days: KEV 2, critical 7, high 30,
-medium 90; `closed_lookback_days` 30; `code_scanning` and `secret_scanning` `auto`, on with the tier
-variables; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
+medium 90; `closed_lookback_days` 30; nothing else: code and secret scanning alerts are read when the tier
+variables are true, and any other key is a configuration error; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
 held until the date of its `harness/config/agent-added.yml` entry, listed as held, and warned about from
 14 days before: from that date these deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
@@ -1590,6 +1590,12 @@ is TODO row 9 in [TODO.md](TODO.md)):
 4. The estate tokens read every product repo they check: `ESTATE_GITHUB_TOKEN` (Contents: read on
    the repos in `.harness/estate.yml` `repos:`, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (Deployments:
    read, EST-05); see [Secrets](#secrets-names-only).
+5. Each product repo gets the secret `HARNESS_RELEASE_TOKEN` **before** the harness repo goes private:
+   a fine-grained token with Contents: read on the harness repo only, stored twice, as an Actions
+   secret and as a Dependabot secret (`gh secret set HARNESS_RELEASE_TOKEN -R OWNER/REPO` and
+   `gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/REPO`). Check that the pr-gate
+   caller passes it (the 4.0.0 template does). Without it WF-01 reads no harness release and is ERROR
+   on every pull request, Dependabot's too ([TO-CONFIGURE](TO-CONFIGURE.md)).
 
 ### One harness per organisation
 
@@ -1788,6 +1794,29 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    from 14 days before an agent-added date, and for every date a person stretched, it names the
    check and the date. A task left `harness-working` by a switch-off in beta.3 is handed over (or
    resumed by a new go-ahead) at the next decision on its issue: nothing to do by hand.
+
+**Upgrading from 4.0.0-beta.4 to 4.0.0-beta.5**, for a product repo on the beta channel:
+
+1. Before or with the re-pin, delete `code_scanning: auto` and `secret_scanning: auto` under
+   `github_alerts` in `.harness/estate.yml` (beta.4 never read them, so deleting them first changes
+   nothing). From beta.5 they are refused: the nightly EST-07 is ERROR `configuration_error` until they
+   are gone. No pull request check reads them.
+2. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
+   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request
+   ([Agent instructions](#agent-instructions-agents-md)): the locked path list now has
+   `**/.gitattributes`, `**/.git/**`, `harness/config/coverage-exclusions.yml` and
+   `harness/lib/harnesslib/shellscan.py`. Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale`.
+3. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+   test fixture), give it a name that is not a text or source extension.
+4. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+   binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
+   did at the pull request. Remove the file from the commit, or keep it out of the repo.
+5. A settings file in your settings folder that writes a key twice no longer loads: remove the
+   repeated key (beta.4 reads the file the same way without it, so this can come first too).
+6. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
+   revisions are raised): the check names table lists HX-SHELLCHECK.
+7. `install-callers --version 4.0.0-beta.5 --apply` (above) re-pins the callers.
 
 ### Beta releases (opt in)
 

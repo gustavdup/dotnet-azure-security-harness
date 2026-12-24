@@ -1220,7 +1220,10 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         what = "blocks this pull request" if r["outcome"] == "BLOCK" else "could not run (not a pass)"
         msg = f"{r.get('check_id')} {r.get('name', '')}: {what}. {r.get('reason', '')}"
         if h.fix and h.level == "reason":
-            msg += ". Fix: " + re.sub(r"\{[a-z_]+\}", "", h.fix)
+            # FIX10-8: {job} is the job's plain name here (an annotation is not markdown), as the summary names it.
+            job = CHECK_JOB.get(r.get("check_id", ""), "")
+            fix = h.fix.replace("{job}", f"{job} job" if job else "run")
+            msg += ". Fix: " + re.sub(r" ?\{[a-z_]+\}", "", fix)
         notes.append(report.annotation("error", msg[:900], title=f"verdict: {r.get('check_id')}"))
     for r in (verdict or {}).get("rows") or []:
         # 3.3: one warning per warned check, so a pass with warnings does not look like a clean pass.

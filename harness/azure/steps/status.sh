@@ -18,8 +18,19 @@
 #                          Setup never removes a role itself.
 
 status_tool() {  # status_tool NAME: one line, status 0 when the tool is there
+  if [ "$1" = python3 ]; then status_python; return; fi
   if command -v "$1" >/dev/null 2>&1; then printf '   %-8s ok\n' "$1"; return 0; fi
   printf '   %-8s MISSING (harness/docs/SETUP-GUIDE.md 0.4)\n' "$1"; return 1
+}
+
+status_python() {  # FIX10-3: the python3 every command here runs (first on PATH): its path, version and the library
+  local py ver
+  py="$(command -v python3 2>/dev/null)" || { printf '   %-8s MISSING (harness/docs/SETUP-GUIDE.md 0.4)\n' python3; return 1; }
+  ver="$(si_python_version)"
+  if si_lib_ok; then printf '   %-8s ok, %s (%s)\n' python3 "$ver" "$py"; return 0; fi
+  # Azure setup runs on any python3; self-improve, install-callers and repo-baseline need this fixed.
+  printf '   %-8s %s (%s): %s\n' python3 "${ver:-unknown version}" "$py" "$(si_lib_short)"
+  return 0
 }
 
 status_signed_in() {  # status 0 when az is there and signed in; says what to do otherwise
@@ -280,7 +291,11 @@ doctor_self_improve() {  # 4.0.0: switch, provider credentials present (names on
   # No repo in setup.env yet (a setup.env saved before the core step): the soft line, never a stop (SETUP-5).
   if [ -z "$(si_repo_list)" ] || ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1 || ! si_lib_ok; then
     si_switch_lines
-    say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in and pip install -r harness/requirements.txt)"
+    if si_lib_ok; then
+      say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in)"
+    else
+      say "   (credentials and limits: harness/azure/setup.sh self-improve doctor; first: $SI_LIB_WHY)"
+    fi
     return 0
   fi
   si_report doctor

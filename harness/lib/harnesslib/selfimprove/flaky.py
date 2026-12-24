@@ -378,6 +378,11 @@ def add_args(command: str, parser) -> None:
     parser.add_argument("--default-branch", default="", help="default: HARNESS_DEFAULT_BRANCH or main")
 
 
+def _today() -> date:
+    """The calendar day the check judges quarantine expiry by (tests freeze it here)."""
+    return date.today()
+
+
 def main(a) -> int:
     """`python -m harnesslib flaky`: writes the HX-FLAKY result."""
     from .. import paths, result
@@ -387,7 +392,7 @@ def main(a) -> int:
     results.mkdir(parents=True, exist_ok=True)
     result.start(results, CHECK_ID)
     repo_root = paths.repo()
-    today = date.today()
+    today = _today()
     qpath = Path(getattr(a, "quarantine", "") or repo_root / ".harness" / QUARANTINE_FILE)
     try:
         q = read_quarantine(qpath, today, security_patterns(repo_root))

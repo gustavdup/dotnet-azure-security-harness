@@ -275,11 +275,18 @@ SCENARIOS = {
 # ---------------------------------------------------------------- A05, A07 (PR 2)
 
 def product_settings(root: Path) -> Path:
+    """The templates as SETUP-GUIDE 1.6 installs them: the team sets the baselines' expires (here today
+    plus 30 days), so the control never depends on the template's example date (FIX10-1)."""
+    import datetime as _dt
+    import re
     d = root / ".harness"
     shutil.copytree(TREE / "harness" / "templates" / "settings", d)
     for b in ((yaml.safe_load((d / "rollout.yml").read_text()) or {}).get("baselines") or {}).values():
         (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
         (root / b["file"]).write_text("{}")
+    expires = (_dt.date.today() + _dt.timedelta(days=30)).isoformat()
+    f = d / "rollout.yml"
+    f.write_text(re.sub(r"(?m)^(\s+expires:\s*)\d{4}-\d{2}-\d{2}", lambda m: m.group(1) + expires, f.read_text()))
     return d
 
 
