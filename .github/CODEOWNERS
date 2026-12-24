@@ -47,8 +47,33 @@ action.yaml                              @gustavdup  # TEST REPO
 # BEGIN harness integrity owners (generated)
 # Written by repo-baseline init from [code_owners] in baseline.toml. Do not edit by hand: run repo-baseline code-owners.
 # Last in this file on purpose: later lines win in CODEOWNERS.
-/harness/config/                         @gustavdup  # TEST REPO
-/.harness/baseline.toml                  @gustavdup  # TEST REPO
 /.github/workflows/                      @gustavdup  # TEST REPO
+/.github/actions/                        @gustavdup  # TEST REPO
 /.github/CODEOWNERS                      @gustavdup  # TEST REPO
+/harness/lib/harnesslib/integrity/       @gustavdup  # TEST REPO
+/harness/config/integrity.yml            @gustavdup  # TEST REPO
+/harness/config/workflow-rules.d/        @gustavdup  # TEST REPO
+/harness/config/companion-calls.d/       @gustavdup  # TEST REPO
+/harness/lib/harnesslib/prclass.py       @gustavdup  # TEST REPO
+/harness/lib/harnesslib/wfregistry.py    @gustavdup  # TEST REPO
+/harness/lib/harnesslib/ghread.py        @gustavdup  # TEST REPO
+/harness/lib/harnesslib/__init__.py      @gustavdup  # TEST REPO
+/harness/lib/harnesslib/paths.py         @gustavdup  # TEST REPO
+/harness/lib/harnesslib/selfimprove/__init__.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/selfimprove/gh.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/selfimprove/model.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/selfimprove/names.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/selfimprove/sanitize.py @gustavdup  # TEST REPO
+/harness/config/egress.yml               @gustavdup  # TEST REPO
+/harness/config/agent-seccomp.json       @gustavdup  # TEST REPO
+/harness/validate/sentinel/              @gustavdup  # TEST REPO
+/harness/validate/plants/                @gustavdup  # TEST REPO
+/harness/lib/harnesslib/agentpaths.py    @gustavdup  # TEST REPO
+/harness/selfimprove/hooks/harness-guard.py @gustavdup  # TEST REPO
+/harness/lib/harnesslib/pincheck.py      @gustavdup  # TEST REPO
+/harness/templates/caller/               @gustavdup  # TEST REPO
+/harness/bin/req-check.sh                @gustavdup  # TEST REPO
+/harness/bin/setup-job.sh                @gustavdup  # TEST REPO
+/.harness/baseline.toml                  @gustavdup  # TEST REPO
+/harness/config/                         @gustavdup  # TEST REPO
 # END harness integrity owners
