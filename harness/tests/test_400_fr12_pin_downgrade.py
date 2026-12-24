@@ -7,9 +7,14 @@ WF-01 included) judged the pull request and a secret beta.5's PR-04 finds passed
 - WF-01 wf-harness-downgrade (guards.pin_downgrade_problems): every release from this one on refuses a
   pin older than the base commit's;
 - the pin check (pincheck.check, from the caller pin-check.yml on pull_request_target, so its file and
-  pin come from the base branch): refuses the downgrade whatever release the head pins, as the PR
-  cannot change which harness runs it. An intentional rollback is a person's pull request with the
-  label harness-pin-rollback, added by someone with write access.
+  pin come from the default branch): refuses the downgrade on the pull request's merge commit whatever
+  release the head pins. An intentional rollback is a person's pull request with the label
+  harness-pin-rollback whose latest commit someone else with write access approved.
+
+Review of #324 (each PoC a test below): M1 the contents API lists at most 1,000 entries (the check now
+reads git trees), M2 the caller moved off pull_request_target, S1 a job posing as the check, S2 an
+approval for an older commit, S3 label history (no longer read), S4 symlinks, S5 decoys and tag calls,
+S6 a branch that only lags behind the default branch.
 """
 from __future__ import annotations
 
@@ -27,7 +32,9 @@ SRC = "acme/harness"
 REPO = "team/app"
 B3, B4, B5, B10 = "3" * 40, "4" * 40, "5" * 40, "a" * 40
 TAGS = {"v4.0.0-beta.3": B3, "v4.0.0-beta.4": B4, "v4.0.0-beta.5": B5, "v4.0.0-beta.10": B10}
-HEAD, BASE = "e" * 40, "b" * 40
+HEAD, BASE, MERGE = "e" * 40, "b" * 40, "f" * 40
+PCF = ".github/workflows/pin-check.yml"
+NAME = "Harness pin check / Pin not older than the base"
 
 
 def callers(sha: str, version: str, only: str | None = None) -> dict[str, str]:
@@ -41,12 +48,18 @@ def callers(sha: str, version: str, only: str | None = None) -> dict[str, str]:
 
 
 class FakeGitHub:
-    """The harness source's tags and releases, and the product repo's commits, files and label history."""
+    """The harness source's tags and releases, and the product repo through the git database API
+    (commits, trees, blobs), the pull request, its labels and reviews, and collaborator access."""
 
-    def __init__(self, trees: dict[str, dict[str, str]], events=None, roles=None):
-        self.trees, self.events, self.roles = trees, events or [], roles or {}
+    def __init__(self, trees, labels=(), reviews=(), roles=None, extra=None, truncated=(), pr=None, parents=None):
+        self.trees, self.labels, self.reviews, self.roles = trees, list(labels), list(reviews), roles or {}
+        self.extra, self.truncated = extra or {}, set(truncated)
+        self.pr = pr if pr is not None else {"merge_commit_sha": MERGE, "mergeable": True}
+        self.parents = parents or {MERGE: [BASE, HEAD]}
+        self.paths = []
 
     def __call__(self, path: str):
+        self.paths.append(path)
         p, _, query = path.partition("?")
         if p.startswith(f"/repos/{SRC}/git/ref/tags/"):
             t = p.rsplit("/", 1)[-1]
@@ -56,24 +69,36 @@ class FakeGitHub:
             return (200, {"tag_name": t, "draft": False, "prerelease": "-beta." in t}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {"full_name": SRC}
-        if p.startswith(f"/repos/{REPO}/commits/"):
-            return (200, {}) if p.rsplit("/", 1)[-1] in self.trees else (404, None)
-        if p == f"/repos/{REPO}/contents/.github/workflows":
-            ref = query.split("ref=")[-1]
-            tree = self.trees.get(ref, {})
-            if not tree:
+        r = f"/repos/{REPO}"
+        if p.startswith(f"{r}/git/commits/"):
+            sha = p.rsplit("/", 1)[-1]
+            if sha not in self.trees:
                 return 404, None
-            return 200, [{"type": "file", "name": k.rsplit("/", 1)[-1]} for k in tree]
-        if p.startswith(f"/repos/{REPO}/contents/.github/workflows/"):
-            ref = query.split("ref=")[-1]
-            name = ".github/workflows/" + p.rsplit("/", 1)[-1]
-            text = self.trees.get(ref, {}).get(name)
-            if text is None:
+            return 200, {"tree": {"sha": "T" + sha}, "parents": [{"sha": x} for x in self.parents.get(sha, [])]}
+        if p.startswith(f"{r}/git/trees/"):
+            t = p.rsplit("/", 1)[-1]
+            kind, sha = t[0], t[1:]
+            if sha not in self.trees:
                 return 404, None
-            return 200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
-        if p.startswith(f"/repos/{REPO}/issues/") and p.endswith("/events"):
-            return 200, self.events
-        if p.startswith(f"/repos/{REPO}/collaborators/"):
+            if kind == "T":
+                return 200, {"tree": [{"path": ".github", "type": "tree", "mode": "040000", "sha": "G" + sha}]}
+            if kind == "G":
+                return 200, {"tree": [{"path": "workflows", "type": "tree", "mode": "040000", "sha": "W" + sha}]}
+            entries = [{"path": k.rsplit("/", 1)[-1], "type": "blob", "mode": "100644", "sha": f"B{sha}:{k.rsplit('/', 1)[-1]}"}
+                       for k in self.trees[sha]]
+            return 200, {"tree": entries + self.extra.get(sha, []), "truncated": sha in self.truncated}
+        if p.startswith(f"{r}/git/blobs/B"):
+            sha, _, name = p.rsplit("/", 1)[-1][1:].partition(":")
+            text = self.trees.get(sha, {}).get(f".github/workflows/{name}")
+            return (200, {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}) if text is not None else (404, None)
+        if p.startswith(f"{r}/pulls/") and p.endswith("/reviews"):
+            page = int(dict(x.split("=") for x in query.split("&")).get("page", "1"))
+            return 200, self.reviews[(page - 1) * 100:page * 100]
+        if p.startswith(f"{r}/pulls/"):
+            return 200, self.pr
+        if p.startswith(f"{r}/issues/") and p.endswith("/labels"):
+            return 200, [{"name": x} for x in self.labels]
+        if p.startswith(f"{r}/collaborators/"):
             login = p.split("/")[-2]
             return (200, {"role_name": self.roles[login]}) if login in self.roles else (404, None)
         return 404, None
@@ -81,18 +106,24 @@ class FakeGitHub:
 
 def event(labels=(), user="dev1", utype="User", number=7):
     return {"pull_request": {"number": number, "user": {"login": user, "type": utype},
-                             "labels": [{"name": x} for x in labels],
-                             "head": {"sha": HEAD}, "base": {"sha": BASE}}}
+                             "labels": [{"name": x} for x in labels], "head": {"sha": HEAD}, "base": {"sha": BASE}}}
 
 
-def labeled(by):
-    return [{"event": "labeled", "label": {"name": G.PIN_ROLLBACK_LABEL}, "actor": {"login": by}}]
+def approved(by, commit=HEAD, state="APPROVED"):
+    return {"user": {"login": by}, "state": state, "commit_id": commit}
 
 
-def run(head, base=None, ev=None, events=None, roles=None):
+ROLLBACK = dict(labels=[G.PIN_ROLLBACK_LABEL], reviews=[approved("lead1")], roles={"lead1": "write"})
+
+
+def gh_for(head, base=None, **kw):
     base = callers(B5, "4.0.0-beta.5") if base is None else base
-    gh = FakeGitHub({HEAD: head, BASE: base}, events, roles)
-    return PC.check(ev or event(), REPO, BASE, SRC, gh, gh, [])
+    return FakeGitHub({HEAD: head, MERGE: head, BASE: base}, **kw)
+
+
+def run(head, base=None, ev=None, **kw):
+    gh = gh_for(head, base, **kw)
+    return PC.check(ev or event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
 
 
 def downgraded():
@@ -101,20 +132,22 @@ def downgraded():
     return head
 
 
+def text(lines):
+    return " | ".join(lines)
+
+
 # ---------------------------------------------------------------- the PoC, as the pin check sees it
 
 def test_poc_gate_caller_back_at_beta4_is_refused_by_the_pin_check():
     code, lines = run(downgraded())
     assert code == 1, lines
-    assert any("v4.0.0-beta.4 is older than the base commit's v4.0.0-beta.5 of pr-gate.yml" in x for x in lines), lines
+    assert "v4.0.0-beta.4 is older than the base commit's v4.0.0-beta.5 of pr-gate.yml" in text(lines)
 
 
 def test_the_same_head_passes_old_wf01_alone_but_not_the_new_rule():
-    # What the review showed: release_pin_problems accepts any published release.
     head, base = downgraded(), callers(B5, "4.0.0-beta.5")
     assert G.release_pin_problems(head, SRC, FakeGitHub({})) == []
-    probs = G.pin_downgrade_problems(head, base, SRC)
-    assert [p.rule for p in probs] == ["wf-harness-downgrade"]
+    assert [p.rule for p in G.pin_downgrade_problems(head, base, SRC)] == ["wf-harness-downgrade"]
 
 
 def test_a_renamed_caller_is_matched_by_the_workflow_it_calls():
@@ -122,28 +155,25 @@ def test_a_renamed_caller_is_matched_by_the_workflow_it_calls():
     gate = head.pop(".github/workflows/pr-gate.yml")
     head[".github/workflows/security.yml"] = gate.replace(f"{B5} # v4.0.0-beta.5", f"{B4} # v4.0.0-beta.4")
     code, lines = run(head)
-    assert code == 1 and any("security.yml" in x and "older than" in x for x in lines), lines
+    assert code == 1 and "security.yml" in text(lines) and "older than" in text(lines), lines
 
 
 def test_a_lying_version_comment_is_refused():
-    # beta.4's commit with a beta.5 comment: not the beta.5 release commit.
     head = callers(B5, "4.0.0-beta.5")
     head.update(callers(B4, "4.0.0-beta.5", only="pr-gate.yml"))
     code, lines = run(head)
-    assert code == 1 and any("not a published harness release" in x for x in lines), lines
+    assert code == 1 and "not a published harness release" in text(lines), lines
 
 
 def test_release_order_not_string_order():
-    # "4.0.0-beta.10" sorts before "4.0.0-beta.5" as text; it is the newer release.
-    head = callers(B10, "4.0.0-beta.10")
-    assert run(head)[0] == 0
+    assert run(callers(B10, "4.0.0-beta.10"))[0] == 0
     assert G.pin_downgrade_problems(callers(B5, "4.0.0-beta.5"), callers(B10, "4.0.0-beta.10"), SRC)
 
 
 def test_upgrade_unchanged_and_first_install_pass():
     assert run(callers(B5, "4.0.0-beta.5"))[0] == 0
     assert run(callers(B10, "4.0.0-beta.10"))[0] == 0
-    assert run(callers(B4, "4.0.0-beta.4"), base={})[0] == 0     # the base has no caller yet
+    assert run(callers(B4, "4.0.0-beta.4"), base={})[0] == 0     # the default branch has no caller yet
 
 
 def test_a_new_caller_at_an_older_release_than_the_base_has_is_refused():
@@ -152,53 +182,179 @@ def test_a_new_caller_at_an_older_release_than_the_base_has_is_refused():
     head = dict(base)
     head.update(callers(B3, "4.0.0-beta.3", only="full-scan.yml"))
     code, lines = run(head, base=base)
-    assert code == 1 and any("full-scan.yml" in x for x in lines), lines
+    assert code == 1 and "full-scan.yml" in text(lines), lines
 
 
-def test_head_files_that_cannot_be_read_are_never_a_pass():
-    gh = FakeGitHub({BASE: callers(B5, "4.0.0-beta.5")})          # the head commit is unknown
-    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [])
+def test_unreadable_commits_are_never_a_pass():
+    gh = FakeGitHub({BASE: callers(B5, "4.0.0-beta.5")})          # no merge commit
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
     assert code == 3 and "could not check" in lines[0]
 
 
-def test_dropping_the_harness_gate_call_is_refused_even_with_the_rollback_label():
+def test_dropping_the_harness_gate_call_is_refused_even_with_a_rollback():
     head = callers(B5, "4.0.0-beta.5")
     head[".github/workflows/pr-gate.yml"] = head[".github/workflows/pr-gate.yml"].replace(
         f"{SRC}/.github/workflows/pr-gate.yml@{B5} # v4.0.0-beta.5", "./.github/workflows/fake-gate.yml")
-    code, lines = run(head, ev=event([G.PIN_ROLLBACK_LABEL]), events=labeled("lead1"), roles={"lead1": "admin"})
-    assert code == 1 and any("no longer does" in x for x in lines), lines
+    code, lines = run(head, ev=event(), **ROLLBACK)
+    assert code == 1 and "no longer does" in text(lines), lines
+
+
+# ---------------------------------------------------------------- review of #324
+
+def test_m1_padding_past_the_contents_listing_cap_hides_nothing():
+    # PoC A: 1,000 padding files, a decoy calling the new gate on workflow_dispatch, the gate back at
+    # beta.4 and the pin check caller deleted. The git trees have no 1,000-entry cap.
+    head = downgraded()
+    head.pop(PCF)
+    head[".github/workflows/0.yml"] = ("on: workflow_dispatch\npermissions: {}\njobs:\n  g:\n"
+                                       f"    uses: {SRC}/.github/workflows/pr-gate.yml@{B5} # v4.0.0-beta.5\n")
+    pad = [{"path": f"{i:04d}.txt", "type": "blob", "mode": "100644", "sha": "x"} for i in range(1000)]
+    gh = gh_for(head)
+    gh.extra = {MERGE: pad}
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 1 and "older than" in text(lines) and "no workflow calls" in text(lines), lines
+    assert not any("/contents/" in p for p in gh.paths)
+
+
+def test_m1_a_truncated_tree_is_an_error():
+    gh = gh_for(callers(B5, "4.0.0-beta.5"), truncated={MERGE})
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 3 and "too large" in text(lines)
+    gh = gh_for(callers(B5, "4.0.0-beta.5"), truncated={BASE})            # the default branch's read too
+    assert PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)[0] == 3
+
+
+def test_s4_a_symlink_or_submodule_where_a_workflow_is_is_an_error():
+    for entry in ({"path": "gate.yml", "type": "blob", "mode": "120000", "sha": "s"},
+                  {"path": "gate.yaml", "type": "commit", "mode": "160000", "sha": "s"}):
+        gh = gh_for(callers(B5, "4.0.0-beta.5"))
+        gh.extra = {MERGE: [entry]}
+        code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+        assert code == 3 and "not a plain file" in text(lines), entry
+
+
+def test_m2_the_caller_moved_to_pull_request_or_skipped_or_deleted_is_refused():
+    base = callers(B5, "4.0.0-beta.5")
+    for change in (lambda t: t.replace("pull_request_target:", "pull_request:"),
+                   lambda t: t.replace("    name: Harness pin check\n", "    name: Harness pin check\n    if: false\n"),
+                   None):
+        head = dict(base)
+        if change is None:
+            head.pop(PCF)
+        else:
+            head[PCF] = change(head[PCF])
+            assert head[PCF] != base[PCF]
+        code, lines = run(head)
+        assert code == 1 and ("pin check caller" in text(lines) or "no workflow calls" in text(lines)), lines
+    # WF-01 refuses the moved caller too (it had no rule for pin-check.yml on another trigger).
+    moved = dict(base)
+    moved[PCF] = moved[PCF].replace("pull_request_target:", "pull_request:")
+    assert "wf-pin-check-caller" in {p.rule for p in G.harness_source_problems(moved, SRC, channel="beta")}
+
+
+def test_m2_main_refuses_any_event_but_pull_request_target(monkeypatch, tmp_path):
+    _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    assert PC.main() == 3
+
+
+def test_s1_a_job_posing_as_the_required_check_is_refused_even_with_a_rollback():
+    head = callers(B5, "4.0.0-beta.5")
+    for name in (NAME, "Harness pin check", "${{ 'Harness pin check' }}"):
+        h = dict(head)
+        h[".github/workflows/fake.yml"] = ("on: pull_request\npermissions: {}\njobs:\n  x:\n"
+                                           f"    name: \"{name}\"\n    runs-on: ubuntu-24.04\n    timeout-minutes: 1\n"
+                                           "    steps:\n      - run: exit 0\n")
+        code, lines = run(h, ev=event(), **ROLLBACK)
+        assert code == 1 and "could report the pin check" in text(lines), (name, lines)
+        assert "wf-pin-check-caller" in {p.rule for p in G.harness_source_problems(h, SRC, channel="beta")}
+
+
+def test_s5_a_decoy_gate_and_tag_or_branch_calls_are_refused():
+    head = callers(B5, "4.0.0-beta.5")
+    head[".github/workflows/pr-gate.yml"] = head[".github/workflows/pr-gate.yml"].replace(
+        "on:\n  pull_request:", "on:\n  workflow_dispatch:\n  x_pull_request:")
+    code, lines = run(head)
+    assert code == 1 and "no longer does" in text(lines), lines
+    for ref in ("v4.0.0-beta.4", "main", "444444444444"):
+        h = callers(B5, "4.0.0-beta.5")
+        h[".github/workflows/pr-gate.yml"] = h[".github/workflows/pr-gate.yml"].replace(f"@{B5} # v4.0.0-beta.5", f"@{ref}")
+        code, lines = run(h, ev=event(), **ROLLBACK)
+        assert code == 1 and "not a release commit" in text(lines), (ref, lines)
+
+
+def test_s6_a_branch_that_only_lags_behind_the_default_branch_passes():
+    # The head commit still has beta.4 (the default branch moved on), but the merge commit, which the gate
+    # runs on, has the default branch's beta.5: no downgrade.
+    gh = FakeGitHub({HEAD: callers(B4, "4.0.0-beta.4"), MERGE: callers(B5, "4.0.0-beta.5"), BASE: callers(B5, "4.0.0-beta.5")})
+    assert PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)[0] == 0
+
+
+def test_s6_a_merge_commit_for_an_older_push_or_conflicts_are_errors():
+    gh = gh_for(callers(B5, "4.0.0-beta.5"), parents={MERGE: [BASE, "0" * 40]})
+    slept = []
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=slept.append)
+    assert code == 3 and "merge commit" in text(lines) and slept
+    gh = gh_for(callers(B5, "4.0.0-beta.5"), pr={"merge_commit_sha": None, "mergeable": False})
+    code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 3 and "conflicts" in text(lines)
 
 
 # ---------------------------------------------------------------- the rollback exception
 
-def test_a_person_rollback_labelled_by_a_writer_passes():
-    code, lines = run(downgraded(), ev=event([G.PIN_ROLLBACK_LABEL]), events=labeled("lead1"), roles={"lead1": "write"})
+def test_a_person_rollback_approved_on_its_head_by_a_writer_passes():
+    code, lines = run(downgraded(), **ROLLBACK)
     assert code == 0 and "intentional rollback" in lines[0], lines
 
 
-def test_rollback_label_added_by_a_triage_user_is_refused():
-    code, lines = run(downgraded(), ev=event([G.PIN_ROLLBACK_LABEL]), events=labeled("helper"), roles={"helper": "triage"})
-    assert code == 1 and any("needs write or more" in x for x in lines), lines
+def test_s7_a_rollback_below_beta5_may_drop_the_pin_check_caller():
+    head = downgraded()
+    head.pop(PCF)
+    code, lines = run(head, **ROLLBACK)
+    assert code == 0, lines
+    assert run(head)[0] == 1
 
 
-def test_rollback_label_on_a_bot_or_agent_pull_request_is_refused():
+def test_s2_an_approval_of_an_older_commit_does_not_count():
+    code, lines = run(downgraded(), labels=[G.PIN_ROLLBACK_LABEL], reviews=[approved("lead1", commit="1" * 40)],
+                      roles={"lead1": "admin"})
+    assert code == 1 and "approval of the head commit" in text(lines), lines
+    # A later "changes requested" by the same person withdraws it.
+    code, _ = run(downgraded(), labels=[G.PIN_ROLLBACK_LABEL],
+                  reviews=[approved("lead1"), approved("lead1", state="CHANGES_REQUESTED")], roles={"lead1": "admin"})
+    assert code == 1
+
+
+def test_n1_the_author_and_triage_cannot_approve_their_own_rollback():
+    ev = event(user="lead1")
+    assert run(downgraded(), ev=ev, **ROLLBACK)[0] == 1
+    assert run(downgraded(), labels=[G.PIN_ROLLBACK_LABEL], reviews=[approved("helper")], roles={"helper": "triage"})[0] == 1
+
+
+def test_s3_the_label_is_read_live_not_from_label_history_or_the_payload():
+    # Payload labels do not count; no issue events are read (a padded label history changes nothing).
+    gh = gh_for(downgraded(), labels=[], reviews=[approved("lead1")], roles={"lead1": "admin"})
+    code, lines = PC.check(event([G.PIN_ROLLBACK_LABEL]), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
+    assert code == 1 and "no harness-pin-rollback label" in text(lines)
+    assert not any("/events" in p for p in gh.paths)
+
+
+def test_rollback_on_a_bot_or_agent_pull_request_is_refused():
     for user, utype in (("dependabot[bot]", "Bot"), ("harness-si[bot]", "Bot"), ("copilot-swe-agent", "User")):
-        code, lines = run(downgraded(), ev=event([G.PIN_ROLLBACK_LABEL], user=user, utype=utype),
-                          events=labeled("lead1"), roles={"lead1": "admin"})
-        assert code == 1 and any("not a person" in x for x in lines), (user, lines)
+        code, lines = run(downgraded(), ev=event(user=user, utype=utype), **ROLLBACK)
+        assert code == 1 and "not a person" in text(lines), (user, lines)
 
 
-def test_rollback_without_the_label_or_with_unreadable_history_is_refused():
-    assert run(downgraded(), events=labeled("lead1"), roles={"lead1": "admin"})[0] == 1
-    code, lines = run(downgraded(), ev=event([G.PIN_ROLLBACK_LABEL]), events=[], roles={"lead1": "admin"})
-    assert code == 1 and any("could not be read" in x for x in lines), lines
+def test_more_than_1000_reviews_fail_closed():
+    reviews = [approved(f"u{i}", commit="1" * 40) for i in range(1000)]
+    code, lines = run(downgraded(), labels=[G.PIN_ROLLBACK_LABEL], reviews=reviews, roles={})
+    assert code == 1 and "more than 1,000 reviews" in text(lines)
 
 
-def test_the_label_never_excuses_a_pin_that_is_no_release():
+def test_the_rollback_never_excuses_a_pin_that_is_no_release():
     head = callers(B5, "4.0.0-beta.5")
     head.update(callers("1" * 40, "4.0.0-beta.4", only="pr-gate.yml"))
-    code, _ = run(head, ev=event([G.PIN_ROLLBACK_LABEL]), events=labeled("lead1"), roles={"lead1": "admin"})
-    assert code == 1
+    assert run(head, **ROLLBACK)[0] == 1
 
 
 # ---------------------------------------------------------------- WF-01 and the caller
@@ -206,14 +362,13 @@ def test_the_label_never_excuses_a_pin_that_is_no_release():
 def test_wf01_accepts_the_pin_check_caller_under_pull_request_target_and_nothing_near_it():
     files = callers(B5, "4.0.0-beta.5")
     o = G.workflow_hardening(files, harness_source=SRC, channel="beta")
-    assert not [f for f in o.findings if f.get("rule") in ("wf-pull-request-target", "wf-si-prt-split")], o.detail
-    pc = yaml.safe_load(files[".github/workflows/pin-check.yml"])
-    assert G._prt_accepted(".github/workflows/pin-check.yml", pc, SRC)
-    # A step of its own, another workflow, or an unpinned ref: refused.
-    bad = yaml.safe_load(files[".github/workflows/pin-check.yml"])
+    assert not [f for f in o.findings if f.get("rule") in ("wf-pull-request-target", "wf-si-prt-split", "wf-pin-check-caller")], o.detail
+    pc = yaml.safe_load(files[PCF])
+    assert G._prt_accepted(PCF, pc, SRC)
+    bad = yaml.safe_load(files[PCF])
     bad["jobs"]["extra"] = {"runs-on": "ubuntu-24.04", "steps": [{"run": "echo hi"}]}
     assert not G._prt_accepted("x.yml", bad, SRC)
-    bad = yaml.safe_load(files[".github/workflows/pin-check.yml"])
+    bad = yaml.safe_load(files[PCF])
     bad["jobs"]["harness"]["uses"] = f"{SRC}/.github/workflows/pr-gate.yml@{B5}"
     assert not G._prt_accepted("x.yml", bad, SRC)
     bad["jobs"]["harness"]["uses"] = f"{SRC}/.github/workflows/pin-check.yml@main"
@@ -224,26 +379,27 @@ def test_the_caller_template_runs_on_pull_request_target_only_with_the_rollback_
     tpl = yaml.safe_load((ROOT / "harness/templates/caller/pin-check.yml").read_text())
     on = tpl[True]
     assert set(on) == {"pull_request_target"}
-    assert {"opened", "synchronize", "reopened", "edited", "labeled", "unlabeled"} <= set(on["pull_request_target"]["types"])
-    assert tpl["permissions"] == {} and tpl["jobs"]["harness"]["name"] == "Harness pin check"
+    assert set(G.PIN_CHECK_TYPES) <= set(on["pull_request_target"]["types"])
+    assert tpl["permissions"] == {} and tpl["jobs"]["harness"]["name"] == G.PIN_CHECK_JOB
     assert "contents: write" not in (ROOT / "harness/templates/caller/pin-check.yml").read_text()
 
 
 def test_the_reusable_workflow_never_checks_out_and_names_the_required_check():
-    text = (ROOT / ".github/workflows/pin-check.yml").read_text()
-    wf = yaml.safe_load(text)
+    src = (ROOT / ".github/workflows/pin-check.yml").read_text()
+    wf = yaml.safe_load(src)
     assert set(wf[True]) == {"workflow_call"}
     job = wf["jobs"]["pin-check"]
-    assert job["name"] == "Pin not older than the base"
+    assert f"{G.PIN_CHECK_JOB} / {job['name']}" == NAME and NAME.lower() in G.PIN_CHECK_NAMES
     assert not any("actions/checkout" in str(s.get("uses", "")) for s in job["steps"])
     assert all(v in ("read",) for v in job["permissions"].values())
-    assert sum(1 for ln in text.splitlines() if ln.startswith("  HARNESS_IMAGE:") and ln.endswith("# harness-image")) == 1
+    assert sum(1 for ln in src.splitlines() if ln.startswith("  HARNESS_IMAGE:") and ln.endswith("# harness-image")) == 1
 
 
 def test_wf01_wires_the_downgrade_rule_with_the_base_commit():
     src = (ROOT / "harness/lib/harnesslib/__main__.py").read_text()
     assert "guards.pin_downgrade_problems(files, base_files, source)" in src
-    assert "wf-harness-downgrade" in (ROOT / "harness/config/fix-hints.yml").read_text()
+    hints = (ROOT / "harness/config/fix-hints.yml").read_text()
+    assert "wf-harness-downgrade" in hints and "wf-pin-check-caller" in hints
 
 
 def test_install_callers_adds_the_pin_check_caller_by_default():
@@ -253,24 +409,26 @@ def test_install_callers_adds_the_pin_check_caller_by_default():
 
 # ---------------------------------------------------------------- the entry point the workflow runs
 
-def _main_env(monkeypatch, tmp_path, head, ev):
+def _main_env(monkeypatch, tmp_path, head, ev, **kw):
     import json
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     (home / "SOURCE").write_text(SRC + "\n")
+    (home / "templates" / "caller").mkdir(parents=True, exist_ok=True)   # the image's tree has the templates
+    (home / "templates" / "caller" / "pr-gate.yml").write_text((ROOT / "harness/templates/caller/pr-gate.yml").read_text())
     evp = tmp_path / "event.json"
     evp.write_text(json.dumps(ev))
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("HARNESS_HOME", str(home))
     monkeypatch.delenv("HARNESS_CENTRAL", raising=False)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(evp))
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-    # Under pull_request_target GITHUB_SHA is the base branch's tip: the pins are compared with it.
+    # Under pull_request_target GITHUB_SHA is the default branch's tip: the pins are compared with it.
     monkeypatch.setenv("GITHUB_SHA", BASE)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setenv("HARNESS_AGENT_LOGINS", "")
-    trees = {HEAD: head, BASE: callers(B5, "4.0.0-beta.5")}
-    gh = FakeGitHub(trees)
+    gh = gh_for(head, **kw)
     monkeypatch.setattr(G, "_release_lookup", lambda harness=True: gh)
     return summary
 
@@ -283,7 +441,7 @@ def test_main_reads_the_event_source_and_base_tip_and_writes_the_summary(monkeyp
     out = capsys.readouterr().out
     assert "::error title=Harness pin check::fail:" in out and "older than the base" in out
     assert "## Harness pin check" in summary.read_text()
-    summary = _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
+    _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
     assert PC.main() == 0
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "missing.json"))
     assert PC.main() == 3
@@ -306,7 +464,7 @@ def test_gateproof_names_a_pin_that_moved_back_on_the_default_branch():
 
     class Gh(N.Gh):
         def __call__(self, path):
-            if "/contents/" in path or "/commits/" in path:
+            if "/git/" in path:
                 code, body = files(path.replace(f"/repos/{N.REPO}/", f"/repos/{REPO}/"))
                 return code, body, None
             return super().__call__(path)
@@ -315,11 +473,14 @@ def test_gateproof_names_a_pin_that_moved_back_on_the_default_branch():
     o = GP.check(gh, N.REPO, N.NOW, source=SRC)
     assert o.status == "PASS" and "a harness pin moved back" in o.detail and "v4.0.0-beta.4" in o.detail, o.detail
     assert "moved back" not in GP.check(gh, N.REPO, N.NOW).detail          # no source (the harness repo): nothing read
+    files.truncated = {new_tip}
+    assert "pin warning: the workflows could not be read" in GP.check(gh, N.REPO, N.NOW, source=SRC).detail
+    files.truncated = set()
     files.trees[new_tip] = callers(B10, "4.0.0-beta.10")
     assert "moved back" not in GP.check(gh, N.REPO, N.NOW, source=SRC).detail
 
 
-def test_repo_baseline_creates_the_rollback_label():
+def test_repo_baseline_creates_the_rollback_label_with_its_own_reason():
     import sys
     sys.path.insert(0, str(ROOT / "harness/github/repo-baseline"))
     from repobaseline import config as RB
@@ -327,6 +488,7 @@ def test_repo_baseline_creates_the_rollback_label():
     cfg = RB.parse_config({"labels": {"self_improve": False}}, "")
     assert G.PIN_ROLLBACK_LABEL in {x["name"] for x in cfg["labels"]["required"]}
     assert all(len(x["description"]) <= 100 for x in RB.HARNESS_LABELS)
+    assert "an intentional harness rollback cannot be labelled" in (ROOT / "harness/github/repo-baseline/repobaseline/verify.py").read_text()
 
 
 def test_the_pin_check_code_is_agent_locked():

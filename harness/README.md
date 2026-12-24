@@ -1676,11 +1676,11 @@ repo `OWNER/APP`, cloned side by side.
    Once the callers are merged to the default branch, make the pin check required too: add
    `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
    `branch_ruleset.required_status_checks` and apply again. Its caller `pin-check.yml` runs on
-   `pull_request_target`, so GitHub takes the caller and its pin from the base branch: a pull request
+   `pull_request_target`, so GitHub takes the caller and its pin from the default branch: a pull request
    cannot move the harness back to an older release (whose gate would judge it) by editing its own
-   callers. It reads the pull request's workflow files through the API and never checks out its code.
-   An intentional rollback: a pull request opened by a person, with the label `harness-pin-rollback`
-   added by someone with write access or more. Required before the caller is on the default branch, the
+   callers. It reads the workflow files of the pull request's merge commit through the API and never
+   checks out its code. An intentional rollback: a pull request opened by a person, with the label
+   `harness-pin-rollback`, whose latest commit someone else with write access approved. Required before the caller is on the default branch, the
    check never reports and holds every pull request. In a public repo GitHub blocks
    `pull_request_target` by default: allow it for `pin-check.yml` only (Settings > Actions > Policies).
    The strongest form is an organisation ruleset that requires the workflow from the harness repo.

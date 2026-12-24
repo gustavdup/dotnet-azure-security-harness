@@ -210,8 +210,8 @@ WHY = {"NONE": "no gate run",
 def pin_moved_back(get_page, repo: str, updates: list[dict], source: str) -> str:
     """4.0.0-beta.5 (FR12-3), a warning in the detail only: a harness pin on the default branch older,
     by its version comment, than before the window's first update (the oldest `before` against the
-    newest `after`; two commits, read through the contents API). '' when none, or when it cannot be
-    read (the pin check and WF-01 are what refuse a downgrade; this only makes one visible)."""
+    newest `after`; two commits, read through the git database API). '' when none; a note when they
+    cannot be read (the pin check and WF-01 are what refuse a downgrade; this only makes one visible)."""
     if not source or not updates:
         return ""
     newest, oldest = str(updates[0].get("after") or ""), str(updates[-1].get("before") or "")
@@ -224,8 +224,8 @@ def pin_moved_back(get_page, repo: str, updates: list[dict], source: str) -> str
         return status, body
     try:
         after, before = pincheck.workflow_files(get, repo, newest), pincheck.workflow_files(get, repo, oldest)
-    except pincheck.CheckFailed:
-        return ""
+    except pincheck.CheckFailed as exc:
+        return f"pin warning: the workflows could not be read ({exc})"
     probs = guards.pin_downgrade_problems(after, before, source)
     return ("warning, a harness pin moved back: " + "; ".join(str(p) for p in probs[:2])) if probs else ""
 

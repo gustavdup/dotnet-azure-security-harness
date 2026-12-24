@@ -503,7 +503,7 @@ def test_every_wf_rule_is_classified():
             "wf-harness-channel", "wf-harness-release", "wf-si-switch", "wf-si-untrusted", "wf-si-ai-credential",
             "wf-si-write-secret", "wf-si-write-scope", "wf-si-prt-split",
             # 4.0.0-beta.5 (FR12-3): a harness pin older than the base commit's.
-            "wf-harness-downgrade"} == G.WF_INTEGRITY_RULES
+            "wf-harness-downgrade", "wf-pin-check-caller"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy

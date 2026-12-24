@@ -3,12 +3,13 @@
 # on pull_request_target only. For that event GitHub takes the caller file, and so this harness release,
 # from the BASE branch: the pull request cannot change which release runs this check, as it can for the
 # gate (a pull_request run takes the head's caller, so an older release's gate would judge it).
-# It reads the head's workflow files as data through the contents API with the job token (read only);
+# It judges the pull request's merge commit, reading its workflow files as data through the git database
+# API with the job token (read only);
 # it never checks out or runs pull request code, and it holds no secret but the optional read-only
 # HARNESS_RELEASE_TOKEN for a private harness repo. Fails when a head harness pin is not a published
-# release, or is older (release order) than the base branch's pin of the same harness workflow, unless
-# the rollback is intentional: a person's pull request with the label harness-pin-rollback, added by
-# someone with write access or more (harnesslib/pincheck.py). The check this job reports,
+# release, or is older (release order) than the default branch's pin of the same harness workflow, or the
+# pin check caller is changed, unless the rollback is intentional: a person's pull request with the label
+# harness-pin-rollback whose latest commit someone else with write access approved (harnesslib/pincheck.py). The check this job reports,
 # "Harness pin check / Pin not older than the base", must be a required status check of the default
 # branch ruleset (harness/README.md "Installing in a product repo").
 name: Harness pin check
@@ -36,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read           # the base and head workflow files (contents API)
+      contents: read           # the workflow files of the default branch and the merge commit (git API)
       issues: read             # who added the rollback label (issue events)
       pull-requests: read
       packages: read           # pull the harness image when its package is private
@@ -65,9 +66,10 @@ jobs:
           bash "$home/bin/req-check.sh" "$home/requirements.txt" || exit 3
           python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
           { echo "HARNESS_HOME=$home"; echo "PYTHONPATH=$home/lib"; } >> "$GITHUB_ENV"
-      - name: No harness pin older than the base branch's
+      - name: No harness pin older than the default branch's
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          # Read by the check: anything but pull_request_target is refused (GITHUB_EVENT_NAME, set by the runner).
         run: python -P -m harnesslib pin-check

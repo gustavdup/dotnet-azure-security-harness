@@ -653,11 +653,13 @@ repo-baseline (1.3) does this. To check or do it by hand:
    then `plan --apply`. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
    `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
    a pull request cannot move the harness back to an older release, whose gate would then judge it.
+   The ruleset matches the check by name and app only, so the pin check and WF-01 refuse any other job
+   with that name.
    Required before `pin-check.yml` is on the default branch, the check never reports and holds every
    pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first
    (Settings > Actions > Policies, as for `self-improve-pr.yml` in 1.1). An intentional rollback of the
-   harness: open the pull request yourself and have someone with write access add the label
-   `harness-pin-rollback`.
+   harness: open the pull request yourself, add the label `harness-pin-rollback` (repo-baseline creates
+   it) and have someone else with write access approve its latest commit, then re-run the check.
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
 passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its

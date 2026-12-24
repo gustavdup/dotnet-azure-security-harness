@@ -62,19 +62,25 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   that release's whole gate, WF-01 included: every hole fixed since was open again for it (a GitHub
   token in `logo.svg` passed beta.4's PR-04). Two parts:
   - **The pin check** (new caller `pin-check.yml`, reusable workflow `pin-check.yml`): it runs on
-    `pull_request_target`, so GitHub takes its caller and pin from the base branch, which the pull
-    request cannot change. It reads the head's workflow files through the API as data (never a
-    checkout) and fails when a head harness pin is not a published release, or is older in release
-    order (4.0.0-beta.10 after -beta.9, a beta before its final) than the base branch's pin of the same
-    harness workflow, matched by the workflow it calls, not the caller's file name, or when the head no
-    longer calls the harness `pr-gate.yml` that the base calls. Its check
+    `pull_request_target` only (it refuses any other event), so GitHub takes its caller and pin from the
+    default branch, which the pull request cannot change. It judges the pull request's merge commit (what
+    its gate runs on, so a branch that only lags behind an upgrade passes) and reads the workflow files as
+    data through the git database API (never a checkout; no listing cap: a tree GitHub cannot list in full,
+    or a symlink or submodule where a workflow file is, is an error, never a pass). It fails when a
+    harness pin there is not a published release or calls the harness by a tag, branch or short commit;
+    when the pull request no longer calls the harness `pr-gate.yml` on `pull_request`; when another job
+    has a name that could report the pin check's own required check; and, unless the rollback is
+    intentional, when a pin is older in release order (4.0.0-beta.10 after -beta.9, a beta before its
+    final) than the default branch's pin of the same harness workflow (matched by the workflow it calls,
+    not the caller's file name), or when the pin check caller is removed, moved off
+    `pull_request_target`, made conditional or renamed (`wf-pin-check-caller`, also in WF-01). Its check
     "Harness pin check / Pin not older than the base" must be required in the default branch ruleset
     (upgrade step 12).
   - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
     this release on (an older release's gate cannot know the rule, which is why the pin check exists).
-  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login)
-    with the label `harness-pin-rollback`, added by someone with write access or more (Triage can add
-    labels, so the label alone is not enough). A pin that is no release is never excused.
+  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login) with the label `harness-pin-rollback`, whose latest commit someone other than the author with write access or more approved (an approval of an earlier commit does not count; Triage can add labels, so the label alone is no approval). Approve, then re-run the pin check (the gate: push or
+    close and reopen). A rollback to a release before 4.0.0-beta.5 also removes `pin-check.yml` (the
+    older gate refuses its `pull_request_target`). A pin that is no release is never excused.
     `repo-baseline` now creates that label in every repo (the harness's own labels, besides the
     self-improvement ones).
   - GH-GATEPROOF names, as a warning in its detail (no status change), a harness pin on the default
@@ -306,7 +312,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 - **A harness pin older than the base commit's is refused** (FR12-3): WF-01 `wf-harness-downgrade`, and
   the new required check "Harness pin check / Pin not older than the base". A planned rollback needs a
-  person's pull request with the label `harness-pin-rollback`, added by someone with write access. A
+  person's pull request with the label `harness-pin-rollback` and an approval of its latest commit by
+  someone else with write access. A
   product repo adds the caller `pin-check.yml` (`install-callers` does) and makes its check required
   (upgrade step 12). In a public repo GitHub blocks `pull_request_target` by default: allow it for
   `pin-check.yml` only (Settings > Actions > Policies), or the required check never starts and no pull
@@ -456,7 +463,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    never reports and a required check would hold every pull request. In a public repo first allow
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
-   caller does.
+   caller does. The same `plan --apply` creates the label `harness-pin-rollback`. To keep GH-BASELINE
+   green from the bump on (it requires that label from beta.5), run `repo-baseline plan --apply` from the
+   new release's clone once before the pull request of step 11 is merged: it creates the label.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

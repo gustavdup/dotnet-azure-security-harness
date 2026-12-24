@@ -1080,8 +1080,9 @@ def _pin_rollback(event_path: str) -> tuple[str, str]:
     except (OSError, ValueError) as exc:
         return "", f"the pull request event could not be read ({type(exc).__name__})"
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or str(((event or {}).get("repository") or {}).get("full_name") or "")
+    head_sha = str((((event or {}).get("pull_request") or {}).get("head") or {}).get("sha") or "")
     return guards.pin_rollback_allowed(event, guards._release_lookup(harness=False), repo,
-                                       botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+                                       botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")), head_sha)
 
 
 def _pr_skip_ci_problems(event_path: str, base: str) -> list:
