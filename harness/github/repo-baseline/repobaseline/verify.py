@@ -505,10 +505,13 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                 have |= {str(x.get("name", "")).lower() for x in r.data}
         if k == "ok" and isinstance(r.data, list):
             si = {x["name"] for x in SI.labels()}
+            own = {x["name"] for x in C.HARNESS_LABELS}
             for lab in cfg["labels"]["required"]:
                 ok = lab["name"].lower() in have
                 why = ("missing: the harness cannot mark self-improvement issues and pull requests with it"
-                       if lab["name"] in si else "missing: Dependabot cannot label its pull requests")
+                       if lab["name"] in si else
+                       "missing: an intentional harness rollback cannot be labelled (the pin check)"
+                       if lab["name"] in own else "missing: Dependabot cannot label its pull requests")
                 rows.append(Row(f"labels.{lab['name']}", PASS if ok else FAIL,
                                 "exists" if ok else f"{why} (plan --apply creates it)"))
         else:

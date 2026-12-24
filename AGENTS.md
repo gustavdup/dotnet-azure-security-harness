@@ -116,6 +116,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/weaken.py`
 - `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`
+- `harness/lib/harnesslib/pincheck.py`
 - `harness/lib/harnesslib/selfimprove/**`
 - `harness/lib/harnesslib/aggregate.py`
 - `harness/lib/harnesslib/result.py`
