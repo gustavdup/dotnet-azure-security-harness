@@ -20,16 +20,11 @@ nightly's job token has all three), never the check list, so a posted check prov
   out, because a pull_request run takes its workflow file from the base branch and another branch
   is not protected. Only such runs is FAIL final_verdict_not_from_gate too.
   4.0.0-beta.5 (TODO 41, 42): only runs on the pull request's own head branch and head repository
-  count (another branch or a fork at the same commit proves nothing). The run's pull_requests field
-  lists the pull requests open NOW from that head, not the one the run was made for, so it can only
-  leave a run out when it names the merged pull request itself with another base (a hotfix head that
-  also has an open pull request into develop keeps its real run). Since nothing in a run says which
-  base branch's workflow file it ran, the run that decides PASS must be older than every other pull
-  request from the same head into a branch other than the default (pulls?head=, created_at; one now
-  into the default branch counts when it ever changed base). Such a pull request's runs, from a
-  workflow file nobody protects, could carry a fake "Final verdict" that looks exactly like the real
-  one, and a closed pull request can still start runs (closed, labeled, edited), so its close time
-  bounds nothing. Otherwise FAIL final_verdict_not_from_gate, naming that pull request.
+  count. The run's pull_requests field leaves a run out only when it names the merged pull request
+  itself with another base (a hotfix head with an open pull request into develop keeps its real
+  run). The run that decides PASS must also be older than every other pull request from the same
+  head into a branch other than the default (pulls?head=, see _sibling_before); otherwise FAIL
+  final_verdict_not_from_gate, naming that pull request.
 - Every update of the default branch in the window (the repository activity list: push, force
   push, pull request merge, merge queue merge; its `after` commit) must have a pr-gate push run on
   that branch, any conclusion (a red one is the main-verdict-failed alert's business). None is FAIL
@@ -114,8 +109,7 @@ def _for_other_base(run: dict, branch: str, number) -> bool:
     pull_requests with the pull requests open now from the run's head (empty after the merge), not
     the one the run was made for. So only an entry naming the merged pull request itself counts: an
     entry for another open pull request from the same head (a hotfix head with a pull request into
-    develop, TODO 42) says nothing about this run. That other pull request is judged by its creation
-    time instead (_sibling_before)."""
+    develop, TODO 42) says nothing about this run (_sibling_before judges that pull request)."""
     prs = [p for p in (run.get("pull_requests") or []) if isinstance(p, dict)]
     mine = [p for p in prs if number is None or p.get("number") == number]
     return bool(mine) and not any(str((p.get("base") or {}).get("ref") or "") == branch for p in mine)
@@ -134,36 +128,35 @@ def _head_of(pr: dict) -> tuple[str, str, str]:
 
 
 def _on_head(run: dict, ref: str, full: str) -> bool:
-    """The run was made on the pull request's own head branch in its own head repository (TODO 41).
-    A run on another branch, or a fork's branch of the same name, at the same commit proves nothing."""
+    """The run was made on the pull request's own head branch in its own head repository (TODO 41)."""
     repo = run.get("head_repository")
     return (run.get("head_branch") == ref and isinstance(repo, dict)
             and str(repo.get("full_name") or "").lower() == full.lower())
 
 
-def _siblings(get_page, repo: str, label: str, number, branch: str) -> list[dict]:
-    """The other pull requests from the same head (any state) that are, or ever were, into a branch
-    other than `branch`: one into `branch` now counts when it ever changed base (base_ref_changed),
-    since it may have run another branch's workflow file in between."""
+CLOSE_MARGIN = timedelta(minutes=10)   # a run started by an event just before a close may be created just after it
+
+
+def _sibling_before(get_page, repo: str, label: str, number, branch: str, sha: str, run: dict) -> dict | None:
+    """The first other pull request from the same head (any state) whose runs could be the deciding
+    run, or None. It counts when:
+    - it is, or ever was (base_ref_changed), into a branch other than `branch`;
+    - it was created at or before the run;
+    - it is open, or its head at close was `sha`, or it closed less than CLOSE_MARGIN before the run.
+    A missing time or head counts: never a pass on a guess. Events are read only for pull requests
+    that pass the time tests."""
+    at = _ts(run.get("created_at"))
     q = urllib.parse.urlencode({"state": "all", "head": label, "per_page": 100})
-    out = []
     for p in _pages(get_page, f"/repos/{repo}/pulls?{q}"):
         if p.get("number") == number or str((p.get("head") or {}).get("label") or label) != label:
             continue
+        opened, closed = _ts(p.get("created_at")), _ts(p.get("closed_at"))
+        if at is not None and opened is not None and opened > at:
+            continue
+        frozen = str((p.get("head") or {}).get("sha") or "")
+        if (at is not None and closed is not None and frozen and frozen != sha and at > closed + CLOSE_MARGIN):
+            continue
         if str((p.get("base") or {}).get("ref") or "") != branch or _last_retarget(get_page, repo, p.get("number")) is not None:
-            out.append(p)
-    return out
-
-
-def _sibling_before(siblings: list[dict], run: dict) -> dict | None:
-    """The first other pull request from the same head that existed when the run was made (created
-    at or before it). Its close time bounds nothing: a closed pull request still starts runs (closed,
-    labeled, edited). A run or pull request without a creation time is taken as overlapping: never a
-    pass on a guess."""
-    at = _ts(run.get("created_at"))
-    for p in siblings:
-        opened = _ts(p.get("created_at"))
-        if at is None or opened is None or opened <= at:
             return p
     return None
 
@@ -226,7 +219,7 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
             first = verdict
         if verdict not in NOT_FINAL:
             if verdict == "PASS" and head is not None:
-                other = _sibling_before(_siblings(get_page, repo, head[2], number, branch), run)
+                other = _sibling_before(get_page, repo, head[2], number, branch, sha, run)
                 if other is not None:
                     if why is not None:
                         why.append(f"#{other.get('number')} into {(other.get('base') or {}).get('ref')}")
@@ -282,8 +275,8 @@ WHY = {"NONE": "no gate run",
        "OTHER_BASE": "its only gate runs were made for another base branch (the pull request was retargeted after them)",
        "OTHER_HEAD": "its only gate runs on that commit were made on another branch or repository",
        "SIBLING": ("its deciding gate run was made after another pull request from the same head into a branch "
-                   "other than the default was opened, and that pull request's runs take their workflow file from "
-                   "a branch nobody protects, so the green verdict may be its"),
+                   "other than the default was opened, so the run may be that pull request's (open such a pull "
+                   "request after the merge)"),
        "RUNNING": "gate still running", "DRAFT": "a draft run only, never the full gate",
        "MISSING": f"no '{FINAL}' job in the gate run", "FAIL": f"the gate's '{FINAL}' failed",
        "CANCELLED": "the gate run was cancelled", "SKIPPED": f"the gate's '{FINAL}' was skipped"}
