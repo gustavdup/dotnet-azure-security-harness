@@ -226,7 +226,8 @@ attacker down; it is not the control. The Integrity verdict and the people who r
 **The report command.** `python -m harnesslib.integrity unicode-report --tree DIR [--format md]`
 scans a whole folder as if every file were new and lists what would block, what would warn and what
 was skipped as binary. It changes nothing. Run it over a product repo before making Integrity
-verdict required, and fix or accept each blocking line.
+verdict required, and fix each blocking line. No label accepts INT-UNICODE: a line you cannot fix (in
+a vendored library, for example) needs the break glass below, so plan it before the check is required.
 
 **The stop record.** Before self-improvement sends anything to an AI, it screens the outside
 content: the finding's text and evidence (tool output, advisory and changelog text), the issue, the

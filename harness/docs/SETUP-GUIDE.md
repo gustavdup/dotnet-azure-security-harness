@@ -649,8 +649,9 @@ repo-baseline (1.3) does this. To check or do it by hand:
 2. Tick "Require branches to be up to date before merging".
 3. After the pull request of 1.9 is merged (not before), also add
    `Harness pin check / Pin not older than the base`, source **GitHub Actions**. With repo-baseline:
-   add it beside `"Final verdict"` in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`,
-   then `plan --apply`. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
+   run `plan --apply` again; it adds the pin check on its own once `pin-check.yml` is on the default
+   branch. Do not list it in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`: a
+   listed name is required at once, before the caller is there to report it. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
    `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
    a pull request cannot move the harness back to an older release, whose gate would then judge it.
    The ruleset matches the check by name and app only, so the pin check and WF-01 refuse any other job

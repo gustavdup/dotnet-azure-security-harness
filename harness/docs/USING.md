@@ -1954,8 +1954,8 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
 7. Redeploy the harness's Azure part from a clone of the release: `setup.sh plan upgrade`, then
    `setup.sh upgrade`. It redeploys the harness alert rules (`github-alerts`, revision 3 to 4: every
    event rule is now stateful, so one row pages once), `notify` (revision 3 to 4) and the GitHub
-   dashboards (revision 8 to 9: it fixes the two Issues tables that list titles, which keep failing
-   without it, and adds HX-SHELLCHECK to the check names table). `setup.sh github-dashboards` alone is
+   dashboards (revision 8 to 11: it fixes the two Issues tables that list titles, which keep failing
+   without it, and adds the new check names to the check names table). `setup.sh github-dashboards` alone is
    no longer enough. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core`
    first, or `setup.sh upgrade`, which redeploys core because its revision rose. `setup.sh upgrade`
    pages W-4 once for each resource type it writes (it redeploys the alert rules). The Azure and Entra
@@ -1963,9 +1963,10 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    with `setup.sh estate-alerts --rule NAME[,NAME]` (revision 4 to 5; a bare `setup.sh estate-alerts` is
    refused and lists the names; `--rule` replaces that rule, a portal edit to it included), and run
    `setup.sh estate-vpn` again where the VPN kit is installed (revision 5 to 6). Until then those rules
-   can page twice for one row. The Azure and Entra dashboard needs nothing: its shipped copy only gained
-   the HX-SHELLCHECK name, which no product repo's rows use, and `setup.sh estate-dashboard --replace`
-   would throw away the team's own edits to it.
+   can page twice for one row. The Azure and Entra dashboard needs nothing: `setup.sh status` shows its
+   revision as 5, "this release 6", but the shipped copy only gained the HX-SHELLCHECK name, which no
+   product repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own
+   edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -1990,9 +1991,10 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a
    container that never reaches GitHub, and the Copilot CLI needs `api.github.com`, so the switch stops
    with exit 3 on `copilot`. The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the
-   Copilot CLI; it needs two code owners (step 15). Safe on beta.4.
-13. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2, 6, 11 and
-   12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   Copilot CLI; it needs two code owners (step 14). Safe on beta.4.
+13. Re-pin: from the root of the harness clone at the new tag, `python3.12 harness/bin/install-callers
+   --repo-dir ../APP --version 4.0.0-beta.5`, check the dry run, then the same with `--apply` (USING
+   section 11). Steps 1, 2, 6, 11 and 12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
    caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
@@ -2000,11 +2002,30 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
    keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
    refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
-   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
-   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
-   then `plan --apply`, or add the label by hand.
-14. After the pull request of step 13 is merged, make the pin check required: run `repo-baseline plan`,
-   then `plan --apply`. It adds "Harness pin check / Pin not older than the base" on its own once the
+   Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
+   it from beta.5 on): `gh label create harness-pin-rollback --repo OWNER/APP --color b60205`. Do not run
+   `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 14's
+   ruleset change before the code owners are recorded. From the bump until step 14's plan is applied,
+   the nightly GH-BASELINE FAILs `code_owners.recorded` and `codeowners.integrity_block`, so do step 14
+   right after this pull request merges.
+14. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
+   fails `code_owners.recorded` or `codeowners.integrity_block`. In APP, the product repo's clone on a
+   new branch, with `RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline`
+   (the harness clone at the new tag), run `python3.12 $RB code-owners --owners LOGIN[,LOGIN] --repo
+   OWNER/APP`. Each login must be a person with write access, never a bot or
+   an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
+   bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
+   login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
+   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request. Then, in APP on the default branch, run
+   `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve` (a dry run that
+   reads the repo) and apply the printed ruleset changes with the same command, `--apply` in place of
+   `--resolve`: the approvals, code-owner review and
+   last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
+   With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
+   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
+   starts again from the template.
+15. After the pull request of step 13 is merged and step 14 is done, make the pin check required: run
+   the `plan` of step 14 again, then with `--apply`. It adds "Harness pin check / Pin not older than the base" on its own once the
    default branch's `pin-check.yml` calls the harness pin check; do not list it in
    `.harness/baseline.toml`. Not before: until that file is there the check never reports, and a
    required check would hold every pull request. A ruleset that already requires the short name
@@ -2012,19 +2033,6 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
    caller does.
-15. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
-   fails `code_owners.recorded` or `codeowners.integrity_block`. From the new release's clone run
-   `repo-baseline code-owners --owners LOGIN[,LOGIN] --repo OWNER/REPO --repo-root APP`, with APP the
-   product repo's clone on a new branch. Each login must be a person with write access, never a bot or
-   an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
-   bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
-   login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
-   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request, then run
-   `repo-baseline plan` and apply the printed ruleset changes: the approvals, code-owner review and
-   last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
-   With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
-   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
-   starts again from the template.
 16. By hand, with self-improvement on: open the self-improvement App's settings and remove the
    Workflows and Administration permissions if it has them. Then run `harness/azure/setup.sh
    self-improve identity` (read only; for an App on a personal account, first set
@@ -2032,11 +2040,12 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `copilot*` login is a code owner.
 17. With the Integrity add-on, before you make the Integrity verdict required: from `harness/lib` of a
    harness clone at the new tag, run `~/.venvs/harness/bin/python -m harnesslib.integrity unicode-report
-   --tree ../../../APP` (read only; it lists what INT-UNICODE would flag in the whole tree). Fix or
-   accept each line it lists as blocking: from the bump on, a zero-width or direction character that a
+   --tree ../../../APP` (read only; it lists what INT-UNICODE would flag in the whole tree). Fix each
+   line it lists as blocking (no label accepts INT-UNICODE; a line you cannot fix, such as one in a
+   vendored library, needs the break glass of INTEGRITY.md, so plan it first): from the bump on, a zero-width or direction character that a
    pull request adds to code outside RTL text or emoji blocks.
-18. With the Integrity add-on, after the pull request of step 13 is merged: run `repo-baseline plan`, then
-   `plan --apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
+18. With the Integrity add-on, after the pull request of step 13 is merged and step 14 is done: run the
+   `plan` of step 14 again, then with `--apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
    the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
    that never reports would hold every pull request. Without the add-on there is nothing to do.
 19. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:

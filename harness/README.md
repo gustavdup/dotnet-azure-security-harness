@@ -1678,9 +1678,10 @@ repo `OWNER/APP`, cloned side by side.
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
    python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
    ```
-   Once the callers are merged to the default branch, make the pin check required too: add
-   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
-   `branch_ruleset.required_status_checks` and apply again. Its caller `pin-check.yml` runs on
+   Once the callers are merged to the default branch, run `plan` and `plan --apply` again: repo-baseline
+   then adds the pin check, `"Harness pin check / Pin not older than the base"`, to the required checks
+   on its own. Do not list it in `branch_ruleset.required_status_checks`: a listed name is required
+   at once, before the caller is there to report it. Its caller `pin-check.yml` runs on
    `pull_request_target`, so GitHub takes the caller and its pin from the default branch: a pull request
    cannot move the harness back to an older release (whose gate would judge it) by editing its own
    callers. It reads the workflow files of the pull request's merge commit through the API and never

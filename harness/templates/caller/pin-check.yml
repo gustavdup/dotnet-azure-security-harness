@@ -6,7 +6,7 @@
 # reads the head's workflow files through the API as data; it never checks out the pull request.
 # Make its check a required status check of the default branch ruleset, beside "Final verdict":
 #   Harness pin check / Pin not older than the base
-# (repo-baseline: add it to branch_ruleset.required_status_checks in .harness/baseline.toml, then apply.)
+# (repo-baseline: plan --apply adds it once this file is on the default branch; do not list it in baseline.toml.)
 # An intentional rollback: a person's pull request with the label harness-pin-rollback whose latest
 # commit someone else with write access approved; then re-run the check. Keep this file as it is:
 # WF-01 and the check refuse it on another trigger, with an if:, another job or another job name.
