@@ -80,25 +80,36 @@ COMPARE_MAX_PAGES = 50            # 5000 commits through the compare API; more i
 
 
 def commits(gh, repo: str, number: int, event: dict | None = None) -> list:
-    """Every commit of the pull request. ApiError when they cannot all be read.
+    """Every commit of the pull request at the event's head. ApiError when they cannot all be read.
 
-    pulls/{n}/commits stops at COMMIT_CAP (250) without saying so. When the list reaches the cap, or
-    is shorter than the event's pull_request.commits, the commits come from the paginated compare
-    API instead (compare/{base ref}...{head sha}, 100 a page): that list must hold exactly its
-    total_commits, and at least the event's count. Anything short is ApiError naming both counts,
-    so no caller ever judges a silently cut list (SI-off G3, GATE-9)."""
+    pulls/{n}/commits stops at COMMIT_CAP (250) without saying so, and it lists the pull request's
+    current head, which may have moved since the event. So:
+      - under the cap, the list must end at the event's head.sha (a head that moved is ApiError: this
+        run's commit is not the one listed) and hold exactly the event's pull_request.commits;
+      - otherwise (at the cap, or a count that differs) every commit comes from the paginated compare
+        API between two pinned commits, compare/{base.sha}...{head.sha} (the event's base commit, the
+        one its commit count was computed against; 100 a page). Its unique SHAs must number exactly
+        total_commits, equal the event's count, and hold head.sha.
+    Anything else is ApiError naming the counts, so no caller judges a cut or stale list (SI-off G3,
+    GATE-9, review of #345 MF1, S1, S2)."""
     listed = pages(gh, f"/repos/{repo}/pulls/{number}/commits", max_pages=3)
     pr = (event or {}).get("pull_request") or {}
-    want = pr.get("commits") if isinstance(pr.get("commits"), int) and not isinstance(pr.get("commits"), bool) else None
-    if len(listed) < COMMIT_CAP and (want is None or len(listed) >= want):
-        return listed
-    base_ref = str((pr.get("base") or {}).get("ref") or "")
+    raw = pr.get("commits")
+    want = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
     head_sha = str((pr.get("head") or {}).get("sha") or "")
+    base_sha = str((pr.get("base") or {}).get("sha") or "")
+    pinned = bool(re.fullmatch(r"[0-9a-f]{40}", head_sha))
+    shas = [str(c.get("sha") or "") for c in listed]
+    if len(listed) < COMMIT_CAP and (want is None or len(listed) == want):
+        if pinned and shas and head_sha not in shas:
+            raise ApiError(f"the pull request's head moved: pulls/{number}/commits does not hold "
+                           f"this run's head {head_sha[:12]}")
+        return listed
     count = f"{want} commits" if want is not None else f"at least {len(listed)} commits"
-    if not base_ref or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
-        raise ApiError(f"the pull request has {count} but pulls/{number}/commits lists only {len(listed)} "
-                       f"(GitHub's cap is {COMMIT_CAP}), and the event names no base ref and head commit to read the rest")
-    path = f"/repos/{repo}/compare/{urllib.parse.quote(base_ref, safe='/')}...{head_sha}"
+    if not pinned or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        raise ApiError(f"the pull request has {count} but pulls/{number}/commits lists {len(listed)} "
+                       f"(GitHub's cap is {COMMIT_CAP}), and the event names no base and head commit to read the rest")
+    path = f"/repos/{repo}/compare/{base_sha}...{head_sha}"
     short = f"pulls/{number}/commits lists {len(listed)} of {count} (GitHub's cap is {COMMIT_CAP})"
     try:
         first = get(gh, path, {"per_page": 1, "page": 1})
@@ -110,8 +121,10 @@ def commits(gh, repo: str, number: int, event: dict | None = None) -> list:
         every = pages(gh, path, max_pages=COMPARE_MAX_PAGES, key="commits")
     except ApiError as exc:
         raise ApiError(f"{short}, and the rest could not be read through the compare API ({exc})") from None
-    if len(every) != total or (want is not None and total < want) or len(every) < len(listed):
-        raise ApiError(f"{short}, and the compare API gave {len(every)} of its {total}: the commit list is not complete")
+    unique = {str(c.get("sha") or "") for c in every} - {""}
+    if len(every) != total or len(unique) != total or (want is not None and total != want) or head_sha not in unique:
+        raise ApiError(f"{short}, and the compare API gave {len(every)} commits ({len(unique)} unique) of its {total}"
+                       f"{'' if head_sha in unique else ', without the head commit'}: the commit list is not complete")
     return every
 
 

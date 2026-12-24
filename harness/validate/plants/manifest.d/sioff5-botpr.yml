@@ -6,4 +6,6 @@ suites:
     scenarios:
       - 'sioff5 botpr: agent commit past the 250-commit cap'
       - 'sioff5 botpr: compare API short of the commit count'
+      - 'sioff5 botpr: compare pages shifted, duplicates at the right length'
+      - 'sioff5 botpr: head moved under the cap'
       - 'control: sioff5 botpr clean 300-commit person pull request'
