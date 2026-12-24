@@ -78,12 +78,17 @@ def on_default_branch(gh, event: dict, sha: str) -> bool:
     """True only when the API proves the commit is reachable from the default branch and the pull
     request does not target it. Unknown counts as not (the commit is then counted: fail closed)."""
     repo = (event.get("repository") or {})
+    name = str(repo.get("full_name") or "")
     default = str(repo.get("default_branch") or "")
     base_ref = str(((event.get("pull_request") or {}).get("base") or {}).get("ref") or "")
-    if not default or base_ref == default or not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
         return False
     try:
-        cmp_ = get(gh, f"/repos/{repo.get('full_name')}/compare/{urllib.parse.quote(default, safe='/')}...{sha}")
+        if not default:     # the event may not carry it: read it from the API
+            default = str((get(gh, f"/repos/{name}") or {}).get("default_branch") or "")
+        if not default or base_ref == default:
+            return False
+        cmp_ = get(gh, f"/repos/{name}/compare/{urllib.parse.quote(default, safe='/')}...{sha}")
     except ApiError:
         return False
     return str((cmp_ or {}).get("status") or "") in ("behind", "identical")
