@@ -310,6 +310,13 @@ STOP_WORDS = {
     StopReason.RECORD_UNVERIFIED.value: ("GitHub could not say whether a harness record comment was edited (its update "
                                          "time moved, as it also does when a comment is hidden); nothing runs now and the "
                                          "next run asks again"),
+    StopReason.WORKING_LABEL_NOT_HARNESS.value: (
+        f"the label `{names.LABEL_WORKING}` was put on by someone other than the harness (only the harness puts it on, "
+        "with its start or resume record), so the records and the labels disagree and the harness does not go on; a "
+        f"person allowed to give the go-ahead adds `{names.LABEL_GO_AHEAD}` to go on, or comments `/replan`"),
+    StopReason.PR_CLOSED.value: (
+        "the task's pull request was closed without merging, which ends the attempt; a person allowed to give the "
+        f"go-ahead adds `{names.LABEL_GO_AHEAD}` to try again, or comments `/replan` for a new plan first"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
 }
@@ -758,7 +765,11 @@ def _decide(step: Step, n: int, out: dict) -> None:
         return
     if task.state in ACTIVE_STATES:
         # Work is going on as the records say (ghfacts.working_now), with or without the working label: a
-        # label taken off never makes a second start.
+        # label taken off never makes a second start. A working label a person put on stops the task.
+        if ghfacts.refusal_of(f, step.writers) == StopReason.WORKING_LABEL_NOT_HARNESS.value:
+            label_stop(step, f, out)
+            out["start"] = "no"
+            return
         stranded = _stranded(step, f)
         if stranded:
             _recover(step, f, out, *stranded)
@@ -779,12 +790,26 @@ def _refused(step: Step, f: ghfacts.Facts, out: dict, what: str) -> bool:
     why = ghfacts.refusal_of(f, step.writers)
     if not why:
         return False
+    if why == StopReason.WORKING_LABEL_NOT_HARNESS.value:
+        # A person put harness-working on: say so once with a stop, so a go-ahead or /replan lifts it the usual
+        # way (never a silent freeze).
+        label_stop(step, f, out)
+        return True
     out["why"] = f"{what}: the task may not move on ({why}); the records decide, not the labels"
     step.notes.append(out["why"])
     if names.LABEL_WORKING in f.labels:
         # The labels say working, the records do not: a label changed by hand (a misuse row, no comment).
         step.row(Stage.MISUSE.value, "refused", "not_working", f.task)
     return True
+
+
+def label_stop(step: Step, f: ghfacts.Facts, out: dict) -> None:
+    """Stop the task as working_label_not_harness, naming who put harness-working on and when."""
+    ev = ghfacts.last_labeled(f.events, names.LABEL_WORKING) or {}
+    who = str((ev.get("actor") or {}).get("login", "")) or "unknown"
+    step.row(Stage.MISUSE.value, "refused", "not_working", f.task, actor=who)
+    _stop(step, f, out, StopReason.WORKING_LABEL_NOT_HARNESS.value, f"put on by {_safe_name(who)}",
+          [f"- `{names.LABEL_WORKING}` put on by {_safe_name(who)} at {ev.get('created_at') or 'unknown'}"])
 
 
 def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
@@ -940,7 +965,8 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Never record_edited (R2): the edit may have erased a stop (a security stop, a limit) or lowered a
 # figure that no record can give back, so a person takes the task over.
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value,
+                     StopReason.WORKING_LABEL_NOT_HARNESS.value, StopReason.PR_CLOSED.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,

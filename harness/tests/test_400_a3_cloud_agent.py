@@ -338,6 +338,31 @@ def test_a_stopped_task_gets_no_run_approval_and_no_agent(tmp_path, monkeypatch)
     assert CA.task_refusal(f, REPO, n) == "limit_attempts"
 
 
+@pytest.mark.parametrize("stopped", [False, True])
+def test_the_approve_runs_job_token_covers_every_api_path_it_reads(tmp_path, monkeypatch, stopped):
+    """Every read approve-runs makes with the job token (the task issue, its comments and timeline for the
+    stop check, FR12-4; the pull request and its files for the guard) is one its permissions allow in a
+    private repo (review S3)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_400_fxr4_a as T4
+    s = settings(tmp_path)
+    f, n = world()
+    pr = _agent_pr(f, n)
+    a3_agents.hold_run(f, REPO, "e" * 40, "copilot/fix-parser", pr_number=pr)
+    if stopped:
+        ghfacts.record(f, REPO, n, "stop", "stopped", reason="limit_attempts")
+    c = f.request("POST", f"/repos/{REPO}/issues/{n}/comments", {"body": "a person's comment"})
+    f.repo(REPO)["comments"][str(c["id"])]["updated_at"] = "2999-01-01T00:00:00Z"   # asks GraphQL
+    monkeypatch.setattr(botpr, "judge", lambda *a, **k: botpr.Verdict(True))
+    seen: list = []
+    reader = T4._record(f, seen)
+    CA.approve(reader, guarded(f.as_actor("alice"), s), REPO, pr, "e" * 40, _base(tmp_path), s, False)
+    assert any(r.endswith("/timeline") for _m, r, _q in seen)
+    need = {sc for _m, r, q in seen if (sc := T4._scope(r, q))}
+    assert "issues" in need
+    assert need <= T4._granted("si-approve-runs"), need - T4._granted("si-approve-runs")
+
+
 def test_the_guard_not_built_is_never_an_approval(tmp_path, monkeypatch):
     s = settings(tmp_path)
     f, n = world()

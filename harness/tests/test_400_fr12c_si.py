@@ -357,3 +357,114 @@ def test_the_reply_after_a_hundred_other_comments_is_still_seen():
 def test_no_reply_yet_is_still_answered():
     step, _reader_ = _reader(150, answered=False)
     assert replan._answered_lately(step, 7, "stranger") is False
+
+
+# ------------------------------------------------------------------ review of #326: S1, S2 and the closed pull request
+
+import test_400_si13_replan as T  # noqa: E402
+from harnesslib.selfimprove import outcomes  # noqa: E402
+
+
+def test_s1_a_working_label_a_person_put_back_stops_the_task_once_and_a_go_ahead_lifts_it():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    pr = w.agent_pr(n)
+    w.fake.tick(60)
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    w.label(n, names.LABEL_WORKING, by="lead")
+    w.fake.tick(30)
+    w.push(pr)
+    j = controller.judge(w.step(s), w.gate(pr, "failure")["id"])
+    w.fake.tick(60)
+    assert (j["next"], j["stop_reason"]) == ("stop", StopReason.WORKING_LABEL_NOT_HARNESS.value), j
+    f = _facts(w, s, n)
+    assert f.task.stop_reason == StopReason.WORKING_LABEL_NOT_HARNESS.value
+    assert names.LABEL_WORKING not in w.labels(n) and names.LABEL_NEEDS_HUMAN in w.labels(n)
+    stop_text = [c for c in w.comments(n) if "kind=stop" in c][-1]
+    assert "put on by" in stop_text and "lead" in stop_text
+    # Said once: the next run writes nothing more.
+    before = len(w.comments(n))
+    assert controller.decide(w.step(s), n)["start"] == "no"
+    assert len(w.comments(n)) == before
+    # A go-ahead given after the stop lifts it the usual way.
+    T._relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and d["started_by"].startswith("retry:"), d
+    assert ghfacts.refusal_of(_facts(w, s, n), w.step(s).writers) == ""
+
+
+def test_s1_decide_also_stops_on_a_working_label_a_person_put_back():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    w.label(n, names.LABEL_WORKING, by="lead")
+    w.fake.tick(30)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "no" and d["stop_reason"] == StopReason.WORKING_LABEL_NOT_HARNESS.value, d
+
+
+def test_s2_with_the_working_label_taken_off_the_code_role_and_the_push_agree(monkeypatch):
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    w.agent_pr(n)
+    w.fake.tick(60)
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    issue = w.fake.request("GET", f"/repos/{W.REPO}/issues/{n}")
+    runner.require_working(w.fake, W.REPO, n, issue, w.env)            # the records say working: the push goes on
+    monkeypatch.setattr(ghmod, "client", lambda env=None, read_only=False, **kw: w.fake)
+    runner.code_facts_from_github({}, n, s, env=dict(w.env))         # and so does the code role
+    # A done task: both refuse, the code role before any AI call.
+    ghfacts.record(w.as_(W.HARNESS), W.REPO, n, "done", "done", sha="a" * 40)
+    w.fake.tick(30)
+    with pytest.raises(runner.TaskNotWorking):
+        runner.code_facts_from_github({}, n, s, env=dict(w.env))
+    with pytest.raises(runner.TaskNotWorking):
+        runner.require_working(w.fake, W.REPO, n, w.fake.request("GET", f"/repos/{W.REPO}/issues/{n}"), w.env)
+
+
+def _done_then_closed():
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    pr = w.agent_pr(n)
+    w.fake.tick(60)
+    ghfacts.record(w.as_(W.HARNESS), W.REPO, n, "done", "Final verdict green", sha=w.head(pr))
+    w.fake.tick(60)
+    w.as_("lead").request("PATCH", f"/repos/{W.REPO}/pulls/{pr}", {"state": "closed"})
+    w.fake.tick(60)
+    assert outcomes._end_attempt(SimpleNamespace(step=w.step(s)), n, pr) is True
+    w.fake.tick(60)
+    return w, s, n, pr
+
+
+def test_a_done_task_whose_pull_request_is_closed_unmerged_can_start_again_by_a_go_ahead():
+    w, s, n, pr = _done_then_closed()
+    f = _facts(w, s, n)
+    assert f.task.stop_reason == StopReason.PR_CLOSED.value and f.task.state == TaskState.NEEDS_HUMAN.value
+    assert outcomes._end_attempt(SimpleNamespace(step=w.step(s)), n, pr) is False   # once
+    assert limits.counters(w.fake, W.REPO, w.step(s).now, w.step(s).writers).open_agent_prs == 0
+    T._relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and d["started_by"].startswith("retry:"), d
+
+
+def test_a_done_task_whose_pull_request_is_closed_unmerged_can_be_re_planned():
+    w, s, n, _pr = _done_then_closed()
+    out = replan.run(w.step(s), n, T._event_command(n, at=w.fake.now()))
+    assert out["replanned"], out
+
+
+def test_a_closed_pull_request_of_a_stopped_or_waiting_task_writes_nothing():
+    w = W.World()
+    s = T._settings()
+    n = w.task_issue()
+    pr = w.agent_pr(n)
+    w.as_("lead").request("PATCH", f"/repos/{W.REPO}/pulls/{pr}", {"state": "closed"})
+    assert outcomes._end_attempt(SimpleNamespace(step=w.step(s)), n, pr) is False
+    assert not any("kind=stop" in c for c in w.comments(n))

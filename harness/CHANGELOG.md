@@ -239,7 +239,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   on by someone other than the harness. A refusal writes no comment (a misuse row when the labels say
   working). The review's usage is still recorded. Taking `harness-working` off a running task no longer
   frees a slot in the open-work count, lets decide start it a second time, or lets `/replan` replace the
-  plan under running work.
+  plan under running work; the judge, the code role and the push all go on by the records then (the
+  code role asks the push job's rule before its AI call, so no paid call is thrown away). A
+  `harness-working` label a person put on stops the task with the new reason `working_label_not_harness`,
+  naming who and when, and a go-ahead or `/replan` lifts it. A task pull request closed without merging
+  stops a working or done task with the new reason `pr_closed`, so a go-ahead or `/replan` starts it again
+  (before, it held its slot with no way forward). `si-approve-runs` gets `issues: read` for the stop
+  check's reads in a private repo. The Harness health dashboard knows both new reasons.
 - **A start comment deleted after a stranded-run recovery is found** (FR12-5): the recovery writes a stop
   and a resume while `harness-working` stays on, so the label timeline showed one record more than its
   labels and deleting the start comment went unseen; the next decide wrote a fresh start and every limit

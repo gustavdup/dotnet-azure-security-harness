@@ -394,10 +394,11 @@ adds or changes a workflow that has no finished green or skipped run of its own 
 SEC6-3), `record_edited` (a harness record comment on the issue was edited after the harness wrote it;
 the stop names each comment, see section 7, "Edited harness comments are not trusted"; no label lifts
 it), `record_missing` (the label timeline shows a record comment that was deleted, or a work record has
-no start before it; the same). Labels never lift a stop: every step that moves a task on checks the stop
+no start before it; the same), `working_label_not_harness` (someone other than the harness put
+`harness-working` on), `pr_closed` (the task pull request was closed without merging). Labels never lift a stop: every step that moves a task on checks the stop
 record first and otherwise refuses with `not_started` or `working_label_not_harness` (section 7, "The
 records decide, labels are never authority"; a `misuse` row `not_working` when the labels say working). What a person does next: raise a limit with a raise label, give a new
-go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked` or `switched_off` (added after the stop), fix the
+go-ahead after `provider_error`, `data_not_approved`, `no_change`, `push_blocked`, `switched_off`, `working_label_not_harness` or `pr_closed` (added after the stop), fix the
 App's permissions and mark the pull request ready by hand after `ready_refused`, re-run the gate once
 the changed workflow's run has finished after `workflow_not_green`, take over the draft
 pull request, or close the issue.
@@ -634,11 +635,17 @@ quarantined test only.
   writes only for a person allowed to give the go-ahead, raise the limit or ask for `/replan`);
   `not_started` (nothing started since the last re-plan: a re-plan clears a stop but is no permission to
   work); or `working_label_not_harness` (`harness-working` was put on by someone other than the
-  harness). A refusal writes no comment and no stop; when the labels say working it writes a `misuse`
-  row with reason `not_working` (an SI-2 alert). The review's usage is still recorded. The labels can
-  only hold a task back: a `harness-needs-human` label a person adds stops work, while taking
-  `harness-working` off a running task neither frees a slot in the open agent work count nor starts it
-  a second time, and `/replan` waits until the work ends.
+  harness). A refusal writes no comment; when the labels say working it writes a `misuse` row with
+  reason `not_working` (an SI-2 alert). A `harness-working` label a person put on is not left to freeze
+  the task without a word: the judge or decide stops the task with `working_label_not_harness`, naming
+  who put the label on and when, and a go-ahead given after that stop or `/replan` lifts it as for any
+  retryable stop. The review's usage is still recorded. The code role asks the push job's own rule before
+  its AI call, so it never pays for a change the push would refuse. The labels can only hold a task back:
+  a `harness-needs-human` label a person adds holds the judge, while taking `harness-working` off a
+  running task changes nothing (the judge, the code role and the push go on by the records), neither
+  frees a slot in the open agent work count nor starts it a second time, and `/replan` waits until the
+  work ends. A task pull request closed without merging ends the attempt: the outcome step stops a task
+  still working or done with `pr_closed`, so a go-ahead or `/replan` starts it again.
 - **Which logins count as the harness.** Records and labels count only from a harness identity: the
   workflow token's `github-actions[bot]` and the harness App's bot login (`HARNESS_SI_WRITER_LOGINS`).
   `github-actions[bot]` is also the identity of any workflow run's job token, so a write collaborator
