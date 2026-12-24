@@ -294,6 +294,9 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/bin/req-check.sh`
 - `harness/config/release.yml`
 - `**/estate.yml`
+- `harness/lib/harnesslib/estate.py`
+- `harness/lib/harnesslib/scanholds.py`
+- `harness/config/scan-holds.yml`
 - every file whose name starts with `Dockerfile` or `Containerfile` (any case), in any folder (this repo only)
 
 ### Pull requests

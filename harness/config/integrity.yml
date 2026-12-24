@@ -41,6 +41,9 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/templates/caller/**
   - harness/bin/req-check.sh
   - harness/bin/setup-job.sh
+  - harness/lib/harnesslib/estate.py
+  - harness/lib/harnesslib/scanholds.py
+  - harness/config/scan-holds.yml
   - .harness/baseline.toml
 new_fragment_paths:    # a person's pull request may ADD files here without the label (listed in the lock's table)
   - harness/validate/plants/manifest.d/*.yml
