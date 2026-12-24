@@ -139,6 +139,22 @@ def _overdue_base(table: list[dict], now: datetime) -> list[tuple[str, str]]:
     return hits
 
 
+def stateful_fired(runs: list[tuple[datetime, bool]], resolve_after: int = 2) -> list[datetime]:
+    """Azure's stateful alert on one key (4.0.0-beta.5): Fired when a run returns the key and it is not
+    fired; resolved after resolve_after runs in a row without it."""
+    fired, on, absent = [], False, 0
+    for now, present in runs:
+        if present:
+            if not on:
+                fired.append(now)
+            on, absent = True, 0
+        elif on:
+            absent += 1
+            if absent >= resolve_after:
+                on = False
+    return fired
+
+
 def test_overdue_rule_fires_once_per_alert_over_nightly_snapshots():
     """Nightly runs at 02:10Z send a snapshot row per alert; the rule runs hourly. An alert whose
     due date is 2027-01-14 (due column 2027-01-15T00:00Z) is flagged in the hour after the
