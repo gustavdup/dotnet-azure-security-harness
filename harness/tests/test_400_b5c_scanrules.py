@@ -88,7 +88,7 @@ def test_docker_line_is_offline_read_only_and_mounts_the_rules_where_the_gate_do
     r = fake_run([])
     K.run_scan("gitleaks", "img@sha256:x", tree, tmp_path, runner=r)
     a = r.argv
-    for flag in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"], ["--user", "65534"],
+    for flag in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"], ["--user", K.scan_user()],
                  ["--security-opt", "no-new-privileges"], ["--pids-limit", "512"]):
         assert any(a[i:i + len(flag)] == flag for i in range(len(a)))
     assert f"{(tree / K.GATE_DIR).resolve()}:/harness/github/pr-gate:ro" in a
@@ -207,3 +207,12 @@ def test_the_copied_gate_helpers_match_scanners():
     for text in (None, "", "[]", "{}", '{"failed_checks": [{"file": "/m.bicep", "findings": '
                  '[{"resource": "r1", "check_ids": ["CKV_1", "CKV_2"]}]}]}'):
         assert K.checkov_baseline_keys_text(text) == scanners.checkov_baseline_keys_text(text), text
+
+
+def test_scanners_run_as_the_runner_never_root(monkeypatch):
+    """trees.export writes owner-only files: the scanner must be the same non-root user to read them."""
+    monkeypatch.setattr(K.os, "getuid", lambda: 1001)
+    monkeypatch.setattr(K.os, "getgid", lambda: 118)
+    assert K.scan_user() == "1001:118"
+    monkeypatch.setattr(K.os, "getuid", lambda: 0)
+    assert K.scan_user() == "65534:65534"

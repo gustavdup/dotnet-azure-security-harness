@@ -195,7 +195,7 @@ reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.
 - No step that runs a sandbox holds `GH_TOKEN`. The token is used only to pull the scanner images,
   and to read the acceptance after every sandbox has ended.
 - If bubblewrap cannot start, the result is `sandbox_unavailable` (FAIL).
-- The scanners run in Docker with `--network none`, a read-only root, no capabilities and user 65534.
+- The scanners run in Docker with `--network none`, a read-only root, no capabilities and the runner's own non-root user.
 
 **Docs-only pull requests**
 - A pull request is docs-only when every changed path is on `docs_only` in `harness/config/integrity.yml`

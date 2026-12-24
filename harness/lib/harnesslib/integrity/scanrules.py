@@ -6,7 +6,7 @@ over one fixed corpus (validate/sentinel/scan-corpus/make_corpus.py, from base),
 base tree's rule files and once with the pull request's. Every container:
 
     docker run --rm --network none --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop ALL
-               --security-opt no-new-privileges --pids-limit 512 --memory 2g --user 65534
+               --security-opt no-new-privileges --pids-limit 512 --memory 2g --user <the runner's own uid:gid>
                -v <corpus>:/src:ro -v <tree>/harness/github/pr-gate:/harness/github/pr-gate:ro <image> ...
 
 The rules are mounted at /harness/github/pr-gate, where the gate mounts them, because the harness
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -146,10 +147,17 @@ def tool_args(scan: str) -> list[str]:
     raise ValueError(scan)
 
 
+def scan_user() -> str:
+    """The scanners run as this process's own uid:gid: never root, and able to read the exported trees,
+    which trees.export writes owner-only (0600 / 0700). As root (a local container) it is 65534 instead."""
+    uid, gid = os.getuid(), os.getgid()
+    return "65534:65534" if uid == 0 else f"{uid}:{gid}"
+
+
 def docker_argv(scan: str, image: str, gate_dir: Path, corpus: Path, name: str) -> list[str]:
     return ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "2g",
-            "--user", "65534", "-v", f"{corpus}:/src:ro", "-v", f"{gate_dir}:{MOUNT}:ro", image, *tool_args(scan)]
+            "--user", scan_user(), "-v", f"{corpus}:/src:ro", "-v", f"{gate_dir}:{MOUNT}:ro", image, *tool_args(scan)]
 
 
 def _keys(scan: str, data, corpus: Path, gate_dir: Path) -> set:
@@ -285,7 +293,7 @@ def build_corpus(base_tree: Path, base_code: Path, out: Path) -> None:
     if p.returncode != 0:
         raise RuntimeError(f"make_corpus.py failed: {p.stderr.strip()[-300:]}")
     (Path(out) / ".semgrepignore").write_text(SEMGREP_IGNORE_TEXT, encoding="utf-8")
-    # The scanners run as user 65534: the files keep the runner's default modes (umask 022), world readable.
+    # The scanners run as the runner's own non-root user (scan_user), so owner-only files are readable.
 
 
 def run_all(images: dict, base_tree: Path, head_tree: Path, corpus: Path, timeout: float = TIMEOUT_S) -> tuple[dict, dict]:
