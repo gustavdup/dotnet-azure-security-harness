@@ -106,6 +106,16 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
 - **INT-BASETESTS** (ready pull requests) blocks an agent pull request that deletes, skips, hides or
   reduces a base test. It is a source check; running the tests stays PR-06's job.
+- **PR-07-DOCKER (Container files)**: every product repo's Dockerfiles and docker-compose or compose
+  files are scanned, across the whole repo and not only `infra_dir`.
+  - Dockerfiles and Containerfiles (names in any case) are scanned by Checkov's `dockerfile` framework
+    with the pinned Checkov image. A file it does not read is a finding.
+  - Compose files (found by name or content, YAML merge keys resolved) are judged by harness rules:
+    privileged containers, host namespaces, the Docker socket, dangerous capabilities, seccomp or
+    AppArmor off, host system folders and floating images.
+  - It warns until 2027-02-18, also in a repo whose `rollout.yml` does not list it, then blocks.
+    Exceptions go in `suppressions.yml` with `check: PR-07-DOCKER`. A repo with no container files
+    records NOT_CONFIGURED.
 - **The sentinel (INT-SENTINEL)** runs on the harness repo, on ready pull requests only. It runs the base
   branch's quick plant suites twice: once against the pull request's harness and once against the base.
   It runs with no network and no secrets, and it blocks when a planted attack that the base stops gets
@@ -547,6 +557,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   setup or a team's own CodeQL, and any alert created before that date, keep their normal deadlines. A
   `/language:` category in `harness/config/scan-holds.yml` is a configuration error. New alerts in
   changed code are held at once by GitHub's code scanning merge protection.
+- **The hidden-character set is part of the core.** Without the add-on, self-improvement refuses to
+  send any text to a model, so the injection stop never fails open.
+- **The default AI provider for self-improvement is now `claude-subscription`** (was `copilot`, which
+  beta.5 refuses for the AI roles). An explicit `provider: copilot` still works for engine
+  `cloud-agent`, which still needs it.
 - **The harness's requirements files are locked**: `harness/requirements.txt` and
   `harness/requirements-dev.txt` are Integrity lock paths, agent-locked and in the generated CODEOWNERS
   block. The Integrity lock, light, sentinel and pin check installs take hash-pinned wheels only
@@ -609,9 +624,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   Now the plan is made again first, and a person gives the go-ahead again for the new plan (start
   policy `never`). A plan a person wrote is still retried as it is.
 - **The Copilot CLI provider is refused for the AI roles**: it needs `api.github.com`, which the agent
-  container never reaches. Use `claude`, `claude-subscription` or `foundry`. The central default is
-  `copilot`, so a repo with self-improvement on and no `provider` of its own stops with exit 3 (upgrade
-  step 12). The Copilot cloud agent engine is not affected by this.
+  container never reaches. Use `claude`, `claude-subscription` (the new central default) or `foundry` (upgrade
+  step 12). The Copilot cloud agent engine is not affected by this, but it still needs `provider:
+  copilot`: a repo that used it on the old default sets that now.
 - **Self-improvement code tasks cannot add packages without a mirror**: a code task that adds a NuGet or
   npm package fails to restore unless a person lists a package mirror. An AI patch that changes
   `.gitattributes` or `.gitmodules` is refused; a person makes that change.
@@ -694,6 +709,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   engine. Sentinel cases: none.
 - The self-improvement AI jobs reach only the AI provider (the agent container and its proxy).
   Sentinel cases: none.
+- PR-07-DOCKER scans Dockerfiles and compose files; it warns until 2027-02-18, then blocks. Sentinel
+  cases: none.
 - The Integrity verdict and, in the harness repo, the Integrity lock; the pin check holds the gate caller
   to the release's shape; INT-UNICODE, INT-PHRASES and the stop on injected outside content. Sentinel
   cases: none.
@@ -779,12 +796,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    The new release already stops the false critical KEV page for a .NET Framework entry that lists
    other products (CVE-2020-1147); the new pattern also stops it for a KEV "Multiple Products" entry,
    whose name and description are matched as free text. Safe on beta.4.
-12. With self-improvement on, check the provider before the bump. Needed when `.harness/self-improve.yml`
-   sets `provider: copilot` for any AI role, or sets no `provider` (the central default is `copilot`):
-   set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a
-   container that never reaches GitHub, and the Copilot CLI needs `api.github.com`, so the switch stops
-   with exit 3 on `copilot`. The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the
-   Copilot CLI; it needs two code owners (step 14). Safe on beta.4.
+12. With self-improvement on, check the provider before the bump. The central default is now
+   `claude-subscription` (it was `copilot`).
+   - A role with `provider: copilot` in `.harness/self-improve.yml`: set `provider: claude-subscription`,
+     `claude` or `foundry`. From beta.5 the AI roles run in a container that never reaches GitHub, and
+     the Copilot CLI needs `api.github.com`, so the switch stops with exit 3 on `copilot`.
+   - The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the Copilot CLI and still needs
+     `provider: copilot`. A repo that used it with no `provider` of its own (the old default) must now
+     set `provider: copilot`. It also needs two code owners (step 14).
+   - No `provider` and engine `runner`: the AI roles now use `claude-subscription`; set up its
+     credential (SELF-IMPROVEMENT.md) or name another provider.
+   Safe on beta.4.
 13. Re-pin: from the root of the harness clone at the new tag, `python3.12 harness/bin/install-callers
    --repo-dir ../APP --version 4.0.0-beta.5`, check the dry run, then the same with `--apply` (USING
    section 11). Steps 1, 2, 6, 11 and 12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.

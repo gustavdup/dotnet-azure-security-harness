@@ -1986,12 +1986,17 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    The new release already stops the false critical KEV page for a .NET Framework entry that lists
    other products (CVE-2020-1147); the new pattern also stops it for a KEV "Multiple Products" entry,
    whose name and description are matched as free text. Safe on beta.4.
-12. With self-improvement on, check the provider before the bump. Needed when `.harness/self-improve.yml`
-   sets `provider: copilot` for any AI role, or sets no `provider` (the central default is `copilot`):
-   set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a
-   container that never reaches GitHub, and the Copilot CLI needs `api.github.com`, so the switch stops
-   with exit 3 on `copilot`. The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the
-   Copilot CLI; it needs two code owners (step 14). Safe on beta.4.
+12. With self-improvement on, check the provider before the bump. The central default is now
+   `claude-subscription` (it was `copilot`).
+   - A role with `provider: copilot` in `.harness/self-improve.yml`: set `provider: claude-subscription`,
+     `claude` or `foundry`. From beta.5 the AI roles run in a container that never reaches GitHub, and
+     the Copilot CLI needs `api.github.com`, so the switch stops with exit 3 on `copilot`.
+   - The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the Copilot CLI and still needs
+     `provider: copilot`. A repo that used it with no `provider` of its own (the old default) must now
+     set `provider: copilot`. It also needs two code owners (step 14).
+   - No `provider` and engine `runner`: the AI roles now use `claude-subscription`; set up its
+     credential (SELF-IMPROVEMENT.md) or name another provider.
+   Safe on beta.4.
 13. Re-pin: from the root of the harness clone at the new tag, `python3.12 harness/bin/install-callers
    --repo-dir ../APP --version 4.0.0-beta.5`, check the dry run, then the same with `--apply` (USING
    section 11). Steps 1, 2, 6, 11 and 12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
