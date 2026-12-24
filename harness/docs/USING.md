@@ -1757,6 +1757,8 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    upgrade` always redeploys `github-alerts` and `github-dashboards`, and `core` or `notify` too when
    their revision rose (`setup.sh status` shows core's and notify's deployed revision beside this release's);
    `setup.sh github-dashboards` alone is the narrow path that writes the dashboards and nothing else.
+   `setup.sh upgrade` pages W-4 (monitoring changed) once in any case, because it redeploys the alert
+   rules; `setup.sh github-dashboards` alone does not page.
    No other Azure template changed for an estate already at schema 4 (`HARNESS_AZURE_SCHEMA` 4 on the
    repos, the 4.0.0 core): the new issue rows use columns its results table has. An estate still on the
    3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first (or `setup.sh upgrade`, which does it

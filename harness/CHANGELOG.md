@@ -41,6 +41,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    path; revision 8 to 9), from a clone of the release. Without it the two Issues tables that list titles keep failing.
    An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or
    `setup.sh upgrade`, which redeploys core because its revision rose (W-4 pages the on-call owner once).
+   `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
+   github-dashboards` alone does not.
 
 ### Fixed
 
@@ -115,8 +117,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **Two Issues panels failed to parse** on the Harness health dashboard: "Issues that need a person, and
   why" and "Open harness issues (oldest first)" read the column `title`, a Kusto reserved word. The
   column is now `issue_title`, and the offline dashboard check (`build_dashboard.lint`, run on every panel
-  query by the tests) refuses a reserved word used bare as a column (`RESERVED_WORDS`: `title`, `kind`
-  outside `join kind=`, the render properties).
+  query by the tests) refuses the Kusto words that do not parse as a column, as probed on a workspace (`RESERVED_WORDS`:
+  `title`, `accumulate`, `time`, `first`, `last`, `flags`, `set`, `sample` used as a reference, also
+  after a dot; `kind` as an assigned column name).
 - **`panel_queries.py --si-plants`** compared the text `"50"` that `az` returns with the number 50 in
   "Tasks per category", so that panel was reported WRONG; every check now compares as `az` returns
   cells. The planted checks now cover all nine Issues panels: "Issues opened and closed per week",

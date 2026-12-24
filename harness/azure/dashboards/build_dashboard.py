@@ -2271,29 +2271,48 @@ DEFAULTS = [
 ]
 
 OPERATORS = frozenset("""where summarize extend project project-away project-rename order sort top take limit join lookup
-union distinct count mv-expand parse serialize make-series sample getschema as invoke render""".split())
+union distinct count mv-expand parse serialize make-series sample sample-distinct getschema as invoke render""".split())
 
 
-# Kusto reserved words a column could be named after (render properties, join parameters). Used bare
-# as a column the query does not parse (beta.4 live: `Title = title` failed); quote it ['title'] or
-# name the column otherwise. `kind` is fine as the parameter of join, lookup, union, make-series, mv-expand.
-RESERVED_WORDS = frozenset("""title xtitle ytitle xcolumn ycolumns ysplit xaxis yaxis xmin xmax ymin ymax legend
-series accumulate anomalycolumns panels kind""".split())
-_KIND_PARAM = re.compile(r"(\b(join|lookup|union|make-series)|mv-expand)\s+kind\s*=")
+# Kusto words that do not parse as a column name (beta.4 live: `Title = title` failed with SYN0002).
+# The lists follow parse probes against a Log Analytics workspace (review of PR 314, about 250 one-line
+# queries): these fail as a bare reference (`project out = W`, `where W == "a"`, `d.W`, `$left.W`,
+# `n-W`) and parse only quoted, ['W'] or d['W']. Words that always parsed (xtitle, legend, series and
+# the other render properties; source, type, id, stage, state) are not listed.
+RESERVED_WORDS = frozenset("title accumulate time first last flags set sample".split())
+# `kind` parses as a bare reference (`where kind == "a"`, `d.kind`) but not as an assigned name
+# (`project kind = ...`, `datatable(kind: string)`); as the parameter of these operators it is fine.
+_KIND_OPERATORS = ("join", "lookup", "union", "make-series", "mv-expand", "parse", "parse-where", "parse-kv")
+
+
+def _kql_code(q: str) -> str:
+    """The query with string literals emptied and // comments removed."""
+    s = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)
+    s = re.sub(r"@?'(?:[^'\\]|\\.)*'", "''", s)
+    return re.sub(r"//[^\n]*", "", s)
 
 
 def reserved_refs(q: str) -> list[str]:
-    """Reserved words used bare as an identifier (outside strings and ['quoted'] names, not a
-    function call, not a property after a dot), e.g. `project Title = title`."""
-    s = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)
-    s = re.sub(r"@?'(?:[^'\\]|\\.)*'", "''", s)
+    """Reserved words used as an identifier, outside strings and ['quoted'] names and not a function
+    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name."""
+    s = _kql_code(q)
     out = []
-    for m in re.finditer(r"(?<![\w.$-])([A-Za-z_]\w*)\b(?!\s*\()", s):
-        w = m.group(1)
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\b(?!\s*\()", s):
+        w, before = m.group(1), s[:m.start()]
+        if w == "kind":
+            if not re.match(r"\s*(=(?!=)|:)", s[m.end():]):
+                continue                                   # a reference: parses
+            seg = re.split(r"[|;]", before)[-1].lstrip()
+            if re.match(r"(%s)\b" % "|".join(map(re.escape, _KIND_OPERATORS)), seg):
+                continue                                   # join kind=inner and the like
+            out.append(w)
+            continue
         if w not in RESERVED_WORDS:
             continue
-        if w == "kind" and any(k.end() > m.start() > k.start() for k in _KIND_PARAM.finditer(s)):
-            continue
+        if w == "sample" and (re.search(r"\|\s*$", before) or s[m.end():].startswith("-distinct")):
+            continue                                       # the sample and sample-distinct operators
+        if w == "set" and re.search(r"(^|;)\s*$", before):
+            continue                                       # a set statement
         out.append(w)
     return out
 
@@ -2334,7 +2353,7 @@ def lint(q: str) -> list[str]:
     if re.search(r"\$[A-Za-z_]", q):
         errs.append("a Grafana macro or variable is left")
     for w in sorted(set(reserved_refs(q))):
-        errs.append(f"reserved word {w!r} used bare as a column: quote it ['{w}'] or rename the column")
+        errs.append(f"reserved word {w!r} used as a column: quote it ['{w}'] or rename the column")
     return errs
 
 

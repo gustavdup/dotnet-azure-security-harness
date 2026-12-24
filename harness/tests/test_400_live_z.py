@@ -37,29 +37,45 @@ PQ = _load("panel_queries_lz", LIVE / "panel_queries.py")
 
 # ------------------------------------------------------------------------------ 1. reserved words in KQL
 
+# Live parse probes (review of PR 314, Log Analytics): each refused query failed with SYN0002, each
+# accepted one parsed.
 @pytest.mark.parametrize("q", [
     "T | project Title = title",
     "T | extend t = strcat(title, 'x')",
     "T | where title == 'a'",
-    "T | project k = kind",
-    "T | summarize count() by series",
-    "T | project legend",
+    "T | extend t = d.title",
+    "T | join (U) on $left.title == $right.title",
+    "T | project o = n-title",
+    "T | project o = accumulate",
+    "T | summarize by time",
+    "T | project f = first, l = last, g = flags",
+    "T | where set == 1 or sample == 2",
+    "T | project kind = 1",
+    'let X = datatable(kind: string) ["a"];\nX',
 ])
-def test_lint_refuses_a_reserved_word_used_bare_as_a_column(q):
+def test_lint_refuses_a_reserved_word_used_as_a_column(q):
     errs = B.lint(q)
     assert any("reserved word" in e for e in errs), (q, errs)
 
 
 @pytest.mark.parametrize("q", [
     "T | project Title = ['title']",
+    "T | extend t = d['title']",
     "T | project Title = issue_title",
     'T | where x == "title" and y == \'kind\'',
     "T | join kind=inner (U) on a | lookup kind = leftouter W on b",
-    "T | union kind=outer U",
-    "T | extend t = d.title",
+    "T | union withsource=s kind=outer U",
+    "T | join hint.strategy=broadcast kind=inner (U) on a",
+    "T | parse kind=regex x with a",
+    "T | where kind == 'a' | project k = kind, j = d.kind",
+    "T | summarize count() by series",
+    "T | project legend, xtitle, source, type, id, stage, state",
+    "T | sample 10 | sample-distinct 3 of a",
+    "set notruncation;\nT | take 1",
+    "T // the title of it\n| take 1",
     'T | project ["title of it"] = alert_title',
 ])
-def test_lint_accepts_quoted_names_strings_and_the_kind_parameter(q):
+def test_lint_accepts_quoted_names_strings_the_kind_parameter_and_words_that_parse(q):
     assert B.lint(q) == [], q
 
 
@@ -171,6 +187,8 @@ def test_need_a_person_check_needs_the_title():
             {"Issue": 21, "State": "ready for review", "Title": "Planted task"}]
     assert ok(good) and ok(_texted(good))
     assert not ok([{**good[0], "Title": None}] + good[1:])
+    assert not ok(_texted([{**good[0], "Why": "x (other_reason)"}] + good[1:]))   # az text rows: Why checked
+    assert not ok(_texted([{**good[0], "Why": ""}] + good[1:]))
 
 
 def test_planted_open_issues_carry_the_title_the_checks_expect():
@@ -233,6 +251,14 @@ def test_status_names_upgrade_when_core_is_behind(tmp_path, deployed, want):
 
 def test_lint_accepts_kind_on_make_series_and_mv_expand():
     assert B.lint("T | mv-expand kind=array x | make-series kind=nonempty c = count() on t step 1d") == []
+
+
+def test_using_and_changelog_say_upgrade_always_pages_w4():
+    s = re.sub(r"\s+", " ", _beta4_step4())
+    assert "`setup.sh upgrade` pages W-4 (monitoring changed) once in any case" in s
+    assert "`setup.sh github-dashboards` alone does not page" in s
+    cl = re.sub(r"\s+", " ", (HARNESS / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "`setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules)" in cl
 
 
 def test_github_dashboards_revision_rose_with_this_change():

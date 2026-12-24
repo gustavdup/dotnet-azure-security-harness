@@ -224,7 +224,7 @@ SI_CHECKS = {
         ("22 stopped (same_failure, with its title), 24 needs a person (coverage gap), 21 ready for review, never 25",
          lambda r: _one(r, Issue=22, State="stopped", Title="Planted task") and _one(r, Issue=24, State="needs a person", Kind="coverage gap")
          and _one(r, Issue=21, State="ready for review") and not _one(r, Issue=25)
-         and all("same_failure" in str(x.get("Why")) for x in r if x.get("Issue") == 22)),
+         and all("same_failure" in str(x.get("Why")) for x in r if _same(x.get("Issue"), 22))),
     "Agent pull requests: merged, rejected, rolled back":
         ("33 rolled back, 11 merged, 12 rejected",
          lambda r: _one(r, PR=33, Outcome="rolled back") and _one(r, PR=11, Outcome="merged") and _one(r, PR=12, Outcome="rejected")),
