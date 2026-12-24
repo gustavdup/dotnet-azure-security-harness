@@ -359,6 +359,23 @@ def test_a_persons_pull_request_with_agent_or_harness_commits_still_is(world, mo
     assert rc == 1 and f"agent pull request #{pr['number']} opened" in r.detail
 
 
+@pytest.mark.parametrize("bot", ["claude[bot]", "devin-ai-integration[bot]", "my-agent"])
+def test_a_bot_or_agent_pull_request_with_person_named_commits_is_never_exempt(world, monkeypatch, bot):
+    """Only a person's own pull request can be exempt: a bot account (claude[bot], devin) or a login in
+    HARNESS_AGENT_LOGINS is not, even when its commits name a person."""
+    monkeypatch.setenv(names.VAR_AGENT_LOGINS, "my-agent")
+    world.r["variables"][names.VAR_AGENT_LOGINS] = "my-agent"
+    n = world.task_issue()
+    later(world, 30)
+    world.switch("off")
+    later(world, 1)
+    pr = world.as_(bot).request("POST", f"/repos/{W.REPO}/pulls", {
+        "title": "Fix", "head": "fix-it", "base": "main", "body": f"Fixes #{n}"})
+    world.r["pulls"][str(pr["number"])]["commits"] = [_commit(world, "dev", "dev")]
+    rc, r, _ = run(world)
+    assert rc == 1 and f"agent pull request #{pr['number']} opened" in r.detail
+
+
 def test_an_agent_pull_request_that_names_a_task_issue_still_is(world):
     n = world.task_issue()
     later(world, 30)
@@ -511,7 +528,8 @@ def test_the_docs_have_the_switch_off_checklist():
     doc = SI_DOC.read_text(encoding="utf-8")
     sec = doc.split("### Switching off", 1)[1].split("\n## ", 1)[0]
     for phrase in (names.LABEL_WORKING, names.LABEL_GO_AHEAD, "never close by themselves while off",
-                   "Leftover agent pull requests", "`self-improve doctor` exits 0 while off"):
+                   "Leftover agent pull requests", "`self-improve doctor` exits 0 while off",
+                   "An agent using a person's token looks like that"):
         assert phrase in sec, phrase
     assert "(403)" in doc and "self-improve-pr.yml` that saw the switch" in doc and "only a first attempt counts" in doc
     assert "not before the day after switching off" in sec

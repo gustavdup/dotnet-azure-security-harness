@@ -461,7 +461,11 @@ the next run. What was in flight stays as it was, and nothing moves it while off
 4. **Leftover agent pull requests** (`harness-si/` or `copilot/` branches). Merge one by hand after
    review, or close it. Stop a cloud agent session that is still running in the agent's own page (the
    switch cannot stop it). A person's own pull request that fixes a task issue is not activity while
-   off; a commit pushed to a leftover agent pull request is reported, whoever it names.
+   off (opened by a person, not a bot or agent account); a commit pushed to a leftover agent pull
+   request is reported, whoever it names.
+6. **Name every account an agent uses.** List in `HARNESS_AGENT_LOGINS` every machine user, and the
+   owner of every token, that an agent works with. An agent using a person's token looks like that
+   person, and that person's pull requests can then be taken for their own.
 5. **The callers can stay.** With the switch off every job is skipped. Each event still adds a skipped
    run to the Actions list. To stop that, remove `self-improve.yml` and `self-improve-pr.yml` from the
    repo, but not before the day after switching off: the nightly finds when the switch went off from

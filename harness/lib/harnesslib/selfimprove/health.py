@@ -678,8 +678,9 @@ def harness_pr(client, repo: str, pr: dict, item: dict, writers, agents=None, ex
             break
     if not names_task:
         return False
-    if not exempt_people or login.lower() in _agents_all(agents):
-        return True
+    author = item.get("user") or pr.get("user") or {}
+    if not exempt_people or login.lower() in _agents_all(agents) or ghfacts.is_bot(author):
+        return True               # only a person's own pull request can be exempt, never a bot's or agent's
     n = pr.get("number") or item.get("number")
     return n is None or _agent_commits(client, repo, int(n), writers, agents)
 
