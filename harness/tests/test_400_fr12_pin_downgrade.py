@@ -249,3 +249,47 @@ def test_wf01_wires_the_downgrade_rule_with_the_base_commit():
 def test_install_callers_adds_the_pin_check_caller_by_default():
     assert "pin-check.yml" not in install.OPTIONAL
     assert "pin-check.yml" in G.HARNESS_WORKFLOWS
+
+
+# ---------------------------------------------------------------- the entry point the workflow runs
+
+def _main_env(monkeypatch, tmp_path, head, ev):
+    import json
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    (home / "SOURCE").write_text(SRC + "\n")
+    evp = tmp_path / "event.json"
+    evp.write_text(json.dumps(ev))
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("HARNESS_HOME", str(home))
+    monkeypatch.delenv("HARNESS_CENTRAL", raising=False)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(evp))
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    # Under pull_request_target GITHUB_SHA is the base branch's tip: the pins are compared with it.
+    monkeypatch.setenv("GITHUB_SHA", BASE)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("HARNESS_AGENT_LOGINS", "")
+    trees = {HEAD: head, BASE: callers(B5, "4.0.0-beta.5")}
+    gh = FakeGitHub(trees)
+    monkeypatch.setattr(G, "_release_lookup", lambda harness=True: gh)
+    return summary
+
+
+def test_main_reads_the_event_source_and_base_tip_and_writes_the_summary(monkeypatch, tmp_path, capsys):
+    ev = event()
+    ev["pull_request"]["base"]["sha"] = "0" * 40      # an older base commit in the payload: GITHUB_SHA wins
+    summary = _main_env(monkeypatch, tmp_path, downgraded(), ev)
+    assert PC.main() == 1
+    out = capsys.readouterr().out
+    assert "::error title=Harness pin check::fail:" in out and "older than the base" in out
+    assert "## Harness pin check" in summary.read_text()
+    summary = _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
+    assert PC.main() == 0
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "missing.json"))
+    assert PC.main() == 3
+
+
+def test_main_without_a_harness_source_never_passes(monkeypatch, tmp_path):
+    _main_env(monkeypatch, tmp_path, callers(B5, "4.0.0-beta.5"), event())
+    (tmp_path / "home" / "SOURCE").unlink()
+    assert PC.main() == 3
