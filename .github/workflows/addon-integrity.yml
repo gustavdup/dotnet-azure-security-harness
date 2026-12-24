@@ -23,6 +23,9 @@ on:
       table:
         description: The integrity table (markdown).
         value: ${{ jobs.result.outputs.table }}
+      mode:
+        description: full or light (light on a draft); only a full run may report a required name.
+        value: ${{ jobs.result.outputs.mode }}
 
 permissions: {}
 
@@ -190,6 +193,7 @@ jobs:
     outputs:
       result: ${{ steps.r.outputs.result }}
       table: ${{ steps.r.outputs.table }}
+      mode: ${{ steps.r.outputs.mode }}
     steps:
       - name: Light checks and sentinel
         id: r
@@ -218,6 +222,7 @@ jobs:
           fi
           d="EOF_$(openssl rand -hex 12)"
           { echo "result=$res"
+            echo "mode=$([ "$MODE" = "full" ] && echo full || echo light)"
             echo "table<<$d"
             printf '%s\n' "$LIGHT_TABLE"
             [ -n "$SENTINEL_TABLE" ] && { echo; printf '%s\n' "$SENTINEL_TABLE"; }

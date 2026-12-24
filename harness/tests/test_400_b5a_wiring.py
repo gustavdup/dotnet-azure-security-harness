@@ -41,13 +41,16 @@ def _agents(monkeypatch):
 # ------------------------------------------------------------------ the gate's two jobs
 
 
-def render(expr: str, draft: bool, base: str, default: str = "main", event: str = "pull_request") -> str:
+def render(expr: str, draft: bool, base: str, default: str = "main", event: str = "pull_request",
+           pr_draft: bool | None = False) -> str:
     """The name expression evaluated (&&, ||, != and string literals, as GitHub does). draft: the gate's
-    own answer is a draft one (draft-pass or draft-fail)."""
+    own answer is a draft one (draft-pass or draft-fail). pr_draft: the payload's pull_request.draft
+    (None on push)."""
     inner = expr.strip()
     assert inner.startswith("${{") and inner.endswith("}}")
     py = inner[3:-2].replace("&&", " and ").replace("||", " or ")
     py = py.replace("startsWith(needs.harness.outputs.verdict, 'draft-')", repr(draft))
+    py = py.replace("github.event.pull_request.draft", repr(pr_draft))
     py = py.replace("github.event_name", repr(event))
     py = py.replace("github.event.pull_request.base.ref", repr(base))
     py = py.replace("github.event.repository.default_branch", repr(default))
@@ -63,7 +66,17 @@ def test_name_expression_gives_three_names(path):
     assert render(job["name"], False, "feature/v4") == "Branch integrity verdict (base checked)"
     assert render(job["name"], False, "main") == "Integrity verdict (base checked)"
     # S8 (review of #330): on push the skipped job carries a name no ruleset requires
-    assert render(job["name"], False, "", event="push") == "Integrity checks (pull requests only)"
+    assert render(job["name"], False, "", event="push", pr_draft=None) == "Integrity checks (pull requests only)"
+
+
+@pytest.mark.parametrize("path", [GATE, PART])
+@pytest.mark.parametrize("base", ["main", "feature/v4"])
+def test_m2_a_draft_pull_request_never_reports_a_required_name(path, base):
+    # Review of #333, M2: an agent's draft gets the full gate (verdict pass, not draft-pass) but light
+    # integrity checks. It must report the draft name, whatever the gate's answer.
+    job = load(path)["jobs"]["integrity-verdict"]
+    for gate_draft in (False, True):
+        assert render(job["name"], gate_draft, base, pr_draft=True) == "Draft integrity verdict (base checked)"
 
 
 @pytest.mark.parametrize("path", [GATE, PART])
@@ -76,10 +89,11 @@ def test_integrity_verdict_never_skippable_on_pull_requests(path):
     assert i["needs"] == ["verdict"] and "needs.verdict.result == 'success'" in i["if"]
 
 
-def run_verdict_step(tmp_path, gate: str, res: str) -> subprocess.CompletedProcess:
-    script = next(x for x in load(GATE)["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["run"]
-    env = {"PATH": os.environ["PATH"], "GATE": gate, "RESULT": res, "TABLE": "| t |",
-           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+def run_verdict_step(tmp_path, gate: str, res: str, mode: str = "full", verdict: str = "pass", pr_draft: str = "false",
+                     path: Path = GATE) -> subprocess.CompletedProcess:
+    script = next(x for x in load(path)["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["run"]
+    env = {"PATH": os.environ["PATH"], "GATE": gate, "RESULT": res, "TABLE": "| t |", "MODE": mode,
+           "VERDICT": verdict, "PR_DRAFT": pr_draft, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
     return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
 
 
@@ -357,7 +371,9 @@ def caller(settings=".harness", integrity_sha="1" * 40, gate_sha="1" * 40, drop=
         del doc["jobs"]["integrity"]
         t = yaml.safe_dump(doc)
     if edit:
-        t = t.replace('exit 1; fi\n          [ "$RESULT" = "pass" ]', 'exit 0; fi\n          [ "$RESULT" = "pass" ]')
+        e = t.replace('fix the gate first"; exit 1; fi', 'fix the gate first"; exit 0; fi', 1)
+        assert e != t
+        t = e
     return t
 
 
@@ -951,3 +967,51 @@ def test_n2_int_workflow_holds_the_gate_call_to_this_harness_source(tmp_path, mo
     assert any("`harness` must be the pr-gate.yml call" in m for m in msgs), msgs
     (home / "SOURCE").write_text(N2_SRC + "\n")
     assert workflow.caller_integrity_problems(_n2_caller()) == []
+
+
+@pytest.mark.parametrize("path", [GATE, PART])
+@pytest.mark.parametrize("mode", ["light", "", "x"])
+def test_m2_a_required_name_needs_the_full_suite(tmp_path, path, mode):
+    # Not a draft (the required name): a run that was not full fails, even with integrity pass.
+    p = run_verdict_step(tmp_path, "success", "pass", mode=mode, path=path)
+    assert p.returncode == 1 and "needs the full suite" in p.stdout
+    assert run_verdict_step(tmp_path, "success", "pass", mode="full", path=path).returncode == 0
+    # Under the draft name a light run may pass (it is never required).
+    assert run_verdict_step(tmp_path, "success", "pass", mode=mode, pr_draft="true", path=path).returncode == 0
+    assert run_verdict_step(tmp_path, "success", "pass", mode=mode, verdict="draft-pass", path=path).returncode == 0
+
+
+def test_m2_twin_draft_on_the_same_commit_cannot_turn_a_failed_check_green(tmp_path):
+    """Two pull requests on one head commit H: `b` is ready and its full run fails (the sentinel);
+    `a` is the agent's draft, reopened so its light run is the newest. Check runs belong to H, so
+    what counts is the name each run reports: the draft's run must not carry `b`'s required name."""
+    job = load(GATE)["jobs"]["integrity-verdict"]
+    ready = render(job["name"], False, "main", pr_draft=False)            # b: full gate, full integrity
+    draft = render(job["name"], False, "main", pr_draft=True)             # a: agent draft, full gate (pass)
+    assert ready == "Integrity verdict (base checked)"
+    assert draft != ready and draft == "Draft integrity verdict (base checked)"
+    # b's own run fails under the required name; a's light run passes under the draft name only.
+    assert run_verdict_step(tmp_path, "success", "fail", mode="full").returncode == 1
+    assert run_verdict_step(tmp_path, "success", "pass", mode="light", pr_draft="true").returncode == 0
+    from harnesslib.integrity import light as L
+    assert L.mode_of({"pull_request": {"draft": True}}) == "light"
+
+
+def test_m2_the_integrity_workflow_gives_its_mode():
+    doc = load(INTEGRITY)
+    out = on(doc)["workflow_call"]["outputs"]
+    assert out["mode"]["value"] == "${{ jobs.result.outputs.mode }}"
+    assert doc["jobs"]["result"]["outputs"]["mode"] == "${{ steps.r.outputs.mode }}"
+    for path in (GATE, PART):
+        env = next(x for x in load(path)["jobs"]["integrity-verdict"]["steps"] if x["name"] == "Integrity verdict")["env"]
+        assert env["MODE"] == "${{ needs.integrity.outputs.mode }}" and env["PR_DRAFT"] == "${{ github.event.pull_request.draft }}"
+
+
+@pytest.mark.parametrize("mode,want", [("full", "full"), ("light", "light"), ("", "light"), ("full\nresult=pass", "light")])
+def test_m2_the_result_job_writes_full_only_for_a_full_run(tmp_path, mode, want):
+    script = load(INTEGRITY)["jobs"]["result"]["steps"][0]["run"]
+    out = tmp_path / "out"
+    env = {"PATH": os.environ["PATH"], "LIGHT": "pass", "LIGHT_JOB": "success", "MODE": mode, "CENTRAL": "",
+           "SENTINEL_JOB": "skipped", "GITHUB_OUTPUT": str(out)}
+    subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True, text=True)
+    assert f"mode={want}\n" in out.read_text()
