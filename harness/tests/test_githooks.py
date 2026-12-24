@@ -70,9 +70,11 @@ def repo(tmp_path):
     r = tmp_path / "app"
     r.mkdir()
     _git(r, "init", "-q", env=env)
-    (r / ".githooks").mkdir()
-    shutil.copy(HOOK, r / ".githooks" / "pre-commit")
-    shutil.copy(PR04_CONFIG, r / ".githooks" / "gitleaks.toml")
+    # 4.0.0-beta.5: the hook's gitleaks.toml is the merged file install-hooks.sh writes (the gate's
+    # config extends the vendored default rules by a /harness path a local Gitleaks cannot open).
+    p = subprocess.run([SH, str(INSTALL), "--target", str(r), "--no-enable"], capture_output=True, text=True, env=env)
+    assert p.returncode == 0, p.stderr
+    assert (r / ".githooks" / "pre-commit").read_bytes() == HOOK.read_bytes()
     return r, env
 
 
@@ -126,9 +128,9 @@ def test_no_gitleaks_prints_how_to_install_and_lets_the_commit_through(repo):
 def test_old_gitleaks_or_a_tool_error_never_blocks(repo, tmp_path):
     r, env = repo
     bindir, log = _stub(tmp_path, "x")
-    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log), STUB_VERSION="v8.18.4")
-    assert old.returncode == 0 and "Gitleaks 8.18.4" in old.stderr and "too old" in old.stderr
-    assert "NOT CHECKED FOR SECRETS" in old.stderr and "8.19 or later" in old.stderr
+    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log), STUB_VERSION="v8.24.3")
+    assert old.returncode == 0 and "Gitleaks 8.24.3" in old.stderr and "too old" in old.stderr
+    assert "NOT CHECKED FOR SECRETS" in old.stderr and "8.25 or later" in old.stderr
     err = _run_hook(r, env, bindir, STUB_MODE="error", STUB_LOG=str(log))
     assert err.returncode == 0 and "stopped with exit 1" in err.stderr and "NOT CHECKED FOR SECRETS" in err.stderr
 
@@ -147,7 +149,7 @@ def test_a_gitleaks_the_hook_cannot_drive_says_so_loudly(repo, tmp_path):
     old7 = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION="7.6.1")
     assert old7.returncode == 0 and "too old" in old7.stderr
     # Any supported version that finds a staged secret blocks, whatever its version string looks like.
-    for v in ("v8.19.0", "8.24.3", "v8.30.1"):
+    for v in ("v8.25.0", "8.29.1", "v8.30.1"):
         found = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION=v)
         assert found.returncode == 1 and "COMMIT BLOCKED" in found.stderr, v
 
@@ -232,7 +234,9 @@ def test_install_copies_the_gate_config_and_turns_the_hook_on(repo, tmp_path):
     assert (hooks / "pre-commit").read_bytes() == HOOK.read_bytes() and os.access(hooks / "pre-commit", os.X_OK)
     assert (hooks / "githooks.targets").read_bytes() == TARGETS.read_bytes()
     copied = (hooks / "gitleaks.toml").read_text()
-    assert copied.endswith(PR04_CONFIG.read_text()) and "install-hooks.sh" in copied.splitlines()[0] + copied.splitlines()[1]
+    assert "install-hooks.sh" in copied.splitlines()[0] and "\n[extend]" not in copied
+    defaults = (PR04_CONFIG.parent / "default" / "gitleaks.toml").read_text().replace("\n[allowlist]\n", "\n[[allowlists]]\n")
+    assert defaults in copied and copied.index(defaults) < copied.index('id = "abp-jwt-security-key"')
     assert _git(r, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".githooks"
     assert "githooks/githooks.targets" in (r / "Directory.Build.targets").read_text()
     again = subprocess.run([SH, str(INSTALL), "--target", str(r), "--msbuild"], capture_output=True, text=True, env=env)

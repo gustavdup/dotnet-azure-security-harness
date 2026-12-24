@@ -33,7 +33,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
 | `variables.HARNESS_SELF_IMPROVE` | PASS | not set: self-improvement is off (the default) |
 | `secrets.self_improve` | PASS | no self-improvement secret at repo or organisation level (they belong in environment 'harness-self-improve') |
-| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
+| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.25+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
 | `labels.npm` | PASS | exists |
@@ -149,7 +149,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
 | `variables.HARNESS_SELF_IMPROVE` | PASS | not set: self-improvement is off (the default) |
 | `secrets.self_improve` | FAIL | self-improvement secret(s) readable by every workflow of the repo: HARNESS_SI_ANTHROPIC_API_KEY (repo). Delete them there and add them to environment 'harness-self-improve' (default branch only) |
-| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
+| `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.25+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
 | `labels.npm` | PASS | exists |
