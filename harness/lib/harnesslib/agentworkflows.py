@@ -119,7 +119,8 @@ def load_actions(path: Path | None = None) -> dict:
     """The allowlist, checked. Unreadable or malformed raises Refused: no action is then allowed."""
     p = Path(path or CONFIG)
     try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        from .weaken import strict_load     # SEC11-1: agent-actions.yml is agent-writable (new-gate)
+        data = strict_load(p.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise Refused(f"{CONFIG_REL} cannot be read ({type(exc).__name__})") from None
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("actions"), list):

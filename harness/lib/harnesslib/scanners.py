@@ -742,7 +742,7 @@ def scan_prep_problem(prep) -> tuple[Outcome | None, dict]:
 def _prep_note(m: dict) -> str:
     names = [f"{t['path']} ({t['encoding']})" for t in m.get("transcoded") or []]
     names += [f"{v['path']}@{str(v.get('commit') or '')[:12]} ({v['encoding']})" for v in (m.get("encoded") or {}).values()
-              if v.get("encoding") != "nul-stripped"]
+              if v.get("encoding") not in ("nul-stripped", "sniffed")]
     return ("; scanned as UTF-8 copies: " + _short(names)) if names else ""
 
 

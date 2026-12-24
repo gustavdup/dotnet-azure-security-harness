@@ -31,7 +31,11 @@ scan-prep, run in the scanner's own checkout before any scanner:
    the line numbers): Gitleaks dir mode skips a file its type sniffing reads as a binary (MZ, ELF, PK
    or %PDF at the start, ustar at byte 257, DICM at 128, CD001 at 32769), and a copy must never be
    skipped for what its own bytes hold.
-6. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
+6. A tree file that is plain text but starts like a binary (`MZ`, `%PDF`, `PK`, `BZh`, `{\rtf`, a
+   control byte, ...: SNIFFED_PREFIXES, sniffed_binary) gets a copy with the blank first line in the
+   encoded folder too: Gitleaks dir mode would skip the file itself (review 11 SEC11-2). A finding in
+   both scans has one identity, so it counts once.
+7. Writes a manifest (JSON). parse-gitleaks and parse-semgrep read it: no manifest is ERROR, and a
    text or source file that holds NUL bytes but cannot be read as text is ERROR naming the file (in the
    pull request's own commits; everywhere on a full scan).
 
@@ -57,6 +61,17 @@ NUL_STRIP_RUN = 8
 # Gitleaks' type sniffing reads (the farthest, ISO 9660, sits at byte 32769), so none of the copy's own
 # bytes can make it look like a binary. One line: map_encoded takes 1 off the line numbers.
 COPY_PREFIX = b" " * 65535 + b"\n"
+
+# Starts of a plain text file (no NUL) that Gitleaks' type sniffing (h2non/filetype: an "application"
+# type is skipped in dir mode) reads as a binary, measured with the pinned Gitleaks 8.30.1 (review 11
+# SEC11-2). sniffed_binary() also takes any control byte or byte that is not UTF-8 in the first 8 bytes,
+# which covers the other signatures (ELF, gzip, 7z, Mach-O, zstd, OLE, PK, Rar, NES) and future ones.
+# A copy for a file Gitleaks would not have skipped costs one more read, never a second finding.
+SNIFFED_PREFIXES = (b"MZ", b"%PDF", b"%!", b"{\\rtf", b"CWS", b"FWS", b"ZWS", b"BZh", b"PK", b"SQLi", b"Cr24",
+                    b"MSCF", b"ISc(", b"!<arch>", b"LZIP", b"Rar!", b"NES", b"7z")
+# Signatures Gitleaks reads further in: (offset, bytes).
+SNIFFED_AT = ((128, b"DICM"), (257, b"ustar"), (32769, b"CD001"))
+_UTF8_BOM = b"\xef\xbb\xbf"
 
 # Every attribute that changes what git shows or writes for a path. Unset (`!attr`), never set:
 # an unset diff attribute lets git decide binary or text by the content, as for any file.
@@ -165,6 +180,26 @@ def classify(data: bytes, path: str = "") -> tuple[str, bytes | None]:
         # UTF-8 text with NUL bytes in it: git reads it as binary, so the git mode scan skips it.
         return "utf-8-nul", data.replace(b"\0", b"")
     return ("unreadable" if is_text_path(path) else "binary"), None
+
+
+def sniffed_binary(data: bytes) -> bool:
+    """True when a plain text file's bytes may make Gitleaks dir mode skip it as a binary (step 6). A
+    UTF-8 byte order mark at the start is text to the sniffing (Visual Studio writes one on most .cs
+    files), so it never asks for a copy by itself."""
+    if any(data.startswith(p) for p in SNIFFED_PREFIXES):
+        return True
+    if any(data[at:at + len(sig)] == sig for at, sig in SNIFFED_AT):
+        return True
+    head = data[len(_UTF8_BOM):] if data.startswith(_UTF8_BOM) else data
+    first = head[:8]
+    if any((b < 0x20 and b not in (0x09, 0x0A, 0x0B, 0x0C, 0x0D)) or b == 0x7F for b in first):
+        return True
+    try:
+        head[:12].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.start < len(first) and exc.reason != "unexpected end of data":
+            return True
+    return False
 
 
 def nul_stripped(data: bytes) -> bytes | None:
@@ -359,6 +394,9 @@ def prepare(repo: Path, log_opts: str | None = None, encoded_out: Path | None = 
             strip_binary(f"tree/{path}", data, path, "")
             continue
         if kind == "text":
+            if encoded_out is not None and sniffed_binary(data):
+                # Step 6 (SEC11-2): dir mode would skip it for its first bytes; the copy is read.
+                copy(f"tree/{path}", data, path, "", "sniffed")
             continue
         if kind == "unreadable":
             unreadable.append(path)
@@ -505,6 +543,7 @@ def cmd_scan_prep(a) -> int:
             continue
         where = f"in commit {info['commit'][:12]}" if info.get("commit") else "in the tree"
         how = "only a merge commit has it: scanned from a copy" if info["encoding"] == "merge" \
+            else "starts like a binary file (dir mode would skip it): scanned from a copy" if info["encoding"] == "sniffed" \
             else f"is {info['encoding']}: its UTF-8 copy is scanned"
         print(f"scan-prep: {safe_name(info['path'])} {where} {how}")
     for p in m["blocking_unreadable"]:
