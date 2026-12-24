@@ -97,12 +97,17 @@ def test_secrets_command_reads_reports_and_writes_no_value(tmp_path):
     (tmp_path / "d.json").write_text(json.dumps(HEAD))
     subprocess.run(["git", "init", "-q", str(tmp_path / "r")], check=True)
     out = tmp_path / "secrets.json"
+    # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required (no manifest: not scanned, exit 3).
     assert F.main(["secrets", "--history", str(tmp_path / "h.json"), "--head", str(tmp_path / "d.json"),
+                   "--repo", str(tmp_path / "r"), "--out", str(out)]) == 3
+    prep = tmp_path / "prep.json"
+    prep.write_text(json.dumps({"version": 1, "attributes_neutralised": True, "encoded": {}, "blocking_unreadable": []}))
+    assert F.main(["secrets", "--prep", str(prep), "--history", str(tmp_path / "h.json"), "--head", str(tmp_path / "d.json"),
                    "--repo", str(tmp_path / "r"), "--out", str(out)]) == 0
     data = json.loads(out.read_text())
     assert len(data["groups"]) == 2 and V1 not in out.read_text() and V2 not in out.read_text()
     (tmp_path / "bad.json").write_text("{not json")
-    assert F.main(["secrets", "--history", str(tmp_path / "bad.json"), "--out", str(out)]) == 3
+    assert F.main(["secrets", "--prep", str(prep), "--history", str(tmp_path / "bad.json"), "--out", str(out)]) == 3
     assert "error" in json.loads(out.read_text())
 
 

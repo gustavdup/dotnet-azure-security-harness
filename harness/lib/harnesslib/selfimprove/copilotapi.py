@@ -110,11 +110,16 @@ def held_runs(gh, repo: str, head_sha: str) -> list[dict]:
             and "action_required" in (r.get("status"), r.get("conclusion"))]
 
 
-def approve_runs(gh, repo: str, head_sha: str) -> list:
-    """Run ids approved for this head commit. Only runs of exactly this commit; an error on any of
-    them raises (a run is never reported approved when GitHub did not say so)."""
+def approve_runs(gh, repo: str, head_sha: str, pr_number: int | None = None) -> list:
+    """Run ids approved for this head commit. Only runs of exactly this commit; with pr_number, only
+    the runs GitHub lists for that pull request (SEC10-1: another pull request from the same commit into
+    another base runs that base's workflows, which the guard never judged). An error on any of them
+    raises (a run is never reported approved when GitHub did not say so)."""
     approved = []
     for run in held_runs(gh, repo, head_sha):
+        if pr_number is not None and int(pr_number) not in {
+                int(p.get("number") or 0) for p in (run.get("pull_requests") or []) if isinstance(p, dict)}:
+            continue
         rid = int(run["id"])
         gh.request("POST", f"/repos/{repo}/actions/runs/{rid}/approve")
         approved.append(rid)

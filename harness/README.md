@@ -228,8 +228,17 @@ decides anything: "Final verdict" does.
   instead. The job does not fail. The same happens when the token cannot write for any reason.
 - The job needs `actions: read` for the job log links (without it the links point to the run)
   and `pull-requests: write` for the comment. It reads no secrets. With a pinned harness image
-  (every product repo) it checks nothing out; in the harness repo it checks out `harness/` only.
-  The token is passed to the one posting step only. A pull request from a branch in this repo is written by someone who can already comment.
+  (every product repo) it checks nothing out. In the harness repo it runs the harness of the pull
+  request's **base commit** (a checkout of `harness/` at the base, copied to `$RUNNER_TEMP` away
+  from the run archive; never the pull request's tree or the image the gate built from it): since
+  4.0 a pull request from `harness-si/` is written by an agent, so no code from a pull request runs
+  beside this write token (SEC10-5). The run archive the verdict job wrote is read as data. A pull
+  request that changes the archive format or `bin/archive-digest.sh` can make this display-only job
+  say the verdict did not finish; the verdict itself is not affected. The token goes to the harness
+  step (it pulls the scanner mirror, which may be private) and to the posting step.
+- In the harness repo, a pull request into a branch other than the default branch gets no comment:
+  that base is not reviewed code, so its harness is not run beside the write token. The verdict and
+  its job summary are the same; only the comment is not posted.
 - What each kind of row says:
   - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
     is a direct or a transitive reference. PR-03 names the package, version, advisory and the
@@ -368,6 +377,33 @@ exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo
 `.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
 finding unless an active PR-07 entry covers it. The checks in the lock table (section 5) always
 block: a rollout.yml that puts them in any other mode is a configuration error.
+
+**No file is skipped for its encoding or its attributes** (4.0.0-beta.5). Gitleaks and Semgrep read
+bytes, so a file saved as UTF-16 or UTF-32 (a NUL next to every letter) matched no rule and passed as
+clean, and git mode reads such a blob as binary. A `.gitattributes` in any folder could also hide
+content: `-diff` or `binary` gives git mode no patch to read, and `working-tree-encoding` makes the
+checkout write a UTF-8 file as UTF-16. Before any scanner runs, `python -m harnesslib scan-prep`
+(PR-04 and the Semgrep job in the gate, the Full security scan, and `validate/run-local.sh` without
+changing the repo) does this in the scanner's own throwaway checkout:
+
+- writes `.git/info/attributes` with every content attribute unset (git reads it before any
+  `.gitattributes`), and writes again the files a committed attribute had changed;
+- rewrites every UTF-16 or UTF-32 file, whatever its name (by its byte order mark, or by where its NUL
+  bytes sit), as UTF-8 in place, so dir mode and Semgrep read it; line numbers stay the same. A file
+  whose name is not a text or source extension (a `.pfx`, a fixture) keeps its bytes, and its UTF-8
+  copy goes with the next item's;
+- writes a UTF-8 copy of every UTF-16, UTF-32 or NUL-holding text blob the commits in the range add or
+  change (merge commits included), and Gitleaks scans those copies in a third run (`encoded`), mapped
+  back to path and commit. Git mode reads no patch for a merge commit, so a file only a merge commit
+  has (an evil merge) is copied as it is too.
+
+PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
+or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
+it is binary, give it a name that is not a text or source extension). A known limit: EBCDIC and other
+code pages whose letters are not ASCII bytes hold no NUL, so scan-prep cannot tell them from text and
+no scanner reads them. .NET source and config files are not saved that way in practice.
+Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
+one.
 
 HX-SUPPRESS (the suppression audit, in the policy job, always blocking) fails on each of these,
 anywhere in the repo, with the file and line:
@@ -1441,7 +1477,8 @@ or the standard library, in any job. The jobs that run none of the app's code (s
 IaC, policy, the verdict, the comment) take Python and the harness path from `$GITHUB_ENV`, which
 only the harness step writes there; only the build and security test jobs need the fixed paths
 above. The verdict and comment jobs also run their Python steps from `$RUNNER_TEMP`, outside the
-checkout, and the comment job checks nothing out when the harness image is pinned.
+checkout, and the comment job checks nothing out when the harness image is pinned (in the harness
+repo it checks out the base commit's `harness/` only, for a pull request into the default branch).
 
 | Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
 |---|---|---|
@@ -1632,7 +1669,8 @@ pull request gate stays the enforcement.
   the clone has no `.git/hooks/pre-commit` of its own. It never fails a build and says nothing unless
   it changed the setting. Without the import: `git config core.hooksPath .githooks` once per clone.
 - **What it shows:** file, line and rule for each finding; the value is always redacted. Like the
-  gate it ignores `gitleaks:allow` comments. Gitleaks 8 still reads a `.gitleaksignore` at the top of
+  gate it ignores `gitleaks:allow` comments. A staged file git shows as binary (UTF-16, UTF-32, NUL
+  bytes, or a `-diff` attribute) is copied with its NUL bytes removed and scanned too (4.0.0-beta.5). Gitleaks 8 still reads a `.gitleaksignore` at the top of
   the repo, so the hook warns about one (the gate fails HX-SUPPRESS on it).
 - **Each developer** needs Gitleaks 8.19 or later: `brew install gitleaks`, `winget install --id
   Gitleaks.Gitleaks`, or a release binary. The hook prints a Docker one-liner as well.

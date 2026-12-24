@@ -275,8 +275,16 @@ jobs:
         run: |
           # Reports go outside the checkout: dir mode must not scan the git mode report.
           mkdir -p "$RUNNER_TEMP/gitleaks"
-          # Git mode reads the commits in the range. It does not report binary files, so dir mode
-          # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
+          # First (4.0.0-beta.5, FR10-1/FR10-2): no committed .gitattributes decides what git shows
+          # (-diff, binary, working-tree-encoding at any depth: .git/info/attributes unsets them all and
+          # the tree is written again from the index), every UTF-16/32 file is rewritten as UTF-8 for
+          # dir mode, and every UTF-16/32 blob of the range gets a UTF-8 copy in the encoded folder
+          # (git mode reads those blobs as binary). PR-04 is ERROR without the manifest, and on a
+          # changed text file no scanner can read. Before the ignore files go: it writes back every tracked file.
+          python -m harnesslib scan-prep --dir . --range "$LOG_OPTS" --encoded-out "$RUNNER_TEMP/gitleaks-encoded" \
+            --manifest "$RUNNER_TEMP/gitleaks/prep.json" || exit 3
+          # Git mode reads the commits in the range. It does not report binary files, so dir mode,
+          # the encoded copies and the key-file check cover the rest (PROOF-RUN finding 3).
           # Secrets are never excepted: `gitleaks:allow` comments are ignored, and the ignore file is
           # read from an empty folder, never the repo (a .gitleaksignore also fails HX-SUPPRESS).
           # Gitleaks still reads <source>/.gitleaksignore next to --gitleaks-ignore-path (seen with
@@ -291,9 +299,14 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
             dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
             --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner
+          docker run --rm -v "$RUNNER_TEMP/gitleaks-encoded":/encoded:ro -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            dir /encoded --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
+            --report-format json --report-path /out/encoded.json --redact --exit-code 0 --no-banner
       - name: Record PR-04
         if: always()
-        run: python -m harnesslib parse-gitleaks --report "git=$RUNNER_TEMP/gitleaks/git.json" --report "dir=$RUNNER_TEMP/gitleaks/dir.json"
+        run: |
+          python -m harnesslib parse-gitleaks --prep "$RUNNER_TEMP/gitleaks/prep.json" --report "git=$RUNNER_TEMP/gitleaks/git.json" \
+            --report "dir=$RUNNER_TEMP/gitleaks/dir.json" --report "encoded=$RUNNER_TEMP/gitleaks/encoded.json"
       - name: Key container files (PR-04-KEYS)
         if: always()
         run: python -m harnesslib keyfiles
@@ -352,10 +365,16 @@ jobs:
           # The report goes outside the checkout (3.3.0 fix I3): no file of the pull request can stand in for it.
           mkdir -p "$RUNNER_TEMP/semgrep"
           extra=()
+          range=()
           if [ "$EVENT" = "pull_request" ]; then
             extra=(--baseline-commit "$PR_BASE")   # diff-aware: only findings this PR introduces
             echo "DIFF_AWARE=--diff-aware" >> "$GITHUB_ENV"
+            range=(--range "$PR_BASE..HEAD")
           fi
+          # 4.0.0-beta.5 FR10-1: every UTF-16/32 file is rewritten as UTF-8 (Semgrep lists such a file as
+          # scanned and finds nothing in it), and no committed .gitattributes decides what the checkout holds.
+          # Before the root .semgrepignore is written: it writes back every tracked file.
+          python -m harnesslib scan-prep --dir . "${range[@]}" --manifest "$RUNNER_TEMP/semgrep/prep.json" || exit 3
           # Registry packs p/csharp and p/secrets are fetched at run time (updates.yml
           # semgrep_rules: live). "vendored" is not implemented yet and stops here with a
           # configuration error: no report is written, so PR-02, PR-02-HX and PR-05 stay ERROR (never PASS).
@@ -379,7 +398,7 @@ jobs:
             semgrep "${extra[@]}" || { tail -n 40 "$RUNNER_TEMP/semgrep/semgrep.log"; exit 3; }
       - name: Record PR-02, PR-02-HX and PR-05
         if: always()
-        run: python -m harnesslib parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
+        run: python -m harnesslib parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --prep "$RUNNER_TEMP/semgrep/prep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()
@@ -970,6 +989,7 @@ jobs:
           fi
           # The harness's Python packages, from the base commit's hash-pinned list (setup-job.sh does
           # the same later, from the tree under test).
+          if [ -f "$home/bin/req-check.sh" ]; then bash "$home/bin/req-check.sh" "$home/requirements.txt"; fi
           "$PY" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
           export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL=1 \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$out/results" \
@@ -1139,7 +1159,9 @@ jobs:
       - *harness
       - name: Test dependencies (hash-pinned)
         if: env.HARNESS_CENTRAL == '1' && github.event.pull_request.base.sha != ''
-        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
+        run: |
+          bash harness/bin/req-check.sh harness/requirements-dev.txt
+          python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: Run only the test files this pull request adds
         if: env.HARNESS_CENTRAL == '1' && github.event.pull_request.base.sha != ''
         env:
@@ -1260,7 +1282,9 @@ jobs:
       - name: Test dependencies (hash-pinned)
         # Before the base commit's collection, which needs pytest; installs no pull request test code.
         if: env.HARNESS_CENTRAL == '1'
-        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
+        run: |
+          bash harness/bin/req-check.sh harness/requirements-dev.txt
+          python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: The base commit's tests (the floor of HX-SELFTEST)
         # FIX4-5: a test file can make itself a pytest plugin and drop the other tests from the run.
         # The tests that must run are collected from the base commit's own code (a worktree), never
@@ -1942,24 +1966,82 @@ jobs:
     env:
       HARNESS_NO_APP: "1"              # sparse checkout: no app files here
     steps:
-      # No checkout with a pinned harness image (every product repo, and the harness repo's own gate):
-      # this job holds a token that writes to the pull request, and reads only the run archive and
-      # the harness tree. Without an image (the harness repo's own harness/), only that folder.
+      # This job holds a token that writes to the pull request, so it never runs code from the pull
+      # request (SEC10-5). A product repo: the pinned harness image, no checkout. The harness repo:
+      # the harness/ folder of the pull request's BASE commit, never the image its gate built from the
+      # pull request nor the pull request's checkout; the run archive is read as data only. Only for a
+      # pull request into the default branch: another base (an unreviewed branch) gets no comment from
+      # the harness repo's gate. The tree is copied to $RUNNER_TEMP, away from the unpacked archive.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.HARNESS_IMAGE == ''
+        if: job.workflow_repository == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: harness-base
           persist-credentials: false
           sparse-checkout: |
             harness
       - *setup-python
-      - *harness
+      - name: Harness (pinned image; in the harness repo the base commit's harness/)
+        id: harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [[ ! "$HARNESS_SETTINGS" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$HARNESS_SETTINGS" == *..* ]]; then
+            echo "::error title=harness::settings-dir must be a plain folder path in the repo, not $HARNESS_SETTINGS"; exit 3
+          fi
+          if [ "$central" = 1 ]; then
+            # The base commit's tree (checked out above): the image named by harness-image was built from
+            # the pull request and is never used in this job.
+            if [ -z "$DEFAULT_BRANCH" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+              echo "::notice title=harness::a pull request into $BASE_REF, not the default branch: no comment (the results are in the job summary of the verdict)"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=harness::no base commit in the event"; exit 3; }
+            [ "$(git -C "$GITHUB_WORKSPACE/harness-base" rev-parse HEAD)" = "$BASE_SHA" ] || { echo "::error title=harness::the checkout is not the base commit"; exit 3; }
+            rm -rf "$RUNNER_TEMP/harness-base"
+            cp -R "$GITHUB_WORKSPACE/harness-base/harness" "$RUNNER_TEMP/harness-base"
+            rm -rf "$GITHUB_WORKSPACE/harness-base"
+            home="$RUNNER_TEMP/harness-base"
+          elif [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          { echo "home=$home"; echo "settings=$HARNESS_SETTINGS"; echo "central=$central"; } >> "$GITHUB_OUTPUT"
+          # Trusted code on both branches (the base commit's tree or the pinned image); the setup script
+          # uses the token only to pull the scanner image copies from a private mirror.
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
       - name: Run archive from verdict
+        if: steps.harness.outputs.skip != 'true'
         continue-on-error: true          # no archive: the comment says the verdict did not finish
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-run-pr-gate-${{ github.run_id }}
           path: harness-out
       - name: Run archive matches the verdict job's digest
+        if: steps.harness.outputs.skip != 'true'
         env:
           DIGEST: ${{ needs.verdict.outputs.archive-digest }}
         run: |
@@ -1972,6 +2054,7 @@ jobs:
             true
           fi
       - name: Post or update the comment
+        if: steps.harness.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

@@ -14,17 +14,104 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Breaking changes
 
-None from the dashboard fixes below.
+- **PR-04, PR-02, PR-02-HX and PR-05 need the scan-prep manifest** (FR10-1): without it they are
+  ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
+  is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
+  branch and in the Full security scan). The reusable workflows run the step; nothing to change in a
+  caller. Files marked `-diff` or `binary` in any `.gitattributes` are now read by Gitleaks git mode,
+  so a secret they hid now fails PR-04.
+- **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
+  refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
+  the file reports ERROR until the repeated key is removed.
 
 ### Upgrading from 4.0.0-beta.4
 
-1. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards` alone, the narrow
+1. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
+   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
+   now has `**/.gitattributes` and `**/.git/**`. Without it the nightly HX-SELFIMPROVE fails
+   `agent_instructions_stale`.
+2. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+   test fixture), give it a name that is not a text or source extension.
+3. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+   binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
+   did at the pull request. Remove the file from the commit, or keep it out of the repo.
+4. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
+   repeated key.
+5. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards` alone, the narrow
    path; revision 8 to 9), from a clone of the release. Without it the two Issues tables that list titles keep failing.
    An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or
    `setup.sh upgrade`, which redeploys core because its revision rose (W-4 pages the on-call owner once).
 
 ### Fixed
 
+- **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
+  `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
+  commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from
+  it, and posts nothing for a pull request into a branch other than the default branch. Every other
+  job a harness repo pull request reaches with a write token was checked: none runs harness code
+  from the pull request (the gate's image build runs only the agent-locked image check, without the
+  token).
+- **Requirements files say versions, not sources** (SEC10-6): an agent change to a pip requirements
+  file may hold only `name==version` and `--hash=sha256:` lines (no index, find-links, trusted host,
+  include, editable, URL or path line); an unchanged version keeps its hashes; only `new-gate` and
+  `harness-fix` (a person's go-ahead) may add a package. The file must be plain ASCII with no coding
+  comment (pip re-reads a file in the encoding a coding comment names) and no comment line ending in
+  a backslash. The new `harness/bin/req-check.sh` applies the same rules before every `pip install -r`
+  in the harness workflows and in `setup-job.sh`.
+- **What ships in the harness image is checked** (SEC10-2): `.dockerignore`, `*.dockerignore` and the
+  harness's Dockerfiles are agent-locked (in the harness repo every Dockerfile). The release and the
+  gate's image build compare the built image with the source tree (`harness/bin/image-tree-check.sh`):
+  exactly the tracked `harness/` files, `SOURCE` and the workflows, and every rule folder with as many
+  rule files as the source, so an ignore line that empties a rule folder fails the build. Files are
+  compared with the blobs of the checked-out commit, not the working tree.
+- **Cloud agent run approval judges the commit it approves** (SEC10-1): the files come from the compare
+  of the base with that commit (GitHub lists at most 300 files there; a larger change is refused), a
+  pull request into another branch is refused, nothing is approved when the head moved while it was
+  judged, and only the held runs GitHub lists for that pull request are approved.
+- **app.yml scope keys left at their default** (SEC10-3): adding `infra_dir`, `root`, `solution`,
+  `test_globs` or `security_test_projects` with a narrower value than the default is a narrowed scope.
+- **A key written twice** (SEC10-4): refused in any YAML file an agent changes (outside test folders),
+  by the settings loader (`policy.load_yaml`, which reads the settings folder) and by the release
+  config reader (`harness/config/release.yml`); a second `<<:` merge key in one mapping counts too; add-only changes (`new-gate`, `repo-config`) are
+  judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
+- **A file saved as UTF-16 or UTF-32 is scanned** (review 10 FR10-1): Gitleaks (PR-04) and Semgrep
+  (PR-02, PR-02-HX, PR-05) read bytes, so a secret or an injection sink in such a file passed as clean,
+  and git mode read the blob as binary. A new step, `python -m harnesslib scan-prep`, runs first in the
+  gate's secrets and Semgrep jobs, the Full security scan and `validate/run-local.sh`: it rewrites
+  every UTF-16 or UTF-32 file as UTF-8 in the scanner's throwaway checkout, and writes a UTF-8 copy of
+  every such blob the commits in the range add or change, which Gitleaks scans in a third run
+  (`encoded`). PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the
+  file when a text or source file the pull request changes holds NUL bytes and is no text encoding
+  (`file_not_scannable`: save it as UTF-8). The local pre-commit hook also scans staged files git
+  shows as binary, with their NUL bytes removed.
+- **No `.gitattributes` hides content from the scans** (FR10-2): a nested `.gitattributes` with
+  `-diff` or `binary` gave Gitleaks git mode no patch to read, and `working-tree-encoding` made the
+  checkout write a UTF-8 file as UTF-16. scan-prep writes `.git/info/attributes` with every content
+  attribute unset (git reads it before any committed `.gitattributes`) and writes those files again,
+  the way the job already removes `.gitleaksignore`. Files marked `-diff` or `binary` are now read by
+  git mode. The Full security scan now also removes `.gitleaksignore` files before it scans.
+- **Every `.gitattributes`, at any depth, is agent-locked** (FR10-2, FR10-6): `**/.gitattributes`
+  and `**/.git/**` in the agent-locked list, the agent hook and the Claude Code deny rules;
+  `repo-baseline verify` probes a nested one in CODEOWNERS. The coverage inventory reads only the root
+  `.gitattributes` (a nested `linguist-generated` never shrank it; a test now holds that).
+- **scan-prep reads what the review of the first version found it missed** (review of #307): a UTF-16
+  or UTF-32 file with a byte order mark is read whatever its name, with bad sequences replaced (a
+  `.tt`, `.cake` or extensionless file with an odd trailing byte or a lone surrogate passed); BOM-less
+  UTF-16 or UTF-32 is found by where its NULs sit, with letters that are not ASCII, in a text or
+  source file, and in any other file when most of its letters are ASCII (a PDF that reads as CJK
+  stays binary); a
+  history blob is checked for NUL bytes as a whole, not in its first 8000 bytes only; a file a merge
+  commit itself adds is in the range, and since Gitleaks git mode reads no patch for a merge commit,
+  a plain text file only a merge commit has (an evil merge) is scanned from a copy; a file whose name is not a text or source extension keeps its
+  bytes in the checkout (PR-04-KEYS reads them) and is scanned through its UTF-8 copy.
+- **A file name cannot write a workflow command into the log** (review of #307): scan-prep and the
+  Full security scan print file names with line breaks and `%` escaped.
+- **The pre-commit hook reads file names exactly** (`git diff -z`), so a staged file whose name has a
+  quote, a tab or a backslash is scanned too, and its message says when the secret is in a file git
+  shows as binary.
+- **The `file_not_scannable` message and fix hint** say to give a binary file a name that is not a
+  text or source extension, not only to save it as UTF-8. The README notes the one encoding scan-prep
+  cannot detect (EBCDIC and other code pages without ASCII letters).
 - **Two Issues panels failed to parse** on the Harness health dashboard: "Issues that need a person, and
   why" and "Open harness issues (oldest first)" read the column `title`, a Kusto reserved word. The
   column is now `issue_title`, and the offline dashboard check (`build_dashboard.lint`, run on every panel

@@ -10,6 +10,11 @@ suites:
     - rollout-pr04-warn-until
     - rollout-default-warn
     - semgrep-control
+    - utf16-secret
+    - utf16-secret-bom
+    - utf16-sqli
+    - utf16-sqli-bom
+    - gitattributes-nested-diff
     - nosemgrep
     - semgrepignore
     - semgrepignore-nested

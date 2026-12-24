@@ -329,11 +329,29 @@ def head_tree(gh, repo: str, base_root: Path, files: list, dest: Path) -> list[s
     return changed
 
 
-def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo: bool):
-    """The HX-BOTPR verdict on the pull request's current head, built from the API only."""
+def _files_of(gh, repo: str, pr: dict, head_sha: str) -> list:
+    """The files the pull request changes AT head_sha (SEC10-1): the compare of its base with that commit,
+    never the pull request's live file list, which follows the next push. A commit id names one tree, so
+    what the guard judges is what the approved runs run."""
+    from urllib.parse import quote
+    if not re.fullmatch(r"[0-9a-f]{40}", str(head_sha or "")):
+        raise EngineError(f"refusing a head commit id {str(head_sha)[:50]!r}")
+    base = pr.get("base") or {}
+    left = str(base.get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", left):
+        left = quote(str(base.get("ref") or ""), safe="")
+    if not left:
+        raise EngineError(f"#{pr.get('number')}: no base commit or branch; nothing is approved")
+    data = gh.request("GET", f"/repos/{repo}/compare/{left}...{head_sha}") or {}
+    return [f for f in (data.get("files") or []) if isinstance(f, dict)]
+
+
+def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo: bool, head_sha: str = ""):
+    """The HX-BOTPR verdict on the pull request at head_sha (its head when not given), built from the
+    API only: the changed files of that commit and their blobs."""
     from ... import botpr
     n = int(pr["number"])
-    files = list(gh.paginate(f"/repos/{repo}/pulls/{n}/files"))
+    files = _files_of(gh, repo, pr, head_sha or str((pr.get("head") or {}).get("sha", "")))
     want = pr.get("changed_files")
     if not isinstance(want, int) or len(files) < want:
         # Every changed file must be seen before runs are approved (SI-20): the files API stops at
@@ -377,12 +395,30 @@ def approve(reader, writer, repo: str, pr_number: int, head_sha: str, base_root:
     if sha != head_sha:
         return {"approved": False, "reason": "stale_head", "runs": [],
                 "notes": [f"head is {sha[:12]}, not {head_sha[:12]}: runs are approved for the current head only"]}
-    verdict, facts = guard_head(reader, repo, pr, base_root, settings, harness_repo)
+    # The guard lays the changed files over the default branch's checkout: a pull request into any
+    # other branch would be judged against the wrong tree (SEC10-1).
+    base_ref = str((pr.get("base") or {}).get("ref", ""))
+    default = str(((pr.get("base") or {}).get("repo") or {}).get("default_branch") or "")
+    if not default:
+        default = str((reader.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+    if not default or base_ref != default:
+        return {"approved": False, "reason": "not_default_base", "runs": [],
+                "notes": [f"#{pr_number} targets {base_ref!r}, not the default branch {default!r}: nothing is approved"]}
+    verdict, facts = guard_head(reader, repo, pr, base_root, settings, harness_repo, head_sha)
     if not verdict.ok:
         return {"approved": False, "reason": verdict.reason or "check_weakened", "runs": [],
                 "notes": [f"HX-BOTPR {verdict.reason}: {d}" for d in verdict.details][:20]
                 or [f"HX-BOTPR refused ({verdict.reason})"]}
-    runs = copilotapi.approve_runs(writer, repo, head_sha)
+    # Read the pull request again before approving: a push after the first read makes the judged commit
+    # an old one; its runs are no longer the pull request's and nothing is approved.
+    now = reader.request("GET", f"/repos/{repo}/pulls/{int(pr_number)}") or {}
+    now_sha = str((now.get("head") or {}).get("sha", ""))
+    if now.get("state") != "open" or now_sha != head_sha or str((now.get("base") or {}).get("ref", "")) != base_ref:
+        return {"approved": False, "reason": "stale_head", "runs": [],
+                "notes": [f"the pull request moved while it was judged (head {now_sha[:12] or '-'}, judged {head_sha[:12]}): "
+                          "nothing is approved; the next push's event judges the new head"]}
+    # Only runs of exactly the judged commit and of this pull request.
+    runs = copilotapi.approve_runs(writer, repo, head_sha, int(pr_number))
     return {"approved": True, "reason": "", "runs": runs,
             "notes": [f"guard passed on {head_sha[:12]} (task #{facts.task_issue or '-'}, category {facts.category or 'strictest'})"]}
 
