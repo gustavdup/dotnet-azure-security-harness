@@ -31,7 +31,6 @@ gitleaks.toml extends `/harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.t
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import subprocess
 import sys
@@ -236,12 +235,7 @@ def build_corpus(base_tree: Path, base_code: Path, out: Path) -> None:
     if p.returncode != 0:
         raise RuntimeError(f"make_corpus.py failed: {p.stderr.strip()[-300:]}")
     (Path(out) / ".semgrepignore").write_text(scanners.SEMGREP_IGNORE_TEXT, encoding="utf-8")
-    for root, dirs, files in os.walk(out):
-        for d in dirs:
-            os.chmod(os.path.join(root, d), 0o755)
-        for f in files:
-            os.chmod(os.path.join(root, f), 0o644)
-    os.chmod(out, 0o755)
+    # The scanners run as user 65534: the files keep the runner's default modes (umask 022), world readable.
 
 
 def run_all(images: dict, base_tree: Path, head_tree: Path, corpus: Path, timeout: float = TIMEOUT_S) -> tuple[dict, dict]:
