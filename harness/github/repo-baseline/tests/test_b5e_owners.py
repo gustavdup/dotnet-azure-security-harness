@@ -251,13 +251,13 @@ class PlanTests(unittest.TestCase):
     def test_mf1_guard(self):
         cfg = cfg_with(["lead", "sec"])
         c = P.Context("o", "r", "private", "enterprise", "ghas", "main")
-        for ready, want in ((None, False), ({"Integrity verdict": False, "Pin not older than the base": True}, False),
-                            ({"Integrity verdict": True, "Pin not older than the base": True}, True)):
+        for ready, want in ((None, False), ({C.INTEGRITY_VERDICT: False, "Pin not older than the base": True}, False),
+                            ({C.INTEGRITY_VERDICT: True, "Pin not older than the base": True}, True)):
             c.integrity_ready = ready
             checks = [x["context"] for x in next(r for r in P.branch_ruleset_payload(cfg, c)["rules"]
                                                   if r["type"] == "required_status_checks")["parameters"]["required_status_checks"]]
             with self.subTest(ready=ready):
-                self.assertEqual("Integrity verdict" in checks, want)
+                self.assertEqual(C.INTEGRITY_VERDICT in checks, want)
                 self.assertIn("Final verdict", checks)
         steps, _ = self.steps(cfg, None)
         text = "\n".join(f"{s.why} {s.note}" for s in steps)
@@ -271,7 +271,7 @@ class PlanTests(unittest.TestCase):
                       codeowners_response(f"    name: {C.LOCK_CHECK}\n"),
                   f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main": codeowners_response("reserved: []\n")}
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
-        self.assertEqual(ready, {"Integrity verdict": True, C.LOCK_CHECK: True})
+        self.assertEqual(ready, {C.INTEGRITY_VERDICT: True, C.LOCK_CHECK: True})
 
     def test_addon_checks_need_the_fragment_on_the_harness_default_branch(self):
         # The caller holds the jobs, but the add-on fragment is not on the default branch: never required.
@@ -280,19 +280,19 @@ class PlanTests(unittest.TestCase):
                   f"{B}/contents/.github/workflows/addon-integrity-lock.yml?ref=main":
                       codeowners_response(f"    name: {C.LOCK_CHECK}\n")}
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
-        self.assertEqual(ready, {"Integrity verdict": False, C.LOCK_CHECK: False})
+        self.assertEqual(ready, {C.INTEGRITY_VERDICT: False, C.LOCK_CHECK: False})
         c = P.Context("o", "r", "private", "enterprise", "ghas", "main")
         c.integrity_ready = ready
-        self.assertNotIn("Integrity verdict", P.required_checks(cfg, c))
+        self.assertNotIn(C.INTEGRITY_VERDICT, P.required_checks(cfg, c))
         # The fragment present but the caller without the job: still not required.
         routes[f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main"] = codeowners_response("reserved: []\n")
         routes[f"{B}/contents/.github/workflows/gate.yml?ref=main"] = codeowners_response("jobs:\n  gate:\n")
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
-        self.assertEqual(ready["Integrity verdict"], False)
+        self.assertEqual(ready[C.INTEGRITY_VERDICT], False)
         # Both: required.
         routes[f"{B}/contents/.github/workflows/gate.yml?ref=main"] = codeowners_response("  integrity-verdict:\n")
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
-        self.assertEqual(ready, {"Integrity verdict": True, C.LOCK_CHECK: True})
+        self.assertEqual(ready, {C.INTEGRITY_VERDICT: True, C.LOCK_CHECK: True})
         # A fragment read error: nothing decided (None), never required.
         routes[f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main"] = Response(500, {"message": "boom"})
         self.assertIsNone(V.integrity_ready(FakeRunner(routes), B, "main", cfg)[0])
@@ -304,19 +304,19 @@ class PlanTests(unittest.TestCase):
                       codeowners_response(f"    name: {C.PIN_CHECK}\n")}
         self.assertTrue(C.addon_fragment_local())
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
-        self.assertEqual(ready, {"Integrity verdict": True, C.PIN_CHECK: True})
+        self.assertEqual(ready, {C.INTEGRITY_VERDICT: True, C.PIN_CHECK: True})
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(C.addon_fragment_local(Path(d)))
             with mock.patch.object(C, "HARNESS_HOME", Path(d)):
                 ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
         # No add-on: the Integrity verdict is never required; the core pin check still is.
-        self.assertEqual(ready, {"Integrity verdict": False, C.PIN_CHECK: True})
+        self.assertEqual(ready, {C.INTEGRITY_VERDICT: False, C.PIN_CHECK: True})
 
     def test_harness_repo_checks(self):
         cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")
-        self.assertEqual([c for c, _w, _n in C.integrity_checks(cfg)], ["Integrity verdict", C.LOCK_CHECK])
+        self.assertEqual([c for c, _w, _n in C.integrity_checks(cfg)], [C.INTEGRITY_VERDICT, C.LOCK_CHECK])
         self.assertEqual([c for c, _w, _n in C.integrity_checks(cfg_with(["lead", "sec"]))],
-                         ["Integrity verdict", C.PIN_CHECK])
+                         [C.INTEGRITY_VERDICT, C.PIN_CHECK])
 
 
 # --------------------------------------------------------------------------- verify
@@ -380,7 +380,7 @@ class VerifyTests(unittest.TestCase):
         rs = self.routes[f"{B}/rulesets/1"].data
         rule = next(r for r in rs["rules"] if r["type"] == "required_status_checks")
         rule["parameters"]["required_status_checks"] = [x for x in rule["parameters"]["required_status_checks"]
-                                                        if x["context"] != "Integrity verdict"]
+                                                        if x["context"] != C.INTEGRITY_VERDICT]
         r = rows_of(self.cfg, self.routes)["ruleset.branch.integrity_checks"]
         self.assertEqual(r.status, V.FAIL)
         # Before the caller is on the default branch: not required yet, SKIPPED (never FAIL, never PASS).

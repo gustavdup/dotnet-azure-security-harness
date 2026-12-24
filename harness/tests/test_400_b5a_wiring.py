@@ -58,10 +58,10 @@ def render(expr: str, draft: bool, base: str, default: str = "main", event: str 
 def test_name_expression_gives_three_names(path):
     job = load(path)["jobs"]["integrity-verdict"]
     assert job["name"] == workflow.INTEGRITY_VERDICT_NAME
-    assert render(job["name"], True, "main") == "Draft integrity verdict"
-    assert render(job["name"], True, "feature/v4") == "Draft integrity verdict"
-    assert render(job["name"], False, "feature/v4") == "Branch integrity verdict"
-    assert render(job["name"], False, "main") == "Integrity verdict"
+    assert render(job["name"], True, "main") == "Draft integrity verdict (base checked)"
+    assert render(job["name"], True, "feature/v4") == "Draft integrity verdict (base checked)"
+    assert render(job["name"], False, "feature/v4") == "Branch integrity verdict (base checked)"
+    assert render(job["name"], False, "main") == "Integrity verdict (base checked)"
     # S8 (review of #330): on push the skipped job carries a name no ruleset requires
     assert render(job["name"], False, "", event="push") == "Integrity checks (pull requests only)"
 
@@ -165,7 +165,7 @@ def test_lock_workflow_shape():
     assert set(on(doc)) == {"pull_request_target"}
     assert doc["permissions"] == {}
     job = doc["jobs"]["lock"]
-    assert job["name"] == "Integrity files unchanged (base branch)"
+    assert job["name"] == "Integrity files unchanged (base checked)"
     assert all(v == "read" for v in job["permissions"].values())
     assert not re.search(r"(checks|statuses|contents|issues|pull-requests)\s*:\s*write", text)
     for step in job["steps"]:
@@ -821,3 +821,133 @@ def test_the_lock_rules_pass_this_repos_own_workflows():
     """After the merge the lock judges every head workflow: this repo's own must pass its no-label rules."""
     files = {f".github/workflows/{p.name}": p.read_text() for p in sorted(WF.glob("*.y*ml"))}
     assert workflow.unacceptable(files, central=True) == []
+
+
+# ------------------------------------------------------------------ review of #330: N2 (a plain job named harness), S4, S2
+
+N2_SRC, N2_SHA = "acme/harness", "1" * 40
+N2_P = ".github/workflows/pr-gate.yml"
+
+
+def _n2_caller() -> str:
+    from harnesslib import wfregistry
+    home = ROOT / "harness"
+    tpl = wfregistry.compose("pr-gate.yml", TEMPLATE.read_text(), home)
+    return tpl.replace("OWNER/HARNESS", N2_SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", N2_SHA + " # v4.0.0-beta.5")
+
+
+def _n2_plain_harness(good: str) -> str:
+    """Fable's PoC: the real gate call moves to `gate`, `harness` becomes a plain job that says pass."""
+    start, end = good.index("  harness:\n"), good.index("  verdict:\n")
+    real = good[start:end].replace("  harness:\n", "  gate:\n", 1)
+    fake = "  harness:\n    runs-on: ubuntu-24.04\n    outputs:\n      verdict: pass\n    steps:\n      - run: 'true'\n\n"
+    return good[:start] + fake + real + good[end:]
+
+
+def _n2_harness_get(path):
+    import base64
+    p, _, q = path.partition("?")
+    assert q == f"ref={N2_SHA}", path
+    rel = p.split("/contents/", 1)[1]
+    return 200, {"encoding": "base64", "content": base64.b64encode((ROOT / rel).read_text().encode()).decode()}
+
+
+@pytest.fixture
+def _n2_home(monkeypatch):
+    monkeypatch.setenv("HARNESS_HOME", str(ROOT / "harness"))
+
+
+def test_n2_a_plain_job_named_harness_is_refused_by_the_pin_check_and_int_workflow(_n2_home):
+    from harnesslib import pincheck, wfregistry
+    good, head = _n2_caller(), None
+    head = _n2_plain_harness(good)
+    hd, doc = yaml.safe_load(head), yaml.safe_load(good)
+    assert hd["jobs"]["verdict"] == doc["jobs"]["verdict"] and hd["jobs"]["integrity-verdict"] == doc["jobs"]["integrity-verdict"]
+    part = PART.read_text()
+    comp = workflow.companion()
+    assert wfregistry.companion_problems(good, part, comp, source=N2_SRC, sha=N2_SHA) == []
+    msgs = [m for _f, m in wfregistry.companion_problems(head, part, comp, source=N2_SRC, sha=N2_SHA)]
+    assert any("`harness` must be the pr-gate.yml call" in m for m in msgs), msgs
+    assert workflow.caller_integrity_problems(good) == []
+    assert workflow.caller_integrity_problems(head) != []
+    # the core rule, with no add-on part: `harness` is the pinned gate call, `verdict` is the release's
+    assert pincheck.gate_caller_problems({N2_P: good}, {N2_P: good}, N2_SRC, _n2_harness_get) == []
+    out = [str(p) for p in pincheck.gate_caller_problems({N2_P: head}, {N2_P: good}, N2_SRC, _n2_harness_get)]
+    assert any("the job `harness` must be the gate call" in m for m in out), out
+
+
+@pytest.mark.parametrize("change,why", [
+    (lambda t: t.replace("    if: always()\n    needs: [harness]\n", "    if: always()\n    needs: [harness]\n    env: {X: '1'}\n", 1), "env"),
+    (lambda t: t.replace("            pass) echo \"harness verdict: pass\"; exit 0 ;;", "            *) exit 0 ;;", 1), "steps"),
+])
+def test_n2_the_verdict_job_must_equal_the_pinned_release_template(_n2_home, change, why):
+    from harnesslib import pincheck
+    good = _n2_caller()
+    head = change(good)
+    assert head != good
+    out = [str(p) for p in pincheck.gate_caller_problems({N2_P: head}, {N2_P: good}, N2_SRC, _n2_harness_get)]
+    assert any("differs from the release template" in m and why in m for m in out), out
+
+
+def test_n2_a_gate_call_with_an_if_is_no_gate_call(_n2_home):
+    from harnesslib import pincheck
+    good = _n2_caller()
+    head = good.replace("  harness:\n", "  harness:\n    if: false\n", 1)
+    out = [str(p) for p in pincheck.gate_caller_problems({N2_P: head}, {N2_P: good}, N2_SRC, _n2_harness_get)]
+    assert any("the job `harness` must be the gate call" in m for m in out), out
+
+
+def test_s4_the_gate_settings_dir_moves_only_with_the_base(_n2_home):
+    from harnesslib import pincheck
+    base = _n2_caller()
+    assert "      settings-dir: .harness\n" in base
+    # the gate call alone moved: INT-WORKFLOW and the pin check both see it
+    head = base.replace("    with:\n      settings-dir: .harness\n      draft-quick-checks", "    with:\n      settings-dir: .weak\n      draft-quick-checks", 1)
+    assert head != base
+    assert workflow.settings_dir_problems(head, base)[0]
+    out = [str(p) for p in pincheck.gate_caller_problems({N2_P: head}, {N2_P: base}, N2_SRC, _n2_harness_get)]
+    assert any("settings-dir" in m for m in out), out
+    # both moved together: INT-WORKFLOW compares with the base
+    both = head.replace("settings-dir: .harness", "settings-dir: .weak")
+    assert workflow.settings_dir_problems(both, base)[0]
+    assert workflow.settings_dir_problems(base, base) == ([], "")
+
+
+@pytest.mark.parametrize("step", [
+    {"env": {"S": "${{ github.event.pull_request.head.sha }}"}, "run": "git fetch origin \"$S\""},
+    {"uses": "some/action@" + "2" * 40, "with": {"ref": "refs/pull/7/merge"}},
+    {"run": "git fetch origin pull/7/head"},
+])
+def test_s2_head_refs_in_any_string_of_a_step_are_refused(step):
+    from harnesslib import wfregistry
+    doc = {"on": {"pull_request_target": {}}, "permissions": {},
+           "jobs": {"j": {"runs-on": "x", "permissions": {"contents": "read"}, "steps": [step]}}}
+    assert wfregistry.prt_checkout_problems({"w.yml": yaml.safe_dump(doc)})
+
+
+def test_s2_a_secrets_context_in_any_form_is_refused():
+    from harnesslib import wfregistry
+    doc = {"on": {"pull_request_target": {}}, "permissions": {},
+           "jobs": {"j": {"runs-on": "x", "permissions": {"contents": "read"},
+                          "steps": [{"run": "echo ${{ toJSON(secrets) }}"}]}}}
+    assert "it uses a secret" in wfregistry.prt_readonly_shape(doc)
+
+
+def test_n2_int_workflow_holds_the_verdict_job_to_this_release(_n2_home):
+    good = _n2_caller()
+    head = good.replace("    if: always()\n    needs: [harness]\n", "    if: always()\n    needs: [harness]\n    env: {X: '1'}\n", 1)
+    assert head != good and workflow.caller_integrity_problems(good) == []
+    assert any("`verdict` job differs" in m for _f, m in workflow.caller_integrity_problems(head))
+
+
+def test_n2_int_workflow_holds_the_gate_call_to_this_harness_source(tmp_path, monkeypatch):
+    import shutil
+    home = tmp_path / "harness"
+    shutil.copytree(ROOT / "harness" / "templates", home / "templates")
+    shutil.copytree(ROOT / "harness" / "config", home / "config")
+    (home / "SOURCE").write_text("other/harness\n")
+    monkeypatch.setenv("HARNESS_HOME", str(home))
+    msgs = [m for _f, m in workflow.caller_integrity_problems(_n2_caller())]
+    assert any("`harness` must be the pr-gate.yml call" in m for m in msgs), msgs
+    (home / "SOURCE").write_text(N2_SRC + "\n")
+    assert workflow.caller_integrity_problems(_n2_caller()) == []

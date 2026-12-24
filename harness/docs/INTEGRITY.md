@@ -13,8 +13,8 @@ Each part has its own section below. Each section is written by the pull request
 
 | Check (shown as) | Workflow / job | Where | What it says |
 |---|---|---|---|
-| `Integrity verdict` (`Branch integrity verdict` into another branch, `Draft integrity verdict` when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
-| `Integrity files unchanged (base branch)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
+| `Integrity verdict (base checked)` (`Branch integrity verdict (base checked)` into another branch, `Draft integrity verdict (base checked)` when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
+| `Integrity files unchanged (base checked)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
 | `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
 
 These names are reserved. No other job in any workflow may use them, or a name that contains one.
@@ -25,6 +25,13 @@ judge), a second job can never satisfy a required check.
 The gate caller may hold only `name`, `run-name`, `on`, `permissions`, `concurrency` and `jobs` at
 the top. A workflow-level `env` or `defaults` changes how every job runs (a `BASH_ENV`, a
 `shell`), the verdict jobs' included, so WF-01, the pin check and INT-WORKFLOW refuse it.
+
+Both verdict jobs read the job `harness`. So the pin check and INT-WORKFLOW require that `harness`
+is the call of the gate (`pr-gate.yml` of the harness, at the release commit, with no `if:`). A
+plain job named `harness` that only says "pass" is refused. The pin check also compares the
+`verdict` job with the pinned release's template, and the gate's `settings-dir` with the base
+branch's (INT-WORKFLOW compares it too). `install-callers` refuses a caller whose gate job has
+another id, and says what to rename.
 
 ### The job graph
 
@@ -88,7 +95,8 @@ The base branch's code can judge only when the base is protected. So the lock, a
 harness code runs. The base must be the default branch or one of the names in the repo variable
 `HARNESS_INTEGRITY_BASES` (comma-separated, exact names, no globs; for example `feature/v4`). Any
 other base fails. Without that, an agent could push its own `feature/zz-base` and get these names
-green on a commit from its own code. The owner also turns on "Restrict creations" on the ruleset
+green on a commit from its own code. The required names carry "(base checked)": a commit from before the
+base step (an agent could build a branch on one) reports the older names, which no ruleset requires. The owner also turns on "Restrict creations" on the ruleset
 for `feature/*` and `release/*`, with no bypass for the agent App.
 
 It fails when the pull request changes any path in `lock_paths` (`harness/config/integrity.yml`).
@@ -111,6 +119,11 @@ again. This also holds for a push back to an older commit. Marking a draft ready
 gate run, so mark it ready first and add the label last. "No gate run for the head commit yet"
 means: wait for the gate to start, then add the label again.
 
+The clock is the newest gate run GitHub still lists. Someone with Actions write could delete the
+newest runs, so an older run becomes the clock again. So **no agent App gets Actions write**
+(read is enough for everything the harness asks of an agent), and only people may delete runs.
+This matters little: an agent's pull request is never accepted anyway.
+
 An unrelated label re-runs the lock, and the lock stays green. An agent's pull request can never
 be accepted. The harness never adds or removes a label.
 
@@ -118,7 +131,8 @@ Some problems no label can accept. A person must fix the workflow:
 
 - a reserved check name in any other job;
 - `checks: write`, `statuses: write` or `write-all` in any workflow;
-- a `pull_request_target` workflow that checks out or fetches pull request code.
+- a `pull_request_target` workflow that checks out or fetches pull request code (any string of a
+  step counts: `run`, `env` and `with`).
 
 A person may add a **new** plant fragment (`harness/validate/plants/manifest.d/<name>.yml`), with a
 new plant script next to it, without the label. The lock reads the fragment: it may hold only

@@ -71,7 +71,7 @@ class FakeGitHub:
             return (200, {"tag_name": t, "draft": False, "prerelease": "-beta." in t}) if t in TAGS else (404, None)
         if p == f"/repos/{SRC}":
             return 200, {"full_name": SRC}
-        if p.startswith(f"/repos/{SRC}/contents/harness/templates/caller/parts/"):   # 4.0.0-beta.5 companion_called
+        if p.startswith(f"/repos/{SRC}/contents/harness/templates/caller/"):   # 4.0.0-beta.5 companion_called, gate_caller_problems
             ref = dict(x.split("=") for x in query.split("&") if "=" in x).get("ref", "")
             if ref not in TAGS.values() or ref in self.no_template:
                 return 404, None
@@ -221,7 +221,7 @@ def test_m1_padding_past_the_contents_listing_cap_hides_nothing():
     gh.extra = {MERGE: pad}
     code, lines = PC.check(event(), REPO, BASE, SRC, gh, gh, [], sleep=lambda s: None)
     assert code == 1 and "older than" in text(lines) and "no workflow calls" in text(lines), lines
-    assert not any("/contents/" in p for p in gh.paths)
+    assert not any(p.startswith(f"/repos/{REPO}/contents/") for p in gh.paths)   # the product repo is read by git trees
 
 
 def test_m1_a_truncated_tree_is_an_error():

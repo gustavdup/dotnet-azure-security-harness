@@ -545,8 +545,8 @@ def is_harness_repo(cfg: dict) -> bool:
 # The checks the integrity work adds to R-verdicts (4.0.0-beta.5). Each is required only once its workflow is on
 # the default branch (MF1): a required check that no workflow reports blocks every merge. (check, workflow file,
 # text the file must hold: the caller's job, or the job name.)
-INTEGRITY_VERDICT = "Integrity verdict"
-LOCK_CHECK = "Integrity files unchanged (base branch)"
+INTEGRITY_VERDICT = "Integrity verdict (base checked)"
+LOCK_CHECK = "Integrity files unchanged (base checked)"
 PIN_CHECK = "Pin not older than the base"
 
 
