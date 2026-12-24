@@ -766,7 +766,8 @@ def _decide(step: Step, n: int, out: dict) -> None:
     if task.state in ACTIVE_STATES:
         # Work is going on as the records say (ghfacts.working_now), with or without the working label: a
         # label taken off never makes a second start. A working label a person put on stops the task.
-        if ghfacts.refusal_of(f, step.writers) == StopReason.WORKING_LABEL_NOT_HARNESS.value:
+        if ghfacts.refusal_of(f, step.writers) == StopReason.WORKING_LABEL_NOT_HARNESS.value \
+                and ghfacts.stop_record(f.records) is None:
             label_stop(step, f, out)
             out["start"] = "no"
             return
@@ -790,7 +791,10 @@ def _refused(step: Step, f: ghfacts.Facts, out: dict, what: str) -> bool:
     why = ghfacts.refusal_of(f, step.writers)
     if not why:
         return False
-    if why == StopReason.WORKING_LABEL_NOT_HARNESS.value:
+    if why == StopReason.WORKING_LABEL_NOT_HARNESS.value and not f.task.stop_reason \
+            and ghfacts.stop_record(f.records) is None:
+        # Only when no stop is in effect yet: once written, the stop's own reason (the same words) is a refusal
+        # like any other and is never written again (a second stop would make a go-ahead read as given before it).
         # A person put harness-working on: say so once with a stop, so a go-ahead or /replan lifts it the usual
         # way (never a silent freeze).
         label_stop(step, f, out)

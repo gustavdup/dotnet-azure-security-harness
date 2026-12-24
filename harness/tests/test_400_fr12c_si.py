@@ -468,3 +468,31 @@ def test_a_closed_pull_request_of_a_stopped_or_waiting_task_writes_nothing():
     w.as_("lead").request("PATCH", f"/repos/{W.REPO}/pulls/{pr}", {"state": "closed"})
     assert outcomes._end_attempt(SimpleNamespace(step=w.step(s)), n, pr) is False
     assert not any("kind=stop" in c for c in w.comments(n))
+
+
+def test_s1_the_working_label_stop_is_written_once_over_several_gate_runs():
+    """Delta review of #326: with the stop in effect (and the person's label put back on again), later gate
+    runs refuse with the stop's own reason and write no second stop, so a go-ahead still reads as after it."""
+    w = W.World()
+    s = T._settings()
+    n = T._started(w, s)
+    pr = w.agent_pr(n)
+    w.fake.tick(60)
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    w.label(n, names.LABEL_WORKING, by="lead")
+    w.fake.tick(30)
+    for i in range(2):
+        w.push(pr)
+        controller.judge(w.step(s), w.gate(pr, "failure")["id"])
+        w.fake.tick(60)
+        if i == 0:
+            w.label(n, names.LABEL_WORKING, by="lead")      # put on again after the stop took it off
+            w.fake.tick(30)
+    stops = [r for r in _facts(w, s, n).records if r.kind == "stop"]
+    assert [r.fields.get("reason") for r in stops] == [StopReason.WORKING_LABEL_NOT_HARNESS.value]
+    w.as_("lead").request("DELETE", f"/repos/{W.REPO}/issues/{n}/labels/{names.LABEL_WORKING}")
+    w.fake.tick(30)
+    T._relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes" and d["started_by"].startswith("retry:"), d
