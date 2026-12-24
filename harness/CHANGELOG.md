@@ -64,10 +64,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   passed PR-04 (git, dir and encoded scans all found nothing). The copy of such a file now gets a name
   dir mode reads (`deploy/settings_gz.txt`, mapped back to the file's own path; every other copy keeps
   its path), and a plain text tree file with such a name gets a copy too. Git mode reads every name (it
-  reads patches), so a plain text secret is found when a commit adds it.
+  reads patches), so a plain text secret is found when a commit adds it. The copy of a file whose name
+  is not plain ASCII is renamed too (Gitleaks lower-cases `İ` to `i`, so `settings.zİp` is an archive
+  name to it), a UTF-16 text file with such a name already in the tree gets a copy, and a very long or
+  clashing copy name is shortened instead of failing scan-prep. **Product teams**: files the dir scan
+  never read before (a text file named like an archive, `Directory.Build.targets`, `App.Browser.cs`,
+  the stored members of an uncompressed `.tar` or `.zip`) are read from this release, so an old secret
+  in one blocks the first pull request after the upgrade; the upgrade pre-check (step 1) lists them.
 - **The strict YAML reader fails closed without a crash** (review of #320, M1): `!!map` on a scalar or
   a list, nesting past the recursion limit and an integer over Python's digit limit are "not valid
-  YAML" in the guard and the loaders (before: a ValueError, TypeError or RecursionError, which stopped
+  YAML" in the guard and the loaders, `rollout.yml` and the other settings files and `release.yml`
+  included (before: a ValueError, TypeError or RecursionError, which stopped
   the guard with a crash, still a refusal). Android `dex`/`dey` files are in the sniff list (M2). A
   changed Python file saved with a UTF-8 byte order mark is no longer refused as not parsing (M3).
 - **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
@@ -333,7 +340,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    have no exception route. Look in each one for a password, key or connection string; rotate and remove
    it, or save the file as UTF-8. A line "file not scannable" names a file with a text or source name
    that holds NUL bytes and no text: the bump pull request can be green, but the first push run on the
-   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4).
+   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4). A line "was skipped by the Gitleaks dir scan before 4.0.0-beta.5" names
+   a file PR-04 reads for the first time: a text file whose name the dir scan skipped
+   (`Directory.Build.targets`, `App.Browser.cs`, text saved as `.gz` or `.zip`), a text file that starts like a
+   binary (`MZ_BUILD=1`), or an archive whose stored (uncompressed) `.tar` or `.zip` members are now read.
+   An old secret in one blocks the first pull request after the bump: check it the same way.
 2. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in
    `.harness/estate.yml` (beta.4 never read them, so deleting them first changes nothing). From beta.5
    they are refused: the nightly EST-07 is ERROR `configuration_error` until they are gone. No pull

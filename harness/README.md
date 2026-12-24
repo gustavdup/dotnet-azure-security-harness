@@ -410,8 +410,8 @@ changing the repo) does this in the scanner's own throwaway checkout:
   a file whose name dir mode skips gets a name it reads (`deploy/settings.gz` is copied as
   `deploy/settings_gz.txt`): Gitleaks dir mode does not read a file whose name holds `.zip`, `.gz`,
   `.tar`, `.7z`, `.rar`, `.bz2`, `.xz`, `.zst`, `.br`, `.lz4`, `.sz`, `.s2` or `.zz` anywhere (so also
-  `Directory.Build.targets` or `App.Browser.cs`), or ends in `.lz` or `.mz`, whatever it holds. Other
-  copies keep the file's path, so path-scoped rules read them as the file. No copy is skipped for its bytes or its
+  `Directory.Build.targets` or `App.Browser.cs`), or ends in `.lz` or `.mz`, whatever it holds (Gitleaks lower-cases `İ` to `i`; a copy of a file
+  whose name is not plain ASCII is renamed too). Other copies keep the file's path, so path-scoped rules read them as the file. No copy is skipped for its bytes or its
   name; the lines and the path reported are the file's own;
 - writes such a copy, too, of every plain text tree file that starts like a binary (`MZ`, `%PDF`,
   `%!`, `PK`, `BZh`, `CWS`, `FWS`, `{\rtf`, `dex`, a control byte, `ustar` at byte 257 and the other
