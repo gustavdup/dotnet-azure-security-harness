@@ -570,6 +570,17 @@ def switch_changed_at(client, repo: str):
     return ghfacts.parse_time(v.get("updated_at") or v.get("created_at"))
 
 
+def _runs(client, path: str, floor, pages: int = 10):
+    """The workflow runs created from `floor` on, newest first, page by page (client.request only)."""
+    for page in range(1, pages + 1):
+        data = client.request("GET", path, params={"created": f">={ghfacts.iso(floor)}", "per_page": 100,
+                                                   "page": page}) or {}
+        runs = (data.get("workflow_runs") or []) if isinstance(data, dict) else []
+        yield from runs
+        if len(runs) < 100:
+            return
+
+
 def last_on_run_end(client, repo: str, since, now):
     """When the newest self-improvement run that saw the switch on ended (B5): the latest end of a run
     of self-improve.yml or self-improve-pr.yml whose jobs ran (every job hangs off the switch, so a run
@@ -581,8 +592,7 @@ def last_on_run_end(client, repo: str, since, now):
     best = None
     for wf in SI_WORKFLOW_FILES + (SI_PR_WORKFLOW,):
         try:
-            for run in client.paginate(f"/repos/{repo}/actions/workflows/{wf}/runs",
-                                       {"created": f">={ghfacts.iso(floor)}"}, key="workflow_runs", max_pages=10):
+            for run in _runs(client, f"/repos/{repo}/actions/workflows/{wf}/runs", floor):
                 created = ghfacts.parse_time(run.get("created_at"))
                 if created is None or created < floor:
                     continue

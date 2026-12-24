@@ -198,13 +198,12 @@ class Runs:
         self.runs = runs
 
     def request(self, method, path, body=None, params=None, headers=None):
-        raise ghmod.GitHubError(403, "Resource not accessible by integration", path)
-
-    def paginate(self, path, params=None, key=None, max_pages=10):
+        if "/actions/workflows/" not in path:
+            raise ghmod.GitHubError(403, "Resource not accessible by integration", path)
         wf = path.rsplit("/", 2)[-2]
         if wf not in self.runs:
             raise ghmod.GitHubError(404, "Not Found", path)
-        yield from self.runs[wf]
+        return {"workflow_runs": self.runs[wf] if (params or {}).get("page", 1) == 1 else []}
 
 
 T = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
@@ -239,7 +238,9 @@ def test_a_run_in_progress_counts_as_ending_now_and_no_run_keeps_the_full_window
 def test_a_readable_variable_time_still_wins():
     class Both(Runs):
         def request(self, method, path, body=None, params=None, headers=None):
-            return {"value": "off", "updated_at": ghfacts.iso(T - timedelta(hours=3))}
+            if "/actions/variables/" in path:
+                return {"value": "off", "updated_at": ghfacts.iso(T - timedelta(hours=3))}
+            return super().request(method, path, body, params, headers)
     c = Both({"self-improve.yml": [_r(-1, -0.5)]})
     assert health.watch_since(c, W.REPO, T) == T - timedelta(hours=3)
 
