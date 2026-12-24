@@ -17,10 +17,12 @@ jobs:
 
   integrity-verdict:
     # The second required check: "Integrity verdict (base checked)" ("Branch integrity verdict (base checked)" into another base,
-    # "Draft integrity verdict (base checked)" when the gate's own answer is a draft one, as the `verdict` job). When
+    # "Draft integrity verdict (base checked)" when the gate's own answer is a draft one, as the `verdict` job, or
+    # the pull request is a draft: an agent's draft gets the full gate but light integrity checks, and
+    # a light run never reports a required name (review of #333, M2). When
     # the gate did not pass it FAILS ("not run: fix the gate first"); it is never skipped on a pull
     # request. On push it is skipped under a name no ruleset requires.
-    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft integrity verdict (base checked)' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}"
+    name: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || (startsWith(needs.harness.outputs.verdict, 'draft-') || github.event.pull_request.draft) && 'Draft integrity verdict (base checked)' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}"
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [harness, verdict, integrity]
     runs-on: ubuntu-24.04
@@ -33,8 +35,16 @@ jobs:
           GATE: ${{ needs.verdict.result }}
           RESULT: ${{ needs.integrity.outputs.result }}
           TABLE: ${{ needs.integrity.outputs.table }}
+          MODE: ${{ needs.integrity.outputs.mode }}
+          VERDICT: ${{ needs.harness.outputs.verdict }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           printf '%s\n' "$TABLE" >> "$GITHUB_STEP_SUMMARY"
           if [ "$GATE" != "success" ]; then echo "::error title=Integrity verdict::not run: fix the gate first"; exit 1; fi
+          # A required (not draft) name only from a run of the full integrity suite (review of #333, M2).
+          case "$VERDICT" in draft-*) PR_DRAFT=true ;; esac
+          if [ "$PR_DRAFT" != "true" ] && [ "$MODE" != "full" ]; then
+            echo "::error title=Integrity verdict::the integrity checks ran in mode ${MODE:-unknown}; this check needs the full suite"; exit 1
+          fi
           [ "$RESULT" = "pass" ] && { echo "integrity: pass"; exit 0; }
           echo "::error title=Integrity verdict::integrity: ${RESULT:-did not finish}"; exit 1

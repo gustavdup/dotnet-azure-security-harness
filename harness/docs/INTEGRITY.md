@@ -13,9 +13,13 @@ Each part has its own section below. Each section is written by the pull request
 
 | Check (shown as) | Workflow / job | Where | What it says |
 |---|---|---|---|
-| `Integrity verdict (base checked)` (`Branch integrity verdict (base checked)` into another branch, `Draft integrity verdict (base checked)` when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
+| `Integrity verdict (base checked)` (`Branch integrity verdict (base checked)` into another branch, `Draft integrity verdict (base checked)` on a draft pull request or when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
 | `Integrity files unchanged (base checked)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
 | `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
+
+A draft pull request always reports the draft name, an agent's draft too (it gets the full gate,
+but only the light integrity checks). The required names come only from a run of the full
+integrity suite: under a required name, a run that was not full fails.
 
 These names are reserved. No other job in any workflow may use them, or a name that contains one.
 WF-01, INT-WORKFLOW and the lock all refuse such a job, and the lock and INT-WORKFLOW fail a
