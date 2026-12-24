@@ -40,17 +40,17 @@ def org_routes(team_push=True, members=3, user_perm="write"):
         "orgs/acme/teams/sec": Response(200, {"id": 7}),
         "orgs/acme/teams/sec/repos/acme/app": Response(200, {"permissions": {"push": team_push}}),
         "orgs/acme/teams/sec/members?per_page=100": Response(200, [{"login": f"m{i}"} for i in range(members)]),
-        "users/lead": Response(200, {"id": 1}),
+        "users/lead": Response(200, {"id": 1, "type": "User"}),
         "repos/acme/app/collaborators/lead/permission": Response(200, {"permission": user_perm}),
-        "users/rel1": Response(200, {"id": 2}),
+        "users/rel1": Response(200, {"id": 2, "type": "User"}),
         "repos/acme/app/collaborators/rel1/permission": Response(200, {"permission": "admin"}),
-        "users/rel2": Response(200, {"id": 3}),
+        "users/rel2": Response(200, {"id": 3, "type": "User"}),
         "repos/acme/app/collaborators/rel2/permission": Response(200, {"permission": "maintain"}),
     }
 
 
 def answers(**over):
-    d = {"dev_lead": "lead", "security_owner": "@acme/sec", "required_approvals": 1,
+    d = {"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@acme/sec", "required_approvals": 1,
          "prod_reviewers": ["rel1", "@rel2"], "plan": "enterprise"}
     d.update(over)
     return I.from_mapping(d)
@@ -210,7 +210,7 @@ class WriteTests(unittest.TestCase):
             owners = (root / ".harness" / "owners.yml").read_text()
             self.assertIn('"[Security owner]": "@acme/sec"', owners)
             # Re-run replaces the block, keeps the lines outside it.
-            I.write_all(root, ".harness", TEMPLATE.read_text(), answers(dev_lead="rel1"), "private")
+            I.write_all(root, ".harness", TEMPLATE.read_text(), answers(dev_lead="rel1", code_owners=["rel1"]), "private")
             co2 = (root / ".github" / "CODEOWNERS").read_text()
             self.assertEqual(co2.count(I.BEGIN), 1)
             self.assertIn("/src/ @someone", co2)
@@ -242,7 +242,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             ans = root / "answers.toml"
-            ans.write_text('dev_lead = "lead"\nsecurity_owner = "@acme/sec"\nprod_reviewers = ["rel1", "rel2"]\n'
+            ans.write_text('dev_lead = "lead"\ncode_owners = ["lead"]\nsecurity_owner = "@acme/sec"\nprod_reviewers = ["rel1", "rel2"]\n'
                            'plan = "enterprise"\n')
             fake = Fake(org_routes())
             orig_runner, orig_plan = cli.GhRunner, cli.cmd_plan
@@ -340,7 +340,7 @@ class LocalSecretHookTests(unittest.TestCase):
 
     def _init(self, root: Path, *extra):
         ans = root / "answers.toml"
-        ans.write_text('dev_lead = "lead"\nsecurity_owner = "@acme/sec"\nplan = "enterprise"\n')
+        ans.write_text('dev_lead = "lead"\ncode_owners = ["lead"]\nsecurity_owner = "@acme/sec"\nplan = "enterprise"\n')
         fake = Fake(org_routes())
         orig_runner, orig_plan = cli.GhRunner, cli.cmd_plan
         cli.GhRunner = lambda allow_writes=False: fake

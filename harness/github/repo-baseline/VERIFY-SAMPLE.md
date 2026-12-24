@@ -48,6 +48,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -87,9 +88,20 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.non_fast_forward` | PASS | matches |
 | `ruleset.branch.deletion` | PASS | matches |
 | `ruleset.branch.required_linear_history` | PASS | matches |
+| `ruleset.review.exists` | PASS | id 104 |
+| `ruleset.review.target` | PASS | target=branch |
+| `ruleset.review.enforcement` | PASS | enforcement=active |
+| `ruleset.review.conditions` | PASS | include=['~DEFAULT_BRANCH'] exclude=[] |
+| `ruleset.review.bypass` | PASS | bypass [('User', 1001, 'pull_request')] |
+| `ruleset.review.pull_request` | PASS | matches |
 | `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
-| `ruleset.branch.floor.approvals` | PASS | 1 approval(s), code owner review, last push approval |
+| `ruleset.branch.floor.approvals` | NOT_CONFIGURED | single code owner dev-lead may bypass the review ruleset through a pull request (Q18; each use: ruleset.review.bypass_uses); 1 approval(s), code owner review and last push approval for everyone else. At hand-over: a second owner, then no bypass |
+| `ruleset.review.bypass_uses` | NOT_CONFIGURED | single code owner dev-lead: 1 bypass(es) in the last month: dev-lead 2026-12-10 3f2a9c1 |
+| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict, Pin not older than the base |
 | `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml, the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml, self-improve.yml, self-improve-ignores.yml, flaky-tests.yml, app.yml, guard.yml, owners.yml, updates.yml, estate.yml, stack-manifest.yml, baselines/checkov.baseline.json, baselines/semgrep.baseline.json) and the agent-locked paths (AGENTS.md, CLAUDE.md, **/.claude/, .gitattributes, .gitmodules, action.yml, action.yaml, .gitleaksignore, .semgrepignore, .trivyignore) have code owners |
+| `code_owners.recorded` | PASS | owners dev-lead; one owner, fallback owner_bypass_review_ruleset |
+| `codeowners.agents` | PASS | .github/CODEOWNERS: no agent or bot is a code owner |
+| `codeowners.integrity_block` | PASS | .github/CODEOWNERS: the integrity block is last and names dev-lead |
 | `ruleset.branch.code_scanning` | SKIPPED | not required: Code Security is not available (private repo without tier = "ghas"); a required CodeQL result would never arrive and would block every merge |
 | `ruleset.tag.exists` | PASS | id 102 |
 | `ruleset.tag.target` | PASS | target=tag |
@@ -129,7 +141,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=PASS PASSED=93 TOTAL=93 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
+STATUS=PASS PASSED=103 TOTAL=103 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=6 exit=0
 
 ## Run 2: drift
 
@@ -164,6 +176,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -203,9 +216,20 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.non_fast_forward` | PASS | matches |
 | `ruleset.branch.deletion` | PASS | matches |
 | `ruleset.branch.required_linear_history` | PASS | matches |
+| `ruleset.review.exists` | PASS | id 104 |
+| `ruleset.review.target` | PASS | target=branch |
+| `ruleset.review.enforcement` | PASS | enforcement=active |
+| `ruleset.review.conditions` | PASS | include=['~DEFAULT_BRANCH'] exclude=[] |
+| `ruleset.review.bypass` | FAIL | bypass [('RepositoryRole', 5, 'always'), ('User', 1001, 'pull_request')] (want [('User', 1001, 'pull_request')]) |
+| `ruleset.review.pull_request` | PASS | matches |
 | `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
-| `ruleset.branch.floor.approvals` | PASS | 1 approval(s), code owner review, last push approval |
+| `ruleset.branch.floor.approvals` | FAIL | the review ruleset has bypass actor(s) [('RepositoryRole', 5, 'always'), ('User', 1001, 'pull_request')]: only the single recorded code owner, through a pull request, may bypass it (single_owner_fallback owner_bypass_review_ruleset); with two or more owners nobody |
+| `ruleset.review.bypass_uses` | NOT_CONFIGURED | single code owner dev-lead: 1 bypass(es) in the last month: dev-lead 2026-12-10 3f2a9c1 |
+| `ruleset.branch.integrity_checks` | PASS | required: Integrity verdict, Pin not older than the base |
 | `codeowners.floor` | FAIL | .github/CODEOWNERS: GitHub reports 1 error(s) and ignores those owners (line 3: Unknown owner '/.github/ @example-owner/former-team') |
+| `code_owners.recorded` | PASS | owners dev-lead; one owner, fallback owner_bypass_review_ruleset |
+| `codeowners.agents` | PASS | .github/CODEOWNERS: no agent or bot is a code owner |
+| `codeowners.integrity_block` | PASS | .github/CODEOWNERS: the integrity block is last and names dev-lead |
 | `ruleset.branch.code_scanning` | SKIPPED | not required: Code Security is not available (private repo without tier = "ghas"); a required CodeQL result would never arrive and would block every merge |
 | `ruleset.tag.exists` | PASS | id 102 |
 | `ruleset.tag.target` | PASS | target=tag |
@@ -245,7 +269,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=FAIL PASSED=84 TOTAL=93 FAIL=9 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
+STATUS=FAIL PASSED=93 TOTAL=104 FAIL=11 ERROR=0 SKIPPED=6 NOT_CONFIGURED=5 exit=1
 
 ## Run 3: a token without admin rights
 
@@ -280,6 +304,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-pin-rollback` | PASS | exists |
 | `labels.harness-si` | PASS | exists |
 | `labels.si:dependency-fix` | PASS | exists |
 | `labels.si:missing-test` | PASS | exists |
@@ -310,7 +335,11 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `security.code_scanning` | SKIPPED | tier=free: Code Security (CodeQL code scanning) is a paid add-on for private repos. Semgrep CE in CI covers static analysis until it is bought. |
 | `security.private_vulnerability_reporting` | SKIPPED | not applicable: private vulnerability reporting is offered for public repos only. On a private repo, outside reporters cannot see it anyway. # VERIFY |
 | `ruleset.branch` | ERROR | rulesets list: HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
+| `ruleset.review` | ERROR | rulesets list: HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `ruleset.tag` | ERROR | rulesets list: HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
+| `code_owners.recorded` | PASS | owners dev-lead; one owner, fallback owner_bypass_review_ruleset |
+| `codeowners.integrity_block` | ERROR | .github/CODEOWNERS: HTTP 403: the token cannot read this; give it the fine-grained permission 'Contents: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
+| `codeowners.agents` | ERROR | .github/CODEOWNERS: HTTP 403: the token cannot read this; give it the fine-grained permission 'Contents: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `env.dev.exists` | PASS | present |
 | `env.dev.deployment_branches` | PASS | branch:main |
 | `env.prod.exists` | PASS | present |
@@ -334,4 +363,4 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=ERROR PASSED=54 TOTAL=66 FAIL=0 ERROR=12 SKIPPED=5 NOT_CONFIGURED=5 exit=2
+STATUS=ERROR PASSED=56 TOTAL=71 FAIL=0 ERROR=15 SKIPPED=5 NOT_CONFIGURED=5 exit=2

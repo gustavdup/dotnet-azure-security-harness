@@ -9,12 +9,16 @@ Asks (or reads from an answers file with --config FILE --yes):
   prod reviewers                   users or teams for the prod environment (private repo: Enterprise)
   prevent self-review              the person who started a deploy cannot approve it
   tier, plan                       what the account has bought
+  code owners (4.0.0-beta.5)       GitHub user logins, at least 1, never a bot or agent; with one owner, the
+                                   fallback: the owner's bypass of the review ruleset only, or a second reviewer
 
 Checks every user and team exists and has write access to the repo (read-only calls), then writes:
   <settings>/baseline.toml         from the shipped baseline.toml, with these values
   <settings>/owners.yml            role -> owner, used for the owner column of every check
   .github/CODEOWNERS               one marked block for .github/, the build files and the settings
-                                   (replaced on re-run; lines outside it are kept)
+                                   (replaced on re-run; lines outside it are kept), and at the very end the
+                                   generated integrity block (owners.py): the code owners of the integrity and
+                                   settings paths
   <settings>/rollout.yml, alert-routes.yml   role placeholders replaced, when those files exist
 Then prints the plan (dry run). With --apply it runs `plan --apply` (typed confirmation, or --yes).
 """
@@ -28,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config as C
+from . import owners as O
 from . import selfimprove as SI
 
 ROLE_DEV, ROLE_SEC, ROLE_NET = "[Dev lead]", "[Security owner]", "[Network owner]"
@@ -55,6 +60,10 @@ class Answers:
     plan: str = "team"
     test_repo: bool = False
     gate_branches: str = "main"
+    # 4.0.0-beta.5 (B5E): the code owners of the integrity and settings paths (user logins), and with one owner the
+    # fallback (config.FALLBACK_BYPASS or "second_reviewer:<login>"; empty: the bypass).
+    code_owners: list = field(default_factory=list)
+    single_owner_fallback: str = ""
 
     @property
     def network(self) -> str:
@@ -81,6 +90,8 @@ def from_mapping(d: dict) -> Answers:
         raise InitError(f"answers: unknown keys {sorted(unknown)}")
     if not d.get("dev_lead") or not d.get("security_owner"):
         raise InitError("answers: dev_lead and security_owner are required")
+    if not d.get("code_owners"):
+        raise InitError("answers: code_owners is required (GitHub user logins, at least 1, never a bot or agent)")
     a = Answers(**{k: v for k, v in d.items() if k in known})
     return validate(a)
 
@@ -110,6 +121,7 @@ def validate(a: Answers) -> Answers:
     if not a.require_last_push_approval and not a.test_repo:
         raise InitError("require_last_push_approval = false is below the baseline floor (a change pushed after the "
                         "approval merges unreviewed); only allowed with test_repo = true")
+    validate_code_owners(a)
     if len(a.prod_reviewers) > C.MAX_ENV_REVIEWERS:
         raise InitError(f"at most {C.MAX_ENV_REVIEWERS} prod reviewers (GitHub limit)")
     if not a.prod_reviewers:
@@ -120,6 +132,78 @@ def validate(a: Answers) -> Answers:
         raise InitError("prevent_self_review with a single prod reviewer: that person could never deploy their own "
                         "change. List two people, a team, or set prevent_self_review = false")
     return a
+
+
+def validate_code_owners(a: Answers) -> None:
+    """Shape rules for the code owners (no network): user logins, no duplicates, never a bot or agent, at least 1;
+    the fallback only with one owner."""
+    raw = a.code_owners
+    if isinstance(raw, str):
+        raw = [x for x in re.split(r"[\s,]+", raw) if x]
+    if not isinstance(raw, list) or not raw:
+        raise InitError("code owners: at least one GitHub login")
+    out: list[str] = []
+    for x in raw:
+        n = C.norm_login(x)
+        if not C.LOGIN_RE.match(n):
+            raise InitError(f"code owner {x!r} is not a GitHub user login (no teams: CODEOWNERS review must come from a "
+                            "person)")
+        if C.is_agent_login(n):
+            raise InitError(f"code owner {x!r} is a bot or agent: an agent is never a code owner")
+        if n not in out:
+            out.append(n)
+    a.code_owners = out
+    fb = str(a.single_owner_fallback or "").strip()
+    if len(out) == 1:
+        fb = fb or C.FALLBACK_BYPASS
+        if fb != C.FALLBACK_BYPASS:
+            if not fb.startswith(C.FALLBACK_SECOND):
+                fb = C.FALLBACK_SECOND + fb   # a bare login: the second reviewer
+            sr = C.norm_login(fb[len(C.FALLBACK_SECOND):])
+            if not C.LOGIN_RE.match(sr) or C.is_agent_login(sr):
+                raise InitError(f"second reviewer {sr!r}: a person's GitHub login")
+            if sr in out:
+                raise InitError("the second reviewer must not be the code owner")
+            fb = C.FALLBACK_SECOND + sr
+    elif fb:
+        raise InitError("single_owner_fallback is for one code owner only; with two or more there is no bypass")
+    a.single_owner_fallback = fb
+
+
+def agent_variable_logins(runner, owner_name: str, repo: str) -> list[str]:
+    """HARNESS_AGENT_LOGINS and HARNESS_SI_WRITER_LOGINS of the repo (absent: none)."""
+    out: list[str] = []
+    for name in (SI.names.VAR_AGENT_LOGINS, SI.names.VAR_WRITER_LOGINS):
+        r = runner.get(f"repos/{owner_name}/{repo}/actions/variables/{name}")
+        if r.ok and isinstance(r.data, dict):
+            out += [x.strip() for x in str(r.data.get("value") or "").split(",") if x.strip()]
+    return out
+
+
+def check_code_owners(runner, owner_name: str, repo: str, a: Answers) -> list[str]:
+    """Each code owner (and the second reviewer): GET users/{login} is a User, not an agent login of the repo, with
+    write access (else their review does not count)."""
+    errors: list[str] = []
+    agents = agent_variable_logins(runner, owner_name, repo)
+    who = list(a.code_owners)
+    if a.single_owner_fallback.startswith(C.FALLBACK_SECOND):
+        who.append(a.single_owner_fallback[len(C.FALLBACK_SECOND):])
+    for login in who:
+        u = runner.get(f"users/{login}")
+        if not u.ok or not isinstance(u.data, dict):
+            errors.append(f"code owner {login}: user not found (HTTP {u.status})")
+            continue
+        if u.data.get("type") != "User":
+            errors.append(f"code owner {login}: a {u.data.get('type') or 'non-user'} account, not a person")
+            continue
+        if C.is_agent_login(login, agents):
+            errors.append(f"code owner {login}: listed as an agent (HARNESS_AGENT_LOGINS or HARNESS_SI_WRITER_LOGINS)")
+            continue
+        p = runner.get(f"repos/{owner_name}/{repo}/collaborators/{login}/permission")
+        perm = str((p.data or {}).get("permission", "")) if p.ok else ""
+        if perm not in WRITE_PERMS:
+            errors.append(f"code owner {login}: needs write access to {owner_name}/{repo} (has {perm or 'none'})")
+    return errors
 
 
 # --------------------------------------------------------------------------- lookups (read only)
@@ -167,6 +251,11 @@ def check_owners(runner, owner_name: str, repo: str, a: Answers) -> tuple[list[s
         if who and not is_team(who[1:]) and a.require_code_owner_review and not a.test_repo:
             warnings.append(f"{role} {who} is one person: with code owner review on, their own changes to the "
                             "files they own need a second owner. A team of two or more is safer")
+    errors += check_code_owners(runner, owner_name, repo, a)
+    if len(a.code_owners) == 1 and a.single_owner_fallback == C.FALLBACK_BYPASS:
+        warnings.append(f"one code owner ({a.code_owners[0]}): GitHub does not let an owner approve their own pull "
+                        "request, so the plan gives that owner a bypass of the review ruleset only (each use listed by "
+                        "verify). At hand-over: add a second owner (repo-baseline code-owners); the bypass goes")
     vis = str(m.get("visibility") or "private")
     if a.prod_reviewers and vis != "public" and a.plan != "enterprise":
         warnings.append("prod reviewers on a private repo need GitHub Enterprise; on other plans GitHub ignores them")
@@ -204,6 +293,57 @@ def set_key(text: str, section: str, key: str, value, mark: str = "") -> str:
             lines[i:end + 1] = [f"{key} = {_toml_value(value)}" + (f"  # {mark}" if mark else "")]
             return "\n".join(lines)
     raise InitError(f"baseline template has no {section + '.' if section else ''}{key}")
+
+
+def upsert_key(text: str, section: str, key: str, value) -> str:
+    """set_key, but a missing key is added at the end of its table and a missing table at the end of the file.
+    Every other line is kept (design-for-upstream rule 7: a seed file is never rebuilt wholesale)."""
+    try:
+        return set_key(text, section, key, value)
+    except InitError:
+        pass
+    line = f"{key} = {_toml_value(value)}"
+    lines = text.rstrip("\n").split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == f"[{section}]"), None)
+    if start is None:
+        return "\n".join(lines + ["", f"[{section}]", line]) + "\n"
+    end = start + 1
+    while end < len(lines) and not (lines[end].strip().startswith("[") and "=" not in lines[end]):
+        end += 1
+    while end - 1 > start and not lines[end - 1].strip():
+        end -= 1
+    lines[end:end] = [line]
+    return "\n".join(lines) + "\n"
+
+
+def set_code_owners(repo_root: Path, settings_rel: str, owners, fallback: str = "") -> list[Path]:
+    """`repo-baseline code-owners` (the upgrade step, review MF-3): add or update only [code_owners] in the existing
+    <settings>/baseline.toml and only the generated block in .github/CODEOWNERS. Nothing else is touched."""
+    settings_rel = settings_rel.strip("/") or ".harness"
+    bfile = repo_root / settings_rel / "baseline.toml"
+    if not bfile.is_file():
+        raise InitError(f"{bfile} does not exist: run repo-baseline init first")
+    a = Answers(dev_lead="@x", security_owner="@x", code_owners=owners, single_owner_fallback=fallback)
+    validate_code_owners(a)
+    old = bfile.read_text(encoding="utf-8")
+    t = upsert_key(old, "code_owners", "owners", list(a.code_owners))
+    t = upsert_key(t, "code_owners", "single_owner_fallback", a.single_owner_fallback)
+    try:
+        cfg = C.parse_config(tomllib.loads(t))
+    except (C.ConfigError, tomllib.TOMLDecodeError) as exc:
+        raise InitError(f"the updated baseline would not load: {exc}") from None
+    out = []
+    if t != old:
+        bfile.write_text(t, encoding="utf-8")
+        out.append(bfile)
+    co = repo_root / ".github" / "CODEOWNERS"
+    co_old = co.read_text(encoding="utf-8") if co.exists() else ""
+    co_new = O.merge(co_old, O.integrity_block(cfg))
+    if co_new != co_old:
+        co.parent.mkdir(parents=True, exist_ok=True)
+        co.write_text(co_new, encoding="utf-8")
+        out.append(co)
+    return out
 
 
 def harness_pattern(source: str) -> str:
@@ -249,6 +389,8 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
     owners = sorted({a.dev_lead, a.security_owner})
     t = set_key(t, "codeowners", "owners", owners, mark)
+    t = set_key(t, "code_owners", "owners", list(a.code_owners))
+    t = set_key(t, "code_owners", "single_owner_fallback", a.single_owner_fallback)
     t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, *HOOK_PATTERNS, f"/{settings_rel}/",
                                            *(p for p, _ in SI.AGENT_LOCKED_PATTERNS)])
     if harness_source:
@@ -264,7 +406,7 @@ def owners_yml(a: Answers, existing: str = "") -> str:
     """owners.yml with the three roles. Every other top-level block of an existing file (routes:, read by
     self-improvement routing) is kept as it was, so re-running init never drops it."""
     return "\n".join([
-        "# Who owns what in this repo. Written by repo-baseline init; re-run init to change it.",
+        "# Who owns what in this repo. Written by repo-baseline init (init --rebuild writes it again).",
         "# The harness shows these in place of the role names in checks, gates and alert routes.",
         "version: 1",
         "owners:",
@@ -473,7 +615,9 @@ def merge_codeowners(existing: str, block: str) -> str:
 
 def lines_after_block(existing: str) -> list[str]:
     """Owner lines after the harness block. CODEOWNERS uses the last matching line, so these can
-    override the block's owners."""
+    override the block's owners. The generated integrity block (always last) is not counted."""
+    pre, _blk, post = O.split(existing)
+    existing = pre + post
     if END not in existing:
         return []
     return [ln for ln in existing.split(END, 1)[1].splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
@@ -508,8 +652,10 @@ def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, vis
     if after:
         print(f"WARNING: {co} has {len(after)} owner line(s) after the harness block; later lines win in "
               f"CODEOWNERS, so they can override it: {'; '.join(after[:5])}", file=sys.stderr)
-    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow, sec_tests)),
-                  encoding="utf-8")
+    merged = merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow, sec_tests))
+    # 4.0.0-beta.5 (B5E): the generated integrity block, always last (later lines win).
+    merged = O.merge(merged, O.integrity_block(C.parse_config(tomllib.loads(bt))))
+    co.write_text(merged, encoding="utf-8")
     out.append(co)
     for name in ("rollout.yml", "alert-routes.yml"):
         f = settings / name
@@ -549,7 +695,17 @@ def ask(inp=input) -> Answers:
     test = _yes("Is this a TEST repo (allows 0 approvals; marks values # TEST REPO)", False, inp)
     gate = _ask("The light check (secrets etc.) runs on every pull request. Which branches also get the full gate? "
                 "(default: main)", "main", inp)
-    return validate(Answers(dev, sec, net, appr, cor, lpa, prod, psr, tier, plan, test, gate))
+    first = dev[1:] if dev.startswith("@") and "/" not in dev else (dev if "/" not in dev else "")
+    owners = [x for x in re.split(r"[\s,]+", _ask("Code owners (GitHub logins, at least 1; they own the integrity and "
+                                                  "settings paths; never a bot or agent)", first, inp)) if x]
+    fallback = ""
+    if len(owners) == 1:
+        print("One code owner: GitHub does not let an owner approve their own pull request. Choose a fallback:")
+        print(f"  bypass  the owner alone may bypass the review ruleset (never the required checks), each use listed")
+        print("  <login> a second reviewer, named on the integrity paths too (no bypass)")
+        v = _ask("Fallback", "bypass", inp)
+        fallback = C.FALLBACK_BYPASS if v.strip().lower() == "bypass" else v
+    return validate(Answers(dev, sec, net, appr, cor, lpa, prod, psr, tier, plan, test, gate, owners, fallback))
 
 
 def load_answers(path: Path) -> Answers:
@@ -572,6 +728,8 @@ def summary(a: Answers) -> str:
         f"  tier / plan         {a.tier} / {a.plan}",
         f"  test repo           {a.test_repo}",
         f"  full gate branches  {a.gate_branches} (and the default branch; the light check on every pull request)",
+        f"  code owners         {' '.join(a.code_owners)}" + (f" (one owner: {a.single_owner_fallback})"
+                                                              if a.single_owner_fallback else ""),
     ])
 
 
@@ -639,9 +797,16 @@ def set_caller_branches(repo_root: Path, branch: str) -> tuple[list[Path], list[
 
 
 def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path: Path, runner,
-        answers: Answers | None, yes: bool, inp=input, harness_source: str = "") -> tuple[int, Path | None]:
+        answers: Answers | None, yes: bool, inp=input, harness_source: str = "",
+        rebuild: bool = False) -> tuple[int, Path | None]:
     """Returns (exit code, path of the written baseline.toml or None)."""
     settings_rel = settings_rel.strip("/") or ".harness"
+    existing = repo_root / settings_rel / "baseline.toml"
+    if existing.is_file() and not rebuild:
+        # Design-for-upstream rule 7 (review MF-3): the team's baseline.toml is never rebuilt wholesale by default.
+        raise InitError(f"{existing} exists: init would rebuild it from the template and drop your other edits. To "
+                        "add the code owners only, run: repo-baseline code-owners --owners LOGIN[,LOGIN] (the upgrade "
+                        "step). To start again from the template on purpose, pass --rebuild")
     if answers is None:
         if not sys.stdin.isatty():
             raise InitError("no terminal: pass --config ANSWERS.toml --yes")
@@ -672,7 +837,7 @@ def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path
             print(f"wrote {p} (branches: [{branch}], the default branch)")
         if missing:
             print(f"default branch: {branch}. When you copy {', '.join(missing)} from harness/templates/caller/, set "
-                  f"its `branches: [main]` lines to [{branch}] (or run init again after copying).")
+                  f"its `branches: [main]` lines to [{branch}].")
     else:
         print("WARNING: could not read the default branch; check the callers' `branches:` lines by hand.")
     return 0, repo_root / settings_rel / "baseline.toml"

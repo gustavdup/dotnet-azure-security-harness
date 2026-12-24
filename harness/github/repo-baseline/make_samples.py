@@ -25,6 +25,7 @@ sys.path.insert(0, str(HERE))
 from repobaseline import cli  # noqa: E402
 from repobaseline import config as C  # noqa: E402
 from repobaseline import generate as G  # noqa: E402
+from repobaseline import owners as O  # noqa: E402
 from repobaseline import payloads as P  # noqa: E402
 from repobaseline import verify as V  # noqa: E402
 from repobaseline.gh import Response  # noqa: E402
@@ -32,7 +33,7 @@ from repobaseline.gh import Response  # noqa: E402
 REPO = "example-owner/example-repo"
 NOW = _real_dt.datetime(2026, 12, 16, 3, 0, tzinfo=_real_dt.timezone.utc)
 PLACEHOLDERS = {"CHANGE-ME-dev-lead": "dev-lead", "CHANGE-ME-developer-2": "developer-2",
-                "@CHANGE-ME-org/security-owners": "@example-owner/security-owners"}
+                "@CHANGE-ME-org/security-owners": "@example-owner/security-owners", "CHANGE-ME-owner": "dev-lead"}
 
 DRY_HEAD = """# Dry-run sample
 
@@ -92,9 +93,15 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
     b = f"repos/{REPO}"
     ctx = P.Context(*REPO.split("/"), "private", cfg["plan"], cfg["tier"], "main", owner_is_org=True,
                     resolved=True, admin=True)
+    # 4.0.0-beta.5 (B5E): the integrity callers are on the default branch; one code owner (dev-lead) with the
+    # bypass of the review ruleset, used once this month.
+    ctx.integrity_ready = {c: True for c, _wf, _n in C.integrity_checks(cfg)}
+    ctx.user_ids["dev-lead"] = 1001
     branch, tag, creation = P.branch_ruleset_payload(cfg, ctx), P.tag_ruleset_payload(cfg), P.tag_creation_ruleset_payload(cfg)
+    review = P.review_ruleset_payload(cfg, ctx)
     listing = [{"id": 101, "name": branch["name"], "source_type": "Repository"},
-               {"id": 102, "name": tag["name"], "source_type": "Repository"}]
+               {"id": 102, "name": tag["name"], "source_type": "Repository"},
+               {"id": 104, "name": review["name"], "source_type": "Repository"}]
     r: dict[str, Response] = {
         b: Response(200, {"permissions": {"admin": True}, "visibility": "private", "default_branch": "main",
                           "owner": {"type": "Organization", "login": "example-owner"},
@@ -105,13 +112,19 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
         "orgs/example-owner": Response(200, {"login": "example-owner", "two_factor_requirement_enabled": True}),
         f"{b}/rulesets/101": Response(200, copy.deepcopy(branch)),
         f"{b}/rulesets/102": Response(200, copy.deepcopy(tag)),
+        f"{b}/rulesets/104": Response(200, copy.deepcopy(review)),
+        "users/dev-lead": Response(200, {"login": "dev-lead", "id": 1001, "type": "User"}),
+        f"{b}/rulesets/rule-suites?ref=refs/heads/main&time_period=month&rule_suite_result=bypass&per_page=100":
+            Response(200, [{"id": 7, "actor_name": "dev-lead", "pushed_at": "2026-12-10T09:12:00Z",
+                            "after_sha": "3f2a9c1d0e", "result": "bypass"}]),
         f"{b}/actions/permissions": Response(200, {"enabled": True, "allowed_actions": cfg["actions"]["allowed_actions"],
                                                    "sha_pinning_required": cfg["actions"]["sha_pinning_required"]}),
         f"{b}/actions/permissions/selected-actions": Response(200, P.selected_actions_payload(cfg)),
         f"{b}/actions/permissions/workflow": Response(200, P.workflow_permissions_payload(cfg)),
         f"{b}/actions/oidc/customization/sub": Response(200, {"use_default": True}),
         f"{b}/labels?per_page=100": Response(200, [{"name": x["name"]} for x in cfg["labels"]["required"]]),
-        f"{b}/contents/.github/CODEOWNERS?ref=main": Response(200, codeowners_body(G.codeowners(cfg))),
+        f"{b}/contents/.github/CODEOWNERS?ref=main": Response(200, codeowners_body(
+            O.merge(G.codeowners(cfg), O.integrity_block(cfg)))),
         f"{b}/contents/.githooks/pre-commit?ref=main": Response(200, {"name": "pre-commit", "type": "file"}),
         f"{b}/codeowners/errors?ref=main": Response(200, {"errors": []}),
         f"{b}/collaborators?permission=push&per_page=100": Response(200, [
@@ -121,6 +134,8 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
         f"{b}/actions/secrets?per_page=100": Response(200, {"total_count": 1, "secrets": [{"name": "SOME_DEPLOY_KEY"}]}),
         f"{b}/actions/organization-secrets?per_page=100": Response(200, {"total_count": 0, "secrets": []}),
     }
+    for check, wf, needle in C.integrity_checks(cfg):
+        r[f"{b}/contents/{wf}?ref=main"] = Response(200, codeowners_body(f"jobs:\n  {needle}\n    name: {check}\n"))
     if creation:
         listing.append({"id": 103, "name": creation["name"], "source_type": "Repository"})
         r[f"{b}/rulesets/103"] = Response(200, copy.deepcopy(creation))
@@ -151,6 +166,7 @@ def drifted_routes(cfg: dict) -> dict[str, Response]:
     b = f"repos/{REPO}"
     r[f"{b}/rulesets/102"].data["bypass_actors"] = [dict(P.ADMIN_BYPASS)]
     r[f"{b}/rulesets/103"].data["target"] = "branch"
+    r[f"{b}/rulesets/104"].data["bypass_actors"].append(dict(P.ADMIN_BYPASS))
     r[b].data["allow_auto_merge"] = True
     r[f"{b}/codeowners/errors?ref=main"] = Response(200, {"errors": [
         {"line": 3, "column": 1, "kind": "Unknown owner", "source": "/.github/ @example-owner/former-team",

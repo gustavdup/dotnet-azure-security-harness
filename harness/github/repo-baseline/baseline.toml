@@ -135,6 +135,9 @@ require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
 # "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
+# 4.0.0-beta.5: plan adds "Integrity verdict" (the caller pr-gate.yml's integrity-verdict job) and "Pin not older
+# than the base" (the caller pin-check.yml) on its own, each only once its workflow is on the default branch
+# (a required check that nothing reports blocks every merge). Do not list them here.
 required_status_checks = ["Final verdict"]
 # The app the required checks must come from: 15368 is GitHub Actions. Without it any other app
 # could report "Final verdict". A workflow job's own token still can (it is this app): WF-01 and
@@ -162,6 +165,11 @@ require_code_scanning = "auto"
 # No bypass list. Admins follow the same rules. For three people there is no
 # separate break-glass role; an admin can switch the ruleset to "evaluate" in
 # an emergency, and verify reports that as drift the next night.
+# 4.0.0-beta.5: two rulesets on the default branch. This one (R-verdicts) holds the required checks, force push,
+# deletion and "pull request required", with no bypass ever. The review ruleset (R-review, review_name) holds the
+# approvals, code owner review and last push approval above; with one code owner it is the only ruleset that may
+# have a bypass ([code_owners] single_owner_fallback), because a bypass covers a whole ruleset.
+review_name = "baseline-code-owner-review"
 
 [tag_ruleset]
 # Two rulesets (3.3.0): a bypass actor covers every rule of its ruleset, so update and deletion
@@ -317,6 +325,18 @@ paths = [
   ".semgrepignore",
   ".trivyignore",
 ]
+
+[code_owners]
+# 4.0.0-beta.5: who owns the integrity and settings paths. repo-baseline init asks (GitHub user logins, at least
+# 1, never a bot or agent) and writes the generated block at the end of CODEOWNERS (the settings folder, this
+# file, .github/workflows/, .github/CODEOWNERS; in the harness repo also the Integrity lock's paths). verify
+# (GH-BASELINE) checks the block, these owners, the required checks and the bypass actors. Changing the owners is a
+# person's pull request with a code owner's review.
+owners = ["CHANGE-ME-owner"]
+# 1 owner: GitHub does not let an owner approve their own pull request. Fallback (Q18): a bypass
+# for the single owner on the review ruleset only, each use listed. At hand-over: add a second
+# owner and remove the bypass.
+single_owner_fallback = "owner_bypass_review_ruleset"   # or "second_reviewer:<login>"
 
 # .github/dependabot.yml comes from harness/templates/dependabot/dependabot.yml and follows
 # <settings>/updates.yml (WF-01 checks). A [dependabot] section here is refused (removed in 3.2.0).
