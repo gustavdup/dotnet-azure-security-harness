@@ -49,6 +49,8 @@ RULES = (
     "scope_narrowed", "name_redefined",
     # 4.0.0 beta.4 (D14): agent-added.yml, the warn windows of what an agent adds
     "window_added", "window_changed",
+    # 4.0.0 beta.5 (FR12-1): what changes which tests the compiler or the runner sees, without a skip word
+    "test_alias_added", "conditional_added", "test_attribute_changed", "test_build_changed",
 )
 
 # ---------------------------------------------------------------- reading
@@ -262,6 +264,12 @@ def _rule_registry(rel, base, head, out):
         for flag in ("optional", "planned"):
             if hc.get(flag) and not c.get(flag):
                 out.append(Weakening("registry_check_optional", rel, f"{cid}: {flag}: true"))
+        # Recheck of #325 (M1): requires, events and job decide where and when a check is expected at all
+        # (requires: central takes it out of every product repo's verdict, events: [push] off every pull
+        # request). Any change to them on an existing check is a person's change.
+        for key in ("requires", "events", "job"):
+            if c.get(key) != hc.get(key):
+                out.append(Weakening("registry_check_optional", rel, f"{cid}: {key} changed ({c.get(key)!r} to {hc.get(key)!r})"))
         if h[cid][0] != wf:
             out.append(Weakening("registry_check_removed", rel, f"{cid}: moved from {wf} to {h[cid][0]}"))
 
@@ -634,24 +642,159 @@ def _rule_plants(rel, base, head, out):
 
 _TEST_EXT = (".py", ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".csproj", ".fsproj",
              ".vbproj", ".json", ".ini", ".cfg", ".toml")
+# The .NET test attributes (xUnit, NUnit, MSTest), by the name a test carries. FR12-1: a qualifier is
+# allowed ([Xunit.Fact], [global::Xunit.Fact]) and counted, so a test is a test however it is written.
+_NET_TEST_ATTRS = r"(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|InlineData|DataRow)"
+_NET_TEST_ATTR = re.compile(r"\[\s*<?\s*(?:global\s*::\s*)?((?:[A-Za-z_]\w*\s*\.\s*)*)" + _NET_TEST_ATTRS + r"(?:Attribute)?\b")
 _TEST_COUNT = (
     re.compile(r"^\s*(?:async\s+)?def\s+test", re.M),                       # pytest / unittest
-    re.compile(r"\[\s*(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod|InlineData|DataRow)\b"),   # .NET
+    _NET_TEST_ATTR,                                                         # .NET
     re.compile(r"(?<![\w.])(?:it|test)\s*\("),                              # jest / mocha / vitest
     re.compile(r"^\s*func\s+Test\w*\s*\(", re.M),                           # go
 )
 _SKIP = (
-    re.compile(r"pytest\.mark\.(?:skip|skipif|xfail)|pytest\.(?:skip|xfail)\s*\(|unittest\.skip|\bskipTest\s*\(|"
+    re.compile(r"\b\w+\s*\.\s*mark\s*\.\s*(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|unittest\.skip|\bskipTest\s*\(|"
                r"collect_ignore|--ignore\b|--deselect\b|-k\s*[\"']?not\b"),
     re.compile(r"\bSkip\s*=|\[\s*(?:Ignore|Explicit)\b|<\s*Compile\s+Remove\b|<\s*IsTestProject\s*>\s*false", re.I),
     re.compile(r"\b(?:it|test|describe)\s*\.\s*(?:skip|only|todo)\b|(?<![\w.])x(?:it|test|describe)\s*\(|"
                r"(?<![\w.])f(?:it|describe)\s*\("),
     re.compile(r"\bt\.Skip(?:Now|f)?\s*\("),
+    # FR12-1: the forms the words above miss. Python: a module-wide pytestmark (also from `from pytest
+    # import mark`), importorskip, SkipTest raised anywhere, __test__ = False, expectedFailure. .NET: a
+    # [Skip...] attribute, Skippable tests, xUnit v3 SkipUnless/SkipWhen, Assert.Skip/Ignore/Inconclusive.
+    re.compile(r"\bpytestmark\b|\bimportorskip\b|\bSkipTest\b|(?<![\w.])mark\s*\.\s*(?:skip|skipif|xfail)\b|"
+               r"\b__test__\s*=|\bexpectedFailure\b|"
+               r"\bparametrize\s*\(\s*[^,()]+,\s*(?:\[\s*\]|\(\s*\)|set\s*\(\s*\)|\{\s*\})"),   # an empty parameter list
+    re.compile(r"\[\s*(?:[A-Za-z_]\w*\s*\.\s*)*Skip\w*|\bSkippable(?:Fact|Theory)\b|\bSkip(?:Unless|When|Type|Exceptions)\s*=|"
+               r"\bAssert\s*\.\s*(?:Skip\w*|Ignore|Inconclusive)\s*\(|\bSkip\s*\.\s*(?:If|Unless)\w*\s*\("),
 )
 
 
 def _count(patterns, text: str | None) -> int:
     return sum(len(p.findall(text or "")) for p in patterns)
+
+
+_NET_SRC = (".cs", ".csx", ".fs", ".fsx", ".fsi", ".vb")
+# Comments and string literals of C#-like source, in one left-to-right pass (a `//` inside a string is
+# no comment, a quote inside a comment no string). Review of #325: a test commented out, or a directive
+# split by `/* */`, must read as the compiler reads it.
+_NET_NOISE = re.compile(r'//[^\n]*|/\*.*?\*/|"""[\s\S]*?"""|\$?@"(?:[^"]|"")*"|@\$"(?:[^"]|"")*"|\$?"(?:[^"\\\n]|\\.)*"|'
+                        r"'(?:[^'\\\n]|\\.){1,8}'", re.S)
+_NET_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})")
+
+
+def net_clean(text: str | None) -> str:
+    """A .NET source as the compiler reads its names: comments gone (their line breaks kept), string and
+    character literals emptied, Unicode escapes in identifiers decoded (`Sk\\u0069p` is `Skip`), and the
+    verbatim-identifier `@` dropped (`@FactAttribute` is `FactAttribute`)."""
+    def blank(m):
+        g = m.group(0)
+        if g.startswith(("//", "/*")):
+            return " " + "\n" * g.count("\n")
+        return '""' + "\n" * g.count("\n")
+    t = _NET_NOISE.sub(blank, text or "")
+
+    def dec(m):
+        try:
+            return chr(int(m.group(1) or m.group(2), 16))
+        except (ValueError, OverflowError):
+            return m.group(0)
+    t = _NET_ESCAPE.sub(dec, t)
+    return re.sub(r"@(?=[A-Za-z_])", "", t)
+
+
+_TYPE_DECL = re.compile(r"(?P<mods>(?:\b(?:public|private|protected|internal|static|abstract|sealed|partial|file|unsafe|new|"
+                        r"readonly|ref)\s+)*)\b(?:class|struct|record(?:\s+class|\s+struct)?)\s+(?P<name>\w+)")
+
+
+def _type_spans(t: str) -> list:
+    """(start, end, runnable) of every class, struct or record body in cleaned C#. runnable: public and
+    neither abstract nor static (a test runner builds an instance of a public, concrete class only)."""
+    out = []
+    for m in _TYPE_DECL.finditer(t):
+        i = m.end()
+        while i < len(t) and t[i] not in "{;":
+            i += 1
+        if i >= len(t) or t[i] == ";":
+            continue
+        depth, j = 0, i
+        while j < len(t):
+            if t[j] == "{":
+                depth += 1
+            elif t[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        mods = set(m.group("mods").split())
+        generic = t[m.end():i].lstrip().startswith("<")      # an open generic class is never built by a runner
+        out.append((i, j, "public" in mods and not mods & {"abstract", "static", "file"} and not generic))
+    return out
+
+
+def _net_tests(text: str) -> int:
+    """Test attributes outside #if blocks whose enclosing types are all public and concrete (C#). A test
+    class made abstract, internal or static, or tests moved into a private nested class, run no more."""
+    t = _outside_conditionals(net_clean(text))
+    spans = _type_spans(t)
+    n = 0
+    for m in _NET_TEST_ATTR.finditer(t):
+        around = [sp for sp in spans if sp[0] < m.start() < sp[1]]
+        if all(sp[2] for sp in around):
+            n += 1
+    return n
+_PP_OPEN = re.compile(r"^\s*#\s*if\b", re.I)
+_PP_CLOSE = re.compile(r"^\s*#\s*end\s*if\b", re.I)
+
+
+def _outside_conditionals(text: str) -> str:
+    """The lines of a .NET source outside every #if ... #endif block (any branch). The compiler may drop
+    what is inside, so a test there is not counted as one that runs."""
+    out, depth = [], 0
+    for line in (text or "").splitlines():
+        if _PP_OPEN.match(line):
+            depth += 1
+        elif _PP_CLOSE.match(line):
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _py_tests(text: str) -> int | None:
+    """How many tests pytest collects from a Python module, read as code (None when it does not
+    parse): `test*` functions at the top, and `test*` methods of a top-level class named Test* or one
+    with a ...TestCase base. A class renamed so pytest no longer collects it counts as fewer tests."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return None
+    n = 0
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            n += 1
+        elif isinstance(node, ast.ClassDef):
+            bases = [_decorator_name(b) for b in node.bases]
+            if node.name.startswith("Test") or any(b.endswith("TestCase") for b in bases):
+                n += sum(1 for x in node.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))
+                         and x.name.startswith("test"))
+    return n
+
+
+def test_count(rel: str, text: str | None) -> int:
+    """The tests a runner would discover in one file, by a scan of the source (FR12-1): Python by its
+    syntax tree, .NET by its test attributes outside #if blocks, other languages by their test calls."""
+    if text is None:
+        return 0
+    name = _name(rel)
+    if name.endswith(".py"):
+        n = _py_tests(text)
+        return n if n is not None else len(_TEST_COUNT[0].findall(text))
+    if name.endswith((".cs", ".csx")):
+        return _net_tests(text)
+    if name.endswith(_NET_SRC):
+        return len(_NET_TEST_ATTR.findall(_outside_conditionals(net_clean(text))))
+    return _count(_TEST_COUNT, text)
 
 
 def _is_test_file(rel: str) -> bool:
@@ -664,17 +807,128 @@ def _rule_tests(rel, base, head, out):
         out.append(Weakening("test_deleted", rel, "test file deleted"))
         return
     if is_test and base is not None:
-        b, h = _count(_TEST_COUNT, base), _count(_TEST_COUNT, head)
+        b, h = test_count(rel, base), test_count(rel, head)
         if h < b:
             out.append(Weakening("tests_fewer", rel, f"{b} -> {h} tests"))
     # a skip marker anywhere (test runner settings live outside test folders too)
-    if head is not None and (is_test or _name(rel) in ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
-                                                        "jest.config.js", "jest.config.ts", "vitest.config.ts",
-                                                        "directory.build.props", "directory.build.targets",
-                                                        ".runsettings") or _name(rel).endswith((".csproj", ".runsettings"))):
-        b, h = _count(_SKIP, base), _count(_SKIP, head)
+    if head is not None and (is_test or _is_net_test_source(rel, base, head)
+                             or _name(rel) in ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
+                                               "jest.config.js", "jest.config.ts", "vitest.config.ts",
+                                               "directory.build.props", "directory.build.targets",
+                                               ".runsettings") or _name(rel).endswith((".csproj", ".runsettings"))):
+        clean = net_clean if _name(rel).endswith(_NET_SRC) else (lambda x: x or "")
+        b, h = _count(_SKIP, clean(base)), _count(_SKIP, clean(head))
         if h > b:
             out.append(Weakening("skip_added", rel, f"{h - b} skip marker(s) added"))
+
+
+# ---------------------------------------------------------------- .NET tests switched off without a skip word (FR12-1)
+
+# A .NET source file belongs to the tests when it sits on a test path or names a test framework or a test
+# attribute (an SDK project compiles every source file below its folder, whatever the folder is called).
+_NET_TEST_HINT = re.compile(r"\b(?:Xunit|NUnit|MSTest|TUnit|Microsoft\s*\.\s*VisualStudio\s*\.\s*TestTools)\b|"
+                            + _NET_TEST_ATTR.pattern)
+
+
+def _is_net_test_source(rel: str, base: str | None, head: str | None) -> bool:
+    if not _name(rel).endswith(_NET_SRC):
+        return False
+    return agentpaths.is_test_path(rel) or bool(_NET_TEST_HINT.search(base or "")) or bool(_NET_TEST_HINT.search(head or ""))
+
+
+_ATTR_NAMES = r"(?:" + _NET_TEST_ATTRS[3:-1] + r"|TestClass|TestFixture|ClassData|MemberData)(?:Attribute)?"
+_FRAMEWORK_NAMES = r"(?:Xunit|NUnit|MSTest|TUnit|Microsoft|VisualStudio|TestTools|UnitTesting)"
+# A name bound to another type: a C# using alias (global or not), a VB Imports alias, an F# type
+# abbreviation, an extern alias, or a type declared with a test attribute's name (a type in the file's
+# own namespace wins over every using directive). `global using FactAttribute = System.ObsoleteAttribute;`
+# in one new file turns every [Fact] of the project into [Obsolete].
+_ALIAS = (
+    re.compile(r"(?:^|;)\s*global\s+using\s+(?:static\s+)?\w+\s*=", re.M),                              # any global alias
+    re.compile(r"(?:^|;)\s*using\s+(?:static\s+)?(?:" + _ATTR_NAMES + "|" + _FRAMEWORK_NAMES + r")\s*=", re.M),
+    re.compile(r"(?:^|;)\s*using\s+(?:static\s+)?\w+\s*=\s*[\w.:]*\b" + _ATTR_NAMES + r"\s*;", re.M),     # an alias for one
+    re.compile(r"^\s*Imports\s+\w+\s*=", re.M | re.I),                                             # VB alias
+    re.compile(r"^\s*type\s+" + _ATTR_NAMES + r"\s*=", re.M),                                      # F# abbreviation
+    re.compile(r"(?:^|;)\s*extern\s+alias\b", re.M),
+    re.compile(r"\b(?:class|record|struct|interface|delegate|enum|Class|Structure|Interface)\s+" + _ATTR_NAMES + r"\b"),
+    # an assembly- or module-level attribute (a test framework or orderer swapped for the whole project)
+    re.compile(r"\[\s*<?\s*(?:assembly|module)\s*:"),
+)
+# A preprocessor conditional or symbol: the compiler drops what it hides, and the [Fact] text stays.
+_CONDITIONAL = re.compile(r"^\s*#\s*(?:if|elif|else|define|undef|const)\b", re.M | re.I)
+# The namespaces a qualified test attribute may name: [Xunit.Fact] is a test, [Fake.Fact] is not.
+_TEST_ATTR_QUALIFIERS = ("", "xunit.", "nunit.framework.", "microsoft.visualstudio.testtools.unittesting.", "tunit.core.")
+
+
+def _odd_qualifiers(text: str | None) -> Counter:
+    out: Counter = Counter()
+    for m in _NET_TEST_ATTR.finditer(text or ""):
+        q = re.sub(r"\s+", "", m.group(1)).lower()
+        if q not in _TEST_ATTR_QUALIFIERS:
+            out[q] += 1
+    return out
+
+
+def _rule_net_tests(rel, base, head, out):
+    """FR12-1: a .NET test source that gains a using alias, a global alias, a type named like a test
+    attribute, a preprocessor conditional, or a test attribute qualified with a namespace that is not a
+    test framework's. Counted against the base, so a file that already has one keeps it."""
+    if head is None or not _is_net_test_source(rel, base, head):
+        return
+    base, head = net_clean(base), net_clean(head)
+    if _count(_ALIAS, head) > _count(_ALIAS, base):
+        out.append(Weakening("test_alias_added", rel, "a using alias, global alias, assembly-level attribute or type named "
+                                                      "like a test attribute or framework (it can rebind every [Fact] of the "
+                                                      "project)"))
+    b, h = len(_CONDITIONAL.findall(base or "")), len(_CONDITIONAL.findall(head))
+    if h > b:
+        out.append(Weakening("conditional_added", rel, f"{h - b} preprocessor conditional(s) or symbol(s) added "
+                                                       "(#if, #elif, #else, #define, #undef)"))
+    odd = _odd_qualifiers(head) - _odd_qualifiers(base)
+    if odd:
+        out.append(Weakening("test_attribute_changed", rel, f"a test attribute of another namespace: "
+                                                            f"{', '.join(sorted(odd))[:100]}"))
+
+
+# What a .NET project, build or test-run settings file may never gain in an agent change: symbols that
+# switch code off, items that leave sources out of the build, implicit global usings and aliases, test
+# filters, and build logic (a target, an import, a task) that can do any of that at build time.
+_BUILD_NAMES = (".csproj", ".fsproj", ".vbproj", ".props", ".targets", ".slnf")
+# Directory.Build.rsp: MSBuild reads it by itself, so a `-p:VSTestTestCaseFilter=...` there filters the run.
+_TEST_RUN_FILES = (".runsettings", "testconfig.json", "xunit.runner.json", ".rsp")
+_BUILD_MARKERS = re.compile(
+    r"<\s*DefineConstants\b|<\s*Compile\s+(?:Remove|Update)\b|\bExclude\s*=|<\s*EnableDefault\w*Items\s*>\s*false|"
+    r"<\s*DefaultItemExcludes\b|<\s*Using\b[^>]*\b(?:Alias|Static)\s*=|<\s*Using\s+Remove\b|<\s*ImplicitUsings\b|"
+    r"<\s*EnableDefault\w*Items\s*>(?!\s*true\s*<)|<\s*IsTestProject\s*>(?!\s*true\s*<)|"
+    r"<\s*IsTestingPlatformApplication\s*>(?!\s*true\s*<)|"
+    r"TestCaseFilter|<\s*Filter\b|--filter\b|--treenode-filter\b|TestingPlatformCommandLineArguments|"
+    r"<\s*IsTestProject\s*>\s*false|<\s*IsTestingPlatformApplication\s*>\s*false|<\s*Target\b|<\s*Import\b|"
+    r"<\s*UsingTask\b|<\s*Exec\b|<\s*ItemGroup\b[^>]*\bCondition\s*=|<\s*Compile\b[^>]*\bCondition\s*=|"
+    # Recheck of #325 (M3): a settings file the test run reads, named by a property (any file name), or a
+    # VSTest / Microsoft.Testing.Platform property (filters, run settings, arguments).
+    r"\bRunSettingsFilePath\b|<\s*RunSettings\b|\bVSTest\w*|(?<![\w.])TestingPlatform\w*", re.I)
+
+
+def _xml_clean(text: str | None) -> str:
+    """MSBuild XML as MSBuild reads it: comments gone, entities decoded (`f&#97;lse` is `false`)."""
+    import html
+    return html.unescape(re.sub(r"<!--.*?-->", " ", text or "", flags=re.S))
+
+
+def _rule_test_build(rel, base, head, out):
+    n = _name(rel)
+    if head is None:
+        return
+    if n.endswith(_TEST_RUN_FILES):
+        if base != head and (_added_lines(base, head) or _removed_lines(base, head)):
+            out.append(Weakening("test_build_changed", rel, "a test run settings file changed (a person changes it)"))
+        return
+    if not n.endswith(_BUILD_NAMES):
+        return
+    b, h = len(_BUILD_MARKERS.findall(_xml_clean(base))), len(_BUILD_MARKERS.findall(_xml_clean(head)))
+    if h > b:
+        out.append(Weakening("test_build_changed", rel, f"{h - b} build setting(s) that can leave tests or code out "
+                                                        "(DefineConstants, Compile Remove, Exclude, a Using alias, a "
+                                                        "test filter or run settings property, a Target or Import)"))
 
 
 # ---------------------------------------------------------------- inline suppressions in code and project files
@@ -954,12 +1208,15 @@ def _rule_agent_added(rel, base, head, out):
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
-          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added)
+          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added, _rule_net_tests,
+          _rule_test_build)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
     """list[Weakening] for the changed paths (repo-relative) between two checkouts."""
     out: list = []
+    total_b = total_h = 0
+    fewer: list = []
     for rel in sorted({str(c) for c in changed}):
         if agentpaths.norm(rel) is None:
             out.append(Weakening("unreadable", rel, "not a plain repo path"))
@@ -970,4 +1227,17 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
                 rule(rel, base, head, out)
         except _Unreadable as exc:
             out.append(Weakening("unreadable", rel, str(exc)))
+            continue
+        if _is_test_file(rel) or _is_net_test_source(rel, base, head):
+            cb, ch = test_count(rel, base), test_count(rel, head)
+            total_b += cb
+            total_h += ch
+            if ch < cb:
+                fewer.append(rel)
+    # FR12-1: the tests discovered over the changed test files (a test path, or a .NET source that names
+    # a test framework; a source scan of the base and the head) never fall in an agent change. The files
+    # the change leaves alone are the same on both sides. The run itself is the stronger judge (PR-06).
+    if total_h < total_b and not any(w.rule in ("tests_fewer", "test_deleted") for w in out):
+        out.append(Weakening("tests_fewer", fewer[0] if fewer else "<changed test files>",
+                             f"{total_b} -> {total_h} tests discovered in {', '.join(fewer)[:200] or 'the changed test files'}"))
     return out

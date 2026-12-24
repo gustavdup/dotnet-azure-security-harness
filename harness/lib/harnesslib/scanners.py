@@ -1564,21 +1564,46 @@ def test_names(text: str) -> set[str]:
     return out
 
 
-def trx_method_names(paths: list[Path]) -> set[str]:
-    """The test method names a run reported (TestDefinitions/UnitTest/TestMethod @name, else the last
-    part of testName without theory arguments). Unreadable files give nothing (parse_trx reports them)."""
+def _trx_class(name: str) -> str:
+    """The innermost class of a TRX className (`Ns.Outer+Inner, Assembly` gives Inner; `Box`1` gives Box)."""
+    c = (name or "").split(",", 1)[0].strip()
+    return c.rsplit(".", 1)[-1].rsplit("+", 1)[-1].split("`", 1)[0]
+
+
+def trx_class_methods(paths: list[Path]) -> set[str]:
+    """Class.Method for each test a run reported (recheck of #325, M3): TestDefinitions/UnitTest/TestMethod
+    @className (its innermost class) and @name. A file without TestDefinitions falls back to the last two
+    parts of each result's testName (without theory arguments). A bare method name is never enough: a
+    method of the same name in another class is another test. Unreadable files give nothing."""
     out: set[str] = set()
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError):
             continue
-        for m in root.iterfind(".//t:TestDefinitions/t:UnitTest/t:TestMethod", _TRX_NS):
-            if m.get("name"):
-                out.add(m.get("name"))
+        defs = list(root.iterfind(".//t:TestDefinitions/t:UnitTest/t:TestMethod", _TRX_NS))
+        for m in defs:
+            cls, name = _trx_class(m.get("className", "")), (m.get("name") or "").partition("(")[0].rsplit(".", 1)[-1]
+            if cls and name:
+                out.add(f"{cls}.{name}")
+        if defs:
+            continue
         for r in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS):
-            out.add(r.get("testName", "").partition("(")[0].rsplit(".", 1)[-1])
+            parts = r.get("testName", "").partition("(")[0].split(".")
+            if len(parts) >= 2 and parts[-2] and parts[-1]:
+                out.add(f"{_trx_class(parts[-2])}.{parts[-1]}")
     return out
+
+
+_ABSTRACT_TYPE = re.compile(r"\babstract\s+(?:(?:public|internal|protected|private|partial|unsafe|sealed|new)\s+)*"
+                            r"(?:class|record)\s+(?P<name>[A-Za-z_]\w*)")
+
+
+def abstract_types(text: str) -> set[str]:
+    """The abstract classes and records a C# file declares (comments and strings left out). A test in
+    one runs under each derived class's name."""
+    t = _STRING.sub(lambda m: " " * len(m.group(0)), _without_comments(text or ""))
+    return {m.group("name") for m in _ABSTRACT_TYPE.finditer(t)}
 
 
 def removed_tests(base: set[str], head: set[str], allowed: set[str] | frozenset = frozenset()) -> list[str]:

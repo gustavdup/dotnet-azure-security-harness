@@ -614,6 +614,13 @@ jobs:
       - name: Record and seal PR-06 (from this run's own test results)
         id: seal-tests
         if: always()
+        env:
+          # An agent's pull request: every unit test of the base must still run (review of #325). The
+          # event values pass through env (never into the script text); the job-level values are the same.
+          HARNESS_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HARNESS_PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          HARNESS_PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set

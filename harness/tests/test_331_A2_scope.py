@@ -289,7 +289,11 @@ def _trx(path: Path, project: str, names: list[str], methods: list[str] = ()):
     ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
     res = "".join(f'<UnitTestResult testName="App.SecurityTests.{n}" outcome="Passed" />' for n in names)
     res += "".join(f'<UnitTestResult testName="display name {i}" outcome="Passed" />' for i, _ in enumerate(methods))
-    defs = "".join(f'<UnitTest storage="/w/bin/{project}.dll"><TestMethod className="X" name="{m}" /></UnitTest>' for m in methods)
+    # As a real run writes it: a TestMethod for every test, with the class (recheck of #325: PR-06 matches
+    # Class.Method). `methods` are LoginTests methods.
+    pairs = [n.partition("(")[0].rsplit(".", 1) for n in names] + [["LoginTests", m] for m in methods]
+    defs = "".join(f'<UnitTest storage="/w/bin/{project}.dll"><TestMethod className="App.SecurityTests.{c}" name="{m}" />'
+                   '</UnitTest>' for c, m in pairs)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'<TestRun xmlns="{ns}"><TestDefinitions><UnitTest storage="/w/bin/{project}.dll" />{defs}</TestDefinitions>'
                     f"<Results>{res}</Results></TestRun>")

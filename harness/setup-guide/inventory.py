@@ -51,6 +51,7 @@ PENDING_GUIDE: dict[str, str] = {}
 # own tree only (never from a repo's settings folder). The guide does not list them; each has the reason.
 HARNESS_INTERNAL: dict[str, str] = {
     "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
+    "job-images.yml": "4.0.0-beta.5: the scanner images of a new harness job, read from the harness tree only (new-gate's extension point)",
 }
 
 # A workflow whose guide section is still to be written (every item it brings: triggers, inputs,

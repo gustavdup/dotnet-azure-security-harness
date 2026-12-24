@@ -649,10 +649,11 @@ def test_new_gate_may_not_append_a_repeated_key(tmp_path, rel):
 
 def test_add_only_is_judged_on_the_parsed_data(tmp_path):
     rel = "harness/config/fix-hints.yml"
-    base = "hints:\n  PR-01: |\n    update the package\n"
-    # Only a line is added, but the value the base sets changes (a block scalar gains a line).
+    base = "checks:\n  PR-01: |\n    update the package\n"
+    # Only a line is added, but the value the base sets changes (a block scalar gains a line). Recheck of
+    # #325: fix-hints.yml is an extension point, judged entry by entry on the parsed data.
     out = core(tmp_path / "a", {rel: base}, {rel: base + "    or ignore it\n"}, "new-gate")
-    assert "read as YAML, not as lines" in texts(out), texts(out)
+    assert "the existing entry PR-01 changed" in texts(out), texts(out)
     out = core(tmp_path / "b", {rel: base}, {rel: base + "  PR-02: |\n    fix the query\n"}, "new-gate")
     assert "read as YAML" not in texts(out) and "written twice" not in texts(out), texts(out)
 
