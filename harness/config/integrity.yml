@@ -31,6 +31,7 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/lib/harnesslib/selfimprove/model.py
   - harness/lib/harnesslib/selfimprove/names.py
   - harness/lib/harnesslib/selfimprove/sanitize.py
+  - harness/lib/harnesslib/weaken.py            # INT-SETTINGS and INT-BASETESTS (B5D)
   - harness/config/egress.yml
   - harness/config/agent-seccomp.json
   - harness/validate/sentinel/**

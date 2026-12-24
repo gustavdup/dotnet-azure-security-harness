@@ -63,7 +63,7 @@ def caller_dirs(base_tree: Path) -> list:
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         for job in (jobs or {}).values() if isinstance(jobs, dict) else []:
             uses = job.get("uses") if isinstance(job, dict) else None
-            if not isinstance(uses, str) or not uses.split("@", 1)[0].endswith(".github/workflows/integrity.yml"):
+            if not isinstance(uses, str) or not uses.split("@", 1)[0].endswith(".github/workflows/addon-integrity.yml"):
                 continue
             w = job.get("with") if isinstance(job.get("with"), dict) else {}
             out.append(_dir(w["settings-dir"]) if "settings-dir" in w else DEFAULT_DIR)

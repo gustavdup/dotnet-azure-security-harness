@@ -392,6 +392,26 @@ def _allowlist_items(node, rule: str = "", inside: bool = False) -> set:
     return out
 
 
+def _and_allowlists(node, rule: str = "") -> Counter:
+    """How many allowlist tables with condition = "AND" each rule id has ("" for the global ones)."""
+    out: Counter = Counter()
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            tables = v if isinstance(v, list) else [v]
+            if "allowlist" in str(k).lower():
+                for t in tables:
+                    if isinstance(t, dict) and str(t.get("condition", "")).strip().upper() == "AND":
+                        out[rid or "<global>"] += 1
+            for t in tables:
+                if isinstance(t, (dict, list)):
+                    out += _and_allowlists(t, rid)
+    elif isinstance(node, list):
+        for x in node:
+            out += _and_allowlists(x, rule)
+    return out
+
+
 def _toml(text: str | None, rel: str):
     if text is None:
         return None
@@ -410,6 +430,11 @@ def _rule_gitleaks(rel, base, head, out):
     new = _allowlist_items(h) - _allowlist_items(b)
     if new:
         out.append(Weakening("allowlist_added", rel, f"{len(new)} allowlist value(s) added"))
+    # PR318-N1: an allowlist with condition = "AND" drops a finding only when every part matches; without
+    # it (OR, Gitleaks' default) any one part does, so removing the AND widens the allowlist.
+    lost_and = _and_allowlists(b) - _and_allowlists(h)
+    if lost_and:
+        out.append(Weakening("allowlist_added", rel, f'condition = "AND" removed: {", ".join(sorted(lost_and))[:120]}'))
     ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}   # noqa: E731
     gone = ids(b) - ids(h)
     if gone:
@@ -1141,6 +1166,14 @@ def _items(v) -> list:
     return [json.dumps(x, sort_keys=True) for x in (v if isinstance(v, list) else [v])]
 
 
+# app.DEFAULTS for the keys _rule_app reads. A copy, not an import: Group 2 (INT-SETTINGS, INT-BASETESTS)
+# runs this module from the base branch, and every file it imports must sit under the Integrity lock
+# (test_400_b5a_wiring m5); app.py pulls in the gate's policy code. test_400_b5d_settings checks the copy.
+APP_SCOPE_DEFAULTS = {"root": ".", "solution": "", "infra_dir": "infra", "test_globs": ["**/*.csproj"],
+                      "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
+                      "critical_paths": []}
+
+
 def _rule_app(rel, base, head, out):
     if _name(rel) != "app.yml" or base is None:
         return
@@ -1150,7 +1183,7 @@ def _rule_app(rel, base, head, out):
         raise _Unreadable("app.yml is not a mapping")
     # SEC10-3: every scope key has a default, so a key the base leaves out is compared with its default:
     # adding `infra_dir: docs` where the base relies on `infra` narrows the scan as much as changing it.
-    from .app import DEFAULTS as _APP_DEFAULTS
+    _APP_DEFAULTS = APP_SCOPE_DEFAULTS
 
     def eff(d, k):
         v = d.get(k) if k in d else _APP_DEFAULTS.get(k)
@@ -1191,16 +1224,31 @@ def _rule_app(rel, base, head, out):
 # ---------------------------------------------------------------- agent-added.yml (D14)
 
 
+# agentadded.FILE_REL, SECTIONS and registry_entries_json, copied for the same reason as APP_SCOPE_DEFAULTS
+# (agentadded.py imports the gate's policy code); test_400_b5d_settings checks they agree.
+AGENT_ADDED_FILE = "harness/config/agent-added.yml"
+AGENT_ADDED_SECTIONS = ("checks", "rules", "scans")
+
+
+def _registry_entries_json(text: str | None) -> list:
+    doc = strict_load(text) if text else None
+    out = []
+    if isinstance(doc, dict):
+        for kind in AGENT_ADDED_SECTIONS:
+            for raw in doc.get(kind) or []:
+                out.append(json.dumps([kind, raw], sort_keys=True, default=str))
+    return out
+
+
 def _rule_agent_added(rel, base, head, out):
     """An entry of the agent-added registry that exists on the base is changed or removed: its date or
     target would move (a later attempt, or any agent, never rewrites a window; a person does)."""
-    from . import agentadded
-    if (agentpaths.norm(rel) or "") != agentadded.FILE_REL or base is None:
+    if (agentpaths.norm(rel) or "") != AGENT_ADDED_FILE or base is None:
         return
     _yaml(base)
     if head is not None:
         _yaml(head)
-    gone = Counter(agentadded.registry_entries_json(base)) - Counter(agentadded.registry_entries_json(head))
+    gone = Counter(_registry_entries_json(base)) - Counter(_registry_entries_json(head))
     if gone:
         out.append(Weakening("window_changed", rel, f"{sum(gone.values())} existing entr{'ies' if sum(gone.values()) != 1 else 'y'} "
                                                     "changed or removed"))
@@ -1392,8 +1440,7 @@ def rule_covers(rel: str) -> bool:
 
 
 def _agent_added_file(p: str) -> bool:
-    from . import agentadded
-    return p == agentadded.FILE_REL
+    return p == AGENT_ADDED_FILE
 
 
 # ---------------------------------------------------------------- the detector

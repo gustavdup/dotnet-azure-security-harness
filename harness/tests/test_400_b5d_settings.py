@@ -3,8 +3,6 @@ agent pull requests, static) and the weaken rules ruleset_floor_lowered and code
 weakening has a passing twin."""
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -177,7 +175,7 @@ CALLER = """name: pr gate
 on: pull_request
 jobs:
   integrity:
-    uses: acme/harness/.github/workflows/integrity.yml@0123456789012345678901234567890123456789 # v4.0.0
+    uses: acme/harness/.github/workflows/addon-integrity.yml@0123456789012345678901234567890123456789 # v4.0.0
     with:
       settings-dir: {dir}
 """
@@ -320,37 +318,87 @@ def test_basetests_base_list_from_source(tmp_path):
     assert statuses(rows) == ["FAIL"] and rows[0]["items"] == ["harness/tests/test_x.py: 2 -> 1 tests"]
 
 
-# ---------------------------------------------------------------- the module contract (run(ctx))
+# ---------------------------------------------------------------- the module contract and A's runner
 
 class _Ctx:
     def __init__(self, base, head, changed, cls, central=False):
         self.base_tree, self.head_tree, self.changed, self.cls, self.central = base, head, changed, cls, central
 
 
-def _row_module():
-    try:
-        from harnesslib.integrity import result  # noqa: F401 - PR A's module, once merged
-        return None
-    except ImportError:
-        fake = types.ModuleType("harnesslib.integrity.result")
-
-        class Row:
-            def __init__(self, id, status, detail="", items=None):
-                self.id, self.status, self.detail, self.items = id, status, detail, list(items or [])
-        fake.Row = Row
-        return fake
-
-
-def test_run_returns_rows(tmp_path, monkeypatch):
-    fake = _row_module()
-    if fake is not None:
-        monkeypatch.setitem(sys.modules, "harnesslib.integrity.result", fake)
+def test_run_returns_rows(tmp_path):
     b, h, changed = trees(tmp_path, {TP: PY, ".harness/rollout.yml": ROLL},
                           {TP: None, ".harness/rollout.yml": ROLL.replace("mode: block\n", "mode: warn\n")})
     rows = ST.run(_Ctx(b, h, changed, "agent"))
     assert [(r.id, r.status) for r in rows] == [("INT-SETTINGS: .harness/rollout.yml", "FAIL")]
     rows = BT.run(_Ctx(b, h, changed, "agent"))
     assert [(r.id, r.status) for r in rows] == [("INT-BASETESTS", "FAIL")]
+
+
+def _dependabot_gh():
+    from test_400_b5a_fakes import FakeGh, commit, commits_route
+    gh = FakeGh()
+    commits_route(gh, [commit(author="dependabot[bot]", committer="dependabot[bot]", verified=True)])
+    return gh
+
+
+def _build(tmp_path, base, head, ev, gh):
+    from test_400_b5a_fakes import merge_repo
+    from harnesslib.integrity import config, light
+    repo = merge_repo(tmp_path / "r", base, head)
+    return light.build(repo, ev, central=False, settings_dir=".harness", cfg=config.load(), gh=gh, work=tmp_path / "w")
+
+
+def test_runner_keeps_a_dependabot_settings_change_failed(tmp_path):
+    """Through A's light.build (classify, export, binds): a Dependabot change to .harness/rollout.yml that
+    weakens nothing is still FAIL, and binds never lowers it."""
+    from test_400_b5a_fakes import event
+    base = {".harness/rollout.yml": ROLL, "README.md": "x\n"}
+    head = {".harness/rollout.yml": ROLL + "  PR-05:\n    mode: block\n"}
+    res = _build(tmp_path, base, head, event(author="dependabot[bot]", atype="Bot", head_ref="dependabot/x"), _dependabot_gh())
+    assert res.cls == "dependabot", res.notes
+    by = {r.id: r for r in res.rows}
+    row = by["INT-SETTINGS: .harness/rollout.yml"]
+    assert row.status == "FAIL" and "Dependabot never changes settings" in row.detail
+    assert by["INT-BASETESTS"].status == "PASS" and res.result == "fail"
+
+
+def test_runner_person_warn_stays_warn(tmp_path):
+    from test_400_b5a_fakes import FakeGh, commit, commits_route, event
+    gh = FakeGh()
+    commits_route(gh, [commit()])
+    base = {".harness/suppressions.yml": SUPP}
+    res = _build(tmp_path, base, {".harness/suppressions.yml": SUPP + "  - id: b\n"}, event(), gh)
+    assert res.cls == "person"
+    assert {r.id: r.status for r in res.rows}["INT-SETTINGS: .harness/suppressions.yml"] == "WARN"
+
+
+# ---------------------------------------------------------------- weaken copies and condition = "AND"
+
+def test_weaken_copies_agree_with_their_sources():
+    from harnesslib import agentadded, app
+    assert W.APP_SCOPE_DEFAULTS == {k: app.DEFAULTS[k] for k in W.APP_SCOPE_DEFAULTS}
+    assert W.AGENT_ADDED_FILE == agentadded.FILE_REL and W.AGENT_ADDED_SECTIONS == agentadded.SECTIONS
+    text = "checks:\n  - {check: HX-A, added: 2026-12-01}\nrules: []\n"
+    assert W._registry_entries_json(text) == agentadded.registry_entries_json(text)
+
+
+GL = """[[rules]]
+id = "generic-api-key"
+regex = "key=([a-z0-9]{32})"
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ["fixtures/"]
+regexes = ["key=test"]
+"""
+
+
+def test_gitleaks_condition_and_removed(tmp_path):
+    rel = "harness/config/gitleaks.toml"
+    assert "allowlist_added" in rules(tmp_path / "a", {rel: GL}, {rel: GL.replace('condition = "AND"\n', "")})
+    assert "allowlist_added" in rules(tmp_path / "b", {rel: GL}, {rel: GL.replace('"AND"', '"OR"')})
+    twin = GL + '\n[[rules]]\nid = "another-key"\nregex = "tok=([a-z0-9]{40})"\n'      # AND kept, a rule added
+    assert rules(tmp_path / "t", {rel: GL}, {rel: twin}) == set()
 
 
 def test_new_rule_ids_are_listed():
