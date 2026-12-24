@@ -108,6 +108,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
           SETTINGS: ${{ inputs.settings-dir }}
           CENTRAL: ${{ steps.code.outputs.central }}
         run: |
@@ -168,6 +169,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
         run: |
           rc=0
           "$INT_PY" -P -m harnesslib integrity sentinel --repo repo --event "$GITHUB_EVENT_PATH" \

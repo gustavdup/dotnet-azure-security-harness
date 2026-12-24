@@ -55,4 +55,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
+          HARNESS_FULL_DRAFT_AUTHORS: ${{ vars.HARNESS_FULL_DRAFT_AUTHORS }}
         run: '"$INT_PY" -P -m harnesslib integrity lock --event "$GITHUB_EVENT_PATH"'

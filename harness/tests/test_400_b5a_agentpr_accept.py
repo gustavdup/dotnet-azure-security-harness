@@ -234,3 +234,12 @@ def test_accept_never_writes():
     gh = person_gh()
     accept.accepted(LABEL, HEAD, gh, event())
     assert gh.calls and all(isinstance(p, str) for p, _ in gh.calls)   # FakeGh raises on any write
+
+
+
+@pytest.mark.parametrize("env", ["HARNESS_FULL_DRAFT_AUTHORS", "HARNESS_AGENT_LOGINS"])
+def test_a_label_by_a_full_draft_author_or_agent_login_is_not_a_persons(monkeypatch, env):
+    # #324 R1: the same "person" as the pin check's rollback rule.
+    monkeypatch.setenv(env, "bob")
+    a = accept.accepted(LABEL, HEAD, person_gh(), event())
+    assert not a.ok and "not a person" in a.reason
