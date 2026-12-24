@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -267,9 +268,49 @@ class PlanTests(unittest.TestCase):
         cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")
         routes = {f"{B}/contents/.github/workflows/gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
                   f"{B}/contents/.github/workflows/addon-integrity-lock.yml?ref=main":
-                      codeowners_response(f"    name: {C.LOCK_CHECK}\n")}
+                      codeowners_response(f"    name: {C.LOCK_CHECK}\n"),
+                  f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main": codeowners_response("reserved: []\n")}
         ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
         self.assertEqual(ready, {"Integrity verdict": True, C.LOCK_CHECK: True})
+
+    def test_addon_checks_need_the_fragment_on_the_harness_default_branch(self):
+        # The caller holds the jobs, but the add-on fragment is not on the default branch: never required.
+        cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")
+        routes = {f"{B}/contents/.github/workflows/gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
+                  f"{B}/contents/.github/workflows/addon-integrity-lock.yml?ref=main":
+                      codeowners_response(f"    name: {C.LOCK_CHECK}\n")}
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertEqual(ready, {"Integrity verdict": False, C.LOCK_CHECK: False})
+        c = P.Context("o", "r", "private", "enterprise", "ghas", "main")
+        c.integrity_ready = ready
+        self.assertNotIn("Integrity verdict", P.required_checks(cfg, c))
+        # The fragment present but the caller without the job: still not required.
+        routes[f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main"] = codeowners_response("reserved: []\n")
+        routes[f"{B}/contents/.github/workflows/gate.yml?ref=main"] = codeowners_response("jobs:\n  gate:\n")
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertEqual(ready["Integrity verdict"], False)
+        # Both: required.
+        routes[f"{B}/contents/.github/workflows/gate.yml?ref=main"] = codeowners_response("  integrity-verdict:\n")
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertEqual(ready, {"Integrity verdict": True, C.LOCK_CHECK: True})
+        # A fragment read error: nothing decided (None), never required.
+        routes[f"{B}/contents/harness/{C.ADDON_FRAGMENT}?ref=main"] = Response(500, {"message": "boom"})
+        self.assertIsNone(V.integrity_ready(FakeRunner(routes), B, "main", cfg)[0])
+
+    def test_product_repo_addon_check_needs_the_local_fragment(self):
+        cfg = cfg_with(["lead", "sec"])
+        routes = {f"{B}/contents/.github/workflows/pr-gate.yml?ref=main": codeowners_response("  integrity-verdict:\n"),
+                  f"{B}/contents/.github/workflows/pin-check.yml?ref=main":
+                      codeowners_response(f"    name: {C.PIN_CHECK}\n")}
+        self.assertTrue(C.addon_fragment_local())
+        ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        self.assertEqual(ready, {"Integrity verdict": True, C.PIN_CHECK: True})
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(C.addon_fragment_local(Path(d)))
+            with mock.patch.object(C, "HARNESS_HOME", Path(d)):
+                ready, _ = V.integrity_ready(FakeRunner(routes), B, "main", cfg)
+        # No add-on: the Integrity verdict is never required; the core pin check still is.
+        self.assertEqual(ready, {"Integrity verdict": False, C.PIN_CHECK: True})
 
     def test_harness_repo_checks(self):
         cfg = cfg_with(["lead", "sec"], settings_path_in_repo="harness/config")

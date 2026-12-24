@@ -563,6 +563,9 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(O.merge(G.codeowners(cfg), O.integrity_block(cfg)))
     for check, wf, needle in C.integrity_checks(cfg):
         r[f"{b}/contents/{wf}?ref=main"] = codeowners_response(f"jobs:\n  {needle}\n    name: {check}\n")
+    frag = C.addon_fragment_on_branch(cfg)
+    if frag:
+        r[f"{b}/contents/{frag}?ref=main"] = codeowners_response("reserved: []\n")
     if owner:
         r[f"users/{owner}"] = Response(200, {"login": owner, "id": 4242, "type": "User"})
         r[f"{b}/rulesets/rule-suites?ref=refs/heads/main&time_period=month&rule_suite_result=bypass&per_page=100"] = \
