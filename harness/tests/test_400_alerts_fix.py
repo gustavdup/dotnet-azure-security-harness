@@ -149,6 +149,22 @@ def test_consecutive_runs_read_every_ingestion_time_exactly_once():
             assert len(hits) == 1, (period, x, hits)
 
 
+def test_run_drift_leaves_only_a_sliver_as_wide_as_the_drift():
+    """Azure does not start runs exactly one period apart. One run 60 s off its slot reads 60 s twice
+    on one side and leaves 60 s unread on the other: the residual is as wide as the drift, not the
+    5 minutes of every period the old overlap read twice (known trade-off, stated in the PR)."""
+    period, lag = 15, 5
+    t0 = datetime(2026, 12, 24, 9, 1, 43, tzinfo=timezone.utc)
+    for drift in (-60, 60):
+        runs = [t0, t0 + timedelta(minutes=period, seconds=drift), t0 + timedelta(minutes=2 * period)]
+        counts = {}
+        for s in range(0, period * 60 * 3):     # the three windows, first start to last end
+            x = t0 - timedelta(minutes=period + lag) + timedelta(seconds=s, milliseconds=500)
+            n = sum(1 for t in runs if t - timedelta(minutes=period + lag) < x <= t - timedelta(minutes=lag))
+            counts[n] = counts.get(n, 0) + 1
+        assert counts.get(2, 0) == abs(drift) and counts.get(0, 0) == abs(drift), (drift, counts)
+
+
 def test_w4_pages_once_per_change_and_the_backup_once_per_alert():
     """W-4 keeps the first row of each change (CorrelationId) over its whole 2-hour window and pages
     only when that first row is in this run's window; page-not-acknowledged does the same per alert."""
@@ -223,12 +239,10 @@ def test_lint_reads_comments_and_strings_in_one_pass():
     assert B.lint("a | where r == $repo") != []
 
 
-def test_reserved_list_follows_the_kusto_keyword_table():
-    """Keywords the Kusto parser does not accept as an identifier (Kusto.Language SyntaxFacts.cs,
-    no canBeIdentifier) that a column is likely to be called."""
-    for w in ("last", "first", "title", "time", "set", "flags", "sample", "accumulate",
-              "earliest", "latest", "date", "missing", "simple", "relaxed", "verbose", "others", "statistics",
-              "journal", "card", "timeline", "cycles"):
+def test_reserved_list_is_parser_keywords_only():
+    """Each listed word is a Kusto keyword the parser does not take as an identifier by default
+    (Kusto.Language SyntaxFacts.cs, no canBeIdentifier) and failed a live parse probe (PR 314)."""
+    for w in ("last", "first", "title", "time", "set", "flags", "sample", "accumulate"):
         assert w in B.RESERVED_WORDS
         assert B.reserved_refs(f"T | extend {w} = 1") == [w]
         assert B.reserved_refs(f"T | extend ['{w}'] = 1") == []

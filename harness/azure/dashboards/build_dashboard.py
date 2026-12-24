@@ -2284,14 +2284,14 @@ union distinct count mv-expand parse serialize make-series sample sample-distinc
 # queries): these fail as a bare reference (`project out = W`, `where W == "a"`, `d.W`, `$left.W`,
 # `n-W`) and parse only quoted, ['W'] or d['W']. Words that always parsed (xtitle, legend, series and
 # the other render properties; source, type, id, stage, state) are not listed.
-# 4.0.0-beta.5: checked against the full keyword table of the Kusto parser (Kusto.Language
-# SyntaxFacts.cs, keywords without canBeIdentifier). Added from it: the words a column is likely to be
-# called that are not operators or syntax the queries use bare (earliest, latest, date, ...). Left out:
-# operator and syntax words (where, by, in, has, to, kind, datatable, ...), which the queries use as
-# syntax, so a word check cannot tell them from a column. The SI-4 alert rule shipped `extend last = `
-# (SYN0002 at 'last'): the alert rule queries are linted too now (test_400_alerts_fix.py).
-RESERVED_WORDS = frozenset("""title accumulate time first last flags set sample earliest latest date missing simple relaxed
-verbose others statistics journal card timeline cycles""".split())
+# 4.0.0-beta.5: checked against the Kusto parser's keyword table (Kusto.Language SyntaxFacts.cs):
+# every word here is a keyword the parser does not take as an identifier by default. Other keywords of
+# that table (earliest, latest, date, ...) are not added: the parser has further sets that accept some
+# keywords as identifiers in some positions (KustoFacts), not read here, and no probe proved them; the
+# operator and syntax words (where, by, in, has, to, ...) are used bare as syntax, so a word check
+# cannot tell them from a column. The SI-4 alert rule shipped `extend last = ` (SYN0002 at 'last'):
+# the lint reads every alert rule query too now (test_400_alerts_fix.py).
+RESERVED_WORDS = frozenset("title accumulate time first last flags set sample".split())
 # `kind` parses as a bare reference (`where kind == "a"`, `d.kind`) but not as an assigned name
 # (`project kind = ...`, `datatable(kind: string)`); as the parameter of these operators it is fine.
 _KIND_OPERATORS = ("join", "lookup", "union", "make-series", "mv-expand", "parse", "parse-where", "parse-kv")
