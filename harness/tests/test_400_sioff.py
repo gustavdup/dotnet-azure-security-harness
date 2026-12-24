@@ -81,15 +81,21 @@ def later(w, hours: float):
     w.fake.tick(int(hours * 3600))
 
 
-def si_run(w, conclusion="success", minutes=5, status="completed", wf="self-improve.yml", jobs=None):
-    """A self-improvement run created now, ending `minutes` later (skipped: the switch was off)."""
+SWITCH_OK = [{"name": "si-switch", "conclusion": "success"}]
+
+
+def si_run(w, conclusion="success", minutes=5, status="completed", wf="self-improve.yml", jobs=None, attempt=1):
+    """A self-improvement run created now, ending `minutes` later (skipped: the switch was off). A run
+    that succeeded or is in progress has a successful si-switch job unless `jobs` says otherwise."""
     a = w.r.setdefault("actions", {"runs": {}, "jobs": {}})
     rid = w.fake.new_id()
-    a.setdefault("jobs", {})[str(rid)] = list(jobs or [])
+    if jobs is None:
+        jobs = SWITCH_OK if conclusion in ("success", "failure", None) else []
+    a.setdefault("jobs", {})[str(rid)] = list(jobs)
     start = now(w)
     a["runs"][str(rid)] = {"id": rid, "workflow_id": 99 if wf == "self-improve.yml" else 98,
                            "path": f".github/workflows/{wf}", "event": "workflow_run", "status": status,
-                           "conclusion": conclusion, "created_at": ghfacts.iso(start),
+                           "conclusion": conclusion, "created_at": ghfacts.iso(start), "run_attempt": attempt,
                            "updated_at": ghfacts.iso(start + timedelta(minutes=minutes))}
     return rid
 
@@ -190,7 +196,7 @@ def test_runs_whose_jobs_never_ran_are_not_a_switch_read(world, job_token, concl
     monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
     world.label(n, names.LABEL_GO_AHEAD, by=W.APP)
     later(world, 1)
-    si_run(world, conclusion=conclusion, status=status, minutes=30)     # after the label: still not "on"
+    si_run(world, conclusion=conclusion, status=status, minutes=30, jobs=[])  # after the label: still not "on"
     later(world, 1)
     rc, r, _ = run(world)
     assert rc == 1 and r.reason == "activity_while_off" and names.LABEL_GO_AHEAD in r.detail
@@ -212,6 +218,38 @@ def test_a_run_cancelled_by_a_person_after_switching_off_saw_on(world, job_token
     assert rc == 0 and r.reason == health.OFF_REASON and not found
 
 
+def test_a_run_whose_switch_job_did_not_succeed_is_not_on(world, job_token, monkeypatch):
+    """A caller that dropped its own `if:` on the switch: the run concludes success with every inner
+    job skipped. Without a successful si-switch it read nothing, so it does not hide the label."""
+    n = work_while_on(world)
+    later(world, 2)
+    off(world)
+    monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
+    world.label(n, names.LABEL_GO_AHEAD, by=W.APP)
+    later(world, 1)
+    si_run(world, conclusion="success", minutes=1, jobs=[{"name": "harness / si-switch", "conclusion": "skipped"}])
+    later(world, 1)
+    rc, r, _ = run(world)
+    assert rc == 1 and r.reason == "activity_while_off" and names.LABEL_GO_AHEAD in r.detail
+
+
+def test_a_rerun_of_an_old_run_after_switch_off_does_not_move_the_boundary(world, job_token, monkeypatch):
+    """Re-running an old run's failed jobs keeps its successful si-switch and moves updated_at past the
+    switch-off. Only a first attempt counts, so the label after the switch-off is still reported."""
+    n = work_while_on(world)
+    old = si_run(world, conclusion="failure", minutes=1)
+    later(world, 2)
+    off(world)
+    monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
+    world.label(n, names.LABEL_GO_AHEAD, by=W.APP)
+    later(world, 1)
+    run_ = world.r["actions"]["runs"][str(old)]
+    run_.update(run_attempt=2, conclusion="success", updated_at=world.fake.now())   # the re-run ends now
+    later(world, 1)
+    rc, r, _ = run(world)
+    assert rc == 1 and r.reason == "activity_while_off" and names.LABEL_GO_AHEAD in r.detail
+
+
 class Runs:
     """A job token with workflow runs only (unit tests of last_on_run_end)."""
 
@@ -220,7 +258,10 @@ class Runs:
 
     def request(self, method, path, body=None, params=None, headers=None):
         if path.endswith("/jobs"):
-            return {"jobs": self.jobs.get(path.rsplit("/", 2)[-2], [])}
+            rid = path.rsplit("/", 2)[-2]
+            run = next((x for v in self.runs.values() for x in v if str(x["id"]) == rid), {})
+            default = SWITCH_OK if run.get("conclusion") in ("success", None) else []
+            return {"jobs": self.jobs.get(rid, default)}
         if "/actions/workflows/" not in path:
             raise ghmod.GitHubError(403, "Resource not accessible by integration", path)
         wf = path.rsplit("/", 2)[-2]
@@ -232,8 +273,11 @@ class Runs:
 T = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
 
 
-def _r(created_h, ended_h, conclusion="success", status="completed", rid=1):
-    return {"id": rid, "created_at": ghfacts.iso(T + timedelta(hours=created_h)), "updated_at": ghfacts.iso(T + timedelta(hours=ended_h)),
+_IDS = iter(range(1000, 100000))
+
+
+def _r(created_h, ended_h, conclusion="success", status="completed", rid=None, attempt=1):
+    return {"id": rid or next(_IDS), "run_attempt": attempt, "created_at": ghfacts.iso(T + timedelta(hours=created_h)), "updated_at": ghfacts.iso(T + timedelta(hours=ended_h)),
             "conclusion": conclusion, "status": status}
 
 
@@ -268,6 +312,12 @@ def test_a_cancelled_run_counts_only_when_a_job_succeeded():
     assert health.last_on_run_end(ran, W.REPO, since, T) == T - timedelta(hours=0.5)
 
 
+def test_only_a_first_attempt_counts():
+    since = T - timedelta(hours=26)
+    c = Runs({"self-improve.yml": [_r(-5, -0.1, attempt=2), _r(-3, -2.5)]})
+    assert health.last_on_run_end(c, W.REPO, since, T) == T - timedelta(hours=2.5)
+
+
 def test_a_readable_variable_time_still_wins():
     class Both(Runs):
         def request(self, method, path, body=None, params=None, headers=None):
@@ -286,10 +336,27 @@ def test_a_persons_pull_request_that_fixes_a_task_issue_is_not_activity(world):
     later(world, 30)
     world.switch("off")
     later(world, 1)
-    world.as_("dev").request("POST", f"/repos/{W.REPO}/pulls", {
+    pr = world.as_("dev").request("POST", f"/repos/{W.REPO}/pulls", {
         "title": "Fix it by hand", "head": "dev/fix-it", "base": "main", "body": f"Fixes #{n}"})
+    world.r["pulls"][str(pr["number"])]["commits"] = [_commit(world, "dev", "dev")]
     rc, r, found = run(world)
     assert rc == 0 and r.reason == health.OFF_REASON and not found
+
+
+@pytest.mark.parametrize("committer,author", [("Copilot", "Copilot"), (W.APP, None), (None, None)])
+def test_a_persons_pull_request_with_agent_or_harness_commits_still_is(world, monkeypatch, committer, author):
+    """An agent working on a person's token opens the pull request as that person: its commits still
+    show the agent, the harness, or no login."""
+    monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
+    n = world.task_issue()
+    later(world, 30)
+    world.switch("off")
+    later(world, 1)
+    pr = world.as_("dev").request("POST", f"/repos/{W.REPO}/pulls", {
+        "title": "Fix", "head": "dev/fix-it", "base": "main", "body": f"Fixes #{n}"})
+    world.r["pulls"][str(pr["number"])]["commits"] = [_commit(world, "dev", "dev"), _commit(world, committer, author)]
+    rc, r, _ = run(world)
+    assert rc == 1 and f"agent pull request #{pr['number']} opened" in r.detail
 
 
 def test_an_agent_pull_request_that_names_a_task_issue_still_is(world):
@@ -312,15 +379,17 @@ def _commit(w, committer=None, author=None) -> dict:
     return c
 
 
-@pytest.mark.parametrize("committer,author,activity", [
-    ("dev", "dev", False),                     # a person finishes the leftover agent pull request
-    ("web-flow", "dev", False),                # the same, from GitHub's web editor
-    ("dev", "Copilot", False),                 # a person rebases the agent's commits
-    (W.APP, None, True),                       # the harness App pushes
-    ("Copilot", "Copilot", True),              # the agent pushes
-    (None, None, True),                        # no login to tell: counted
+@pytest.mark.parametrize("committer,author,shown", [
+    ("dev", "dev", "dev"),                     # a person, or anyone who set a person's e-mail
+    ("web-flow", "dev", "dev"),                # an API or web commit naming a person
+    ("dev", "Copilot", "dev"),                 # a rebase, or a disguise
+    (W.APP, None, W.APP),                      # the harness App pushes
+    ("Copilot", "Copilot", "Copilot"),         # the agent pushes
+    (None, None, ""),                          # no login to tell
 ])
-def test_who_pushed_to_a_leftover_agent_pull_request(world, monkeypatch, committer, author, activity):
+def test_every_commit_on_a_leftover_agent_pull_request_is_reported(world, monkeypatch, committer, author, shown):
+    """The names on a commit come from its e-mail, which the pusher sets: none exempts it (M1). The
+    login shown helps a person who finished it by hand."""
     monkeypatch.setenv(ghfacts.WRITERS_ENV, W.APP)
     n = world.task_issue()
     pr = world.agent_pr(n)
@@ -329,10 +398,8 @@ def test_who_pushed_to_a_leftover_agent_pull_request(world, monkeypatch, committ
     world.r["variable_times"] = {names.VAR_SWITCH: ghfacts.iso(now(world) - timedelta(hours=30))}
     world.r["pulls"][str(pr)]["commits"] = [_commit(world, committer, author)]
     rc, r, _ = run(world)
-    if activity:
-        assert rc == 1 and r.reason == "activity_while_off" and "commit pushed" in r.detail
-    else:
-        assert rc == 0 and r.reason == health.OFF_REASON
+    assert rc == 1 and r.reason == "activity_while_off" and "commit pushed" in r.detail
+    assert (f"(shown as {shown};" in r.detail) if shown else "shown as" not in r.detail
 
 
 # ------------------------------------------------------------------ B6: merge_by_harness has a window
@@ -346,6 +413,20 @@ def _merged_by_harness(w, days_ago: float) -> int:
     w.r["issues"][str(pr)]["state"] = "closed"
     later(w, days_ago * 24)
     return pr
+
+
+def test_a_merge_by_the_harness_of_a_persons_copilot_pull_request_is_misuse(world):
+    n = world.task_issue()
+    pr = world.as_("dev").request("POST", f"/repos/{W.REPO}/pulls", {
+        "title": "Fix", "head": "copilot/fix", "base": "main", "body": f"Fixes #{n}"})["number"]
+    world.r["pulls"][str(pr)]["commits"] = [_commit(world, "dev", "dev")]
+    world.r["pulls"][str(pr)].update(merged=True, merged_by={"login": W.APP, "type": "Bot"}, merged_at=world.fake.now())
+    world.r["issues"][str(pr)]["state"] = "closed"
+    later(world, 48)
+    world.switch("off")
+    world.r["variable_times"] = {names.VAR_SWITCH: ghfacts.iso(now(world) - timedelta(hours=30))}
+    rc, r, _ = run(world)
+    assert rc == 1 and r.reason == "merge_by_harness" and f"#{pr} was merged by {W.APP}" in r.detail
 
 
 def test_an_old_merge_by_the_harness_is_not_reported_for_ever(world):
@@ -378,6 +459,16 @@ def test_doctor_exits_0_while_off_and_not_enabled(monkeypatch, tmp_path, capsys)
     assert health.cmd_doctor(SimpleNamespace(live=False)) == 0
     out = capsys.readouterr().out
     assert "Notes (self-improvement is off and not enabled" in out and "Problems:" not in out
+
+
+def test_doctor_counts_problems_when_the_switch_cannot_be_read(world, job_token, capsys):
+    """A switch read that fails is shown as off but is not known to be off: still exit 1."""
+    (world.tmp / ".harness" / "self-improve.yml").write_text("enabled: false\nprovider: fake\n")
+    world.fake.save()
+    s = health.gather()
+    assert s["switch"] == "off" and s["switch_reason"] == "switch_unreadable"
+    assert health.cmd_doctor(SimpleNamespace(live=False)) == 1
+    assert "Problems:" in capsys.readouterr().out
 
 
 def test_doctor_still_exits_1_when_enabled_in_the_settings(monkeypatch, tmp_path):
@@ -422,7 +513,7 @@ def test_the_docs_have_the_switch_off_checklist():
     for phrase in (names.LABEL_WORKING, names.LABEL_GO_AHEAD, "never close by themselves while off",
                    "Leftover agent pull requests", "`self-improve doctor` exits 0 while off"):
         assert phrase in sec, phrase
-    assert "(403)" in doc and "self-improve-pr.yml` that saw the switch on" in doc
+    assert "(403)" in doc and "self-improve-pr.yml` that saw the switch" in doc and "only a first attempt counts" in doc
     assert "not before the day after switching off" in sec
     assert f"in the last {health.MERGE_WINDOW_DAYS} days" in doc
     assert chr(0x2014) not in sec and chr(0x2013) not in sec

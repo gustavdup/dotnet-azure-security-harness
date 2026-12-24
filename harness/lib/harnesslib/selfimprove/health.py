@@ -520,8 +520,9 @@ def cmd_doctor(a) -> int:
     found = problems(s, settings, env, live=bool(getattr(a, "live", False)))
     print(text(s))
     # As setup.sh self-improve doctor counts them (B7): switched off and not enabled in the settings,
-    # nothing runs, so what would be wrong if it ran is a note and doctor exits 0.
-    counted = s["switch"] == "on" or bool(settings.enabled)
+    # nothing runs, so what would be wrong if it ran is a note and doctor exits 0. A switch that could
+    # not be read is not known to be off: its problems still count.
+    counted = s["switch"] == "on" or bool(settings.enabled) or s["switch_reason"] == "switch_unreadable"
     if found and not counted:
         print("\nNotes (self-improvement is off and not enabled in the settings, so none of these stops "
               "anything; they matter only before switching it on):")
@@ -554,11 +555,12 @@ def si_label(name: str) -> bool:
 
 
 # Conclusions of a self-improvement run whose jobs never read the switch as on: skipped (the switch
-# was off), and runs that never started a job (blocked or held). A cancelled run is read job by job:
-# a pending run replaced in its group never ran one, a run a person cancelled after switching off did.
+# was off), and runs that never started a job (blocked or held). Every other run counts only when its
+# switch job succeeded (read from the jobs API).
 NO_SWITCH_READ = ("skipped", "startup_failure", "action_required")
 # A run that saw the switch on, created this long before the window, can still end inside it.
 RUN_OVERLAP_HOURS = 6
+SWITCH_JOB = "si-switch"
 
 
 def switch_changed_at(client, repo: str):
@@ -582,26 +584,30 @@ def _runs(client, path: str, floor, pages: int = 10):
             return
 
 
-def _a_job_succeeded(client, repo: str, run: dict) -> bool:
-    """A cancelled run in which a job finished with success (the switch job succeeds first when the
-    switch is on): it saw the switch on. False when its jobs cannot be read."""
+def _switch_job_succeeded(client, repo: str, run: dict) -> bool:
+    """The run's switch job (si-switch, or "<caller job> / si-switch" in a caller) finished with
+    success: only then did the run read the switch as on. A caller that dropped its own `if:` on the
+    switch still runs no si-switch while off. False when the jobs cannot be read."""
     try:
         data = client.request("GET", f"/repos/{repo}/actions/runs/{run.get('id')}/jobs", params={"per_page": 100}) or {}
     except ghmod.GitHubError:
         return False
-    return any(j.get("conclusion") == "success" for j in data.get("jobs") or [])
+    return any(str(j.get("name") or "").rsplit("/", 1)[-1].strip() == SWITCH_JOB and j.get("conclusion") == "success"
+               for j in data.get("jobs") or [])
 
 
 def last_on_run_end(client, repo: str, since, now):
     """When the newest self-improvement run that saw the switch on ended (B5): the latest end of a run
-    of self-improve.yml or self-improve-pr.yml whose jobs ran (every job hangs off the switch, so a run
-    with the switch off is skipped). A run still in progress counts as ending now; a queued one has read
-    nothing yet. Every write the harness's own jobs make is made inside such a run, so after it nothing
-    of theirs can happen (a cloud agent session works on after its run: its pushes are reported).
-    Reads workflow runs (the nightly's actions: read), never the variables API. None when no such run
-    is listed after `since` or the runs cannot be read."""
+    of self-improve.yml or self-improve-pr.yml whose switch job succeeded (every job hangs off the
+    switch, so a run with the switch off is skipped). A run in progress counts as ending now; a queued
+    one has read nothing yet. Only a run's first attempt counts: a re-run after the switch-off would
+    move its end later, so a re-run run is left out (the window only gets wider). Every write the
+    harness's own jobs make is made inside such a run, so after it nothing of theirs can happen (a
+    cloud agent session works on after its run: its pushes are reported). Reads workflow runs and their
+    jobs (the nightly's actions: read), never the variables API. None when no such run is listed after
+    `since` or the runs cannot be read."""
     floor = since - timedelta(hours=RUN_OVERLAP_HOURS)
-    best = None
+    candidates = []
     for wf in SI_WORKFLOW_FILES + (SI_PR_WORKFLOW,):
         try:
             for run in _runs(client, f"/repos/{repo}/actions/workflows/{wf}/runs", floor):
@@ -613,13 +619,17 @@ def last_on_run_end(client, repo: str, since, now):
                     continue          # queued, waiting or pending: no job has read the switch yet
                 if run.get("conclusion") in NO_SWITCH_READ:
                     continue
-                if run.get("conclusion") == "cancelled" and not _a_job_succeeded(client, repo, run):
-                    continue
+                if int(run.get("run_attempt") or 1) != 1:
+                    continue          # re-run: its end is no longer the first attempt's (M2)
                 end = now if status == "in_progress" else (ghfacts.parse_time(run.get("updated_at")) or created)
-                best = end if best is None else max(best, end)
+                candidates.append((min(end, now), run))
         except ghmod.GitHubError:
             continue
-    return min(best, now) if best is not None else None
+    # The latest end first: the first run whose switch job succeeded is the answer (few jobs reads).
+    for end, run in sorted(candidates, key=lambda x: x[0], reverse=True):
+        if _switch_job_succeeded(client, repo, run):
+            return end
+    return None
 
 
 def watch_since(client, repo: str, now):
@@ -644,43 +654,58 @@ def _agents_all(agents) -> set:
     return {x.lower() for x in (*ghfacts.KNOWN_AGENT_LOGINS, *(agents or ()))}
 
 
-def harness_pr(client, repo: str, pr: dict, item: dict, writers, agents=None) -> bool:
+def harness_pr(client, repo: str, pr: dict, item: dict, writers, agents=None, exempt_people: bool = True) -> bool:
     """A pull request tied to the harness's self-improvement work: the agent pull request mark
     (ghfacts.pr_issue_number), a harness-si/ branch, the harness-si label, a harness writer as author,
-    or, from a harness writer or agent login only, a body that names a harness task issue (a cloud
-    agent session started before the switch went off, before its body carries the mark). A team's own
-    Copilot or bot pull request is not one, nor a person's own pull request that fixes a task issue by
-    hand ("Fixes #74", B5b)."""
+    or a body that names a harness task issue (a cloud agent session started before the switch went
+    off, before its body carries the mark). A team's own Copilot or bot pull request is not one, nor a
+    person's own pull request that fixes a task issue by hand ("Fixes #12", B5b): opened by a login
+    that is no writer or agent, with no commit showing a writer, an agent, a bot or no login
+    (exempt_people; misuse() never exempts: a merge by a harness identity is misuse whoever wrote it)."""
     login = str((item.get("user") or pr.get("user") or {}).get("login", ""))
     if (ghfacts.pr_issue_number(pr) is not None or login in writers
             or str((pr.get("head") or {}).get("ref", "")).startswith(names.BRANCH_PREFIX)
             or names.LABEL_TASK in ghfacts.labels_of(item) or names.LABEL_TASK in ghfacts.labels_of(pr)):
         return True
-    if login.lower() not in _agents_all(agents):
-        return False
+    names_task = False
     for ref in list(dict.fromkeys(_ISSUE_REF.findall(str(pr.get("body") or item.get("body") or ""))))[:5]:
         try:
             issue = client.request("GET", f"/repos/{repo}/issues/{ref}") or {}
         except ghmod.GitHubError:
             continue
         if ghfacts.is_task_issue(issue, writers):
+            names_task = True
+            break
+    if not names_task:
+        return False
+    if not exempt_people or login.lower() in _agents_all(agents):
+        return True
+    n = pr.get("number") or item.get("number")
+    return n is None or _agent_commits(client, repo, int(n), writers, agents)
+
+
+def _commit_login(c: dict) -> str:
+    """The login GitHub shows for a commit (committer, else author; web-flow is GitHub's own). Only for
+    the message: it comes from the commit's e-mail, which whoever pushes sets, so it never exempts."""
+    for k in ("committer", "author"):
+        login = str((c.get(k) or {}).get("login") or "")
+        if login and login != "web-flow":
+            return login
+    return ""
+
+
+def _agent_commits(client, repo: str, n: int, writers, agents) -> bool:
+    """A commit on pull request #n that shows a harness writer, an agent or a bot, or no GitHub login."""
+    try:
+        commits = list(client.paginate(f"/repos/{repo}/pulls/{n}/commits", max_pages=3))
+    except ghmod.GitHubError:
+        return True
+    for c in commits:
+        who = _commit_login(c)
+        user = next((c.get(k) for k in ("committer", "author") if str((c.get(k) or {}).get("login") or "") == who), {})
+        if not who or who in writers or who.lower() in _agents_all(agents) or ghfacts.is_bot(user):
             return True
     return False
-
-
-def _harness_commit(c: dict, writers, agents) -> bool:
-    """A commit on an agent pull request that may be the harness's or the agent's: made (committed) by
-    a writer, agent or bot login, or with no GitHub login to tell. A person's own commit (the committer,
-    else the author, is a login that is none of those: a person finishing a leftover agent pull request
-    by hand while off) is not activity (B5b)."""
-    who, user = "", {}
-    for k in ("committer", "author"):
-        u = c.get(k) or {}
-        login = str(u.get("login") or "")
-        if login and login != "web-flow":
-            who, user = login, u
-            break
-    return not who or who in writers or who.lower() in _agents_all(agents) or ghfacts.is_bot(user)
 
 
 def activity_while_off(client, repo: str, env: dict, since, agents: set | None = None) -> list:
@@ -700,12 +725,16 @@ def activity_while_off(client, repo: str, env: dict, since, agents: set | None =
                 if created and created >= since:
                     out.append((f"pull request #{n}", f"agent pull request #{n} opened at {ghfacts.iso(created)}"))
                 else:
-                    pushed = [t for t in (ghfacts.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))
-                                          for c in client.paginate(f"/repos/{repo}/pulls/{n}/commits", max_pages=3)
-                                          if _harness_commit(c, writers, agents))
+                    # Every commit counts, whoever it names: author and committer come from the commit's
+                    # e-mail, which the pusher sets (M1). A person who finishes the pull request by hand
+                    # sees it reported once, with the login, and closes or decides it.
+                    pushed = [(t, _commit_login(c)) for c in client.paginate(f"/repos/{repo}/pulls/{n}/commits", max_pages=3)
+                              for t in [ghfacts.parse_time(((c.get("commit") or {}).get("committer") or {}).get("date"))]
                               if t and t >= since]
                     if pushed:
-                        out.append((f"pull request #{n}", f"agent pull request #{n}: commit pushed at {ghfacts.iso(max(pushed))}"))
+                        t, who = max(pushed)
+                        out.append((f"pull request #{n}", f"agent pull request #{n}: commit pushed at {ghfacts.iso(t)}"
+                                    + (f" (shown as {who}; if a person finished it by hand, merge or close it)" if who else "")))
         elif ghfacts.is_task_issue(item, writers):
             if created and created >= since:
                 out.append((f"issue #{n}", f"task issue #{n} opened at {ghfacts.iso(created)}"))
@@ -735,7 +764,7 @@ def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
         closed = ghfacts.parse_time(pr.get("merged_at") or pr.get("closed_at"))
         if closed is not None and closed < merged_since:
             continue                 # merged before the window (B6); a time not given still counts
-        if not harness_pr(client, repo, pr, pr, writers, agents):
+        if not harness_pr(client, repo, pr, pr, writers, agents, exempt_people=False):
             continue                 # a team's own Copilot pull request, not the harness's
         full = client.request("GET", f"/repos/{repo}/pulls/{pr['number']}")
         by = full.get("merged_by") or {}
