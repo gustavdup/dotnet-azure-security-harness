@@ -273,6 +273,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/bin/req-check.sh`
 - `harness/config/release.yml`
 - `**/estate.yml`
+- every file whose name starts with `Dockerfile` or `Containerfile` (any case), in any folder (this repo only)
 
 ### Pull requests
 

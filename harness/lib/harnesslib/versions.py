@@ -96,7 +96,8 @@ _TOOL = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 # listed pulls every mirrored image. test_scanner_mirror.py checks this against the workflows.
 JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "secrets": ("gitleaks",), "history": ("gitleaks",), "semgrep": ("semgrep",), "iac": ("checkov",),
-    "selftest": ("actionlint",),
+    # FIX11-6: the Docker tests of the self-test run the pinned Gitleaks (from the mirror, never Docker Hub).
+    "selftest": ("actionlint", "gitleaks"),
     # Jobs that run setup-job.sh and no scanner image.
     "build-test": (), "security-tests": (), "selftest-added": (), "policy": (), "dependency-review": (), "verdict": (),
     "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),

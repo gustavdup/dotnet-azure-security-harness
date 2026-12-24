@@ -123,8 +123,13 @@ def _locked(harness_repo: bool) -> str:
         patterns = None
     if not patterns:
         return _bullets(LOCKED_GENERAL)
-    keep = [p for p in patterns if harness_repo or not str(p).startswith("harness/")]
-    return _bullets(f"`{p}`" for p in keep)
+    keep = [f"`{p}`" for p in patterns if harness_repo or not str(p).startswith("harness/")]
+    if harness_repo:
+        # FIX11-7: the harness repo's own name rule (HX-BOTPR and the agent guard hook lock it too).
+        names = " or ".join(f"`{str(n).rstrip('*').capitalize()}`" for n in getattr(agentpaths, "HARNESS_REPO_LOCKED_NAMES", ()))
+        if names:
+            keep.append(f"every file whose name starts with {names} (any case), in any folder (this repo only)")
+    return _bullets(keep)
 
 
 def _drafts(harness_home: Path) -> str:

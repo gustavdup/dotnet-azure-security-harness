@@ -17,7 +17,7 @@ export LC_ALL=C
 for req in "$@"; do
   [ -f "$req" ] || { echo "::error title=harness::$req: no such requirements file"; exit 3; }
   # Bytes outside tab, line feed and printable ASCII (od, so no locale or NUL handling matters).
-  if od -An -v -tu1 "$req" | tr -s ' \n' '\n\n' | grep -vE '^$|^(9|10|3[2-9]|[4-9][0-9]|1[01][0-9]|12[0-6])$' | grep -q .; then
+  if od -An -v -tu1 "$req" | tr -s ' ' '\n' | grep -vE '^$|^(9|10|3[2-9]|[4-9][0-9]|1[01][0-9]|12[0-6])$' | grep -q .; then
     echo "::error title=harness::$req is not plain ASCII text (a BOM, a non-ASCII or a control character); nothing is installed"; exit 3
   fi
   if grep -qiE 'coding[[:space:]]*[:=]' "$req"; then

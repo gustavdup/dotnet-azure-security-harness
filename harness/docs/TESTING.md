@@ -256,7 +256,10 @@ ACTIONLINT_IMAGE="$(grep -m1 '^FROM' harness/images/actionlint/Dockerfile | cut 
 ## Self-test duration
 
 The harness self-test and T1 grew with 4.0.0. The owner decided not to optimise them in 4.0.0:
-measure the real gate and self-test durations once 4.0.0 runs on the test app, then decide.
+measure the real gate and self-test durations once 4.0.0 runs on the test app, then decide. The
+selftest job's limit is 40 minutes (4.0.0-beta.5): on 24 Dec 2026 the job took 18 to 23 minutes, too
+close to the earlier 30. Its Docker tests run the pinned Gitleaks image that the job pulled from the
+ghcr.io mirror (`--pull never`; skipped when the image is not on the machine), never Docker Hub.
 
 Add a scenario with every security fix: the plant in the right suite, its name in `manifest.yml`,
 and a run that shows it BYPASSED before the fix and BLOCKED after.
