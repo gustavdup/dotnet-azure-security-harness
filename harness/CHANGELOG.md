@@ -56,6 +56,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **Harness repo only: its own empty Semgrep and Checkov baselines now expire 15 Mar 2027** (owner decision; was Jan 2027). Both baseline files are empty; only the two `expires` dates in `harness/config/rollout.yml` changed.
+
 - **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
   dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
   `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,
