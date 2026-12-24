@@ -34,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_400_fxr10_s as S  # noqa: E402  (the gate's PR-04 steps through the pinned image)
 
+# sha256 of upstream config/gitleaks.toml at each Gitleaks tag the harness has vendored (re-vendor: add a row).
+UPSTREAM_SHA256 = {"v8.30.1": "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf"}
+
 # The reviewer's 21 names: 2 were found before (control.cs, and a.dll through a typo upstream), 19 not.
 NAMES = ["a.png", "a.svg", "a.pdf", "a.bin", "a.exe", "a.dll", "a.docx", "a.ttf", "a.pdb", "a.suo",
          "node_modules/S.cs", "src/node_modules/appsettings.json", "src/gitleaks.toml.d/S.cs",
@@ -58,7 +61,11 @@ def test_vendored_defaults_are_the_pinned_upstream_file_with_only_the_paths_cut(
     pin = re.search(r"zricethezav/gitleaks:(v[0-9.]+)@", (HARNESS / "images" / "gitleaks" / "Dockerfile").read_text()).group(1)
     assert re.search(rf"(?m)^#   version:  {re.escape(pin)}$", header), "re-vendor default/gitleaks.toml when the Gitleaks pin moves"
     assert f"https://raw.githubusercontent.com/gitleaks/gitleaks/{pin}/config/gitleaks.toml" in header
-    sha = re.search(r"(?m)^#   sha256:   ([0-9a-f]{64}) ", header).group(1)
+    # The expected hash is pinned here per Gitleaks version, not read from the file it checks (review of
+    # #318 M4): a rule changed in the vendored file with its header hash updated still fails.
+    assert pin in UPSTREAM_SHA256, f"add the sha256 of {pin}/config/gitleaks.toml to UPSTREAM_SHA256 when re-vendoring"
+    sha = UPSTREAM_SHA256[pin]
+    assert f"#   sha256:   {sha} " in header
     removed = re.findall(r"(?m)^#REMOVED# .*$", body)
     assert len(removed) == 24
     upstream = re.sub(r"(?m)^#REMOVED# ", "", body)
@@ -163,6 +170,8 @@ def test_weakening_the_extend_path_or_the_vendored_file_is_caught(tmp_path):
     assert ("allowlist_added", "1") in _w(tmp_path / "d", drel, d, grown)
     cut = d.replace('[[rules]]\nid = "github-pat"', '[[rules]]\nid = "github-pat-x"', 1)
     assert ("scope_narrowed", "rules") in _w(tmp_path / "e", drel, d, cut)
+    m = re.search(r"\{36\}", d)                                       # review of #318 M4: a regex widened in place
+    assert ("scope_narrowed", "rules") in _w(tmp_path / "g", drel, d, d[:m.start()] + "{360}" + d[m.end():])
     assert _w(tmp_path / "f", rel, gate, gate + "\n") == set()
 
 
@@ -243,7 +252,8 @@ def test_no_finding_on_the_fixture_app_or_on_any_gitleaks_config(tmp_path):
     scan = tmp_path / "scan"
     shutil.copytree(ROOT / "fixture-app", scan / "fixture-app")
     shutil.copytree(PR04, scan / "PR-04-gitleaks")
-    shutil.copy(merged, scan / "hook-gitleaks.toml")
+    (scan / "app" / ".githooks").mkdir(parents=True)
+    shutil.copy(merged, scan / "app" / ".githooks" / "gitleaks.toml")
     out = tmp_path / "out"
     out.mkdir()
     p = _gitleaks("dir", "/repo", "--config", "/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml", "--report-format", "json",
@@ -261,7 +271,7 @@ def test_the_content_allowlists_hide_exactly_their_line_shape(tmp_path):
     key = S.TOKEN.removeprefix("ghp_")[::-1]                                     # built at run time, no secret in this file
     pw, bedrock = '"123' + 'qwe"', "bedrock-api-key-" + "YmVkcm9jay5hbWF6b25hd3MuY29t"   # split: this file is scanned too
     files = {
-        "cfg/rules.toml": (f'keywords = [{pw}]\n'
+        "cfg/gitleaks.toml": (f'keywords = [{pw}]\n'
                            f"regex = '''{bedrock}'''\n"
                            f'admin = {pw}\n'
                            f'k = "{bedrock}"\n'),
@@ -281,7 +291,7 @@ def test_the_content_allowlists_hide_exactly_their_line_shape(tmp_path):
                   mounts=((tmp_path / "scan", "/repo:ro"), (HARNESS, "/harness:ro"), (out, "/out")))
     assert p.returncode == 0, p.stderr[-2000:]
     got = {(f["File"].removeprefix("/repo/"), f["StartLine"]) for f in json.loads((out / "r.json").read_text())}
-    assert got == {("cfg/rules.toml", 3), ("cfg/rules.toml", 4), ("web/package-lock.json", 4), ("web/package-lock.json", 5),
+    assert got == {("cfg/gitleaks.toml", 3), ("cfg/gitleaks.toml", 4), ("web/package-lock.json", 4), ("web/package-lock.json", 5),
                    ("tools/go.sum", 3), ("wwwroot/lib/axios/axios.js", 2)}, got
 
 
@@ -308,3 +318,38 @@ def test_without_the_vendored_file_gitleaks_stops_instead_of_passing(tmp_path):
     p = _gitleaks("dir", "/repo", "--config", "/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml", "--exit-code", "0", "--no-banner",
                   mounts=((tmp_path / "scan", "/repo:ro"), (tmp_path / "harness", "/harness:ro")))
     assert p.returncode != 0 and "failed to load extended config" in p.stderr + p.stdout
+
+
+@docker
+def test_review_318_probes_the_tightened_allowlists_no_longer_hide(tmp_path):
+    """Review of #318 M1 to M3: each allowlist matches its whole target, in its own file names only, and
+    still hides its measured false positive (the line before each probe)."""
+    h = lambda s: base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()   # noqa: E731
+    k = S.TOKEN.removeprefix("ghp_")
+    pw = '"123' + 'qwe"'
+    gosum = (f"golang.org/x/oauth2 v0.21.0 h1:{h('a')}\n"                          # 1 hidden: a checksum line
+             f"m v1 h1:{h('b')[:-5]}key=\n\"{k[::-1][:36]}AbCd\"\n")            # 2-3 M1: shaped line, value on the next
+    pkg = ('{\n "dependencies": {\n  "parse-passwd": "^1.0.0",\n'                  # 3 hidden: a dependency
+           f'  "parse-passwd": "^1.0.0-{k[:20]}"\n }}\n}}\n')                    # 4 M2: free pre-release text
+    js = (f"var allOwnKeys = _ref4.allOwnKeys;\n"                                    # 1 hidden: a Babel temporary
+          f'var api_key = "_ref1.{k[:30]}";\n')                                      # 2 M3: a quoted value of that shape
+    files = {"tools/go.sum": gosum, "tools/sums.txt": gosum, "web/package.json": pkg, "web/deps.json": pkg,
+             "dist/lib.js": js, "src/lib.js": js,
+             "cfg/gitleaks.toml": f"keywords = [{pw}]\n", "cfg/other.toml": f"keywords = [{pw}]\n"}
+    for rel, text in files.items():
+        (tmp_path / "scan" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "scan" / rel).write_text(text)
+    out = tmp_path / "out"
+    out.mkdir()
+    p = _gitleaks("dir", "/repo", "--config", "/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml", "--report-format", "json",
+                  "--report-path", "/out/r.json", "--exit-code", "0", "--no-banner",
+                  mounts=((tmp_path / "scan", "/repo:ro"), (HARNESS, "/harness:ro"), (out, "/out")))
+    assert p.returncode == 0, p.stderr[-2000:]
+    got = {(f["File"].removeprefix("/repo/"), f["StartLine"]) for f in json.loads((out / "r.json").read_text())}
+    # In the allowlisted file names: only the probes are found, the false positives stay hidden.
+    assert {(f, n) for f, n in got if f in ("tools/go.sum", "web/package.json", "dist/lib.js", "cfg/gitleaks.toml")} == {
+        ("tools/go.sum", 2), ("web/package.json", 4), ("dist/lib.js", 2)}, got
+    # The same shapes under any other name are found where the allowlist names its files (the Babel shape
+    # holds no value, so it has no file name; its quoted probe is found anywhere).
+    for f, n in (("tools/sums.txt", 1), ("web/deps.json", 3), ("src/lib.js", 2), ("cfg/other.toml", 1)):
+        assert (f, n) in got, (f, n, got)

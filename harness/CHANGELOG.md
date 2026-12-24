@@ -169,10 +169,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   scan, the self-improvement secret-alert match, `run-local.sh` and the local hook. False positives
   measured on real files (about 3,200 binaries, 503 npm packages with their `package-lock.json`, real
   `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock` and `go.sum` files, the fixture app, the
-  harness repo and its history) are allowlisted by rule and line shape, never by path: a Gitleaks
-  config's own rule lines, go.sum checksum lines, Babel's `_refN` temporaries, and an npm dependency
-  whose name holds "passwd". Both config files are agent-locked; HX-BOTPR also flags a changed or
-  removed `extend.path`.
+  harness repo and its history) are allowlisted for one rule each, by the exact shape of
+  the whole line or match, never by path alone: a Gitleaks config's own rule lines (in `gitleaks.toml`),
+  go.sum checksum lines (in `go.sum`), Babel's `name = _refN.name;` temporaries (no quoted value,
+  identifiers of up to 40), and an npm dependency whose name holds "passwd" with a semver version (in
+  `package.json` or `package-lock.json`). Both config files are agent-locked; HX-BOTPR also flags a
+  changed or removed `extend.path` and a Gitleaks rule changed under the same id.
 
 ### Breaking changes
 
