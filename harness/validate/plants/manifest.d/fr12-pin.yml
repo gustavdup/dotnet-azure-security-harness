@@ -1,0 +1,15 @@
+# 4.0.0-beta.5 FR12-3: a pull request pins the harness back to an older release (fr12_pin.py). The pin
+# check (pin-check.yml on pull_request_target, from the base branch) and WF-01 wf-harness-downgrade.
+suites:
+  pin-downgrade:
+    script: fr12_pin.py
+    scenarios:
+      - 'control: pin check, unchanged pins'
+      - 'control: pin check, an upgrade'
+      - 'control: pin check, a person rollback labelled by a writer'
+      - pin-check-gate-back-at-older-release
+      - pin-check-renamed-caller-back-at-older-release
+      - pin-check-lying-version-comment
+      - pin-check-rollback-label-by-triage
+      - pin-check-rollback-label-on-bot-pr
+      - wf01-gate-back-at-older-release

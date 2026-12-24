@@ -56,6 +56,25 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **A pull request can no longer pin the harness back to an older release** (FR12-3). The gate of a
+  pull request runs from the pull request's own caller, so a pull request that changed only the
+  `uses:` line of `pr-gate.yml` back to an older release (for example `# v4.0.0-beta.4`) was judged by
+  that release's whole gate, WF-01 included: every hole fixed since was open again for it (a GitHub
+  token in `logo.svg` passed beta.4's PR-04). Two parts:
+  - **The pin check** (new caller `pin-check.yml`, reusable workflow `pin-check.yml`): it runs on
+    `pull_request_target`, so GitHub takes its caller and pin from the base branch, which the pull
+    request cannot change. It reads the head's workflow files through the API as data (never a
+    checkout) and fails when a head harness pin is not a published release, or is older in release
+    order (4.0.0-beta.10 after -beta.9, a beta before its final) than the base branch's pin of the same
+    harness workflow, matched by the workflow it calls, not the caller's file name, or when the head no
+    longer calls the harness `pr-gate.yml` that the base calls. Its check
+    "Harness pin check / Pin not older than the base" must be required in the default branch ruleset
+    (upgrade step 12).
+  - **WF-01 `wf-harness-downgrade`**: the gate refuses the same downgrade against the base commit, from
+    this release on (an older release's gate cannot know the rule, which is why the pin check exists).
+  - An intentional rollback passes both: a pull request opened by a person (not a bot or agent login)
+    with the label `harness-pin-rollback`, added by someone with write access or more (Triage can add
+    labels, so the label alone is not enough). A pin that is no release is never excused.
 - **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
   write access can edit the harness bot's record comments on a task issue (the author stays the bot)
   and so add `wall=reset` to a resume, forge a re-plan's old plan hash, or turn a usage or other bot
@@ -229,6 +248,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Breaking changes
 
+- **A harness pin older than the base commit's is refused** (FR12-3): WF-01 `wf-harness-downgrade`, and
+  the new required check "Harness pin check / Pin not older than the base". A planned rollback needs a
+  person's pull request with the label `harness-pin-rollback`, added by someone with write access. A
+  product repo adds the caller `pin-check.yml` (`install-callers` does) and makes its check required
+  (upgrade step 12). In a public repo GitHub blocks `pull_request_target` by default: allow it for
+  `pin-check.yml` only (Settings > Actions > Policies), or the required check never starts and no pull
+  request can merge.
 - **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
   key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
   scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
@@ -362,7 +388,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first.
+   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+12. After the pull request of step 11 is merged, make the pin check required: add
+   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
+   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
+   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
+   never reports and a required check would hold every pull request. In a public repo first allow
+   `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
+   `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
+   caller does.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

@@ -647,6 +647,17 @@ repo-baseline (1.3) does this. To check or do it by hand:
    `/.github/` in the pull request (3.4.0): the nightly GH-GATEPROOF finds every merge that had no
    real gate run, and the organisation required workflow below prevents it. See [What "Final verdict" proves](../README.md#required-check-trust).
 2. Tick "Require branches to be up to date before merging".
+3. After the pull request of 1.9 is merged (not before), also add
+   `Harness pin check / Pin not older than the base`, source **GitHub Actions**. With repo-baseline:
+   add it beside `"Final verdict"` in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`,
+   then `plan --apply`. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
+   `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
+   a pull request cannot move the harness back to an older release, whose gate would then judge it.
+   Required before `pin-check.yml` is on the default branch, the check never reports and holds every
+   pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first
+   (Settings > Actions > Policies, as for `self-improve-pr.yml` in 1.1). An intentional rollback of the
+   harness: open the pull request yourself and have someone with write access add the label
+   `harness-pin-rollback`.
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
 passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its

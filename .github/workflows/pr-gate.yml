@@ -1089,6 +1089,9 @@ jobs:
           # A private harness repo: the caller passes a read-only token for it (the job token cannot
           # read another private repo). Used for the release lookup only; empty means the job token.
           HARNESS_RELEASE_TOKEN: ${{ secrets.HARNESS_RELEASE_TOKEN }}
+          # WF-01 wf-harness-downgrade (FR12-3): an intentional rollback is allowed only on a person's pull
+          # request; these logins count as agents, never as a person.
+          HARNESS_AGENT_LOGINS: ${{ vars.HARNESS_AGENT_LOGINS }}
         # On a pull request WF-01 also reads the event payload (GITHUB_EVENT_PATH, a file: the title
         # and body are never put into the shell) for skip-CI markers in the title, body and commits.
         run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE" --event-path "$GITHUB_EVENT_PATH"}

@@ -626,6 +626,26 @@ gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-1
 `harness-trx-build-test`. It reads the variables `HARNESS_AGENT_LOGINS` and
 `HARNESS_FULL_DRAFT_AUTHORS` (agent pull requests always get the full gate).
 
+#### `pin-check.yml`
+
+The harness pin check (4.0.0-beta.5). Triggers: `workflow_call` only; the product caller
+(`harness/templates/caller/pin-check.yml`, added by `install-callers`) runs it on
+`pull_request_target` (opened, synchronize, reopened, edited, labeled, unlabeled) and nothing else.
+Secrets: `HARNESS_RELEASE_TOKEN`, only for a private harness repo. For `pull_request_target` GitHub
+takes the caller and its harness pin from the base branch, which the pull request cannot change (the
+gate's caller comes from the pull request itself, so an older release's gate would judge a pull request
+that pins one). It reads the pull request's workflow files through the API with a read-only job token,
+never checks out its code, and fails when a harness pin there is not a published release or is older,
+in release order, than the base branch's pin of the same harness workflow, or when the pull request no
+longer calls the harness `pr-gate.yml` that the base branch calls (WF-01's
+`wf-harness-downgrade` is the same rule inside the gate). Its check "Harness pin check / Pin not older
+than the base" belongs in the default branch ruleset beside "Final verdict", once the caller is on the
+default branch ([SETUP-GUIDE 1.8](SETUP-GUIDE.md#18-make-final-verdict-the-required-check)). An
+intentional rollback of the harness passes it: a pull request opened by a person (not a bot or a login
+in `HARNESS_AGENT_LOGINS`) with the label `harness-pin-rollback` (create it in the repo the first time),
+added by someone with write access or more. In a public repository allow `pull_request_target` for
+this file only (Settings > Actions > Policies), or the required check never starts.
+
 #### `gate.yml`
 
 This repo's own caller of `pr-gate.yml`. Triggers: `pull_request` (any base branch, draft mode) and
@@ -1850,7 +1870,15 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
 11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first.
+   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+12. After the pull request of step 11 is merged, make the pin check required: add
+   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
+   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
+   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
+   never reports and a required check would hold every pull request. In a public repo first allow
+   `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
+   `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
+   caller does.
 
 ### Beta releases (opt in)
 
