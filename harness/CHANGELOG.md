@@ -468,6 +468,22 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **GH-GATEPROOF: no false FAIL on a hotfix head** (TODO 42) whose pull request into another branch was
   opened after the merged pull request's gate run. When both are open at the same time it still FAILs:
   open the second pull request after the merge.
+- **HX-SELFIMPROVE: no `activity_while_off` on the first nightly after a switch-off**: the nightly's job
+  token cannot read the variables API, so the check looked back the full 26 hours and counted work done
+  while the switch was still on. It now takes the switch-off time from the end of the newest
+  self-improvement run that saw the switch on.
+- **HX-SELFIMPROVE: a person's own pull request that names a task issue** (`Fixes #n`) is no longer
+  activity while off, when none of its commits shows a harness, agent or bot login.
+- **HX-SELFIMPROVE `merge_by_harness` looks back 8 days**, so one old merge no longer fails every
+  nightly.
+- **`python -m harnesslib self-improve doctor` exits 0 while self-improvement is off** and not enabled in
+  the settings (a switch it cannot read still counts). While off, its status and the HX-SELFIMPROVE detail
+  count the tasks still labelled `harness-working` and the open task issues. SELF-IMPROVEMENT.md has a
+  switch-off checklist.
+- **The VPN rule plants run on an estate that has the saved function `HarnessSignin`**
+  (`validate/live/vpn_kql.py`): they plant rows as `PlantedSignin()` and call it in place of
+  `HarnessSignin()`, the only change to the deployed rule text. Before, every plant returned SEM0001 or
+  SEM0104.
 
 ### Breaking changes
 
