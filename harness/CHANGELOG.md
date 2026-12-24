@@ -272,6 +272,26 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Since beta.4
 
+- **Round 11 release review fixes** (FIX11):
+  - `harness/bin/req-check.sh` no longer has a ShellCheck finding (SC2020) that counted as new against
+    `main`, so the release pull request's HX-SHELLCHECK is not blocked (0 new against beta.4).
+  - Full security scan: a binary too large to scan for secrets now fails the run, is named under "Not
+    checked" ("secrets in large binaries") and is no longer a count in the headline, as README says. A
+    secret found only in a UTF-8 copy of a file in the current tree (UTF-16 with a name that is not a
+    text or source extension, or a NUL-stripped binary) is shown as still in the current code (rotate
+    now), no longer as history only.
+  - The upgrade list from beta.4 is the same in this file and in USING section 11 (a test keeps them
+    equal). It gains a step before the bump that lists the UTF-16 and unreadable files the gate now reads,
+    the `install-hooks.sh --target ../APP` re-run for the new pre-commit hook and the Issues tables redeploy; the
+    `agents-md` step uses `HARNESS_REPO_ROOT` (run as written before, it checked the harness clone, not the
+    product repo); the dashboard step no longer tells you to redeploy `estate-dashboard` (refused on an
+    installed estate; `--replace` throws away the team's edits). The `agent_instructions_stale` fix hint,
+    USING, SETUP-GUIDE 1.15 step 7 and TO-CONFIGURE give the `HARNESS_REPO_ROOT` form too.
+  - Harness repo only: the selftest and selftest-added jobs pull the pinned Gitleaks image from the ghcr.io mirror, and the
+    Docker tests run it with `--pull never` (skipped when the image is not there; a Gitleaks run that
+    fails is a failed test, never a missing report). The job's limit is 40 minutes (it took 18 to 23 of 30).
+  - Harness repo only: the agent guard hook and the generated agent instructions list the harness repo's
+    Dockerfile and Containerfile lock, which HX-BOTPR already applied.
 - **No test of the harness depends on the day it runs** (FIX10-1). HX-SELFTEST would have gone red in the
   harness repo on 11 and 12 Jan 2027 with no change by anyone: a fixed quarantine date and three tests
   that judged the shipped baselines' expiry with the real clock. The tests now freeze their clock or set
@@ -303,27 +323,46 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Upgrading from 4.0.0-beta.4
 
-1. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in `.harness/estate.yml`.
-2. With self-improvement in use, run `python -m harnesslib agents-md --write` (with
-   `PYTHONPATH=harness/lib`) and merge the change by a person's pull request: the locked path list
-   now has `**/.gitattributes`, `**/.git/**`, `harness/config/coverage-exclusions.yml` and
-   `harness/lib/harnesslib/shellscan.py`. Without it the nightly HX-SELFIMPROVE fails
+1. Before the bump, find the files that the gate reads for the first time. From a harness clone at the
+   new tag, with the product repo's clone (APP) on its default branch: `cd dotnet-azure-security-harness/harness/lib`,
+   then `t=$(mktemp -d); ~/.venvs/harness/bin/python -m harnesslib scan-prep --dir ../../../APP --scope-all
+   --copies-out "$t/copies" --attributes-out "$t/attrs" --manifest "$t/prep.json"` (it changes nothing in
+   APP; no output means nothing to do). A line "is utf-16-le: scanned as UTF-8" (or another UTF-16 or UTF-32 form) names a file that
+   PR-04 now reads on every pull request, whether the pull request touches it or not (an SSMS script, a
+   PowerShell `>` output): an old secret in it blocks every pull request from the bump on, and secrets
+   have no exception route. Look in each one for a password, key or connection string; rotate and remove
+   it, or save the file as UTF-8. A line "file not scannable" names a file with a text or source name
+   that holds NUL bytes and no text: the bump pull request can be green, but the first push run on the
+   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4).
+2. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in
+   `.harness/estate.yml` (beta.4 never read them, so deleting them first changes nothing). From beta.5
+   they are refused: the nightly EST-07 is ERROR `configuration_error` until they are gone. No pull
+   request check reads them.
+3. With self-improvement in use, write the agent instructions again and merge the change by a person's
+   pull request ([Agent instructions](docs/USING.md#agent-instructions-agents-md)): from `harness/lib` of a
+   harness clone at the new tag, `HARNESS_REPO_ROOT=../../../APP ~/.venvs/harness/bin/python -m harnesslib
+   agents-md --write` (SETUP-GUIDE 1.13 step 2). Without `HARNESS_REPO_ROOT` the command checks the folder
+   it runs in, not the product repo. The locked path list grew: every `.gitattributes`, `.dockerignore`
+   and `estate.yml`, and anything in a `.git` folder. Without it the nightly HX-SELFIMPROVE fails
    `agent_instructions_stale`.
-3. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
+4. A file the gate names as `file_not_scannable`: if it is text, save it as UTF-8; if it is binary (a
    test fixture), give it a name that is not a text or source extension.
-4. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
+5. The local pre-commit hook now also blocks a commit that stages a secret in a file git shows as
    binary, a key container file (`.pfx`, `.p12`) with a private key marker included, as PR-04 already
-   did at the pull request. Remove the file from the commit, or keep it out of the repo.
-5. Nothing to do unless a settings file in your settings folder writes a key twice: remove the
-   repeated key.
-6. Redeploy the dashboards (`setup.sh` steps `github-dashboards` and `estate-dashboard`, whose
-   revisions are raised): the check names table lists HX-SHELLCHECK.
-7. The same dashboard redeploy (`github-dashboards` revision 8 to 9) fixes the two Issues tables that
-   list titles; without it they keep failing. Use `setup.sh upgrade` or `setup.sh github-dashboards` alone,
-   the narrow path, from a clone of the release. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3)
-   runs `setup.sh core` first, or `setup.sh upgrade`, which redeploys core because its revision rose.
-   `setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules); `setup.sh
-   github-dashboards` alone does not.
+   did at the pull request. The hook is a copy in the product repo's `.githooks/`: from the root of the harness clone at
+   the new tag, re-run `harness/bin/install-hooks.sh --target ../APP` and commit the
+   changed `.githooks/` files (step 10 says what else this brings), or developers keep the beta.4 hook.
+   To pass it, remove the file from the commit, or keep it out of the repo.
+6. A settings file in your settings folder that writes a key twice no longer loads: remove the
+   repeated key (beta.4 reads the file the same way without it, so this can come first too).
+7. Redeploy the GitHub dashboards from a clone of the release: `setup.sh upgrade`, or `setup.sh
+   github-dashboards` alone, the narrow path (revision 8 to 9). It fixes the two Issues tables that list
+   titles (without it they keep failing) and adds HX-SHELLCHECK to the check names table. An estate
+   still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or `setup.sh upgrade`,
+   which redeploys core because its revision rose. `setup.sh upgrade` pages W-4 once in any case (it
+   redeploys the alert rules); `setup.sh github-dashboards` alone does not. The Azure and Entra
+   dashboard needs nothing: its shipped copy only gained the HX-SHELLCHECK name, which no product
+   repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -331,13 +370,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    entry), and the re-plan applies it. Without it the new plan keeps the old scope.
 9. Optional: `limits.plan_max_age_days` (default 14, 1 to 365) in `self-improve.yml` sets how old a
    plan may be.
-10. Run `harness/bin/install-hooks.sh --target .` from the beta.5 release tree and commit `.githooks/`:
-   `.githooks/gitleaks.toml` is now one merged file (the old copy extends the default rules with
-   their path skips). Developers update Gitleaks to 8.25 or later. Then check the first pull request
-   for PR-04 findings in files that were skipped by name before: remove a committed `node_modules`
-   from git (`npm ci` restores it), and move a real secret out; a false positive in a library or lock
-   file goes to the harness owner.
-11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1 and 5 are safe on beta.4, so they can come first.
+10. The `install-hooks.sh` re-run of step 5 also makes `.githooks/gitleaks.toml` one merged file (the old
+   copy extends the default rules with their path skips); commit `.githooks/`. Developers update
+   Gitleaks to 8.25 or later. Then check the first pull request for PR-04 findings in files that were
+   skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
+   a real secret out; a false positive in a library or lock file goes to the harness owner.
+11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
+   safe on beta.4, so they can come first.
 
 ## 4.0.0-beta.4 (23 Dec 2026)
 

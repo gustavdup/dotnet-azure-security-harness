@@ -11,7 +11,8 @@ Allows by exiting 0 with no output. Denies by printing one JSON object and exiti
 treat exit 2 as deny); input it cannot read is denied too.
   harness-guard.py --agent copilot|claude
 
-LOCKED_PATTERNS is a copy of harnesslib/agentpaths.py LOCKED_PATTERNS; a harness test keeps them equal.
+LOCKED_PATTERNS and HARNESS_REPO_LOCKED_NAMES are copies of the lists in harnesslib/agentpaths.py; a harness
+test keeps them equal.
 """
 import fnmatch
 import json
@@ -105,6 +106,10 @@ LOCKED_PATTERNS = (
     "**/estate.yml",
 )
 
+# Locked in the harness repo only (agentpaths.HARNESS_REPO_LOCKED_NAMES, SEC10-2): a Dockerfile or Containerfile
+# anywhere, by its file name. The harness repo is told by its tree, as agentsmd.is_harness_repo does.
+HARNESS_REPO_LOCKED_NAMES = ("dockerfile*", "containerfile*")
+
 READ_ONLY_TOOLS = {"view", "read", "glob", "grep", "ls", "list", "search", "find", "notebookread", "webfetch",
                    "websearch", "todowrite", "task", "think", "report_progress"}
 SHELL_TOOLS = {"bash", "shell", "run_in_terminal", "powershell", "terminal", "exec", "run"}
@@ -136,12 +141,23 @@ def _match(p, pattern):
     return fnmatch.fnmatchcase(p, pattern) or (pattern.startswith("**/") and fnmatch.fnmatchcase(p, pattern[3:]))
 
 
-def locked(p):
+def is_harness_repo(root):
+    root = os.path.realpath(root or os.getcwd())
+    return os.path.isfile(os.path.join(root, "harness", "VERSION")) and \
+        os.path.isdir(os.path.join(root, "harness", "lib", "harnesslib"))
+
+
+def locked(p, harness_repo=False):
     if p is None:
         return ""
     for pat in LOCKED_PATTERNS:
         if _match(p, pat) or (pat.endswith("/**") and _match(p + "/x", pat)):
             return pat
+    if harness_repo:
+        name = p.rsplit("/", 1)[-1]
+        for pat in HARNESS_REPO_LOCKED_NAMES:
+            if fnmatch.fnmatchcase(name, pat):
+                return f"{pat} (harness repo)"
     return ""
 
 
@@ -169,16 +185,17 @@ def decide(event):
     if t in READ_ONLY_TOOLS:
         return ""
     found = []
+    hx = is_harness_repo(cwd)
     for key, value in strings(args):
         if t in SHELL_TOOLS or key.lower() in ("command", "cmd", "script"):
             if WRITE_IN_SHELL.search(value):
                 for tok in re.split(r"[\s;&|()<>=`]+", value):
-                    pat = locked(norm(tok, cwd)) if tok and not tok.startswith("-") else ""
+                    pat = locked(norm(tok, cwd), hx) if tok and not tok.startswith("-") else ""
                     if pat:
                         found.append((tok, pat))
         elif PATH_KEYS.search(key):
             p = norm(value, cwd)
-            pat = locked(p) if p is not None else ""
+            pat = locked(p, hx) if p is not None else ""
             if pat:
                 found.append((value, pat))
     if not found:

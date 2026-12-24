@@ -210,6 +210,36 @@ def group_secrets(history: list[dict], head: list[dict], repo: Path | None = Non
     return {"groups": out, "hidden_by_baseline": hidden, "history_findings": len(history), "head_findings": len(head)}
 
 
+def _split_tree_copies(findings: list[dict], prefix: str = "/encoded/") -> tuple[list[dict], list[dict]]:
+    """(findings in copies of current tree files, findings in copies of blobs) of the encoded report."""
+    tree, blobs = [], []
+    for f in findings:
+        rel = str(f.get("File") or "").replace("\\", "/")
+        rel = rel[len(prefix):] if rel.startswith(prefix) else rel.lstrip("./")
+        (tree if rel.startswith("tree/") else blobs).append(f)
+    return tree, blobs
+
+
+TOO_LARGE_CHECK = "secrets in large binaries"
+
+
+def scan_failures(secrets: dict | None, statuses: dict) -> list[str]:
+    """The parts of the scan that did not run: ERROR checks, the secrets job, binaries too large to scan."""
+    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"]
+    if secrets is not None and "error" in secrets:
+        failed = ["secrets in history"] + failed
+    elif secrets and secrets.get("too_large"):
+        failed = [TOO_LARGE_CHECK] + failed
+    return failed
+
+
+def _too_large_detail(secrets: dict) -> str:
+    names = [str(p) for p in secrets.get("too_large") or []]
+    shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    return (f"{len(names)} binary file(s) too large to scan for secrets: {shown}. Keep large binaries out of the repo "
+            f"(a package feed, Git LFS, a release asset).")
+
+
 def cmd_secrets(a) -> int:
     repo = Path(a.repo)
     baseline = load_baseline(Path(a.baseline) if a.baseline else None)
@@ -222,14 +252,22 @@ def cmd_secrets(a) -> int:
         not_scannable = [str(p) for p in manifest.get("blocking_unreadable") or []]
         too_large = [str(p) for p in manifest.get("too_large") or []]
         history = _load_gitleaks(Path(a.history))
-        if getattr(a, "encoded", None):
-            history += scanprep.map_encoded(_load_gitleaks(Path(a.encoded)), manifest)
         head = _load_gitleaks(Path(a.head)) if a.head else []
+        if getattr(a, "encoded", None):
+            # FIX11-5: a copy of a file in the current tree (manifest key tree/...: a UTF-16 file with a name
+            # that is not a text or source extension, a NUL-stripped binary) is in the current code, so its
+            # findings count with the head scan; copies of blobs from commits are history.
+            tree, blobs = _split_tree_copies(_load_gitleaks(Path(a.encoded)))
+            history += scanprep.map_encoded(blobs, manifest)
+            head += scanprep.map_encoded(tree, manifest)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         data = {"error": f"Gitleaks report unreadable: {str(exc)[:200]}"}
     else:
         data = group_secrets(history, head, repo, baseline)
-        data["not_scannable"] = not_scannable + too_large
+        # FIX11-5: a binary too large to scan is a part of the scan that did not run (the report fails),
+        # listed by name; not_scannable (unreadable text files) stays a count in the headline.
+        data["not_scannable"] = not_scannable
+        data["too_large"] = too_large
         data.update({
             "commits_scanned": _git_count(repo, "rev-list", "--all", "--count"),
             "branches": _git_count(repo, "for-each-ref", "--format=%(refname)", "refs/remotes"),
@@ -503,7 +541,7 @@ def headline(secrets: dict | None, rows: list[dict], failed: list[str]) -> str:
         else:
             parts.append("no secrets in history")
         if secrets.get("not_scannable"):
-            parts.append(f"{len(secrets['not_scannable'])} file(s) no scanner can read (not UTF-8, UTF-16 or UTF-32 text, or a binary too large to scan)")
+            parts.append(f"{len(secrets['not_scannable'])} file(s) no scanner can read (not UTF-8, UTF-16 or UTF-32 text)")
     if rows:
         c = Counter(r["severity"] for r in rows)
         parts.append(f"{len(rows)} code finding{'s' if len(rows) != 1 else ''}: "
@@ -549,9 +587,7 @@ def do_first(secrets: dict | None, rows: list[dict], failed: list[str], limit: i
 def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, names: dict, modes: dict,
            summary_rows: int = SUMMARY_ROWS) -> tuple[str, str]:
     """(job summary, report.md). The summary caps the detail rows; report.md has all of them."""
-    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"]
-    if secrets is not None and "error" in secrets:
-        failed = ["secrets in history"] + failed
+    failed = scan_failures(secrets, statuses)
     head = []
     head.append(f"## Full security scan: {_md(meta.get('repo') or 'this repo', 100)} at {mdsafe.code(meta.get('ref') or 'HEAD', 100)} ({_md(meta.get('sha', '')[:7], 7)})")
     head.append("")
@@ -640,6 +676,8 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
         body.append("")
         for c in failed:
             d = statuses.get(c, {}).get("detail") or (secrets or {}).get("error") or ""
+            if c == TOO_LARGE_CHECK:
+                d = _too_large_detail(secrets or {})
             body.append(f"- **{_md(c, 40)}** could not run: {_md(statuses.get(c, {}).get('reason', ''), 60)} {_md(d, 200)}")
         for c, s in statuses.items():
             if s["status"] == "NOT_CONFIGURED":
@@ -730,7 +768,7 @@ def cmd_report(a) -> int:
     if step:
         with open(step, "a", encoding="utf-8") as fh:
             fh.write(summary)
-    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"] + (["secrets in history"] if "error" in secrets else [])
+    failed = scan_failures(secrets, statuses)
     print(headline(secrets, rows, failed))
     for c in failed:
         print(f"::error title=full scan::{c} could not run; the scan is incomplete (see that job's log)")

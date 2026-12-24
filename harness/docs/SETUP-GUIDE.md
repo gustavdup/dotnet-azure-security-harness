@@ -923,8 +923,8 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    Environments > harness-self-improve > Environment secrets), never as a repo or organisation secret:
    `gh secret set HARNESS_SI_APP_PRIVATE_KEY --env harness-self-improve -R OWNER/APP` (it reads the
    value from your terminal). A repo-level one fails repo-baseline's `secrets.self_improve` row.
-7. **Agent instructions**: `~/.venvs/harness/bin/python -m harnesslib agents-md --write` (1.13 step 2; the
-   Python of 0.4) and merge.
+7. **Agent instructions**: from `harness/lib` of the harness clone, `HARNESS_REPO_ROOT=../../../APP
+   ~/.venvs/harness/bin/python -m harnesslib agents-md --write` (1.13 step 2; the Python of 0.4) and merge.
 8. **Switch on**: `harness/azure/setup.sh self-improve on --repo OWNER/APP`. It shows the plan and asks;
    it is refused unless the default-branch `self-improve.yml` is valid, enabled and data-approved.
 9. **Prove it**: `harness/azure/setup.sh self-improve doctor --repo OWNER/APP` (add `--live` for one

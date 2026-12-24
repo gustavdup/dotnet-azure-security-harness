@@ -8,6 +8,7 @@ Docker is there; the Semgrep one is the T2 plant utf16-sqli (validate/plants/gat
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -399,12 +400,29 @@ def test_fr10_6_a_nested_linguist_marker_does_not_shrink_the_coverage_inventory(
 # ---------------------------------------------------------------- the reviewer's proofs, with the pinned Gitleaks
 
 
-def _gitleaks_image() -> str:
+def _gitleaks_pin() -> str:
     return (HARNESS / "images" / "gitleaks" / "Dockerfile").read_text().split("FROM", 1)[1].split()[0]
 
 
+def _gitleaks_image() -> str:
+    """The image the selftest job pulled (HARNESS_TEST_GITLEAKS_REF, the ghcr.io mirror; FIX11-6) when it has the
+    pinned digest, else the pin. Run with --pull never: a test never pulls, from Docker Hub or anywhere."""
+    pin, ref = _gitleaks_pin(), os.environ.get("HARNESS_TEST_GITLEAKS_REF", "").strip()
+    if ref and "@" in ref and ref.rsplit("@", 1)[1] == pin.rsplit("@", 1)[1]:
+        return ref
+    return pin
+
+
 def _docker_ok() -> bool:
-    return bool(shutil.which("docker")) and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+    """Docker runs and the Gitleaks image is already here (pulled by the job, or by a person): no pull."""
+    if not shutil.which("docker"):
+        return False
+    try:
+        if subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode != 0:
+            return False
+        return subprocess.run(["docker", "image", "inspect", _gitleaks_image()], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def gate_pr04(r: Path, log_opts: str, tmp_path: Path) -> tuple[dict, scanners.Outcome]:
@@ -419,7 +437,10 @@ def gate_pr04(r: Path, log_opts: str, tmp_path: Path) -> tuple[dict, scanners.Ou
     common = ["--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/noignore", "--report-format", "json", "--redact",
               "--exit-code", "0", "--no-banner"]
     mounts = ["-v", f"{HARNESS}:/harness:ro", "-v", f"{gl}:/out", "-v", f"{no}:/noignore:ro"]
-    run = lambda *a: subprocess.run(["docker", "run", "--rm", *a], capture_output=True, text=True, timeout=600)
+    def run(*a):
+        p = subprocess.run(["docker", "run", "--rm", "--pull", "never", *a], capture_output=True, text=True, timeout=600)
+        assert p.returncode == 0, f"gitleaks did not run (exit {p.returncode}): {p.stderr[-400:]}"
+        return p
     run("-v", f"{r}:/repo", *mounts, img, "git", "/repo", "--config", cfg, f"--log-opts={log_opts}", *common,
         "--report-path", "/out/git.json")
     run("-v", f"{r}:/repo", *mounts, img, "dir", "/repo", "--config", cfg, *common, "--report-path", "/out/dir.json")
