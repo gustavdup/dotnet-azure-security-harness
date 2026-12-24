@@ -15,7 +15,7 @@ Each part has its own section below. Each section is written by the pull request
 |---|---|---|---|
 | `Integrity verdict (base checked)` (`Branch integrity verdict (base checked)` into another branch, `Draft integrity verdict (base checked)` on a draft pull request or when the gate's answer is a draft one) | the gate caller's `integrity-verdict` job (`gate.yml` here, `pr-gate.yml` in a product repo) | every repo | the integrity checks passed |
 | `Integrity files unchanged (base checked)` | `Integrity lock` (`addon-integrity-lock.yml`), job `lock` | the harness repo only | no integrity file changed, or a person accepted the change |
-| `Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
+| `Harness pin check / Pin not older than the base` | `Harness pin check` (`pin-check.yml`) | product repos | the caller also runs `addon-integrity.yml` at the same release, with the add-on caller part's jobs |
 
 A draft pull request always reports the draft name, an agent's draft too (it gets the full gate,
 but only the light integrity checks). The required names come only from a run of the full
@@ -192,7 +192,8 @@ counts only when it is new. Files are read as raw blobs, never as diff text, so 
 -diff` hides nothing. Code, agent-read and text files are read in each encoding they could be, and
 the worst reading counts. Binary files (by extension, or by content for an unknown kind) are skipped
 with a WARN line; in an agent pull request INT-PHRASES treats such a file as a hit, so a person
-looks at it.
+looks at it. A code or text file none of whose readings is text is read all the same and also
+counts as binary in that way.
 
 **Right-to-left text and emoji.** In code files, the joiners and direction marks that Arabic, Hebrew,
 Persian and other right-to-left scripts need between two letters only warn, and so does a ZWJ inside
