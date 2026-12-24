@@ -319,6 +319,10 @@ STOP_WORDS = {
         f"go-ahead adds `{names.LABEL_GO_AHEAD}` to try again, or comments `/replan` for a new plan first"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
+    StopReason.INJECTION_SUSPECTED.value: (
+        "outside content the AI would have read (issue or comment text, advisory or changelog text, tool output) "
+        "holds hidden bidi or tag characters or text that addresses an AI, so nothing was sent; a person reads it "
+        "and takes over"),
 }
 
 
@@ -1524,7 +1528,8 @@ def _review_failure(raw) -> tuple[str, str]:
     if raw.get("_unreadable") is not None:
         return StopReason.PROVIDER_ERROR.value, "no readable review answer: the review job failed or wrote none"
     if raw.get("refused"):
-        reason = StopReason.DATA_NOT_APPROVED.value
+        reason = (StopReason.INJECTION_SUSPECTED.value if raw["refused"] == StopReason.INJECTION_SUSPECTED.value
+                  else StopReason.DATA_NOT_APPROVED.value)
         return reason, f"the review call was refused ({sanitize.text(raw['refused'], 40)})"
     if raw.get("error"):
         return (StopReason.PROVIDER_ERROR.value,

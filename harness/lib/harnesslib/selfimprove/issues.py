@@ -856,7 +856,7 @@ def role_columns(rec: dict | None, spec=None) -> dict:
 
 # Why a text role gave no answer, as the row's reason: the record's own code when it is one of these,
 # else provider_error (the provider ran and failed or its answer was refused).
-ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved")
+ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved", "injection_suspected")
 
 
 def role_failure_reason(rec: dict | None) -> str:

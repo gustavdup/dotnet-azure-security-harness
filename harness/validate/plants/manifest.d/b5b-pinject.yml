@@ -1,0 +1,14 @@
+# beta.5 B: INT-UNICODE (hidden characters a change adds), INT-PHRASES (AI-addressing text) and the
+# stop before an AI reads outside content (b5b_pinject.py).
+suites:
+  pinject:
+    script: b5b_pinject.py
+    scenarios:
+      - int-bidi-cs
+      - int-tag-commit-message
+      - int-zwsp-workflow
+      - int-zwnj-persian-xml
+      - int-emoji-zwj-md
+      - int-phrase-agent
+      - int-phrase-person
+      - int-injection-issue-stops-task
