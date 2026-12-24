@@ -22,7 +22,7 @@ HARNESS = Path(__file__).resolve().parent.parent
 TODAY = date(2026, 12, 15)
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK",
           "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
 
 

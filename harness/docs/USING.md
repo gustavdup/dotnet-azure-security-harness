@@ -368,7 +368,7 @@ catches a merge that got past the gate this way.
   with Docker, with the gate's own flags, and writes the results and the verdict to the output folder.
   `<repo dir>` is a checkout with the harness overlaid. Needs Docker and python3.12 with
   `harness/requirements.txt` installed (`PYTHON` picks the interpreter; `SKIP_DOTNET=1` skips the build
-  and tests). Nothing is posted. PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result.
+  and tests). Nothing is posted. PR-03, HX-SELFTEST, HX-ACTIONLINT and HX-SHELLCHECK have no local result.
 - Gitleaks alone: the pre-commit hook, or
   `gitleaks git --pre-commit --staged --config .githooks/gitleaks.toml --redact`.
 - Semgrep backlog sizing and the PR-02-HX fingerprints: `python -m harnesslib locked-findings` on a
@@ -976,7 +976,7 @@ text is in [README, response cards](../README.md#response-cards).
 | `test-failure` | PR-06, PR-06-SEC, PR-10, EST-10, HX-FLAKY | A failing security test is a real finding; skipped tests fail too. PR-10 and EST-10: run the startup smoke test locally and fix the startup exception or the missing setting. HX-FLAKY: fix the test, or quarantine it in `flaky-tests.yml` for at most 30 days |
 | `iac-finding` | PR-07, PR-07-BASICAUTH | Fix the Bicep; for basic auth add the two `basicPublishingCredentialsPolicies` children |
 | `runtime-behind` | PR-09, EST-02 | Raise `global.json` to the newest SDK of the band, or move off an unsupported channel |
-| `gate-drift` | WF-01, WF-02, GH-BASELINE, HX-RELEASE, HX-SUPPRESS, HX-SELFTEST, HX-ACTIONLINT, GH-GATEPROOF, HX-BOTPR, HX-COVERAGE, HX-SELFIMPROVE | Someone weakened a workflow, a repo setting or a release: undo it; GH-BASELINE: `repo-baseline plan`, then `--apply`. HX-BOTPR: an agent change was refused, close the pull request or make the change yourself ([reasons](#agent-pull-requests-and-hx-botpr)). HX-COVERAGE: cover the named files or exclude them in `app.yml` `coverage`. HX-SELFIMPROVE: a merge by a harness identity or activity while off is an incident (switch it off); stale instructions: `agents-md --write` |
+| `gate-drift` | WF-01, WF-02, GH-BASELINE, HX-RELEASE, HX-SUPPRESS, HX-SELFTEST, HX-ACTIONLINT, HX-SHELLCHECK, GH-GATEPROOF, HX-BOTPR, HX-COVERAGE, HX-SELFIMPROVE | Someone weakened a workflow, a repo setting or a release: undo it; GH-BASELINE: `repo-baseline plan`, then `--apply`. HX-BOTPR: an agent change was refused, close the pull request or make the change yourself ([reasons](#agent-pull-requests-and-hx-botpr)). HX-COVERAGE: cover the named files or exclude them in `app.yml` `coverage`. HX-SELFIMPROVE: a merge by a harness identity or activity while off is an incident (switch it off); stale instructions: `agents-md --write` |
 | `access-change` | GH-ACCESS, GH-ORG | Ask whoever added the access; unexpected: remove it and treat as an incident; expected: accept it in `accepted-access.yml` (GH-ORG: `estate.yml` `github_org`) |
 | `advisory-match` | repo-watch, EST-01, estate-watch, EST-01-ESTATE | KEV: see W-6 (mitigate now). Otherwise N-7 or N-9: record affected or not in `advisory-decisions.yml`, which stops the 24-hour escalation of a critical match |
 | `watch-missed` | AW-HEARTBEAT, AW-HEARTBEAT-ESTATE | Check whether the watch was disabled or failed, run it by hand |
@@ -1108,7 +1108,7 @@ Permissions of each token: [SETUP-GUIDE Appendix B](SETUP-GUIDE.md#appendix-b-ev
 | --- | --- | --- | --- |
 | `settings-dir` | pr-gate, repo-nightly, repo-watch, full-scan, dependabot-auto-merge, self-improve | The settings folder in the calling repo | `.harness` |
 | `draft-quick-checks` | pr-gate | Drafts run the light gate and report "Draft verdict" | false in the workflow, true in the caller template |
-| `selftest` | pr-gate | Harness repo only: the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT) | false |
+| `selftest` | pr-gate | Harness repo only: the harness's own tests (HX-SELFTEST), actionlint (HX-ACTIONLINT) and ShellCheck on its shell scripts (HX-SHELLCHECK) | false |
 | `baseline` | repo-watch, estate-watch | First run: hold back the non-KEV history in one post | false |
 | `version`, `step` | release | The version to release; `build` or `publish` | none |
 | `task` | self-improve | `scan`, `manual`, `report` (monthly lessons), `health` | `scan` |
@@ -1431,6 +1431,15 @@ Harness only, agent-locked. The actions an agent may add to a workflow in the ha
 rule). Keys: `version`, `actions` (each: `uses`, `inputs` with the pattern each value must match,
 `list_inputs`, `require`, `new_jobs_only`) and `pins` (`action`, `sha`: a commit id allowed besides
 those the base commit's workflows already pin). A person adds an action by a reviewed pull request.
+
+#### `coverage-exclusions.yml`
+
+Harness only, agent-locked (4.0.0-beta.5). Paths of the harness repo that HX-COVERAGE never reports as
+a build-scope or ecosystem gap: its templates, fixture app and test fixtures. Keys: `version` and
+`harness_repo` (each: `path`, a glob; `why`). Read from the harness tree, and only when the repo is the
+harness repo; every other area still reads these paths. A product repo tunes its own inventory with
+`app.yml` `coverage` `exclude` instead. A person changes the list by a reviewed pull request
+(SELF-IMPROVEMENT.md, "What finds the work").
 
 #### `agent-added.yml`
 
@@ -1835,8 +1844,10 @@ Two separate things, often confused:
   auto-merged), version updates weekly by default (`app_version_updates: off | weekly | monthly`). For
   NuGet, `Abp*` and `Microsoft.*` majors are ignored (planned upgrades), which can hold back a security
   fix that needs a new major: EST-07 then reports the alert. App jobs have no major group.
-- The harness repo's own `.github/dependabot.yml` has six jobs (`github-actions`, `pip-harness`,
-  `pip-tools`, `docker-scanners`, `nuget`, `npm`), daily at 06:00 with a 7-day cooldown.
+- The harness repo's own `.github/dependabot.yml` has seven jobs (`github-actions`, `pip-harness`,
+  `pip-tools`, `docker-scanners`, `docker-harness`, `nuget`, `npm`), daily at 06:00 with a 7-day cooldown.
+  The tests and HX-VERSIONS check that `dependabot.yml` and `harness/config/updates.yml` agree, not how
+  many jobs there are, so a new entry with its matching job is an additive change.
 
 **How to turn it on per repo**: Settings, Code security, turn on Dependabot alerts and Dependabot
 security updates (repo-baseline sets and verifies them), commit `.github/dependabot.yml` and

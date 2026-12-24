@@ -15,7 +15,7 @@
 # Set PYTHON to pick the interpreter, SKIP_DOTNET=1 to skip the build and tests.
 # The scanner and dotnet flags are the gate's own (.github/workflows/pr-gate.yml); a test keeps them
 # equal (harness/tests/test_final_B_run_local.py). Checks that only run on GitHub (PR-03 dependency
-# review; HX-SELFTEST and HX-ACTIONLINT in the harness repo) have no local result.
+# review; HX-SELFTEST, HX-ACTIONLINT and HX-SHELLCHECK in the harness repo) have no local result.
 set -uo pipefail
 
 REPO=$(cd "$1" && pwd -P); OUT=$(mkdir -p "$2" && cd "$2" && pwd -P); BASE=${3:-}

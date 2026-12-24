@@ -329,7 +329,7 @@ jobs:
         run: python -m harnesslib.fullscan cmd bicep-guard
       - *upload
 
-  # ------------------------------------------------------------------ b. key files, workflows, suppressions, SDK (PR-04-KEYS, WF-01, HX-SUPPRESS, PR-09)
+  # ------------------------------------------------------------------ b. key files, workflows, suppressions, SDK (PR-04-KEYS, WF-01, HX-SUPPRESS, PR-09, HX-SHELLCHECK)
   repo:
     name: Key files, workflow hardening, suppression audit and SDK currency
     runs-on: ubuntu-24.04
@@ -355,6 +355,9 @@ jobs:
       - name: .NET SDK currency (PR-09)
         if: always()
         run: python -m harnesslib.fullscan cmd currency --check PR-09
+      - name: ShellCheck on the shell scripts (HX-SHELLCHECK, harness repo only)
+        if: always() && env.HARNESS_CENTRAL == '1'
+        run: python -m harnesslib.fullscan cmd shellcheck --image "$ACTIONLINT_IMAGE"
       - *upload
 
   # ------------------------------------------------------------------ the report
