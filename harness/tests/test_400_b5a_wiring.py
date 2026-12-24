@@ -547,6 +547,7 @@ def test_pr06_only_the_class_step_before_the_restore_holds_the_token():
     cls = next(i for i, s in enumerate(steps) if s.get("id") == "prclass")
     assert cls < restore and steps[cls]["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "python -m harnesslib pr-class" in steps[cls]["run"]
+    assert wf["env"]["PYTHONSAFEPATH"] == "1"       # never a pull request's root harnesslib/ or yaml.py
     assert [s.get("name") for s in steps[restore:] if "GH_TOKEN" in (s.get("env") or {})] == []
     seal = next(s for s in steps if s.get("id") == "seal-tests")
     assert seal["env"]["HARNESS_PR_CLASS"] == "${{ steps.prclass.outputs.class }}"
@@ -814,3 +815,9 @@ def test_s5_export_refuses_a_symlink_that_climbs_through_another(tmp_path):
     findings = trees.export(repo, "HEAD", dest)
     assert [(f.path, f.kind) for f in findings] == [("esc", "symlink_outside")]
     assert not (dest / "esc").exists() and (dest / "a" / "ok").is_symlink()
+
+
+def test_the_lock_rules_pass_this_repos_own_workflows():
+    """After the merge the lock judges every head workflow: this repo's own must pass its no-label rules."""
+    files = {f".github/workflows/{p.name}": p.read_text() for p in sorted(WF.glob("*.y*ml"))}
+    assert workflow.unacceptable(files, central=True) == []
