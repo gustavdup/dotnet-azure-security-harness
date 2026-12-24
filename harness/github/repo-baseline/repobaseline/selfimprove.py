@@ -137,6 +137,7 @@ AGENT_LOCKED_PROBES = (
     ".claude/settings.json",
     "src/App/.claude/settings.json",
     ".gitattributes",
+    "src/App/.gitattributes",
     ".gitmodules",
     "action.yml",
     "tools/local-action/action.yml",
