@@ -185,9 +185,9 @@ class RolloutError(PolicyError):
 def load_yaml(path: Path) -> dict:
     """A settings file. A key written twice in one mapping is refused (SEC10-4): PyYAML would keep the
     last copy, so one added line could silently replace a value set above it."""
-    from .weaken import _NoDuplicateKeys     # the reader HX-BOTPR uses (agent-locked)
+    from .weaken import strict_load          # the reader HX-BOTPR uses (agent-locked); never a crash (#322 N4)
     try:
-        data = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+        data = strict_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise PolicyError(f"cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
