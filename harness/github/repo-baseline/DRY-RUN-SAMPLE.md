@@ -21,7 +21,7 @@ ruleset (`WEAKER:` and `UNKNOWN RULE:` lines make `--apply` refuse without its o
 
 # DRY RUN: nothing is changed. Target example-owner/example-repo
 tier=free plan=team visibility=private default_branch=main (assumed from config, no network calls)
-WARNING: placeholders still in config, --apply will refuse: environments.prod.required_reviewers[0], environments.prod.required_reviewers[1], codeowners.owners[0]
+WARNING: placeholders still in config, --apply will refuse: environments.prod.required_reviewers[0], environments.prod.required_reviewers[1], codeowners.owners[0], code_owners.owners[0]
 
 ### [01] Allow auto-merge off (harness/config/updates.yml auto_merge); delete head branches on merge on
 needs: repo admin
@@ -96,7 +96,51 @@ why: tier=free: Code Security (CodeQL code scanning) is a paid add-on for privat
 ### [SKIP] Private vulnerability reporting
 why: not applicable: private vulnerability reporting is offered for public repos only. On a private repo, outside reporters cannot see it anyway. # VERIFY
 
-### [07] Default-branch ruleset
+### [07] Default-branch review ruleset (R-review: code-owner review)
+needs: repo admin
+note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline code-owners) and this bypass goes.
+```
+gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON'
+{
+  "name": "baseline-code-owner-review",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {
+      "actor_id": "<id of user change-me-owner>",
+      "actor_type": "User",
+      "bypass_mode": "pull_request"
+    }
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": true,
+        "require_last_push_approval": true,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": [
+          "squash",
+          "rebase"
+        ]
+      }
+    }
+  ]
+}
+JSON
+```
+
+### [08] Default-branch ruleset (R-verdicts: required checks, no bypass)
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-default-branch' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -118,10 +162,10 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 1,
+        "required_approving_review_count": 0,
         "dismiss_stale_reviews_on_push": true,
-        "require_code_owner_review": true,
-        "require_last_push_approval": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
         "required_review_thread_resolution": true,
         "allowed_merge_methods": [
           "squash",
@@ -156,7 +200,10 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [08] Release-tag creation ruleset
+### [NOTE] Integrity required checks not added yet (MF1)
+"Integrity verdict": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
+
+### [09] Release-tag creation ruleset
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-release-tag-creation' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -189,7 +236,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [09] Release-tag ruleset (no bypass)
+### [10] Release-tag ruleset (no bypass)
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-release-tags' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -222,7 +269,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [10] Environment 'dev'
+### [11] Environment 'dev'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/dev --input - <<'JSON'
@@ -235,7 +282,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/dev --input - 
 JSON
 ```
 
-### [11] Environment 'dev' deploys from branch 'main'
+### [12] Environment 'dev' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -247,7 +294,7 @@ gh api --method POST repos/example-owner/example-repo/environments/dev/deploymen
 JSON
 ```
 
-### [12] Environment 'prod'
+### [13] Environment 'prod'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/prod --input - <<'JSON'
@@ -263,7 +310,7 @@ JSON
 ### [SKIP] Environment 'prod': required reviewers, prevent self-review, wait timer
 why: plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch.
 
-### [13] Environment 'prod' deploys from branch 'main'
+### [14] Environment 'prod' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -275,7 +322,7 @@ gh api --method POST repos/example-owner/example-repo/environments/prod/deployme
 JSON
 ```
 
-### [14] Environment 'prod' deploys from tag 'v*'
+### [15] Environment 'prod' deploys from tag 'v*'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -287,7 +334,7 @@ gh api --method POST repos/example-owner/example-repo/environments/prod/deployme
 JSON
 ```
 
-### [15] Environment 'harness-self-improve'
+### [16] Environment 'harness-self-improve'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/harness-self-improve --input - <<'JSON'
@@ -300,7 +347,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/harness-self-i
 JSON
 ```
 
-### [16] Environment 'harness-self-improve' deploys from branch 'main'
+### [17] Environment 'harness-self-improve' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -312,7 +359,7 @@ gh api --method POST repos/example-owner/example-repo/environments/harness-self-
 JSON
 ```
 
-### [17] Environment 'harness-main'
+### [18] Environment 'harness-main'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/harness-main --input - <<'JSON'
@@ -325,7 +372,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/harness-main -
 JSON
 ```
 
-### [18] Environment 'harness-main' deploys from branch 'main'
+### [19] Environment 'harness-main' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -337,7 +384,7 @@ gh api --method POST repos/example-owner/example-repo/environments/harness-main/
 JSON
 ```
 
-### [19] Label 'dependencies' (Dependency update (Dependabot))
+### [20] Label 'dependencies' (Dependency update (Dependabot))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -350,7 +397,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [20] Label 'nuget' (NuGet packages)
+### [21] Label 'nuget' (NuGet packages)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -363,7 +410,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [21] Label 'npm' (npm or yarn packages)
+### [22] Label 'npm' (npm or yarn packages)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -376,7 +423,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [22] Label 'github-actions' (GitHub Actions pins)
+### [23] Label 'github-actions' (GitHub Actions pins)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -389,7 +436,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [23] Label 'harness' (Harness tooling dependencies)
+### [24] Label 'harness' (Harness tooling dependencies)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -402,7 +449,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [24] Label 'scanner-images' (Pinned scanner container images)
+### [25] Label 'scanner-images' (Pinned scanner container images)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -415,7 +462,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [25] Label 'security-update' (Dependabot security update (grouped))
+### [26] Label 'security-update' (Dependabot security update (grouped))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -428,7 +475,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [26] Label 'routine-update' (Dependabot version update (grouped))
+### [27] Label 'routine-update' (Dependabot version update (grouped))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -441,7 +488,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [27] Label 'harness-release' (Bumps the security harness release pin)
+### [28] Label 'harness-release' (Bumps the security harness release pin)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -454,7 +501,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [28] Label 'harness: warnings' (Harness verdict passed with warnings)
+### [29] Label 'harness: warnings' (Harness verdict passed with warnings)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -467,7 +514,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [29] Label 'harness-finding' (A harness finding that needs a person)
+### [30] Label 'harness-finding' (A harness finding that needs a person)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -480,7 +527,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [30] Label 'severity:critical' (Critical severity)
+### [31] Label 'severity:critical' (Critical severity)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -493,7 +540,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [31] Label 'severity:high' (High severity)
+### [32] Label 'severity:high' (High severity)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -506,7 +553,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [32] Label 'kev' (Listed in CISA KEV (exploited in the wild))
+### [33] Label 'kev' (Listed in CISA KEV (exploited in the wild))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -519,7 +566,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [33] Label 'harness-pin-rollback' (Intentional harness rollback: the pin check accepts an older harness pin (added by write access))
+### [34] Label 'harness-pin-rollback' (Intentional harness rollback: the pin check accepts an older harness pin (added by write access))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -532,7 +579,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [34] Label 'harness-si' (Self-improvement task opened by the harness)
+### [35] Label 'harness-si' (Self-improvement task opened by the harness)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -545,7 +592,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [35] Label 'si:dependency-fix' (Self-improvement category dependency-fix)
+### [36] Label 'si:dependency-fix' (Self-improvement category dependency-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -558,7 +605,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [36] Label 'si:missing-test' (Self-improvement category missing-test)
+### [37] Label 'si:missing-test' (Self-improvement category missing-test)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -571,7 +618,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [37] Label 'si:repo-config' (Self-improvement category repo-config)
+### [38] Label 'si:repo-config' (Self-improvement category repo-config)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -584,7 +631,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [38] Label 'si:new-gate' (Self-improvement category new-gate)
+### [39] Label 'si:new-gate' (Self-improvement category new-gate)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -597,7 +644,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [39] Label 'si:harness-fix' (Self-improvement category harness-fix)
+### [40] Label 'si:harness-fix' (Self-improvement category harness-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -610,7 +657,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [40] Label 'harness-waiting' (Waiting for a person's go-ahead (the status comment says why))
+### [41] Label 'harness-waiting' (Waiting for a person's go-ahead (the status comment says why))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -623,7 +670,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [41] Label 'harness-go-ahead' (A person's permission to start work on this issue)
+### [42] Label 'harness-go-ahead' (A person's permission to start work on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -636,7 +683,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [42] Label 'harness-working' (The harness is working on this issue)
+### [43] Label 'harness-working' (The harness is working on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -649,7 +696,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [43] Label 'harness-needs-human' (The harness stopped; a person takes over)
+### [44] Label 'harness-needs-human' (The harness stopped; a person takes over)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -662,7 +709,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [44] Label 'harness-raise:attempts' (A person raises this issue's attempts by 2 (ceiling 6))
+### [45] Label 'harness-raise:attempts' (A person raises this issue's attempts by 2 (ceiling 6))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -675,7 +722,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [45] Label 'harness-raise:budget' (A person doubles this issue's budget and minutes, once)
+### [46] Label 'harness-raise:budget' (A person doubles this issue's budget and minutes, once)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -688,7 +735,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [46] Label 'harness-improve' (Ask the harness to work on this issue)
+### [47] Label 'harness-improve' (Ask the harness to work on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -701,7 +748,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [47] Label 'si-reject:wrong-fix' (Agent pull request rejected: wrong-fix)
+### [48] Label 'si-reject:wrong-fix' (Agent pull request rejected: wrong-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -714,7 +761,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [48] Label 'si-reject:not-needed' (Agent pull request rejected: not-needed)
+### [49] Label 'si-reject:not-needed' (Agent pull request rejected: not-needed)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -727,7 +774,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [49] Label 'si-reject:too-big' (Agent pull request rejected: too-big)
+### [50] Label 'si-reject:too-big' (Agent pull request rejected: too-big)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -740,7 +787,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [50] Label 'si-reject:unsafe' (Agent pull request rejected: unsafe)
+### [51] Label 'si-reject:unsafe' (Agent pull request rejected: unsafe)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -753,7 +800,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [51] Label 'si-reject:style' (Agent pull request rejected: style)
+### [52] Label 'si-reject:style' (Agent pull request rejected: style)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -766,7 +813,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [52] Label 'si-reject:other' (Agent pull request rejected: other)
+### [53] Label 'si-reject:other' (Agent pull request rejected: other)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -779,7 +826,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [53] Label 'si-rollback' (Revert this merged agent pull request)
+### [54] Label 'si-rollback' (Revert this merged agent pull request)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -792,7 +839,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [54] Label 'si:snooze' (Suggestion snoozed until a date)
+### [55] Label 'si:snooze' (Suggestion snoozed until a date)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -805,7 +852,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [55] Label 'si:wontfix' (Suggestion dismissed: acknowledged, will not fix)
+### [56] Label 'si:wontfix' (Suggestion dismissed: acknowledged, will not fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -818,7 +865,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [56] Actions: allowed actions policy
+### [57] Actions: allowed actions policy
 needs: repo admin; an org Actions policy can lock this (org admin), and the PUT then fails with 409
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions --input - <<'JSON'
@@ -830,7 +877,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions --input
 JSON
 ```
 
-### [57] Actions: GitHub-owned, verified and allowlist
+### [58] Actions: GitHub-owned, verified and allowlist
 needs: repo admin; an org Actions policy can override it (org admin)
 note: plan=team: GitHub may ignore patterns_allowed on a private repo outside an enterprise, leaving GitHub-owned and verified creators only. The list is still sent. # VERIFY
 ```
@@ -850,7 +897,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions/selecte
 JSON
 ```
 
-### [58] Actions: GITHUB_TOKEN read-only, cannot approve pull requests
+### [59] Actions: GITHUB_TOKEN read-only, cannot approve pull requests
 needs: repo admin; an org Actions policy can lock this (org admin), and the PUT then fails with 409
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions/workflow --input - <<'JSON'
@@ -861,7 +908,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions/workflo
 JSON
 ```
 
-### [59] Actions: fork pull request workflows
+### [60] Actions: fork pull request workflows
 needs: repo admin; for an org-owned private repo the org must allow fork workflows before a repo can loosen it (org admin) # VERIFY. Confirmed readable on a user-owned private repo.
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions/fork-pr-workflows-private-repos --input - <<'JSON'
@@ -945,13 +992,13 @@ Subject claim implications:
 - If the org or repo customises the OIDC subject template, these subjects are
   wrong. verify checks the repo template. # VERIFY org-level template too
 
-59 write call(s), 4 skipped. To apply: plan --apply --repo example-owner/example-repo
+60 write call(s), 4 skipped. To apply: plan --apply --repo example-owner/example-repo
 
 ## Run 2: `./repo-baseline plan --repo example-owner/example-repo --tier ghas --plan enterprise`
 
 # DRY RUN: nothing is changed. Target example-owner/example-repo
 tier=ghas plan=enterprise visibility=private default_branch=main (assumed from config, no network calls)
-WARNING: placeholders still in config, --apply will refuse: environments.prod.required_reviewers[0], environments.prod.required_reviewers[1], codeowners.owners[0]
+WARNING: placeholders still in config, --apply will refuse: environments.prod.required_reviewers[0], environments.prod.required_reviewers[1], codeowners.owners[0], code_owners.owners[0]
 
 ### [01] Allow auto-merge off (harness/config/updates.yml auto_merge); delete head branches on merge on
 needs: repo admin
@@ -1051,7 +1098,51 @@ JSON
 ### [SKIP] Private vulnerability reporting
 why: not applicable: private vulnerability reporting is offered for public repos only. On a private repo, outside reporters cannot see it anyway. # VERIFY
 
-### [09] Default-branch ruleset
+### [09] Default-branch review ruleset (R-review: code-owner review)
+needs: repo admin
+note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-code-owner-review' exists. Run with --resolve to see the diff against the live ruleset. WARNING: one code owner (change-me-owner). GitHub does not let an owner approve their own pull request, so change-me-owner may bypass THIS ruleset only (Q18), and only by merging a pull request (bypass_mode pull_request); a bypass covers a whole ruleset, which is why the review rule has its own. The required checks (R-verdicts) have no bypass. verify lists every use (ruleset.review.bypass_uses). At hand-over: add a second owner (repo-baseline code-owners) and this bypass goes.
+```
+gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON'
+{
+  "name": "baseline-code-owner-review",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {
+      "actor_id": "<id of user change-me-owner>",
+      "actor_type": "User",
+      "bypass_mode": "pull_request"
+    }
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": true,
+        "require_last_push_approval": true,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": [
+          "squash",
+          "rebase"
+        ]
+      }
+    }
+  ]
+}
+JSON
+```
+
+### [10] Default-branch ruleset (R-verdicts: required checks, no bypass)
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-default-branch' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -1073,10 +1164,10 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 1,
+        "required_approving_review_count": 0,
         "dismiss_stale_reviews_on_push": true,
-        "require_code_owner_review": true,
-        "require_last_push_approval": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
         "required_review_thread_resolution": true,
         "allowed_merge_methods": [
           "squash",
@@ -1123,7 +1214,10 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [10] Release-tag creation ruleset
+### [NOTE] Integrity required checks not added yet (MF1)
+"Integrity verdict": add after the caller is on the default branch (.github/workflows/pr-gate.yml not read: run plan --resolve); "Pin not older than the base": add after the caller is on the default branch (.github/workflows/pin-check.yml not read: run plan --resolve)
+
+### [11] Release-tag creation ruleset
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-release-tag-creation' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -1156,7 +1250,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [11] Release-tag ruleset (no bypass)
+### [12] Release-tag ruleset (no bypass)
 needs: repo admin
 note: Idempotent: --apply first lists rulesets and uses PUT repos/example-owner/example-repo/rulesets/<id> if one named 'baseline-release-tags' exists. Run with --resolve to see the diff against the live ruleset.
 ```
@@ -1189,7 +1283,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
 JSON
 ```
 
-### [12] Environment 'dev'
+### [13] Environment 'dev'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/dev --input - <<'JSON'
@@ -1205,7 +1299,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/dev --input - 
 JSON
 ```
 
-### [13] Environment 'dev' deploys from branch 'main'
+### [14] Environment 'dev' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -1217,7 +1311,7 @@ gh api --method POST repos/example-owner/example-repo/environments/dev/deploymen
 JSON
 ```
 
-### [14] Environment 'prod'
+### [15] Environment 'prod'
 needs: repo admin
 note: --apply first resolves reviewer ids with GET users/<login> and GET orgs/<org>/teams/<slug>.
 ```
@@ -1244,7 +1338,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/prod --input -
 JSON
 ```
 
-### [15] Environment 'prod' deploys from branch 'main'
+### [16] Environment 'prod' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -1256,7 +1350,7 @@ gh api --method POST repos/example-owner/example-repo/environments/prod/deployme
 JSON
 ```
 
-### [16] Environment 'prod' deploys from tag 'v*'
+### [17] Environment 'prod' deploys from tag 'v*'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -1268,7 +1362,7 @@ gh api --method POST repos/example-owner/example-repo/environments/prod/deployme
 JSON
 ```
 
-### [17] Environment 'harness-self-improve'
+### [18] Environment 'harness-self-improve'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/harness-self-improve --input - <<'JSON'
@@ -1284,7 +1378,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/harness-self-i
 JSON
 ```
 
-### [18] Environment 'harness-self-improve' deploys from branch 'main'
+### [19] Environment 'harness-self-improve' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -1296,7 +1390,7 @@ gh api --method POST repos/example-owner/example-repo/environments/harness-self-
 JSON
 ```
 
-### [19] Environment 'harness-main'
+### [20] Environment 'harness-main'
 needs: repo admin
 ```
 gh api --method PUT repos/example-owner/example-repo/environments/harness-main --input - <<'JSON'
@@ -1312,7 +1406,7 @@ gh api --method PUT repos/example-owner/example-repo/environments/harness-main -
 JSON
 ```
 
-### [20] Environment 'harness-main' deploys from branch 'main'
+### [21] Environment 'harness-main' deploys from branch 'main'
 needs: repo admin
 note: Idempotent: --apply lists existing policies first and skips ones present.
 ```
@@ -1324,7 +1418,7 @@ gh api --method POST repos/example-owner/example-repo/environments/harness-main/
 JSON
 ```
 
-### [21] Label 'dependencies' (Dependency update (Dependabot))
+### [22] Label 'dependencies' (Dependency update (Dependabot))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1337,7 +1431,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [22] Label 'nuget' (NuGet packages)
+### [23] Label 'nuget' (NuGet packages)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1350,7 +1444,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [23] Label 'npm' (npm or yarn packages)
+### [24] Label 'npm' (npm or yarn packages)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1363,7 +1457,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [24] Label 'github-actions' (GitHub Actions pins)
+### [25] Label 'github-actions' (GitHub Actions pins)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1376,7 +1470,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [25] Label 'harness' (Harness tooling dependencies)
+### [26] Label 'harness' (Harness tooling dependencies)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1389,7 +1483,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [26] Label 'scanner-images' (Pinned scanner container images)
+### [27] Label 'scanner-images' (Pinned scanner container images)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1402,7 +1496,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [27] Label 'security-update' (Dependabot security update (grouped))
+### [28] Label 'security-update' (Dependabot security update (grouped))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1415,7 +1509,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [28] Label 'routine-update' (Dependabot version update (grouped))
+### [29] Label 'routine-update' (Dependabot version update (grouped))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1428,7 +1522,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [29] Label 'harness-release' (Bumps the security harness release pin)
+### [30] Label 'harness-release' (Bumps the security harness release pin)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1441,7 +1535,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [30] Label 'harness: warnings' (Harness verdict passed with warnings)
+### [31] Label 'harness: warnings' (Harness verdict passed with warnings)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1454,7 +1548,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [31] Label 'harness-finding' (A harness finding that needs a person)
+### [32] Label 'harness-finding' (A harness finding that needs a person)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1467,7 +1561,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [32] Label 'severity:critical' (Critical severity)
+### [33] Label 'severity:critical' (Critical severity)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1480,7 +1574,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [33] Label 'severity:high' (High severity)
+### [34] Label 'severity:high' (High severity)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1493,7 +1587,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [34] Label 'kev' (Listed in CISA KEV (exploited in the wild))
+### [35] Label 'kev' (Listed in CISA KEV (exploited in the wild))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1506,7 +1600,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [35] Label 'harness-pin-rollback' (Intentional harness rollback: the pin check accepts an older harness pin (added by write access))
+### [36] Label 'harness-pin-rollback' (Intentional harness rollback: the pin check accepts an older harness pin (added by write access))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1519,7 +1613,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [36] Label 'harness-si' (Self-improvement task opened by the harness)
+### [37] Label 'harness-si' (Self-improvement task opened by the harness)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1532,7 +1626,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [37] Label 'si:dependency-fix' (Self-improvement category dependency-fix)
+### [38] Label 'si:dependency-fix' (Self-improvement category dependency-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1545,7 +1639,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [38] Label 'si:missing-test' (Self-improvement category missing-test)
+### [39] Label 'si:missing-test' (Self-improvement category missing-test)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1558,7 +1652,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [39] Label 'si:repo-config' (Self-improvement category repo-config)
+### [40] Label 'si:repo-config' (Self-improvement category repo-config)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1571,7 +1665,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [40] Label 'si:new-gate' (Self-improvement category new-gate)
+### [41] Label 'si:new-gate' (Self-improvement category new-gate)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1584,7 +1678,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [41] Label 'si:harness-fix' (Self-improvement category harness-fix)
+### [42] Label 'si:harness-fix' (Self-improvement category harness-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1597,7 +1691,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [42] Label 'harness-waiting' (Waiting for a person's go-ahead (the status comment says why))
+### [43] Label 'harness-waiting' (Waiting for a person's go-ahead (the status comment says why))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1610,7 +1704,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [43] Label 'harness-go-ahead' (A person's permission to start work on this issue)
+### [44] Label 'harness-go-ahead' (A person's permission to start work on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1623,7 +1717,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [44] Label 'harness-working' (The harness is working on this issue)
+### [45] Label 'harness-working' (The harness is working on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1636,7 +1730,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [45] Label 'harness-needs-human' (The harness stopped; a person takes over)
+### [46] Label 'harness-needs-human' (The harness stopped; a person takes over)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1649,7 +1743,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [46] Label 'harness-raise:attempts' (A person raises this issue's attempts by 2 (ceiling 6))
+### [47] Label 'harness-raise:attempts' (A person raises this issue's attempts by 2 (ceiling 6))
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1662,7 +1756,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [47] Label 'harness-raise:budget' (A person doubles this issue's budget and minutes, once)
+### [48] Label 'harness-raise:budget' (A person doubles this issue's budget and minutes, once)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1675,7 +1769,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [48] Label 'harness-improve' (Ask the harness to work on this issue)
+### [49] Label 'harness-improve' (Ask the harness to work on this issue)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1688,7 +1782,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [49] Label 'si-reject:wrong-fix' (Agent pull request rejected: wrong-fix)
+### [50] Label 'si-reject:wrong-fix' (Agent pull request rejected: wrong-fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1701,7 +1795,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [50] Label 'si-reject:not-needed' (Agent pull request rejected: not-needed)
+### [51] Label 'si-reject:not-needed' (Agent pull request rejected: not-needed)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1714,7 +1808,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [51] Label 'si-reject:too-big' (Agent pull request rejected: too-big)
+### [52] Label 'si-reject:too-big' (Agent pull request rejected: too-big)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1727,7 +1821,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [52] Label 'si-reject:unsafe' (Agent pull request rejected: unsafe)
+### [53] Label 'si-reject:unsafe' (Agent pull request rejected: unsafe)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1740,7 +1834,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [53] Label 'si-reject:style' (Agent pull request rejected: style)
+### [54] Label 'si-reject:style' (Agent pull request rejected: style)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1753,7 +1847,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [54] Label 'si-reject:other' (Agent pull request rejected: other)
+### [55] Label 'si-reject:other' (Agent pull request rejected: other)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1766,7 +1860,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [55] Label 'si-rollback' (Revert this merged agent pull request)
+### [56] Label 'si-rollback' (Revert this merged agent pull request)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1779,7 +1873,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [56] Label 'si:snooze' (Suggestion snoozed until a date)
+### [57] Label 'si:snooze' (Suggestion snoozed until a date)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1792,7 +1886,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [57] Label 'si:wontfix' (Suggestion dismissed: acknowledged, will not fix)
+### [58] Label 'si:wontfix' (Suggestion dismissed: acknowledged, will not fix)
 needs: write access
 note: Idempotent: --apply lists the labels first and creates only missing ones.
 ```
@@ -1805,7 +1899,7 @@ gh api --method POST repos/example-owner/example-repo/labels --input - <<'JSON'
 JSON
 ```
 
-### [58] Actions: allowed actions policy
+### [59] Actions: allowed actions policy
 needs: repo admin; an org Actions policy can lock this (org admin), and the PUT then fails with 409
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions --input - <<'JSON'
@@ -1817,7 +1911,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions --input
 JSON
 ```
 
-### [59] Actions: GitHub-owned, verified and allowlist
+### [60] Actions: GitHub-owned, verified and allowlist
 needs: repo admin; an org Actions policy can override it (org admin)
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions/selected-actions --input - <<'JSON'
@@ -1836,7 +1930,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions/selecte
 JSON
 ```
 
-### [60] Actions: GITHUB_TOKEN read-only, cannot approve pull requests
+### [61] Actions: GITHUB_TOKEN read-only, cannot approve pull requests
 needs: repo admin; an org Actions policy can lock this (org admin), and the PUT then fails with 409
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions/workflow --input - <<'JSON'
@@ -1847,7 +1941,7 @@ gh api --method PUT repos/example-owner/example-repo/actions/permissions/workflo
 JSON
 ```
 
-### [61] Actions: fork pull request workflows
+### [62] Actions: fork pull request workflows
 needs: repo admin; for an org-owned private repo the org must allow fork workflows before a repo can loosen it (org admin) # VERIFY. Confirmed readable on a user-owned private repo.
 ```
 gh api --method PUT repos/example-owner/example-repo/actions/permissions/fork-pr-workflows-private-repos --input - <<'JSON'
@@ -1931,4 +2025,4 @@ Subject claim implications:
 - If the org or repo customises the OIDC subject template, these subjects are
   wrong. verify checks the repo template. # VERIFY org-level template too
 
-61 write call(s), 1 skipped. To apply: plan --apply --repo example-owner/example-repo
+62 write call(s), 1 skipped. To apply: plan --apply --repo example-owner/example-repo

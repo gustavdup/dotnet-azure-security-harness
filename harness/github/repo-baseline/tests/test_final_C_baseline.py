@@ -51,7 +51,7 @@ class InitSettingsPathTests(unittest.TestCase):
     """init output (baseline plus CODEOWNERS block) through run_verify: codeowners.floor checks .harness/."""
 
     def init_cfg(self):
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@o/sec"})
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@o/sec"})
         text = I.baseline_text((TOOL / "baseline.toml").read_text(), a, "private", ".harness")
         cfg = C.parse_config(tomllib.loads(text))
         return a, cfg
@@ -286,7 +286,7 @@ class SecurityOwnerFilesTests(unittest.TestCase):
         self.assertIs(V.SETTINGS_FILES, C.SETTINGS_FILES)
         self.assertIn("accepted-access.yml", C.SETTINGS_FILES)
         self.assertIn("advisory-decisions.yml", C.SETTINGS_FILES)
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@o/sec"})
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@o/sec"})
         block = I.codeowners_block(a, ".harness")
         for name in C.SETTINGS_FILES:
             with self.subTest(name):
@@ -297,7 +297,7 @@ class SecurityOwnerFilesTests(unittest.TestCase):
 
 class InitDefaultsTests(unittest.TestCase):
     def test_required_keys_only_write_a_loadable_file(self):
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@o/sec"})
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@o/sec"})
         self.assertFalse(a.prevent_self_review)
         text = I.baseline_text((TOOL / "baseline.toml").read_text(), a, "private", ".harness")
         cfg = C.parse_config(tomllib.loads(text))
@@ -305,11 +305,11 @@ class InitDefaultsTests(unittest.TestCase):
 
     def test_last_push_off_is_a_plain_error(self):
         with self.assertRaises(I.InitError) as cm:
-            I.from_mapping({"dev_lead": "lead", "security_owner": "@o/sec", "require_last_push_approval": False})
+            I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@o/sec", "require_last_push_approval": False})
         self.assertIn("require_last_push_approval", str(cm.exception))
 
     def test_test_repo_with_last_push_off_writes_the_escape(self):
-        a = I.from_mapping({"dev_lead": "lead", "security_owner": "@o/sec", "require_last_push_approval": False,
+        a = I.from_mapping({"dev_lead": "lead", "code_owners": ["lead"], "security_owner": "@o/sec", "require_last_push_approval": False,
                             "test_repo": True})
         text = I.baseline_text((TOOL / "baseline.toml").read_text(), a, "private", ".harness")
         cfg = C.parse_config(tomllib.loads(text))
