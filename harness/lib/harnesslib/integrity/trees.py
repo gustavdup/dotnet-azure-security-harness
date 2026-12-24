@@ -111,7 +111,8 @@ def export(repo, rev: str, dest) -> list:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data[sha])
-        os.chmod(target, 0o755 if mode == "100755" else 0o644)
+        # Owner only (the export is read by this process alone); the executable bit follows git.
+        os.chmod(target, 0o700 if mode == "100755" else 0o600)
     return findings
 
 
