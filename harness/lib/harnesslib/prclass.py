@@ -12,8 +12,10 @@ agent when any of these holds:
     is already on the default branch, in a pull request into another branch, is not counted: it was
     reviewed and merged there; as botpr.gather);
   - the head ref starts with a reserved prefix (selfimprove.names.RESERVED_BRANCH_PREFIXES);
-  - the commit list holds 250 entries (GitHub's cap: the rest cannot be read);
-  - the commit list cannot be read (fail closed).
+  - the commit list cannot be read in full (fail closed). pulls/{n}/commits lists at most 250
+    commits; a longer pull request is read through the paginated compare API (SI-off G3, GATE-9),
+    and a list that still falls short of the pull request's commit count is an error, never a
+    judgement on part of the list.
 person instead of agent (the promotion exception, MF3) when all of these hold: the head branch is in
 the base repo, that branch has branch rules with `pull_request` and a required status check named
 "Branch verdict", and the author is not an agent (login or Bot). Reason "promotion: <head ref>".
@@ -39,6 +41,7 @@ DEPENDABOT_COMMITTERS = ("dependabot[bot]", "web-flow")
 COMMIT_CAP = 250                  # GitHub lists at most 250 commits of a pull request
 PROMOTION_CHECK = "Branch verdict"
 AGENT_LOGINS_ENV = "HARNESS_AGENT_LOGINS"
+UNREAD_REASON = "the commit list could not be read"   # classify's reason when commits() fails (botpr: ERROR)
 
 
 def _norm(login) -> str:
@@ -73,9 +76,43 @@ def _commit_logins(c: dict) -> tuple:
     return login("author"), login("committer")
 
 
-def commits(gh, repo: str, number: int) -> list:
-    """The pull request's commits (at most COMMIT_CAP). ApiError when they cannot be read."""
-    return pages(gh, f"/repos/{repo}/pulls/{number}/commits", max_pages=3)
+COMPARE_MAX_PAGES = 50            # 5000 commits through the compare API; more is ApiError (fail closed)
+
+
+def commits(gh, repo: str, number: int, event: dict | None = None) -> list:
+    """Every commit of the pull request. ApiError when they cannot all be read.
+
+    pulls/{n}/commits stops at COMMIT_CAP (250) without saying so. When the list reaches the cap, or
+    is shorter than the event's pull_request.commits, the commits come from the paginated compare
+    API instead (compare/{base ref}...{head sha}, 100 a page): that list must hold exactly its
+    total_commits, and at least the event's count. Anything short is ApiError naming both counts,
+    so no caller ever judges a silently cut list (SI-off G3, GATE-9)."""
+    listed = pages(gh, f"/repos/{repo}/pulls/{number}/commits", max_pages=3)
+    pr = (event or {}).get("pull_request") or {}
+    want = pr.get("commits") if isinstance(pr.get("commits"), int) and not isinstance(pr.get("commits"), bool) else None
+    if len(listed) < COMMIT_CAP and (want is None or len(listed) >= want):
+        return listed
+    base_ref = str((pr.get("base") or {}).get("ref") or "")
+    head_sha = str((pr.get("head") or {}).get("sha") or "")
+    count = f"{want} commits" if want is not None else f"at least {len(listed)} commits"
+    if not base_ref or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        raise ApiError(f"the pull request has {count} but pulls/{number}/commits lists only {len(listed)} "
+                       f"(GitHub's cap is {COMMIT_CAP}), and the event names no base ref and head commit to read the rest")
+    path = f"/repos/{repo}/compare/{urllib.parse.quote(base_ref, safe='/')}...{head_sha}"
+    short = f"pulls/{number}/commits lists {len(listed)} of {count} (GitHub's cap is {COMMIT_CAP})"
+    try:
+        first = get(gh, path, {"per_page": 1, "page": 1})
+        total = (first or {}).get("total_commits") if isinstance(first, dict) else None
+        if not isinstance(total, int) or isinstance(total, bool):
+            raise ApiError(f"GET {path}: no total_commits")
+        if total > COMPARE_MAX_PAGES * 100:
+            raise ApiError(f"{total} commits: more than {COMPARE_MAX_PAGES * 100} cannot be read")
+        every = pages(gh, path, max_pages=COMPARE_MAX_PAGES, key="commits")
+    except ApiError as exc:
+        raise ApiError(f"{short}, and the rest could not be read through the compare API ({exc})") from None
+    if len(every) != total or (want is not None and total < want) or len(every) < len(listed):
+        raise ApiError(f"{short}, and the compare API gave {len(every)} of its {total}: the commit list is not complete")
+    return every
 
 
 def on_default_branch(gh, event: dict, sha: str) -> bool:
@@ -126,7 +163,7 @@ def is_promotion(gh, event: dict) -> tuple:
 
 
 def classify(event: dict, gh, agent_logins_extra=None) -> tuple:
-    """(AGENT | PERSON | DEPENDABOT, reasons). Reads pulls/{n}/commits and, for a possible promotion,
+    """(AGENT | PERSON | DEPENDABOT, reasons). Reads every commit (commits()) and, for a possible promotion,
     the head branch's rules. Never raises for an API failure: that is AGENT with the reason."""
     pr = (event or {}).get("pull_request") or {}
     repo = str(((event or {}).get("repository") or {}).get("full_name") or "")
@@ -143,12 +180,10 @@ def classify(event: dict, gh, agent_logins_extra=None) -> tuple:
         return AGENT, [f"the author {author} is a bot"]
     reasons: list = []
     try:
-        listed = commits(gh, repo, pr["number"])
+        listed = commits(gh, repo, pr["number"], event)
     except ApiError as exc:
-        listed, reasons = None, [f"the commit list could not be read ({exc}): judged as an agent's"]
+        listed, reasons = None, [f"{UNREAD_REASON} ({exc}): judged as an agent's"]
     if listed is not None:
-        if len(listed) >= COMMIT_CAP:
-            reasons.append(f"{len(listed)} commits (GitHub's cap): the rest cannot be read")
         for c in listed:
             a, cm = _commit_logins(c)
             sha = str(c.get("sha") or "")[:12]
