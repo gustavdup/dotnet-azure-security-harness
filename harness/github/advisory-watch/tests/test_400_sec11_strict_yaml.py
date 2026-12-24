@@ -40,3 +40,16 @@ def test_merge_keys_may_still_override():
     assert strict_load("b: &b {x: 1}\nm:\n  <<: *b\n  x: 2\n")["m"]["x"] == 2
     with pytest.raises(yaml.YAMLError, match="written twice"):
         strict_load("m:\n  <<: {a: 1}\n  <<: {b: 2}\n")
+
+
+@pytest.mark.parametrize("text", ["a: !!map xy\n", "a: " + "[" * 3000 + "]" * 3000 + "\n", "a: " + "9" * 5000 + "\n"],
+                         ids=["map-scalar", "deep", "digits"])
+def test_review_of_320_m1_a_python_error_is_a_config_error_not_a_crash(tmp_path, text):
+    with pytest.raises(yaml.YAMLError):
+        strict_load(text)
+    p = tmp_path / "config.yml"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_yaml(p)
+    with pytest.raises(ConfigError):
+        load_manifest(p)

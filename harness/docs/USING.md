@@ -1827,7 +1827,11 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    have no exception route. Look in each one for a password, key or connection string; rotate and remove
    it, or save the file as UTF-8. A line "file not scannable" names a file with a text or source name
    that holds NUL bytes and no text: the bump pull request can be green, but the first push run on the
-   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4).
+   default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4). A line "was skipped by the Gitleaks dir scan before 4.0.0-beta.5" names
+   a file PR-04 reads for the first time: a text file whose name the dir scan skipped
+   (`Directory.Build.targets`, `App.Browser.cs`, text saved as `.gz` or `.zip`), a text file that starts like a
+   binary (`MZ_BUILD=1`), or an archive whose stored (uncompressed) `.tar` or `.zip` members are now read.
+   An old secret in one blocks the first pull request after the bump: check it the same way.
 2. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in
    `.harness/estate.yml` (beta.4 never read them, so deleting them first changes nothing). From beta.5
    they are refused: the nightly EST-07 is ERROR `configuration_error` until they are gone. No pull

@@ -182,9 +182,9 @@ def parse_config(text: str | None) -> ReleaseConfig:
     unreadable or an unknown value raises ValueError (the caller reports ERROR)."""
     if text is None:
         return ReleaseConfig("required", "")
-    from .weaken import _NoDuplicateKeys     # SEC10-4: a key written twice is refused, never the last copy
+    from .weaken import strict_load          # SEC10-4: a key written twice is refused, never the last copy
     try:
-        data = yaml.load(text, Loader=_NoDuplicateKeys) or {}  # noqa: S506 - a SafeLoader subclass
+        data = strict_load(text) or {}
     except yaml.YAMLError as exc:
         raise ValueError(f"{CONFIG_PATH}: not valid YAML ({getattr(exc, 'problem', None) or type(exc).__name__})") from None
     if not isinstance(data, dict):
