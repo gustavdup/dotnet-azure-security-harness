@@ -167,8 +167,30 @@ def si_rows() -> list[dict]:
     ]
 
 
+def _same(got, want) -> bool:
+    """az returns every cell as text: "50" and 50 (and "1.5" and 1.5) are the same value."""
+    if str(got) == str(want):
+        return True
+    try:
+        return float(got) == float(want)
+    except (TypeError, ValueError):
+        return False
+
+
 def _one(rows, **want) -> bool:
-    return any(all(str(r.get(k)) == str(v) for k, v in want.items()) for r in rows)
+    return any(all(_same(r.get(k), v) for k, v in want.items()) for r in rows)
+
+
+def _sum(rows, column: str, **want) -> float:
+    """The sum of column over the rows that match want (a bar chart's weeks added up)."""
+    total = 0.0
+    for r in rows:
+        if all(_same(r.get(k), v) for k, v in want.items()):
+            try:
+                total += float(r.get(column) or 0)
+            except (TypeError, ValueError):
+                return float("nan")
+    return total
 
 
 # Panel title -> (what it must show, a test on the rows the panel returns).
@@ -179,8 +201,7 @@ SI_CHECKS = {
          and _one(r, Repository="o/b", Switch="off")),
     "Tasks per category: accepted and rejected, attempts, time, cost":
         ("dependency-fix: 1 merged, 1 rejected, 50% accepted, 1.5 attempts per task",
-         lambda r: _one(r, Category="dependency-fix", Merged=1, Rejected=1) and
-         any(r_.get("Accepted (%)") == 50 and r_.get("Attempts per task") == 1.5 for r_ in r)),
+         lambda r: _one(r, Category="dependency-fix", Merged=1, Rejected=1, **{"Accepted (%)": 50, "Attempts per task": 1.5})),
     "Stops and waits by reason (limits hit)":
         ("limit_budget stopped, a limit", lambda r: _one(r, Reason="limit_budget", Kind="stopped", Limit="yes")),
     "Snoozed and dismissed suggestions":
@@ -200,16 +221,26 @@ SI_CHECKS = {
         ("o/a: 3 open, all 3 need a person, the oldest 6 days (issue 22)",
          lambda r: _one(r, Repository="o/a", **{"Open issues": 3, "Need a person": 3, "Oldest issue": 22})),
     "Issues that need a person, and why":
-        ("22 stopped (same_failure), 24 needs a person (coverage gap), 21 ready for review, never 25",
-         lambda r: _one(r, Issue=22, State="stopped") and _one(r, Issue=24, State="needs a person", Kind="coverage gap")
+        ("22 stopped (same_failure, with its title), 24 needs a person (coverage gap), 21 ready for review, never 25",
+         lambda r: _one(r, Issue=22, State="stopped", Title="Planted task") and _one(r, Issue=24, State="needs a person", Kind="coverage gap")
          and _one(r, Issue=21, State="ready for review") and not _one(r, Issue=25)
-         and all("same_failure" in str(x.get("Why")) for x in r if x.get("Issue") == 22)),
+         and all("same_failure" in str(x.get("Why")) for x in r if _same(x.get("Issue"), 22))),
     "Agent pull requests: merged, rejected, rolled back":
         ("33 rolled back, 11 merged, 12 rejected",
          lambda r: _one(r, PR=33, Outcome="rolled back") and _one(r, PR=11, Outcome="merged") and _one(r, PR=12, Outcome="rejected")),
     "Issue-only items routed to a person, by kind":
         ("coverage gap 1 (issue 24), missed secret 0 (reserved)",
          lambda r: _one(r, Kind="coverage gap", **{"Open issues": 1, "Oldest issue": 24}) and _one(r, Kind="missed secret", **{"Open issues": 0})),
+    "Issues opened and closed per week":
+        ("2 opened (issues 1 and 22), 1 closed (issue 25)",
+         lambda r: _sum(r, "Issues", Event="opened") == 2 and _sum(r, "Issues", Event="closed") == 1),
+    "Agent pull request outcomes per week":
+        ("1 merged (11), 1 rejected (12), 1 rolled back (33)",
+         lambda r: all(_sum(r, "PRs", Outcome=o) == 1 for o in ("merged", "rejected", "rolled back"))),
+    "Open harness issues (oldest first)":
+        ("21, 22 and 24 with their titles, 24 issue only, never 25",
+         lambda r: len(r) == 3 and all(_one(r, Issue=i, Title="Planted task") for i in (21, 22, 24))
+         and _one(r, Issue=24, Mode="issue only") and _one(r, Issue=22, Mode="agent task") and not _one(r, Issue=25)),
     "Attempts, AI review rounds and spend per task":
         ("dependency-fix issue 1: 2 attempts, 0.75 USD", lambda r: _one(r, Issue=1, Attempts=2, **{"Spend (USD)": 0.75})),
 }

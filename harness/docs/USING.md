@@ -1256,7 +1256,7 @@ read-only commands change nothing.
 | `harness/azure/setup.sh upgrade` | After a harness release: the github part, and core or notify when their revision rose |
 | `harness/azure/setup.sh add-repo OWNER/REPO` | Connect one more product repo |
 | `harness/azure/setup.sh teardown github\|harness\|all` | Remove a part (asks for the resource group name); bare: deletes nothing |
-| `harness/azure/setup.sh status` | What is installed, drift, next step, dashboard links |
+| `harness/azure/setup.sh status` | What is installed, each step's deployed revision beside this release's (core and notify record it), drift, next step, dashboard links |
 | `harness/azure/setup.sh doctor` | Tools, sign-in, subscription, providers, rights per step |
 | `harness/azure/setup.sh access snapshot` / `access check` | Your role assignments before and after setup |
 | `harness/azure/setup.sh self-improve settings` | 4.0.0, GitHub only: asks the self-improvement answers and writes each repo's `.harness/self-improve.yml` (and, with engine `cloud-agent`, the two Copilot files) into `self-improve-staged/OWNER/REPO/` next to `setup.env`, for a person to merge by pull request |
@@ -1768,8 +1768,19 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    the weekly scan shows a notice and a red step annotation every week, and that detector does not
    run; everything else works.
 4. Redeploy the dashboards: `setup.sh upgrade` (or `setup.sh github-dashboards`, revision 8), from a
-   clone of the release. Without it the Harness health dashboard has no **Issues** row. No other Azure
-   template changed (no step `core` redeploy: the new issue rows use columns the results table has).
+   clone of the release. Without it the Harness health dashboard has no **Issues** row. `setup.sh
+   upgrade` always redeploys `github-alerts` and `github-dashboards`, and `core` or `notify` too when
+   their revision rose (`setup.sh status` shows core's and notify's deployed revision beside this release's);
+   `setup.sh github-dashboards` alone is the narrow path that writes the dashboards and nothing else.
+   `setup.sh upgrade` pages W-4 (monitoring changed) once in any case, because it redeploys the alert
+   rules; `setup.sh github-dashboards` alone does not page.
+   No other Azure template changed for an estate already at schema 4 (`HARNESS_AZURE_SCHEMA` 4 on the
+   repos, the 4.0.0 core): the new issue rows use columns its results table has. An estate still on the
+   3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first (or `setup.sh upgrade`, which does it
+   because the core revision rose): without it the **Issues** and **Self-improvement** panels show an
+   error (their columns are not in the table). The core deployment writes the data collection rule and
+   the results table, so W-4 (monitoring changed) pages the on-call owner once with a text: tell them
+   before you run it.
 5. Nothing to set for the missed-secret detector: `missed_secrets` in `.harness/self-improve.yml` is on
    by default (`enabled: true`, `issues_per_scan: 5`), so issues for a person start with the first
    weekly scan after step 3 (at most `issues_per_scan` a scan, never counted against `issues_per_run`).
