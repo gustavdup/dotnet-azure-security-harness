@@ -2003,10 +2003,13 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
    caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
-   part included: run `install-callers` again, never edit them). The `verdict` step now names `shell: bash`, and a gate caller with a
-   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
-   keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
-   refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
+   part included: run `install-callers` again, never edit them). `install-callers --apply` also writes
+   the release's `verdict` job (it gained `shell: bash`); do not edit it. A Dependabot pin bump from
+   beta.4 moves only the pin, so it fails WF-01 (`verdict differs from the template job`) and the pin
+   check until a person runs `install-callers --version 4.0.0-beta.5 --apply` on the bump pull
+   request's branch and pushes; only then merge it. A gate caller with a workflow-level `env` or
+   `defaults` fails WF-01 and the pin check: take them out. The gate job must keep the id `harness`:
+   `install-callers` refuses another id and says what to rename.
    Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
    it from beta.5 on): `gh label create harness-pin-rollback --repo OWNER/APP --color b60205`. Do not run
    `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 14's

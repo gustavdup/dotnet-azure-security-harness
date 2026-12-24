@@ -557,6 +557,21 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   setup or a team's own CodeQL, and any alert created before that date, keep their normal deadlines. A
   `/language:` category in `harness/config/scan-holds.yml` is a configuration error. New alerts in
   changed code are held at once by GitHub's code scanning merge protection.
+- **`install-callers` now writes the release template's `verdict` job** in every gate caller (it gained
+  `shell: bash` in beta.5). A pin-only bump (Dependabot) keeps the old job, so WF-01 and the pin check
+  fail it. Their message now names the fix: run `install-callers --version X --apply` on the bump's
+  branch and push, before it merges (review r13 C1, upgrade step 13).
+- **Shell code no longer pipes a list into `grep -q` under `pipefail`**, which could report a present
+  item as missing (exit 141). This affected `setup.sh github-alerts` ("rules missing after the
+  deployment"), `status`, `core-reader` and the VPN country check (review r13 I1).
+- **`req-check.sh` refuses every file that is not plain ASCII**, and a file it cannot read. Before, a
+  file with many non-ASCII bytes passed, for the same `pipefail` reason (review r13 I1).
+- **`agents-md --check` gives its fix command with `HARNESS_REPO_ROOT`** (review r13 M4).
+- **`setup.sh --help` lists `self-improve identity`** (review r13 M5).
+- **`build_dashboard.py --check` is a read-only staleness check** (exit 1 on drift); before, it rewrote
+  the dashboards (review r13 M6).
+- **The settings template's PR-07-BASICAUTH warn window runs to 2027-01-21**, in line with the other
+  4.0.0 windows (was 2026-12-28) (review r13 M7).
 - **The hidden-character set is part of the core.** Without the add-on, self-improvement refuses to
   send any text to a model, so the injection stop never fails open.
 - **The default AI provider for self-improvement is now `claude-subscription`** (was `copilot`, which
@@ -646,7 +661,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   dependency-fix, harness-fix and new-gate roles included): a person makes those changes.
 - **The gate caller's shape is fixed**: a workflow-level `env` or `defaults` in `pr-gate.yml` fails WF-01
   and the pin check, the `verdict` step names `shell: bash`, the gate job's id must be `harness`, and an
-  edited `verdict` job fails the pin check. `install-callers` refuses a caller whose gate job has another
+  edited `verdict` job fails the pin check. `install-callers` writes the new `verdict` job; a
+  Dependabot pin bump does not, so it fails until a person runs `install-callers` on its branch. `install-callers` refuses a caller whose gate job has another
   id and says what to rename (upgrade step 13).
 
 ### Since beta.4
@@ -813,10 +829,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
    `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
    caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
-   part included: run `install-callers` again, never edit them). The `verdict` step now names `shell: bash`, and a gate caller with a
-   workflow-level `env` or `defaults` fails WF-01 and the pin check: take them out. The gate job must
-   keep the id `harness` and the `verdict` job must stay as the template has it: `install-callers`
-   refuses another id and says what to rename, and the pin check fails an edited `verdict` job.
+   part included: run `install-callers` again, never edit them). `install-callers --apply` also writes
+   the release's `verdict` job (it gained `shell: bash`); do not edit it. A Dependabot pin bump from
+   beta.4 moves only the pin, so it fails WF-01 (`verdict differs from the template job`) and the pin
+   check until a person runs `install-callers --version 4.0.0-beta.5 --apply` on the bump pull
+   request's branch and pushes; only then merge it. A gate caller with a workflow-level `env` or
+   `defaults` fails WF-01 and the pin check: take them out. The gate job must keep the id `harness`:
+   `install-callers` refuses another id and says what to rename.
    Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
    it from beta.5 on): `gh label create harness-pin-rollback --repo OWNER/APP --color b60205`. Do not run
    `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 14's
