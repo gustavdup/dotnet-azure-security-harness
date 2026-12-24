@@ -74,9 +74,10 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: notifyActionGroupName
 }
 
-// Look back one period plus 5 minutes by ingestion time, as the starter rules do (estate/README.md,
-// "How the rules avoid missing late rows"): a late row is never missed, an overlap row alerts twice.
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + 5}m)'
+// Read exactly one period of ingestion time, ending 5 minutes ago, as the starter rules do
+// (estate/README.md, "How the rules avoid missing late rows"): a late row is never missed and the
+// windows of two runs never overlap, so a row alerts once.
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + 5}m) and ingestion_time() <= ago(5m)'
 
 // Replace this query with your own. Every row it returns is one alert.
 var query = '''

@@ -10,7 +10,9 @@ style of rules_kql.py. Nothing is written and the workspace's own rows are not r
   User, Result and Service.
 
 ingestion_time() becomes TimeGenerated (a datatable has no ingestion time); a planted row's Ingested
-equals its TimeGenerated.
+is its TimeGenerated, or FRESH_AGE_MIN minutes ago when that is older: the rules read only rows
+ingested in one period that ended lagMinutes ago (4.0.0-beta.5), so a row ingested just now is not
+read until a later run.
 
   vpn_kql.py --tree <harness checkout> --workspace-id <customerId> --subscription <id>
   vpn_kql.py --tree <harness checkout> --print        (the substituted queries, no Azure)
@@ -91,10 +93,11 @@ class Tree:
     # ---- rule queries, substituted as vpn.bicep does -----------------------------------------
     def tokens(self):
         s = self.settings
-        fresh_min = s["evaluationFrequencyMinutes"] + 5
+        lag = int(re.search(r"^var lagMinutes = (\d+)$", self.rules_src, re.M).group(1))
+        fresh_min = s["evaluationFrequencyMinutes"] + lag
         return {
-            "__FRESH__": f"Ingested > ago({fresh_min}m)",
-            "__FRESHMIN__": str(fresh_min),
+            "__FRESH__": f"Ingested > ago({fresh_min}m) and Ingested <= ago({lag}m)",
+            "__FRESHLAST__": f"LastIngested > ago({fresh_min}m) and LastIngested <= ago({lag}m)",
             "__PEOPLE__": '("vpn", "entra")',
             "__ALLOWED__": json.dumps(s["allowedCountries"]),
             "__ADMINS__": json.dumps([u.lower() for u in s["adminUsers"]]),
@@ -163,9 +166,14 @@ class Tree:
         return self.query(self.shim(rows) + self.rules[rule])
 
 
+# How old a planted row's ingestion time is at least, in minutes: inside the window of the run now
+# (lagMinutes 5 < 8 <= 15 + 5).
+FRESH_AGE_MIN = 8
+
+
 def sign(user, ip, country, minutes, result="success", service="vpn", source="CommonSecurityLog", trust="unknown"):
     t = ago(minutes=minutes)
-    return dict(TimeGenerated=t, Ingested=t, User=user, SrcIp=ip, Country=country, Result=result, Reason="",
+    return dict(TimeGenerated=t, Ingested=ago(minutes=max(minutes, FRESH_AGE_MIN)), User=user, SrcIp=ip, Country=country, Result=result, Reason="",
                 Device="", IsAdmin=service == "firewall-admin", Service=service, Source=source, DeviceTrust=trust)
 
 
@@ -326,8 +334,9 @@ def admin_login_line(addr, status="success"):
 
 def chain_plants():
     """(name, forwarder table, Syslog rows, rule suffix, fires): raw syslog lines through the parser
-    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login."""
-    t = ago(minutes=3)
+    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login.
+    The parser's Ingested is the row's TimeGenerated here, so the row is FRESH_AGE_MIN minutes old."""
+    t = ago(minutes=FRESH_AGE_MIN)
     row = lambda m: dict(TimeGenerated=t, SyslogMessage=m)  # noqa: E731
     return [
         # Documentation ranges (203.0.113.0/24) have no country in geo_info_from_ip_address, so these use

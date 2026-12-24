@@ -152,11 +152,12 @@ To reset a starter rule you edited, or to add one a later release ships:
 ## How the rules avoid missing late rows
 
 Entra and Activity Log rows can arrive minutes after the event. Each rule looks back 2 hours by
-`TimeGenerated` but keeps only rows **ingested** since the previous run plus 5 minutes
-(`ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m)`, built from the one parameter). The
-5-minute overlap means a late row or a run that starts a little late is never missed. The rules
-are stateless, so a row ingested in the overlap of two runs alerts twice, by design: a second
-alert for the same event is cheaper than a missed one.
+`TimeGenerated` but keeps only rows **ingested** in one period that ended 5 minutes ago
+(`ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m) and ingestion_time() <= ago(5m)`, built
+from the one parameter). The windows of two runs meet and never overlap, so a late row is read by
+exactly one run and alerts once; the 5 minutes give a row time to become queryable. An alert arrives
+up to the period plus 5 minutes after its row. (Before 4.0.0-beta.5 the rules looked back the period
+plus 5 minutes, and a row in that overlap alerted twice.)
 
 ## Basic-auth publishing (W-3 prerequisite)
 

@@ -258,7 +258,7 @@ def test_rules_kql_substitutes_the_si_rules_and_plants_use_real_columns():
     for suffix in SI_RULES:
         assert t.origin[suffix] == "github/alerts.bicep"
         assert "${" not in t.rules[suffix]
-    assert "now() - 8d" in t.rules["si4-weekly-run-missed"] and "TimeGenerated > ago(20m)" in t.rules["si1-guard-violation"]
+    assert "now() - 8d" in t.rules["si4-weekly-run-missed"] and "TimeGenerated > ago(20m) and TimeGenerated <= ago(5m)" in t.rules["si1-guard-violation"]
     cols = dict(t.cols)
     shim = t.shim([{"RecordType": C.SI_EVENT, "spend_usd": 0.5, "effort_honoured": False, "stage": "stop"}])
     assert "spend_usd:real" in shim and "real(0.5)" in shim and "effort_honoured:bool" in shim

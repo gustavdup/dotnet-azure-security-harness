@@ -148,21 +148,22 @@ var levelGroup = {
 }
 
 // ============================================================================ alert rules
-// Each query keeps only rows ingested since the previous run plus 5 minutes (__FRESH__ becomes
-// ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m), M29 below), over a 2-hour window, so a
-// late AuditLogs or AzureActivity row (ingestion delay) is still caught. Stateless: every new row
-// alerts, and a row ingested in the 5-minute overlap of two runs alerts twice, by design.
+// Each query keeps only rows ingested in one period that ends lagMinutes ago (__FRESH__, below),
+// over a 2-hour window, so a late AuditLogs or AzureActivity row (ingestion delay) is still caught.
+// Stateless: every new row alerts, once (the windows of two runs never overlap).
 //
 // Entra export: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
 // operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
 // activity reference lists no activity for it either. The nightly estate check EST-08 (Part B)
 // reads both exports and is the real check; W-4b (on request) only sees the effect, no AuditLogs.
 
-// 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one
-// period apart and a row is not always queryable the second it is ingested, so a window of exactly
-// one period can miss a row between two runs. The price is a rare second alert for the same row.
-var overlapMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
+// 4.0.0-beta.5: each run reads exactly one period of ingestion time, ending lagMinutes ago: rows
+// ingested in (now - period - lag, now - lag]. The windows of two runs meet and never overlap, so a
+// row alerts once. 3.3.0 (M29) looked back the period plus 5 minutes, and at the default 5-minute
+// period every row was in two runs and paged twice. The lag covers a row that is not queryable the
+// second it is ingested. An alert arrives up to evaluationFrequencyMinutes + lagMinutes after its row.
+var lagMinutes = 5
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + lagMinutes}m) and ingestion_time() <= ago(${lagMinutes}m)'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 var roleList = string(privilegedRoles)

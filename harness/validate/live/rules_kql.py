@@ -3,7 +3,8 @@
 (3.4.0), run read-only on a Log Analytics workspace (ported from the bucket E plants and their KQL
 fixtures). The source table is shadowed by a datatable of planted rows (`let <table> = datatable(...)`),
 so nothing is written and the workspace's own rows are not read. ingestion_time() becomes
-TimeGenerated (a datatable has no ingestion time).
+TimeGenerated (a datatable has no ingestion time). The event rules read only rows ingested in one
+period that ended lagMinutes ago (4.0.0-beta.5), so their planted rows are FRESH_AGE_MIN minutes old.
 
 Rule files (the part each belongs to, setup-questions.json `rules`):
   github/alerts.bicep   rules.github: the harness rules on HarnessResults_CL and W-4 (AzureActivity)
@@ -37,6 +38,11 @@ RULE_FILES = ("github/alerts.bicep", "notify/notify.bicep", "estate/alerts.bicep
 # Values the plants run with, for the template parameters that are lists (setup.sh passes them).
 EXPECTED = ["o/a", "o/b"]
 ESTATE_REPO = "o/harness"
+
+
+# The age in minutes of a planted event row: inside the window of the run now for every event rule
+# these plants run (lagMinutes 5 < 8 <= evaluationFrequencyMinutes 15 + 5).
+FRESH_AGE_MIN = 8
 
 
 def ago(**kw):
@@ -171,7 +177,7 @@ ACTIVITY_COLS = [("TimeGenerated", "datetime"), ("ActivityStatusValue", "string"
                  ("CallerIpAddress", "string"), ("CorrelationId", "string")]
 
 
-def si_event(age_min=3, **kw):
+def si_event(age_min=FRESH_AGE_MIN, **kw):
     """A self_improve_event row age_min minutes old (minutes is a column of the row)."""
     return dict(RecordType="self_improve_event", repo="o/a", workflow="self-improve", run_id="7", TimeGenerated=ago(minutes=age_min), **kw)
 
@@ -194,7 +200,8 @@ def drill_row(drill, status, severity, outcome):
         "check_id": f"DRILL-{drill}", "source": "drill", "severity": severity, "status": status,
         "confidence": "high", "title": f"Drill {drill} on o/test", "summary": f"{outcome}: synthetic drill",
         "component_id": "o/test", "advisory_id": "", "url": "", "run_url": "https://github.com/o/harness/actions/runs/9",
-        "dedup_key": f"drill:{drill}:o/test", "page": False, "timestamp": ago(minutes=3), "TimeGenerated": ago(minutes=3)})
+        "dedup_key": f"drill:{drill}:o/test", "page": False, "timestamp": ago(minutes=FRESH_AGE_MIN),
+        "TimeGenerated": ago(minutes=FRESH_AGE_MIN)})
     return {renames.get(k, k): v for k, v in row.items() if v is not None}
 
 
@@ -297,18 +304,28 @@ def plants(t):
 
     # 3.4.0 (group V): W-4 pages on a write that can blind the alerts, never on a Tags API write
     # (which also logs the resource's own write, with Authorization.action tags/write).
-    def act(op, action, minutes=3):
+    def act(op, action, minutes=FRESH_AGE_MIN, change="c1"):
         return dict(TimeGenerated=ago(minutes=minutes), ActivityStatusValue="Success", OperationNameValue=op,
                     Authorization=json.dumps({"action": action, "scope": "/subscriptions/x"}),
                     _ResourceId="/subscriptions/x/resourcegroups/rg/providers/x/y/z", Caller="someone",
-                    CallerIpAddress="192.0.2.1", CorrelationId="c1")
+                    CallerIpAddress="192.0.2.1", CorrelationId=change)
     rule_w = "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE"
     if "w4-monitoring-changed" in t.rules:
         judge_rows("P-W4 W-4: a scheduled query rule written, and a diagnostic setting deleted", "w4-monitoring-changed", [],
                    [(rule_w,), ("Microsoft.Insights/diagnosticSettings/delete",)], key=("OperationNameValue",),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
-                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write"),
-                       act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete")]))
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", change="c1"),
+                       act("Microsoft.Insights/diagnosticSettings/delete", "Microsoft.Insights/diagnosticSettings/delete",
+                           change="c2")]))
+        # 4.0.0-beta.5: one page per change. A change whose first row was read by the previous run
+        # (30 minutes ago) does not page again for a later row of it; a row ingested in the last
+        # lagMinutes waits for the next run.
+        judge_rows("C-W4 control: a later row of a change already paged, and a row ingested 2 minutes ago", "w4-monitoring-changed",
+                   [], [], key=("OperationNameValue",),
+                   prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=30, change="c1"),
+                       act("MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/WRITE", "Microsoft.Insights/dataCollectionRules/write", change="c1"),
+                       act(rule_w, "Microsoft.Insights/scheduledQueryRules/write", minutes=2, change="c3")]))
         judge_rows("C-W4 control: a tag-only write (Tags API) on a rule, no page", "w4-monitoring-changed", [], [],
                    key=("OperationNameValue",),
                    prefix=t.table_shim("AzureActivity", ACTIVITY_COLS, [
@@ -316,14 +333,16 @@ def plants(t):
                        act("MICROSOFT.RESOURCES/TAGS/WRITE", "Microsoft.Resources/tags/write")]))
 
     # 3.3.0 (escalation): a page sent and not acknowledged pages the backup; a cancelled one does not.
-    def delivery(outcome, minutes=3):
-        return dict(RecordType="delivery", channel="escalation", outcome=outcome, check_id="W-6", dedup_key="k1",
+    def delivery(outcome, minutes=FRESH_AGE_MIN, key="k1"):
+        return dict(RecordType="delivery", channel="escalation", outcome=outcome, check_id="W-6", dedup_key=key,
                     TimeGenerated=ago(minutes=minutes))
     if "page-not-acknowledged" in t.rules:
         judge_rows("P-N1 page not acknowledged: escalation delivery sent", "page-not-acknowledged",
                    [delivery("sent")], [("W-6",)], key=("check_id",))
         judge_rows("C-N1 control: escalation cancelled (acknowledged or resolved), no backup page", "page-not-acknowledged",
                    [delivery("cancelled")], [], key=("check_id",))
+        judge_rows("C-N1 control: the backup was paged for this alert by the previous run, no second page", "page-not-acknowledged",
+                   [delivery("sent", minutes=30), delivery("sent")], [], key=("check_id",))
 
     # 4.0.0 (group Z1): the self-improvement rules SI-1 to SI-5 on the rows of harnesslib/collect.py
     # SI_COLUMNS (the status row's switch is stored as switch_state).

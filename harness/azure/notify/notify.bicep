@@ -105,10 +105,14 @@ param stepRevision int = 0
 var rulePrefix = 'alert-${installStem}'
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 
-// Each run of page-not-acknowledged looks back its period plus 5 minutes (3.3.0, M29): two runs are
-// never exactly one period apart and a row is not always queryable the second it is ingested.
-var overlapMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
+// 4.0.0-beta.5: each run of page-not-acknowledged reads exactly one period of ingestion time, ending
+// lagMinutes ago, so the windows of two runs never overlap (3.3.0 M29 looked back the period plus 5
+// minutes, and a row in the overlap paged the backup twice). The lag covers a row that is not
+// queryable the second it is ingested. The rule also keeps one row per alert (dedup_key, the
+// alert id): an escalation that writes "sent" twice for one alert pages the backup once.
+var lagMinutes = 5
+var freshSince = 'ago(${evaluationFrequencyMinutes + lagMinutes}m)'
+var freshUntil = 'ago(${lagMinutes}m)'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 // ============================================================================ Teams Logic App
@@ -562,7 +566,7 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // The escalation Logic App writes outcome "sent" after the wait; this rule pages the backup.
 // Rows are in HarnessResults_CL, so step core must be deployed first. It runs at the same
 // frequency as the other rules, so the backup is paged escalationWaitMinutes plus up to
-// evaluationFrequencyMinutes (plus ingestion delay) after the first page.
+// evaluationFrequencyMinutes + lagMinutes after the first page.
 resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (enableEscalation) {
   name: '${rulePrefix}-page-not-acknowledged'
   location: location
@@ -577,7 +581,7 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     criteria: {
       allOf: [
         {
-          query: 'HarnessResults_CL | where ${fresh} | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | project TimeGenerated, check_id, dedup_key'
+          query: 'HarnessResults_CL | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, check_id) by dedup_key | where first_seen > ${freshSince} and first_seen <= ${freshUntil} | project TimeGenerated, check_id, dedup_key'
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0

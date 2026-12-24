@@ -93,8 +93,8 @@
         "harness/azure/notify/modules/dcr-role.bicep",
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
-      "revision": 3,
-      "template_hash": "79c30dd0b1660258",
+      "revision": 4,
+      "template_hash": "2b3106a3778ed637",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -186,8 +186,8 @@
       "template_files": [
         "harness/azure/github/alerts.bicep"
       ],
-      "revision": 3,
-      "template_hash": "3063643bce846464",
+      "revision": 4,
+      "template_hash": "3efec59a9cd88402",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -272,8 +272,8 @@
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 4,
-      "template_hash": "5ea5c941766c4cfc",
+      "revision": 5,
+      "template_hash": "01f54e6c62e689c7",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -354,8 +354,8 @@
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 5,
-      "template_hash": "dd3c7361989ca9a7",
+      "revision": 6,
+      "template_hash": "15249546a37872d5",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",

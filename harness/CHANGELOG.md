@@ -56,6 +56,24 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **W-4 pages once per change, and no stateless alert rule reads a row twice**: W-4 paged twice after
+  `setup.sh core` (and the escalation then paged the backup) because its query looked back 20 minutes on
+  a 15-minute schedule (3.3.0 M29). Every stateless scheduled rule now reads exactly one period of
+  ingestion time that ended 5 minutes ago, so the windows of two runs never overlap: github part (W-6,
+  W-4, verdict failed on main, finding opened, SI-1, SI-2, SI-3, SI-5, and the hourly overdue, KEV
+  overdue and main-verdict-missing rules), core (page-not-acknowledged), estate starter rules (W-1,
+  W-2, W-3, N-4, N-5, N-6, N-8, which at the default 5-minute period alerted twice for every row), the
+  VPN rules V-1 to V-6b and the team rule example. W-4 pages once per change (CorrelationId) even when
+  its rows are ingested in two windows; page-not-acknowledged pages the backup once per alert. Alerts
+  arrive up to 5 minutes later than before. Run `harness/azure/setup.sh upgrade` (github-alerts and
+  notify), then `estate-alerts` and `estate-vpn` where installed; the revisions of notify, github-alerts,
+  estate-alerts and estate-vpn rose.
+- **SI-4 (weekly run missed) parses**: the rule shipped `extend last = ...`, which Kusto refuses
+  (SYN0002 at `last`), so it could never fire. The offline KQL lint now reads every alert rule query
+  (not only the dashboards), reads `//` comments and strings in one pass, accepts `$left`/`$right`, and
+  its reserved-word list was checked against the Kusto parser's keyword table (added: `earliest`,
+  `latest`, `date`, `missing`, `simple`, `relaxed`, `verbose`, `others`, `statistics`, `journal`,
+  `card`, `timeline`, `cycles`).
 - **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
   dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
   `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,

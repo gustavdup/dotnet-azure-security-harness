@@ -129,9 +129,14 @@ var rulePrefix = 'alert-${installStem}'
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 var on = source != 'none'
 
-// Each run looks back its period plus 5 minutes by ingestion time (M29), so a late row still alerts.
-var freshMinutes = evaluationFrequencyMinutes + 5
-var fresh = 'Ingested > ago(${freshMinutes}m)'
+// 4.0.0-beta.5: each run reads exactly one period of ingestion time, ending lagMinutes ago: rows
+// ingested in (now - period - lag, now - lag]. A late row still alerts, and the windows of two runs
+// never overlap, so it alerts once (3.3.0 M29 looked back the period plus 5 minutes and alerted twice
+// for a row in the overlap). V-2 and V-3 apply the same window to the newest row of a user or address.
+var lagMinutes = 5
+var freshMinutes = evaluationFrequencyMinutes + lagMinutes
+var fresh = 'Ingested > ago(${freshMinutes}m) and Ingested <= ago(${lagMinutes}m)'
+var freshLast = 'LastIngested > ago(${freshMinutes}m) and LastIngested <= ago(${lagMinutes}m)'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 // V-0: the forwarder sends the FortiGate's 5-minute performance statistics as a heartbeat, so 2 hours
@@ -192,9 +197,9 @@ HarnessSignin()
 | where TimeGenerated > ago(__TRAVELH__h)
 | where Service in __PEOPLE__ and Result == "success" and isnotempty(Country)
 | summarize Countries = make_set(Country), Addresses = make_set(SrcIp), First = min(TimeGenerated), Last = max(TimeGenerated), LastIngested = max(Ingested) by User
-| where array_length(Countries) > 1 and LastIngested > ago(__FRESHMIN__m)
+| where array_length(Countries) > 1 and __FRESHLAST__
 | project User, Countries, Addresses, First, Last
-''', '__TRAVELH__', string(travelHours)), '__PEOPLE__', people), '__FRESHMIN__', string(freshMinutes))
+''', '__TRAVELH__', string(travelHours)), '__PEOPLE__', people), '__FRESHLAST__', freshLast)
   }
   {
     suffix: 'v3-vpn-repeated-failures'
@@ -214,9 +219,9 @@ union
     (fails | where TimeGenerated > ago(__SPRAYMIN__m)
         | summarize Failures = count(), Users = dcount(User), LastIngested = max(Ingested) by Key = SrcIp
         | where Users >= __SPRAY__ | extend Pattern = "password spray from one address")
-| where LastIngested > ago(__FRESHMIN__m)
+| where __FRESHLAST__
 | project Pattern, Key, Failures, Users
-''', '__PEOPLE__', people), '__FAILMIN__', string(failureWindowMinutes)), '__FAILS__', string(failureThreshold)), '__SPRAYMIN__', string(sprayWindowMinutes)), '__SPRAY__', string(sprayUserThreshold)), '__FRESHMIN__', string(freshMinutes))
+''', '__PEOPLE__', people), '__FAILMIN__', string(failureWindowMinutes)), '__FAILS__', string(failureThreshold)), '__SPRAYMIN__', string(sprayWindowMinutes)), '__SPRAY__', string(sprayUserThreshold)), '__FRESHLAST__', freshLast)
   }
   {
     suffix: 'v3b-vpn-success-after-failures'

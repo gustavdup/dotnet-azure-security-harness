@@ -92,9 +92,10 @@ var levelGroup = {
 
 // ---- how the rules read the rows ------------------------------------------------------------
 //
-// Event rules (W-6, verdict failed on main, finding opened, W-4) run every evaluationFrequencyMinutes
-// and keep only rows ingested since the last run, over a 2-hour window, so a late row is still caught
-// once. They are stateless: every new row alerts.
+// Event rules (W-6, verdict failed on main, finding opened, W-4, SI-1, SI-2, SI-3, SI-5) run every
+// evaluationFrequencyMinutes and keep only rows ingested in one period that ends lagMinutes ago
+// (below), over a 2-hour window, so a late row is still caught, exactly once. They are stateless:
+// every new row alerts, once.
 //
 // Missed-run rules run every hour over the longest window Azure allows a log alert, 2 days (a rule's
 // query cannot see older rows): the newest completed check row of a workflow per repo in that window,
@@ -108,17 +109,25 @@ var levelGroup = {
 // Workflow keys (the `workflow` column, 3.4.0): repo-nightly and repo-watch run in every connected
 // repo; estate-github, estate-azure and estate-watch only in the harness repo (estateRepo).
 
-// 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one period
-// apart and a row is not always queryable the second it is ingested. The price is a rare second alert.
+// 4.0.0-beta.5: each run reads exactly one period of ingestion time, ending lagMinutes ago: rows
+// ingested in (now - period - lag, now - lag]. The windows of two runs meet and never overlap, so a
+// row alerts once. 3.3.0 (M29) looked back the period plus 5 minutes and paged twice for a row in the
+// overlap (W-4 after setup core, every live run). The lag covers a row that is not queryable the second
+// it is ingested: by the time a run reads it, it has been queryable for lagMinutes. An event alert
+// arrives up to evaluationFrequencyMinutes + lagMinutes after its row.
+// freshSince and freshUntil bound the window for a rule that dedupes on a first-seen time instead.
 var freq = 'PT${evaluationFrequencyMinutes}M'
-var overlapMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
+var lagMinutes = 5
+var freshSince = 'ago(${evaluationFrequencyMinutes + lagMinutes}m)'
+var freshUntil = 'ago(${lagMinutes}m)'
+var fresh = 'ingestion_time() > ${freshSince} and ingestion_time() <= ${freshUntil}'
 
 // Overdue items carry a due date and a stable dedup_key and are sent again as a fresh snapshot row
 // while open. The rule looks at the latest row per item, keeps it only when it is still Open and past
-// due, and alerts when the first row that was already past due when written arrived in the last hour:
-// one alert per item when it becomes overdue, none on the following snapshots.
-var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
+// due, and alerts when the first row that was already past due when written arrived in the hour that
+// ended lagMinutes ago (the windows of two hourly runs do not overlap): one alert per item when it
+// becomes overdue, none on the following snapshots.
+var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + lagMinutes}m) and first_overdue <= ago(${lagMinutes}m)'
 
 var completed = '("PASS", "FAIL", "BASELINE")'
 var expectedList = string(expectedRepos)
@@ -201,7 +210,7 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
-    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + lagMinutes}m) and first_seen <= ago(${lagMinutes}m)'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: false
@@ -272,13 +281,15 @@ var rules = [
     // says so first. 3.4.0 (group V): a Tags API write logs Microsoft.Resources/tags/write and also the
     // resource's own write (with that authorization action); a tag-only change is not a blinding
     // change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
+    // 4.0.0-beta.5: one page per change. A change is one CorrelationId (one deployment or command);
+    // its rows can be ingested minutes apart, in the windows of two runs. It pages in the run whose
+    // window holds its first row (first_seen over the whole 2-hour window), never again.
     suffix: 'w4-monitoring-changed'
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
     severity: 0
-    query: replace('''
+    query: replace(replace('''
 AzureActivity
-| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
     "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/DELETE",
@@ -294,8 +305,10 @@ AzureActivity
     "MICROSOFT.INSIGHTS/WEBTESTS/WRITE", "MICROSOFT.INSIGHTS/WEBTESTS/DELETE",
     "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
 | where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"
+| summarize first_seen = min(ingestion_time()), arg_min(TimeGenerated, OperationNameValue, _ResourceId, Caller, CallerIpAddress) by CorrelationId
+| where first_seen > __SINCE__ and first_seen <= __UNTIL__
 | project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
-''', '__FRESH__', fresh)
+''', '__SINCE__', freshSince), '__UNTIL__', freshUntil)
     window: 'PT2H'
     frequency: freq
     stateful: false
@@ -398,7 +411,7 @@ AzureActivity
     item: 'SI-4'
     display: 'Security harness: self-improvement is on and has not completed its weekly run for 8 days'
     severity: 2
-    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, switch_state, last_run) by repo = tolower(repo) | where switch_state == "on" | extend last = todatetime(last_run) | where isnull(last) or last < now() - ${siRunMaxDays}d | project repo, last_run | extend TimeGenerated = now()'
+    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, switch_state, last_run) by repo = tolower(repo) | where switch_state == "on" | extend last_run_at = todatetime(last_run) | where isnull(last_run_at) or last_run_at < now() - ${siRunMaxDays}d | project repo, last_run | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
