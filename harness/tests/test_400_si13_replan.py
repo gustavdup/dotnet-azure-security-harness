@@ -696,6 +696,14 @@ def test_an_edited_scope_record_never_changes_the_scope():
     from harnesslib import botpr
     assert botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"]) == OLD_PATHS
     assert any("scope record was edited" in x for x in w.comments(n))
+    # The next scan writes a new record (the edited one is not used), and a re-plan applies it.
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
+    w.fake.tick(60)
+    issues.open_or_update(w.step(s).gh, W.REPO, _signal(NEW_PATHS), s)
+    assert len(_records(w, n, "scope")) == 2 and not _records(w, n, "scope")[-1].edited
+    w.fake.tick(60)
+    assert replan.run(w.step(s), n, _event_command(n, at=w.fake.now()))["replanned"]
+    assert botpr.plan_paths_from_body(w.r["issues"][str(n)]["body"]) == NEW_PATHS
 
 
 def test_the_earlier_plans_are_flattened_to_a_fixed_point():
@@ -703,6 +711,7 @@ def test_the_earlier_plans_are_flattened_to_a_fixed_point():
     assert not any(ln.lstrip().startswith("#") for ln in t.splitlines())
     assert "<!--" not in t and names.MARK_SCOPE not in t
     assert len([ln for ln in t.splitlines() if ln.startswith("```")]) % 2 == 0
+    assert "</details>" not in replan._flat("a\n</details>\nb") and "<details" not in replan._flat("<details>x")
 
 
 def test_only_the_plan_role_reads_the_earlier_plans():
@@ -727,3 +736,23 @@ def test_a_stranger_gets_one_answer_a_day():
     w.fake.tick(2 * 86400)
     replan.run(w.step(s), n, _event_command(n, by="stranger"))
     assert len(w.comments(n)) - before == 2
+
+
+def test_a_re_plan_days_after_the_first_start_starts_the_code_role():
+    """Wall time counts from the first start (a resume, as for a retry): the code role still gets its turn
+    on the new plan; the engines' checks before each further fix apply as they do to a retry."""
+    w = W.World()
+    s = _settings()
+    n = _started(w, s)
+    controller.stop_task(w.fake, W.REPO, n, StopReason.NO_CHANGE.value, settings=s, env=w.env)
+    w.fake.tick(3 * 86400)
+    _relabel(w, n)
+    assert replan.run(w.step(s), n, _event_go_ahead(n))["replanned"]
+    issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (NEW_PLAN, None)})
+    w.fake.tick(60)
+    _relabel(w, n)
+    d = controller.decide(w.step(s), n)
+    assert d["start"] == "yes"
+    data = runner.code_data({"issue_number": n, "repo": W.REPO,
+                             "issue": {"title": "t", "body": w.r["issues"][str(n)]["body"]}}, None)
+    assert "(the new plan)" in json.dumps(data) and "(the old plan)" not in json.dumps(data)

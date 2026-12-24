@@ -656,7 +656,7 @@ def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> i
             # task applies it with the new plan. Written once per scope.
             from . import ghfacts, replan
             last = ghfacts.last(ghfacts.records(gh, repo, n), "scope")
-            if last is None or last.fields.get("key") != key:
+            if last is None or last.fields.get("key") != key or last.edited:      # an edited record is not used
                 replan.scope_record(gh, repo, n, key, list(signal.allowed_paths))
     new_body = replace_sections(old, body, (SECTIONS[1], SECTIONS[2]))
     if new_body != old:

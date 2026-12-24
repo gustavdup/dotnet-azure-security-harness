@@ -96,6 +96,7 @@ class Record:
     fields: dict
     at: datetime
     comment_id: int = 0
+    edited: bool = False        # the comment was edited after it was written (updated_at differs)
 
 
 def marker(kind: str, **fields) -> str:
@@ -122,7 +123,9 @@ def records(gh, repo: str, issue_number: int, writers=None) -> list[Record]:
             continue
         parsed = parse_marker(c.get("body", ""))
         if parsed:
-            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0)))
+            edited = bool(c.get("updated_at")) and str(c.get("updated_at")) != str(c.get("created_at") or "")
+            out.append(Record(parsed[0], parsed[1], parse_time(c.get("created_at")) or utcnow(), int(c.get("id") or 0),
+                              edited))
     return out
 
 
