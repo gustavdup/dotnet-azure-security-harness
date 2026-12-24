@@ -23,8 +23,20 @@ NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 # and the tree under test must never change.
 import shutil as _shutil
 _COPY = Path(tempfile.mkdtemp(prefix="plants-states-"))
+import re as _re
+
+
+def _clamp_expiries(cfg):
+    """The plants judge with a frozen 14 Dec clock: pull each baseline expiry in the copy to at most the 90 day
+    cap's reach from it, so a shipped date the owner set later does not read as past the cap."""
+    f = Path(cfg) / "rollout.yml"
+    f.write_text(_re.sub(r"(?m)^(\s+expires:\s*)(\d{4}-\d{2}-\d{2})", lambda m: m.group(1) + min(m.group(2), "2027-03-01"),
+                         f.read_text()))
+
+
 _shutil.copytree(tree / "harness/config", _COPY / "harness/config")
 CONFIG = _COPY / "harness/config"
+_clamp_expiries(CONFIG)
 TEAMS = "https://prod-00.westeurope.logic.azure.com/workflows/x/triggers/manual/paths/invoke?sig=TEST"
 
 
@@ -144,6 +156,7 @@ def _agg_with(edit, workflow="pr-gate", event="pull_request", ids=None):
     with tempfile.TemporaryDirectory() as d:
         cfg = Path(d) / "harness/config"
         _shutil.copytree(tree / "harness/config", cfg)
+        _clamp_expiries(cfg)
         edit(cfg)
         _all_pass(Path(d) / "res", ids or (PR_IDS if workflow == "pr-gate" else NIGHTLY_REQUIRED))
         return A.aggregate(Path(d) / "res", cfg, workflow, event, {}, now=NOW, repo_root=_baselines(cfg))

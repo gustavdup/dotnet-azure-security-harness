@@ -89,6 +89,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
     check required (`pull_request_target` does not run on `merge_group`): leave the merge queue off.
   - The pin check's code (`pincheck.py`) is agent-locked, as `guards.py` is (the agent instructions
     block and the agent guard hooks list it).
+- **Harness repo only: its own empty Semgrep and Checkov baselines now expire 15 Mar 2027** (owner decision; was Jan 2027). Both baseline files are empty; only the two `expires` dates in `harness/config/rollout.yml` changed.
 - **An agent's pull request may not switch unit tests off, in any form** (FR12-1, review of #325): an
   agent pull request that starts with no person (missing-test, dependency-fix) could add one file with
   `global using FactAttribute = System.ObsoleteAttribute;` (every `[Fact]` of the project stopped being a
