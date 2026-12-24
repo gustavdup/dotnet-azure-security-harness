@@ -193,6 +193,20 @@ def proven_task(gh, repo: str, pr: dict) -> tuple[int | None, str, dict]:
     return n, category_of(issue), issue
 
 
+def task_refusal(gh, repo: str, issue_number: int) -> str:
+    """Why the agent may not be asked to work on the task, or its runs approved ('' when it may): the same
+    check as every step that moves a task on (ghfacts.advance_refusal, FR12-4), read from the records.
+    Unreadable: refused."""
+    writers = ghfacts.writer_logins()
+    try:
+        issue = gh.request("GET", f"/repos/{repo}/issues/{int(issue_number)}") or {}
+        recs = ghfacts.records(gh, repo, int(issue_number), writers)
+        events = ghfacts.label_events(gh, repo, int(issue_number))
+    except ghmod.GitHubError as exc:
+        return f"the task's records could not be read ({exc.status})"
+    return ghfacts.advance_refusal(recs, events, ghfacts.labels_of(issue), writers)
+
+
 # ------------------------------------------------------------------ the commands
 
 
@@ -267,6 +281,12 @@ def cmd_assign(a, env=None) -> int:
     if issue.get("pull_request") or issue.get("state") != "open" or names.LABEL_TASK not in labels_of(issue):
         _emit(a, {"started": "false", "refused": "no_task",
                   "notes": [f"#{a.issue} is not an open harness task issue (label {names.LABEL_TASK})"]}, env)
+        return 1
+    why = task_refusal(reader, repo, int(a.issue))
+    if why:
+        # A stopped task, or one nobody started since a re-plan (FR12-4): the agent is not asked.
+        _emit(a, {"started": "false", "refused": "not_working",
+                  "notes": [f"#{a.issue} may not move on ({why}): the agent is not asked"]}, env)
         return 1
     failure = Path(a.failure).read_text(encoding="utf-8") if a.failure else ""
     pr = task_pr(reader, repo, a.issue)
@@ -405,6 +425,12 @@ def approve(reader, writer, repo: str, pr_number: int, head_sha: str, base_root:
     if not default or base_ref != default:
         return {"approved": False, "reason": "not_default_base", "runs": [],
                 "notes": [f"#{pr_number} targets {base_ref!r}, not the default branch {default!r}: nothing is approved"]}
+    n, _category, _issue = proven_task(reader, repo, pr)
+    why = task_refusal(reader, repo, n) if n else ""
+    if why:
+        # The task is stopped (or not started since a re-plan): its runs wait for a person (FR12-4).
+        return {"approved": False, "reason": "not_working", "runs": [],
+                "notes": [f"task #{n} may not move on ({why}): nothing is approved; a person approves the runs"]}
     verdict, facts = guard_head(reader, repo, pr, base_root, settings, harness_repo, head_sha)
     if not verdict.ok:
         return {"approved": False, "reason": verdict.reason or "check_weakened", "runs": [],

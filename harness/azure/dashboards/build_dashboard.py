@@ -1799,6 +1799,8 @@ REASON_WORDS = {
     "record_edited": "a harness record comment was edited after the harness wrote it",
     "record_missing": "a harness record comment was deleted",
     "record_unverified": "whether a harness record comment was edited could not be read yet",
+    "working_label_not_harness": "someone other than the harness put the working label on",
+    "pr_closed": "the task's pull request was closed without merging",
 }
 # Each detector (selfimprove/model.py SignalKind; a test keeps them complete) in plain words. missed-secret
 # is reserved for the missed-secret detector (a secret scanning alert the gate's secret scan did not
