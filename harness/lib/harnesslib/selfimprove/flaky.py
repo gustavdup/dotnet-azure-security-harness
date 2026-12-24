@@ -146,7 +146,8 @@ def read_quarantine(path, today: date | None = None, security=DEFAULT_SECURITY_P
     if not path.exists():
         return out
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        from ..weaken import strict_load    # SEC11-1: a key written twice is refused, never the last copy
+        raw = strict_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise QuarantineError(f"{QUARANTINE_FILE}: unreadable ({type(exc).__name__})") from None
     if not isinstance(raw, dict) or set(raw) - {"version", "quarantined"}:

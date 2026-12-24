@@ -98,6 +98,13 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+def strict_load(text: str):
+    """yaml.safe_load with a key written twice refused (ConstructorError, a yaml.YAMLError): for every
+    config file an agent pull request may touch (SEC10-4, SEC11-1), so the last copy of a repeated key
+    never silently wins at runtime."""
+    return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+
+
 def _yaml(text: str | None):
     if text is None:
         return None
@@ -451,6 +458,13 @@ def _rule_python_redefined(rel, base, head, out):
     first, so an appended `def parse_x(...)` that always passes would take over the real parser."""
     if head is None or not _name(rel).endswith(".py"):
         return
+    if head != base:
+        try:
+            ast.parse(head)
+        except (SyntaxError, ValueError) as exc:
+            # SEC11-1 audit: a file the guard cannot parse cannot be compared (an empty count would pass
+            # it). The harness runs its Python with the guard's own interpreter, so it would not import.
+            raise _Unreadable(f"Python file does not parse ({getattr(exc, 'msg', None) or type(exc).__name__})") from None
     b, h = _top_level_defs(base, rel), _top_level_defs(head, rel)
     more = sorted(n for n, c in h.items() if c > 1 and c > b.get(n, 0))
     if more:

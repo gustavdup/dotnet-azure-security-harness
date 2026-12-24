@@ -405,7 +405,14 @@ changing the repo) does this in the scanner's own throwaway checkout:
   alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
   scan). Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
   type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), so no copy is
-  skipped as a binary for what it holds; the lines reported are the file's own.
+  skipped as a binary for what it holds; the lines reported are the file's own;
+- writes such a copy, too, of every plain text tree file that starts like a binary (`MZ`, `%PDF`,
+  `%!`, `PK`, `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257 and the other
+  signatures Gitleaks' type check reads). Dir mode skips such a file, so a secret in a `.env` whose
+  first line is `MZ_BUILD=1` was not found in the tree. A secret both scans find counts once.
+
+Git mode reads the patch of every commit in the range whatever the file's first bytes: it is what
+finds a secret when a commit adds it. Dir mode and the copies find a secret already in the tree.
 
 PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
 or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
