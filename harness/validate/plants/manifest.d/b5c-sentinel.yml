@@ -1,0 +1,19 @@
+# 4.0.0-beta.5 group B5C: the sentinel's own coverage plants (b5c_sentinel.py). The first two make the
+# sentinel's canaries K-early-return and K-requires-central visible by name; the rest plant the
+# sentinel's comparison, docs-only and sandbox rules.
+suites:
+  sentinel:
+    script: b5c_sentinel.py
+    scenarios:
+      - sentinel-parse-gitleaks
+      - sentinel-product-pr04-required
+      - sentinel-row-blocked-to-bypassed
+      - sentinel-row-missing-on-head
+      - sentinel-head-run-timed-out
+      - sentinel-scan-key-missing
+      - sentinel-scan-head-error
+      - sentinel-docs-only-agents-md
+      - sentinel-docs-only-guide-html
+      - sentinel-sandbox-proc-after-root
+      - sentinel-control-same-rows
+      - sentinel-control-docs-only
