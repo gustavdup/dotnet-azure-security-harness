@@ -51,6 +51,8 @@ PQ = _load("panel_queries_lz", LIVE / "panel_queries.py")
     "T | project f = first, l = last, g = flags",
     "T | where set == 1 or sample == 2",
     "T | project kind = 1",
+    "T | project flags = 1",
+    "T | order by x desc | project o = last",
     'let X = datatable(kind: string) ["a"];\nX',
 ])
 def test_lint_refuses_a_reserved_word_used_as_a_column(q):
@@ -74,6 +76,11 @@ def test_lint_refuses_a_reserved_word_used_as_a_column(q):
     "set notruncation;\nT | take 1",
     "T // the title of it\n| take 1",
     'T | project ["title of it"] = alert_title',
+    "T | order by x desc nulls last, y asc nulls first",
+    "T | top 3 by x asc nulls first | sort by y nulls last",
+    "resources | where kind =~ 'StorageV2' and kind !~ 'x'",
+    "let u = union kind=outer A, B;\nu | take 1",
+    "T | parse kind=regex flags=Ui msg with 'a' x",
 ])
 def test_lint_accepts_quoted_names_strings_the_kind_parameter_and_words_that_parse(q):
     assert B.lint(q) == [], q

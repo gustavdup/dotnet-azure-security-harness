@@ -2292,27 +2292,36 @@ def _kql_code(q: str) -> str:
     return re.sub(r"//[^\n]*", "", s)
 
 
+def _operator_parameter(before: str) -> bool:
+    """The word starts an operator parameter: `join kind=`, `union withsource=s kind=`, `let u = union
+    kind=`, `join hint.strategy=broadcast kind=`, `parse kind=regex flags=`."""
+    seg = re.split(r"[|;]", before)[-1]
+    ops = "|".join(map(re.escape, _KIND_OPERATORS))
+    return bool(re.search(r"(?<![\w-])(%s)(\s+[\w.-]+\s*=\s*[\w.-]+)*\s+$" % ops, seg))
+
+
 def reserved_refs(q: str) -> list[str]:
     """Reserved words used as an identifier, outside strings and ['quoted'] names and not a function
     call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name."""
     s = _kql_code(q)
     out = []
     for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\b(?!\s*\()", s):
-        w, before = m.group(1), s[:m.start()]
+        w, before, after = m.group(1), s[:m.start()], s[m.end():]
+        assigned = re.match(r"\s*(=(?![=~])|:)", after)       # not == or =~ (a comparison)
         if w == "kind":
-            if not re.match(r"\s*(=(?!=)|:)", s[m.end():]):
-                continue                                   # a reference: parses
-            seg = re.split(r"[|;]", before)[-1].lstrip()
-            if re.match(r"(%s)\b" % "|".join(map(re.escape, _KIND_OPERATORS)), seg):
-                continue                                   # join kind=inner and the like
-            out.append(w)
-            continue
+            if assigned and not _operator_parameter(before):
+                out.append(w)                              # project kind = ..., datatable(kind: ...)
+            continue                                       # a reference, or join kind=inner: parses
         if w not in RESERVED_WORDS:
             continue
-        if w == "sample" and (re.search(r"\|\s*$", before) or s[m.end():].startswith("-distinct")):
+        if w == "sample" and (re.search(r"\|\s*$", before) or after.startswith("-distinct")):
             continue                                       # the sample and sample-distinct operators
         if w == "set" and re.search(r"(^|;)\s*$", before):
             continue                                       # a set statement
+        if w in ("first", "last") and re.search(r"(?<![\w.])nulls\s+$", before):
+            continue                                       # order by x desc nulls last
+        if w == "flags" and assigned and _operator_parameter(before):
+            continue                                       # parse kind=regex flags=i
         out.append(w)
     return out
 
