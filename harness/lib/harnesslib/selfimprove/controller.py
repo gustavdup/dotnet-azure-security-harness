@@ -616,7 +616,8 @@ def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
     left = max(round(float(lim.budget_usd) - ghfacts.usage_of(recs).usd, 4), 0.0)
     begun = ghfacts.last(recs, "start", "replan")       # a re-plan whose plan role failed counts as not begun
     retry = (not signal.issue_only and issue.get("state") == "open" and left > 0
-             and (begun is None or begun.kind == "replan") and not issues.has_plan(issue.get("body") or ""))
+             and (begun is None or begun.kind == "replan") and not issues.has_plan(issue.get("body") or "")
+             and ghfacts.stop_in_effect(recs) != StopReason.INJECTION_SUSPECTED.value)   # a person takes over (beta.5)
     return left, retry
 
 

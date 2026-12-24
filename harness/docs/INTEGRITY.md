@@ -71,11 +71,12 @@ verdict required, and fix or accept each blocking line.
 **The stop record.** Before self-improvement sends anything to an AI, it screens the outside
 content: the finding's text and evidence (tool output, advisory and changelog text), the issue, the
 gate output and, for the code role, the failure output. A bidi or tag character, or any phrase above,
-refuses the call with `injection_suspected`. For the review and code roles the task stops with an
-`injection_suspected` stop record, and a person takes over. For the issue roles the role gives no
-answer, the status comment says why, and no work starts without a plan. Other hidden characters are
-removed as before. The agent's own diff and the AI's plan are not outside content; the pull
-request's Integrity verdict judges the diff.
+refuses the call with `injection_suspected`. The task stops with an `injection_suspected` stop
+record, gets `harness-needs-human`, and a person takes over. Before the start (the issue roles), the
+text roles are not asked again while that stop is in effect. Other
+hidden characters are removed as before. The agent's own diff, the AI's plan and the AI-written
+parts of the issue (the explanation, the plan section and the review concerns) are not outside
+content; the pull request's Integrity verdict judges the diff.
 
 **Break glass.** INT-UNICODE binds everyone and no label accepts it. If a legitimate change must
 merge with a blocking character, the owner removes **Integrity verdict** from the required checks for

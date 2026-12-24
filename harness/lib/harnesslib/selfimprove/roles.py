@@ -14,9 +14,9 @@ anything is sent, in this order:
   5. outside content (the finding's text and evidence, the issue, the gate output) is screened for
      hidden bidi or tag characters (INT-UNICODE, always class) and AI-addressing text (INT-PHRASES):
      a hit refuses the call with injection_suspected, and the task stops for a person (beta.5).
-     Other hidden characters are stripped as before. The diff and the plan are the agent's own work
-     and AI text, not outside content, so they are not screened here (the PR's Integrity verdict
-     judges the diff).
+     Other hidden characters are stripped as before. The diff, the plan and the AI-written parts of
+     the issue (explanation, plan section, concerns) are the agent's own work and AI text, not
+     outside content, so they are not screened here (the PR's Integrity verdict judges the diff).
 
 The answer is checked against model.ROLE_OUTPUT_SCHEMA, sanitised (sanitize.markdown and text),
 and scanned for secrets again before anything can publish it. What the provider cannot honour
@@ -113,6 +113,27 @@ def outside_hit(items: dict) -> str:
             if found:
                 return f"{phrases.CHECK_ID}: {found[0][0]} in {where}"
     return ""
+
+
+EXPLANATION_MARK = "**Explanation (AI,"
+
+
+def issue_outside(issue) -> dict:
+    """The issue as outside content: the harness's issue without its AI-written parts (the
+    create_issue explanation, and the plan section with the review_issue concerns), which are AI
+    text, not outside content. A body that no longer has the harness's sections is screened whole."""
+    from . import issues as _issues
+    if not isinstance(issue, dict):
+        return {"text": issue}
+    body = str(issue.get("body") or "")
+    head, secs, tail = _issues.split_sections(body)
+    if set(secs) == set(_issues.SECTIONS):
+        secs = dict(secs)
+        secs[_issues.PLAN_SECTION] = ""
+        first = _issues.SECTIONS[0]
+        secs[first] = secs[first].split(EXPLANATION_MARK, 1)[0]
+        body = _issues.assemble(head, secs, tail)
+    return {**issue, "body": body}
 
 
 def screen_outside(items: dict) -> None:
@@ -271,7 +292,7 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
     outside = _signal_outside(signal, settings) if signal is not None else {}
     for key in ("issue", "draft_issue"):
         if key in data:
-            outside[key.replace("_", " ")] = data[key]
+            outside[key.replace("_", " ")] = issue_outside(data[key])
     if "gate" in data:
         outside["gate output"] = data["gate"]
     screen_outside(outside)

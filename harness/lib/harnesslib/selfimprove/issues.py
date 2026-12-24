@@ -859,6 +859,27 @@ def role_columns(rec: dict | None, spec=None) -> dict:
 ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved", "injection_suspected")
 
 
+INJECTION_SUSPECTED = "injection_suspected"
+INJECTION_STOP_TEXT = ("The harness has not started this task: outside content the AI would have read (issue or "
+                       "comment text, advisory or changelog text, tool output) holds hidden bidi or tag characters or "
+                       "text that addresses an AI, so nothing was sent ({detail}). A person reads it and takes over; "
+                       "the text roles are not asked again while this stop is in effect.")
+
+
+def injection_stop(gh, repo: str, n: int, records: dict | None) -> bool:
+    """A text role was refused with injection_suspected (beta.5): write the stop record, then hand the
+    issue to a person (record first, R2). True when it did."""
+    from . import ghfacts
+    hit = next((r for r in (records or {}).values() if isinstance(r, dict) and r.get("refused") == INJECTION_SUSPECTED), None)
+    if hit is None:
+        return False
+    ghfacts.record(gh, repo, n, "stop", INJECTION_STOP_TEXT.format(detail=one_line(hit.get("detail") or "", 200)),
+                   reason=INJECTION_SUSPECTED)
+    issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
+    _hand_to_person(gh, repo, n, [x.get("name") for x in issue.get("labels") or [] if isinstance(x, dict)])
+    return True
+
+
 def role_failure_reason(rec: dict | None) -> str:
     rec = rec if isinstance(rec, dict) else {}
     code = str(rec.get("error") or rec.get("refused") or "")
@@ -930,6 +951,7 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
               outcome="error", reason=role_failure_reason(records.get(role)), issue_number=issue_number,
               dedup_key=signal.fingerprint, category=signal.category, repo=repo,
               **role_columns(records.get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: records.get(r) for r in (failed or {})})
     return body
 
 
@@ -1003,6 +1025,7 @@ def publish_plan(gh, repo: str, issue_number: int, settings, outputs: dict, task
         audit(stage="plan", outcome="error", reason=role_failure_reason((records or {}).get(role)),
               issue_number=issue_number, dedup_key=fp, category=cat or None, repo=repo,
               **role_columns((records or {}).get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: (records or {}).get(r) for r in (failed or {})})
     return body
 
 
