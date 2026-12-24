@@ -127,3 +127,24 @@ def merge_repo(root: Path, base_files: dict, head_files: dict) -> Path:
     git(root, "commit", "-q", "--allow-empty", "-m", "base moves on")
     git(root, "merge", "-q", "--no-ff", "--no-edit", "topic")
     return root
+
+
+# ------------------------------------------------------------------ the fakes themselves (this file is a test
+# file so the self-test keeps it on disk; HX-SELFTEST also wants a result from every added test file)
+
+
+def test_the_fake_api_is_read_only_pages_lists_and_misses_like_github():
+    import pytest
+    gh = FakeGh({"/x": list(range(150))})
+    assert gh.request("GET", "/x", params={"page": 2, "per_page": 100}) == list(range(100, 150))
+    with pytest.raises(GitHubError):
+        gh.request("GET", "/missing")
+    with pytest.raises(AssertionError):
+        gh.request("POST", "/x")
+
+
+def test_merge_repo_makes_a_merge_commit_whose_first_parent_is_the_base(tmp_path):
+    repo = merge_repo(tmp_path / "r", {"a.txt": "1\n"}, {"a.txt": "2\n"})
+    parents = git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    assert len(parents) == 3
+    assert git(repo, "show", f"{parents[1]}:a.txt").strip() == "1"
