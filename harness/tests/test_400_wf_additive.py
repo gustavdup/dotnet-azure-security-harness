@@ -420,7 +420,7 @@ def test_wrong_context_is_refused(tmp_path, kw, why):
 # 18. file shape
 def test_an_executable_workflow_is_refused(tmp_path):
     b, h, ch = trees(tmp_path, {REL: None}, {REL: NEW})
-    os.chmod(h / REL, 0o755)
+    os.chmod(h / REL, 0o700)   # owner execute bit: what git records as 100755
     refused(B.judge(facts(changed_files=ch), b, h, True, KINDS), "executable")
 
 

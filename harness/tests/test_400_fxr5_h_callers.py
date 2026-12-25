@@ -72,12 +72,12 @@ def test_add_secrets_keeps_a_teams_own_lines_and_line_ends():
     old = _old("self-improve.yml").replace(
         "      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}\n",
         "      HARNESS_SI_APP_PRIVATE_KEY: ${{ secrets.HARNESS_SI_APP_PRIVATE_KEY }}\n      # our own note\n")
-    new, added = I.add_secrets(old.replace("\n", "\r\n"), tpl)
+    new, added = I.add_by_name(old.replace("\n", "\r\n"), tpl)
     assert added == [names.SECRET_VARS_TOKEN] and "\r\n      HARNESS_SI_VARS_TOKEN: ${{ secrets.HARNESS_SI_VARS_TOKEN }}\r\n" in new
     assert "# our own note" in new and new.count("\n") == old.count("\n") + 1
     # `secrets: inherit` (refused by WF-01 anyway) or no block: not changed
     inh = old.replace(old[old.index("    secrets:\n"):], "    secrets: inherit\n")
-    assert I.add_secrets(inh, tpl) == (inh, [])
+    assert I.add_by_name(inh, tpl) == (inh, [])
 
 
 def test_doctor_and_health_name_a_caller_that_does_not_pass_the_token(tmp_path, monkeypatch):
@@ -86,7 +86,7 @@ def test_doctor_and_health_name_a_caller_that_does_not_pass_the_token(tmp_path, 
     (root / ".github" / "workflows" / "self-improve.yml").write_text(_old("self-improve.yml"))
     (root / ".github" / "workflows" / "self-improve-pr.yml").write_text(
         (HARNESS / "templates" / "caller" / "self-improve-pr.yml").read_text())
-    missing = health.callers_missing_secrets(HARNESS, root)
+    missing = health.callers_missing_names(HARNESS, root)
     assert missing == {".github/workflows/self-improve.yml": [names.SECRET_VARS_TOKEN]}
     line = health.callers_text(missing)
     assert "does not pass HARNESS_SI_VARS_TOKEN" in line and "install-callers adds them" in line
@@ -103,8 +103,8 @@ def test_doctor_and_health_name_a_caller_that_does_not_pass_the_token(tmp_path, 
     # the current callers: nothing to say
     (root / ".github" / "workflows" / "self-improve.yml").write_text(
         (HARNESS / "templates" / "caller" / "self-improve.yml").read_text())
-    assert health.callers_missing_secrets(HARNESS, root) == {}
+    assert health.callers_missing_names(HARNESS, root) == {}
 
 
 def test_the_harness_repos_reusable_workflow_is_no_caller():
-    assert health.callers_missing_secrets(HARNESS, HARNESS.parent) == {}
+    assert health.callers_missing_names(HARNESS, HARNESS.parent) == {}

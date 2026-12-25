@@ -71,7 +71,7 @@ def test_every_docker_hub_pin_has_a_mirror_target():
     pins = V.image_pins(IMAGES)
     rows = V.image_sources(IMAGES, BASE, None)
     want = {f"{d.parent.name.upper().replace('-', '_')}_IMAGE" for d in IMAGES.glob("*/Dockerfile")
-            if not pins[f"{d.parent.name.upper().replace('-', '_')}_IMAGE"].startswith("mcr.microsoft.com/")}
+            if pins[f"{d.parent.name.upper().replace('-', '_')}_IMAGE"].split("/", 1)[0] != "mcr.microsoft.com"}
     assert want and {r[0] for r in rows} == want
     assert "AZURE_CLI_IMAGE" not in {r[0] for r in rows}
     for var, hub, mirror in rows:

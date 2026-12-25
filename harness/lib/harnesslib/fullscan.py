@@ -133,7 +133,7 @@ def load_baseline(path: Path | None) -> set[str]:
     return {str(x) for x in (data.get("fingerprints") or [])}
 
 
-def group_secrets(history: list[dict], head: list[dict], repo: Path | None = None, baseline: set[str] | None = None,
+def group_findings(history: list[dict], head: list[dict], repo: Path | None = None, baseline: set[str] | None = None,
                   ref_lookup=None) -> dict:
     """Group Gitleaks findings by secret value. history: `gitleaks git --log-opts=--all` findings;
     head: `gitleaks dir` findings on the current tree. Both unredacted: the value is used here, in
@@ -263,7 +263,7 @@ def cmd_secrets(a) -> int:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         data = {"error": f"Gitleaks report unreadable: {str(exc)[:200]}"}
     else:
-        data = group_secrets(history, head, repo, baseline)
+        data = group_findings(history, head, repo, baseline)
         # FIX11-5: a binary too large to scan is a part of the scan that did not run (the report fails),
         # listed by name; not_scannable (unreadable text files) stays a count in the headline.
         data["not_scannable"] = not_scannable

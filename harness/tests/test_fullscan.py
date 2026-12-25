@@ -48,7 +48,7 @@ REFS = {C1: (["main", "release/1"], ["v1.0"]), C2: (["main"], []), C3: (["featur
 
 
 def _groups(baseline=None):
-    return F.group_secrets(HISTORY, HEAD, baseline=baseline, ref_lookup=lambda c: REFS.get(c, ([], [])))
+    return F.group_findings(HISTORY, HEAD, baseline=baseline, ref_lookup=lambda c: REFS.get(c, ([], [])))
 
 
 # --------------------------------------------------------------------------- secrets in history
@@ -87,7 +87,7 @@ def test_the_history_baseline_hides_reviewed_old_secrets_but_never_one_still_in_
 
 
 def test_a_secret_only_in_the_current_tree_is_reported(tmp_path):
-    data = F.group_secrets([], HEAD, ref_lookup=lambda c: ([], []))
+    data = F.group_findings([], HEAD, ref_lookup=lambda c: ([], []))
     (g,) = data["groups"]
     assert g["in_head"] and g["first_commit"] == "" and g["id"].startswith("HEAD:appsettings.Production.json:")
 

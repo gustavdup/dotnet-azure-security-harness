@@ -1,6 +1,8 @@
 """M6 (3.3.0 review): the feed host allowlist holds on every redirect hop, credentials go only to
 their own host, and a body over the size cap or a fetch past the deadline is refused (fail closed,
 named, never retried)."""
+import re
+
 import pytest
 
 from advisory_watch import http as H
@@ -65,7 +67,8 @@ def test_redirect_to_an_off_list_host_is_refused_and_not_retried():
     with pytest.raises(FeedRefused) as e:
         h.get(GH)
     msg = str(e.value)
-    assert "redirect hop 1 refused" in msg and "evil.example.net" in msg and "not on the feed allowlist" in msg
+    assert "redirect hop 1 refused" in msg and "not on the feed allowlist" in msg
+    assert re.search(r"\bevil\.example\.net\b", msg), msg
     assert len(h._session.calls) == 1, "a refused redirect is never retried and never fetched"
 
 

@@ -151,9 +151,10 @@ def cmd_render(a, env=None) -> int:
     print(f"      enabled {'true' if s.enabled else 'false'}, provider {s.provider}, code engine {s.code_engine}, start {s.start}, "
           f"data approved: {'yes' if s.data_approved else 'no (no AI call until the team approves)'}")
     if any(s.role(r).provider == "claude-subscription" for _up, r in ROLES):
+        from harnesslib.selfimprove.providers import claude_subscription as sub
         print(f"      provider claude-subscription: run claude setup-token (one person's Claude plan), put the token in "
-              f"secret {names.SECRET_CLAUDE_OAUTH_TOKEN} of environment {names.ENVIRONMENT} and the day it was made "
-              f"in repo variable {names.VAR_CLAUDE_OAUTH_TOKEN_CREATED} (YYYY-MM-DD); it lasts one year")
+              f"secret {sub.STORED_AS} of environment {names.ENVIRONMENT} and the day it was made "
+              f"in repo variable {sub.MADE_ON_VAR} (YYYY-MM-DD); it lasts one year")
     if s.role("code").engine == "cloud-agent":
         for src, dst in COPILOT_FILES.items():
             d = out / dst
