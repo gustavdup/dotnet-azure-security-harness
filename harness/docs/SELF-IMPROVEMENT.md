@@ -386,7 +386,9 @@ patch also changes, or the checkout did not match; not a guard reason, so no SI-
 Dependabot pull request turned green), `provider_error` (an AI call failed or gave no usable answer),
 `no_plan` (before the start: the issue has no plan and no AI budget left for the text roles; it clears
 by itself once the issue has a plan),
-`data_not_approved`, `no_change` (the AI changed no file; its answer, one line, is quoted in
+`data_not_approved`, `injection_suspected` (outside content the harness would give an AI holds hidden
+characters or text that addresses an AI; a person reads it and takes the task over; a go-ahead does not
+lift it), `no_change` (the AI changed no file; its answer, one line, is quoted in
 the stop), `ready_refused` (GitHub refused to mark the pull request ready or put it back to draft:
 the ready identity, the App's token with Pull requests and Contents write, or the agent token, is
 missing or lacks a permission), `workflow_not_green` (a `harness-fix` or `new-gate` pull request
@@ -754,7 +756,9 @@ quarantined test only.
   Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
   it imports or reaches `setattr` and the like, a Checkov check file of another shape, an
   `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
-  entry changed or removed (`window_changed`)) or `no_task`. A check, rule or code scanning job added
+  entry changed or removed (`window_changed`), a `baseline.toml` ruleset floor lowered
+  (`ruleset_floor_lowered`), or a CODEOWNERS line or owner removed, or a line with no owner added
+  (`codeowners_weaker`)) or `no_task`. A check, rule or code scanning job added
   without its own new `agent-added.yml` entry, or with another date, is `outside_category`
   ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
@@ -794,14 +798,22 @@ quarantined test only.
   `claude`, `claude-subscription` and `foundry` the code call sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`,
   so Claude Code strips its own credential (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, cloud
   keys) from every command it starts. The text roles run no command and keep the default.
-- **Remaining risk.** Engine `runner` has no network limit on a hosted runner: an injected agent
-  could send repo source out. A build or test command runs as the same user as the harness step that
-  started the AI, and that step's environment holds the job's AI credential
-  (`HARNESS_SI_CLAUDE_OAUTH_TOKEN` or `HARNESS_SI_ANTHROPIC_API_KEY`), which such a command could read
-  from the process list (`/proc/<pid>/environ`) and send out. With `claude-subscription` that is one
-  person's plan token, valid for a year and not limited to this repo. For a private repo with
-  sensitive code use `cloud-agent` (firewall), or provider `claude` with an API key that has a spend
-  limit, or wait for an egress-limited runner (later).
+- **The outbound limit** (4.0.0-beta.5). si-roles, si-code and si-review run the AI command line, and
+  every command it runs, in an agent container on a Docker network whose only exit is an allowlist
+  proxy. The proxy lets through only the provider's hosts from `harness/config/egress.yml`, never a
+  GitHub host; the job summary lists every connection, and a refused one fails the job. The job token
+  and the App key never enter the container: checkout, push, issue reads and comments run in harness
+  steps outside it. Packages are fetched before the AI call and mounted read only; a code task that adds
+  a package needs a mirror a person lists (`egress.package_mirrors`). The code role's commands run in
+  Claude Code's own sandbox (bubblewrap, its own process namespace) inside the container, so a build or
+  test command sees the AI credential neither in its environment nor in the AI process's
+  `/proc/<pid>/environ`. The Copilot CLI provider is refused for the AI roles (it needs `api.github.com`).
+  The runner is the repo variable `HARNESS_AGENT_RUNNER`. Setup and limits: USING, "Outbound limit of
+  the AI jobs".
+- **Remaining risk.** The AI provider's own host is still an exit. With `claude-subscription` the
+  credential is one person's plan token, valid for a year and not limited to this repo. For a private
+  repo with sensitive code use provider `claude` with an API key that has a spend limit; self-hosted
+  agent runners in Azure are planned for 4.1.
 - **HX-SELFIMPROVE** (optional, locked, `block`) runs in the repo nightly every night, whether
   self-improvement is on or off. It always fails on `merge_by_harness` (a harness or agent identity
   merged a harness pull request in the last 8 days; an older merge is not reported again every
@@ -865,9 +877,11 @@ judged by HX-BOTPR, not by this rule. What no count sees: a test body emptied or
 
 **These rules are early warnings, not the defence.** HX-BOTPR's and the weakening detector's rules
 read syntax: they refuse the forms found so far, early and with a clear reason, and like every word
-list they cannot be complete. The backstop for a harness change is the run (PR-06, HX-SELFTEST), and
-the locked sentinel gate planned for 4.0.0-beta.5 (run from the base branch, testing the base and head
-harness against each other and against known attacks), then the AI review and the person who merges.
+list they cannot be complete. HX-BOTPR and the weakening rules stay blocking as early warnings; the
+integrity checks and the sentinel are the main defence (DECISIONS-4.0 E5). The backstop for a harness
+change is the run (PR-06, HX-SELFTEST) and, from 4.0.0-beta.5, the sentinel (INT-SENTINEL). The
+sentinel runs the base branch's code and tests the base and head harness against each other and against
+known attacks. After that come the AI review and the person who merges.
 
 **What new-gate's add-only rule proves, and what it does not.** It proves that no existing harness
 file changed other than the extension points, and that each extension point file only gained new
@@ -1159,8 +1173,8 @@ Item 6. **Why:** some releases need hand edits beyond the version bump, so produ
 
 ### Later, not 4.0.0
 
-A live evaluation set for the AI roles (offline contract tests only today), an egress-limited
-runner for engine `runner`, a deployed test environment, the coverage check's harness area (a check
+A live evaluation set for the AI roles (offline contract tests only today), self-hosted agent
+runners in Azure (4.1), a deployed test environment, the coverage check's harness area (a check
 with no test or plant) and its changed-line coverage phase, a scheduled run of the offline planted
 scenarios.
 

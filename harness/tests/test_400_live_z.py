@@ -272,7 +272,8 @@ def test_using_and_changelog_say_upgrade_always_pages_w4():
     assert "`setup.sh upgrade` pages W-4 (monitoring changed) once in any case" in s
     assert "`setup.sh github-dashboards` alone does not page" in s
     cl = re.sub(r"\s+", " ", (HARNESS / "CHANGELOG.md").read_text(encoding="utf-8"))
-    assert "`setup.sh upgrade` pages W-4 once in any case (it redeploys the alert rules)" in cl
+    # 4.0.0-beta.5 (#328): W-4 is keyed by resource type, so an upgrade pages once per resource type it writes.
+    assert "`setup.sh upgrade` pages W-4 once for each resource type it writes (it redeploys the alert rules)" in cl
 
 
 def test_github_dashboards_revision_rose_with_this_change():

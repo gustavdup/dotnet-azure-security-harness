@@ -484,6 +484,23 @@ the lock file the pull request carries, not checked against the registry (a revi
 licence field in the lock file's diff). A repo with no NuGet or npm package shows PR-11 as not
 configured.
 
+### Integrity verdict
+
+From 4.0.0-beta.5, with the Integrity add-on installed, a second required check follows the gate:
+**Integrity verdict (base checked)** (**Branch integrity verdict (base checked)** into another branch,
+**Draft integrity verdict (base checked)** on a draft). It asks whether the pull request made the harness or the repo's protection weaker, and it runs
+from the base branch's code, never the pull request's.
+
+- **It says "not run: fix the gate first".** The gate did not pass. Fix the gate; the integrity checks
+  run on the next push.
+- **It fails with a check id (INT-...).** Open the job summary: it names the check, the file and what to
+  do. A check that binds only agents passes or warns on a person's pull request.
+- **Who may accept a change.** Only a person with write access, by the route INTEGRITY.md gives for
+  that check. An agent never accepts its own change.
+
+What each check does: [CHECKS.md, Integrity checks](CHECKS.md#integrity-checks-group-2) and
+[INTEGRITY.md](INTEGRITY.md).
+
 ### Agent pull requests and HX-BOTPR
 
 HX-BOTPR (4.0.0, always blocks) judges every pull request by an agent or a bot: an author of type Bot,
@@ -498,7 +515,7 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 | `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code, the Gitleaks configuration (secret detection rules: a person's change only, 4.0.0-beta.4) | A person makes that change in their own pull request, or closes the agent's |
 | `outside_category` | A file the task's category does not allow; or (4.0.0-beta.4) a check, rule or code scanning job added without its own new `harness/config/agent-added.yml` entry, with another date than added + 56 days, or an addition to a licence list | Close it, or narrow the task; a person may add the entry or set another date |
 | `no_go_ahead` | The task needs a person's go-ahead on its issue | Give the go-ahead (below) if the change is wanted |
-| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `window_added`: an `agent-added.yml` entry for something the change does not add, `window_changed`: an existing entry changed or removed, ...) | Close it; the agent may not do that |
+| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `window_added`: an `agent-added.yml` entry for something the change does not add, `window_changed`: an existing entry changed or removed, `ruleset_floor_lowered`: a `baseline.toml` ruleset floor lowered, `codeowners_weaker`: a CODEOWNERS line or owner removed, or a line with no owner added, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
 Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
@@ -750,7 +767,8 @@ watch). Secret: `ESTATE_WATCH_HEARTBEAT_URL`.
 
 #### `codeql.yml`
 
-CodeQL for C#. Triggers: `pull_request`, `push`, `schedule` and `workflow_call`. Runs only when
+CodeQL for C#, and JavaScript and TypeScript when the repo holds any (not in `node_modules` or
+`bower_components`, not minified; script blocks in `.cshtml` views are not analysed). Triggers: `pull_request`, `push`, `schedule` and `workflow_call`. Runs only when
 `HARNESS_CODE_SECURITY` is `true`; it reports to code scanning, not to the verdict. Since 4.0.0 it
 analyses pull requests into the default branch and into `HARNESS_GATE_BRANCHES` (the caller template
 has no branch filter).
@@ -923,11 +941,11 @@ own setup writes what it watches.
    the harness, `github-alerts` (a starter rule: `estate-alerts --rule NAME`, a bare rerun is refused once
    the kit is installed); an action group or a Logic App,
    `notify`; the data collection rule, the results table or a federated credential, `core`; an export,
-   `estate-logs`. Each restore pages W-4 once more. Then look for the Caller's other actions in the
+   `estate-logs`. Each restore pages W-4 again (once per resource type it writes). Then look for the Caller's other actions in the
    Activity Log.
 
 Expected pages: a harness `setup.sh` step or `upgrade` that writes alert rules, action groups, data
-collection rules, tables, Logic Apps or diagnostic settings pages W-4 once, by design; the export steps
+collection rules, tables, Logic Apps or diagnostic settings pages W-4 once per resource type it writes, by design; the export steps
 and a teardown also page W-4c once. The plan says so; tell the on-call person first. Missed-run rules
 fire once on a new install until the first rows arrive. The on-request silence rules (W-4b,
 W-4c-silent) can fire in a quiet tenant whose export is intact.
@@ -1784,7 +1802,7 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
    clone of the harness at the new tag, with the install's `harness/azure/setup.env` copied in (mode
    600; [keep this file](#keep-setup-env)), run `harness/azure/setup.sh plan upgrade`,
    then `upgrade`. It redeploys the github part (rules and dashboards), and core or notify only when
-   their revision rose; it pages W-4 once. A harness rule or dashboard edited in the portal is
+   their revision rose; it pages W-4 once per resource type it writes. A harness rule or dashboard edited in the portal is
    **drift**: the plan shows a table and refuses until you pass `--overwrite-drift` (on `upgrade` or `all`
    the flag covers every step of the run). A deployed step without its drift record (its write failed,
    or the step was deployed before records existed) is refused the same way: check Harness health,
@@ -1933,14 +1951,22 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    To pass it, remove the file from the commit, or keep it out of the repo.
 6. A settings file in your settings folder that writes a key twice no longer loads: remove the
    repeated key (beta.4 reads the file the same way without it, so this can come first too).
-7. Redeploy the GitHub dashboards from a clone of the release: `setup.sh upgrade`, or `setup.sh
-   github-dashboards` alone, the narrow path (revision 8 to 9). It fixes the two Issues tables that list
-   titles (without it they keep failing) and adds HX-SHELLCHECK to the check names table. An estate
-   still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core` first, or `setup.sh upgrade`,
-   which redeploys core because its revision rose. `setup.sh upgrade` pages W-4 once in any case (it
-   redeploys the alert rules); `setup.sh github-dashboards` alone does not. The Azure and Entra
-   dashboard needs nothing: its shipped copy only gained the HX-SHELLCHECK name, which no product
-   repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own edits to it.
+7. Redeploy the harness's Azure part from a clone of the release: `setup.sh plan upgrade`, then
+   `setup.sh upgrade`. It redeploys the harness alert rules (`github-alerts`, revision 3 to 4: every
+   event rule is now stateful, so one row pages once), `notify` (revision 3 to 4) and the GitHub
+   dashboards (revision 8 to 11: it fixes the two Issues tables that list titles, which keep failing
+   without it, and adds the new check names to the check names table). `setup.sh github-dashboards` alone is
+   no longer enough. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core`
+   first, or `setup.sh upgrade`, which redeploys core because its revision rose. `setup.sh upgrade`
+   pages W-4 once for each resource type it writes (it redeploys the alert rules). The Azure and Entra
+   part is the team's, and `upgrade` never touches it: where it is installed, redeploy its starter rules
+   with `setup.sh estate-alerts --rule NAME[,NAME]` (revision 4 to 5; a bare `setup.sh estate-alerts` is
+   refused and lists the names; `--rule` replaces that rule, a portal edit to it included), and run
+   `setup.sh estate-vpn` again where the VPN kit is installed (revision 5 to 6). Until then those rules
+   can page twice for one row. The Azure and Entra dashboard needs nothing: `setup.sh status` shows its
+   revision as 5, "this release 6", but the shipped copy only gained the HX-SHELLCHECK name, which no
+   product repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own
+   edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -1953,19 +1979,96 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    Gitleaks to 8.25 or later. Then check the first pull request for PR-04 findings in files that were
    skipped by name before: remove a committed `node_modules` from git (`npm ci` restores it), and move
    a real secret out; a false positive in a library or lock file goes to the harness owner.
-11. Re-pin: `install-callers --version 4.0.0-beta.5 --apply` (USING section 11). Steps 1, 2 and 6 are
-   safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
-   Before that pull request merges, create the label `harness-pin-rollback`: GH-BASELINE requires it from
-   beta.5 on. From the new release's clone run `repo-baseline plan` (check what else it would change),
-   then `plan --apply`, or add the label by hand.
-12. After the pull request of step 11 is merged, make the pin check required: add
-   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
-   `branch_ruleset.required_status_checks` of `.harness/baseline.toml`, then `repo-baseline plan --apply`.
-   Not before: the check runs from the default branch's `pin-check.yml`, so until that file is there it
-   never reports and a required check would hold every pull request. In a public repo first allow
+11. By hand, in the product repo's own `stack-manifest.yml` in the settings folder (a seed file the
+   upgrade never rewrites). Needed when the `dotnet-runtime` line `kev_product_patterns` still holds
+   `(?! Framework$)`. Replace that line with the template's:
+   `kev_product_patterns: ['(?<![\w.])\.NET\b(?!\s*Framework\b)', '\bASP\.NET Core\b', '\bKestrel\b']`.
+   The new release already stops the false critical KEV page for a .NET Framework entry that lists
+   other products (CVE-2020-1147); the new pattern also stops it for a KEV "Multiple Products" entry,
+   whose name and description are matched as free text. Safe on beta.4.
+12. With self-improvement on, check the provider before the bump. The central default is now
+   `claude-subscription` (it was `copilot`).
+   - A role with `provider: copilot` in `.harness/self-improve.yml`: set `provider: claude-subscription`,
+     `claude` or `foundry`. From beta.5 the AI roles run in a container that never reaches GitHub, and
+     the Copilot CLI needs `api.github.com`, so the switch stops with exit 3 on `copilot`.
+   - The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the Copilot CLI and still needs
+     `provider: copilot`. A repo that used it with no `provider` of its own (the old default) must now
+     set `provider: copilot`. It also needs two code owners (step 14).
+   - No `provider` and engine `runner`: the AI roles now use `claude-subscription`; set up its
+     credential (SELF-IMPROVEMENT.md) or name another provider.
+   Safe on beta.4.
+13. Re-pin: from the root of the harness clone at the new tag, `python3.12 harness/bin/install-callers
+   --repo-dir ../APP --version 4.0.0-beta.5`, check the dry run, then the same with `--apply` (USING
+   section 11). Steps 1, 2, 6, 11 and 12 are safe on beta.4, so they can come first. It also adds the new caller `.github/workflows/pin-check.yml`.
+   With the Integrity add-on in the harness clone it also adds the add-on's `integrity` and
+   `integrity-verdict` jobs to `pr-gate.yml`, at the same release; from beta.5 the pin check fails a
+   caller without them, or with jobs that differ from that release's part (a hand-copied or earlier
+   part included: run `install-callers` again, never edit them). `install-callers --apply` also writes
+   the release's `verdict` job (it gained `shell: bash`); do not edit it. A Dependabot pin bump from
+   beta.4 moves only the pin, so it fails WF-01 (`verdict differs from the template job`) and the pin
+   check until a person runs `install-callers --version 4.0.0-beta.5 --apply` on the bump pull
+   request's branch and pushes; only then merge it. A gate caller with a workflow-level `env` or
+   `defaults` fails WF-01 and the pin check: take them out. The gate job must keep the id `harness`:
+   `install-callers` refuses another id and says what to rename.
+   Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
+   it from beta.5 on): `gh label create harness-pin-rollback --repo OWNER/APP --color b60205`. Do not run
+   `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 14's
+   ruleset change before the code owners are recorded. From the bump until step 14's plan is applied,
+   the nightly GH-BASELINE FAILs `code_owners.recorded` and `codeowners.integrity_block`, so do step 14
+   right after this pull request merges.
+14. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
+   fails `code_owners.recorded` or `codeowners.integrity_block`. In APP, the product repo's clone on a
+   new branch, with `RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline`
+   (the harness clone at the new tag), run `python3.12 $RB code-owners --owners LOGIN[,LOGIN] --repo
+   OWNER/APP`. Each login must be a person with write access, never a bot or
+   an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
+   bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
+   login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
+   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request. Then, in APP on the default branch, run
+   `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve` (a dry run that
+   reads the repo) and apply the printed ruleset changes with the same command, `--apply` in place of
+   `--resolve`: the approvals, code-owner review and
+   last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
+   With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
+   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
+   starts again from the template.
+15. After the pull request of step 13 is merged and step 14 is done, make the pin check required: run
+   the `plan` of step 14 again, then with `--apply`. It adds "Harness pin check / Pin not older than the base" on its own once the
+   default branch's `pin-check.yml` calls the harness pin check; do not list it in
+   `.harness/baseline.toml`. Not before: until that file is there the check never reports, and a
+   required check would hold every pull request. A ruleset that already requires the short name
+   "Pin not older than the base" never gets it reported: replace it with the full name. In a public repo first allow
    `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
    `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
    caller does.
+16. By hand, with self-improvement on: open the self-improvement App's settings and remove the
+   Workflows and Administration permissions if it has them. Then run `harness/azure/setup.sh
+   self-improve identity` (read only; for an App on a personal account, first set
+   `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
+   `copilot*` login is a code owner.
+17. With the Integrity add-on, before you make the Integrity verdict required: from `harness/lib` of a
+   harness clone at the new tag, run `~/.venvs/harness/bin/python -m harnesslib.integrity unicode-report
+   --tree ../../../APP` (read only; it lists what INT-UNICODE would flag in the whole tree). Fix each
+   line it lists as blocking (no label accepts INT-UNICODE; a line you cannot fix, such as one in a
+   vendored library, needs the break glass of INTEGRITY.md, so plan it first): from the bump on, a zero-width or direction character that a
+   pull request adds to code outside RTL text or emoji blocks.
+18. With the Integrity add-on, after the pull request of step 13 is merged and step 14 is done: run the
+   `plan` of step 14 again, then with `--apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
+   the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
+   that never reports would hold every pull request. Without the add-on there is nothing to do.
+19. With `HARNESS_CODE_SECURITY` set to `true` and JavaScript or TypeScript in the repo (an ASP.NET Zero
+   MVC app has many files under `wwwroot`): from the bump on, CodeQL analyses them too, under the
+   category `harness-codeql/javascript-typescript`. Expect a first backlog in the Security tab. EST-07
+   holds those alerts until 2027-02-22 and then counts them with the normal deadlines, so a repo that
+   upgrades later has less time. New alerts in the code a pull request changes are blocked at once by
+   the code scanning rule. Alerts of a repo's own `/language:javascript-typescript` analysis keep their
+   normal deadlines. An old `/language:javascript-typescript` analysis that no longer uploads shows as
+   stale in the Security tab and can be deleted there.
+20. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+   `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
+   package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
+   `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
+   person makes that change.
 
 ### Beta releases (opt in)
 
@@ -2371,7 +2474,7 @@ never by people. The agent hooks in
 | W-3 fires for every deploy | Set `PIPELINE_CALLER_IDS` ([7.12](SETUP-GUIDE.md#712-rule-w-3-fires-for-every-pipeline-deploy)) |
 | Entra rules never fire | The Entra export is missing: `setup.sh estate-logs` ([7.11](SETUP-GUIDE.md#711-entra-rules-never-fire)) |
 | A setup plan says REFUSED | Read the line: it names the cause and the fix (drift, a stale rule, a lower retention, a name in use) |
-| I was paged while someone ran setup | Expected: W-4 pages once for setup writes. Acknowledge it |
+| I was paged while someone ran setup | Expected: W-4 pages once per resource type a setup step writes. Acknowledge it |
 | An e-mail receiver gets no alerts | The 30-minute confirmation code was missed: run `setup.sh notify` again |
 | EST-07 ERROR `no_codeql_analysis_on_default_branch` | Clears after CodeQL's first run on the default branch |
 | GH-ACCESS FAIL `baseline_marker_missing` | Commit the `baseline_recorded_at` line the detail gives |

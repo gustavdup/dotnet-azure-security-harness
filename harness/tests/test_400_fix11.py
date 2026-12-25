@@ -74,7 +74,7 @@ def _using_list() -> list[str]:
 
 def test_the_beta5_upgrade_list_is_the_same_in_the_changelog_and_using():
     cl, us = _changelog_list(), _using_list()
-    assert len(cl) == 12 and cl == us   # step 12: the pin check (FR12-3)
+    assert len(cl) == 20 and cl == us   # 14, 16: code owners and the App (B5E); 15: the pin check (FR12-3); 17: unicode-report (B5B); 18: Integrity verdict (B5A); 19: CodeQL JavaScript (SI-off PR-4)
 
 
 def test_the_beta5_upgrade_list_says_what_the_round11_review_found():

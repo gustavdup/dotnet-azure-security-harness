@@ -20,7 +20,7 @@ questions: `/harness-setup how do I add a suppression?`). Why the Azure part is 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
 | `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST), actionlint (HX-ACTIONLINT) and ShellCheck on its shell scripts (HX-SHELLCHECK, new findings block), all only in this repo. Dependency review in Tier 1. 4.0.0: npm and yarn audit (PR-01-JS), the app starts (PR-10), package licences from the build's SBOM (PR-11), agent pull requests (HX-BOTPR, in the policy job); an agent's pull request always gets the full gate, draft or not. | Yes, through the single required check "Final verdict" |
-| `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
+| `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, and JavaScript and TypeScript when the repo holds any, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `repo-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, whose repo watch never pages (its `estate-watch` does); and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.4.0; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is skipped here and tracked once, KEV pages included, by the harness repo's `estate-watch` (`harness/github/advisory-watch/README.md`) | No |
 | `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). 4.0.0: what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY), the app starts on the default branch (EST-10), self-improvement misuse also while it is off (HX-SELFIMPROVE), and with `HARNESS_FINDING_ISSUES` set to `on` one issue per finding and a backlog issue on Mondays. No Azure read: it logs in only to write its rows. | No |
 | `estate-github` (harness repo only) | 00:53 UTC, and by hand | Once for the whole estate, no Azure login for checks: KEV sweep of the shared services in the harness repo's manifest (EST-01-ESTATE), every estate component a product repo lists is watched (EST-09), organisation owners, members, apps, two-factor and base permission (GH-ORG, optional), every harness release tag is a reviewed main commit and an attested image (HX-RELEASE), the estate watch heartbeat (AW-HEARTBEAT-ESTATE) | No |
@@ -831,7 +831,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-1 | call | Privileged directory role added | Azure alert rule `alert-<stem>-w1-privileged-role-added` (Azure and Entra part) | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
 | W-2 | call | Credential, secret or certificate added to a service principal or app | `alert-<stem>-w2-app-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
 | W-3 | text | App Service or Function deploy or config change by a non-pipeline identity | `alert-<stem>-w3-app-changed-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
-| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
+| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once per resource type it writes, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
 | W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
 | W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
 | W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | repo-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
@@ -1666,6 +1666,11 @@ repo `OWNER/APP`, cloned side by side.
    cd APP
    python3.12 ../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline init --repo OWNER/APP
    ```
+   `init` asks for the code owners (at least one person with write access, never a bot or an agent).
+   With a single owner it asks whether that owner may bypass the review through a pull request (each
+   use is listed by GH-BASELINE) or names a second reviewer. The plan keeps the required checks in the
+   ruleset `baseline-default-branch`, which never has a bypass, and the reviews in
+   `baseline-code-owner-review`.
    Commit everything in a pull request. Then review and apply the repo settings (`--config` goes
    before the subcommand):
    ```sh
@@ -1674,9 +1679,10 @@ repo `OWNER/APP`, cloned side by side.
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
    python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
    ```
-   Once the callers are merged to the default branch, make the pin check required too: add
-   `"Harness pin check / Pin not older than the base"` beside `"Final verdict"` in
-   `branch_ruleset.required_status_checks` and apply again. Its caller `pin-check.yml` runs on
+   Once the callers are merged to the default branch, run `plan` and `plan --apply` again: repo-baseline
+   then adds the pin check, `"Harness pin check / Pin not older than the base"`, to the required checks
+   on its own. Do not list it in `branch_ruleset.required_status_checks`: a listed name is required
+   at once, before the caller is there to report it. Its caller `pin-check.yml` runs on
    `pull_request_target`, so GitHub takes the caller and its pin from the default branch: a pull request
    cannot move the harness back to an older release (whose gate would judge it) by editing its own
    callers. It reads the workflow files of the pull request's merge commit through the API and never
@@ -1685,6 +1691,10 @@ repo `OWNER/APP`, cloned side by side.
    check never reports and holds every pull request. In a public repo GitHub blocks
    `pull_request_target` by default: allow it for `pin-check.yml` only (Settings > Actions > Policies).
    The strongest form is an organisation ruleset that requires the workflow from the harness repo.
+   With the Integrity add-on, `install-callers` also adds the `integrity` and `integrity-verdict` jobs
+   to `pr-gate.yml`. Once that caller is on the default branch, `repo-baseline plan --apply` adds the
+   second required check, "Integrity verdict (base checked)" ([INTEGRITY.md](docs/INTEGRITY.md)). Not before: a
+   required check that never reports holds every pull request.
 6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>-<8-character hash>` (3.3.0; a credential made earlier keeps its name), and

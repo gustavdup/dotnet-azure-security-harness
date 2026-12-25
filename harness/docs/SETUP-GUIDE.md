@@ -650,8 +650,9 @@ repo-baseline (1.3) does this. To check or do it by hand:
 2. Tick "Require branches to be up to date before merging".
 3. After the pull request of 1.9 is merged (not before), also add
    `Harness pin check / Pin not older than the base`, source **GitHub Actions**. With repo-baseline:
-   add it beside `"Final verdict"` in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`,
-   then `plan --apply`. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
+   run `plan --apply` again; it adds the pin check on its own once `pin-check.yml` is on the default
+   branch. Do not list it in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`: a
+   listed name is required at once, before the caller is there to report it. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
    `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
    a pull request cannot move the harness back to an older release, whose gate would then judge it.
    The ruleset matches the check by name and app only, so the pin check and WF-01 refuse any other job
@@ -2211,7 +2212,7 @@ extension per gate.
 1. Change `PAGE_SMS`, `PAGE_VOICE`, `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS`, `BACKUP_SMS`, `BACKUP_VOICE` or `EMAILS` in
    `harness/azure/setup.env` (or answer the questions again), then run
    `harness/azure/setup.sh plan notify` and `harness/azure/setup.sh notify` (2.4). Only the notify
-   step runs: no rule is rewritten. It pages once through W-4 (action groups are written): tell the
+   step runs: no rule is rewritten. It pages through W-4, once per resource type it writes (action groups and Logic Apps): tell the
    outgoing on-call person.
 2. A new e-mail address must enter Azure's one-time confirmation code within 30 minutes, or it gets
    no alerts. The plan lists the new receivers.
@@ -2230,7 +2231,7 @@ Without Azure: change the UptimeRobot SMS contact.
 2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
    and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c),
    `setup.sh estate-vpn` (V-3b, V-6b). A rule step refuses while the text group does not exist:
-   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take a new level with
+   run `setup.sh notify` first. Each run pages through W-4, once per resource type it writes. The W-5 web tests take a new level with
    `setup.sh estate-alerts --rule web-tests` (needs the team's `harness/azure/estate/alerts.parameters.json`).
 3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
    difference.

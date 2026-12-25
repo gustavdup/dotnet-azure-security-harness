@@ -3,7 +3,7 @@
 The integrity checks are a second group of checks that run after the gate. They ask one question:
 did this pull request make the harness, or the repo's protection, weaker? They run from the base
 branch's code, never from the pull request's, and they report a second required check,
-**Integrity verdict**.
+**Integrity verdict (base checked)**.
 
 Each part has its own section below. Each section is written by the pull request that built it.
 
@@ -90,11 +90,16 @@ code-owner review.
 
 ### The Integrity lock and how a person accepts a change
 
-The lock runs on `pull_request_target`. GitHub then runs the base branch's copy of the workflow
-and of the code. It reads the pull request only through the API, and it holds no write permission
-and no secret.
+The lock runs on `pull_request_target`. GitHub then runs the **default branch's** copy of the
+workflow and of the code, whatever the pull request's base is. So the lock starts only once a release
+that holds it is on the default branch, and every run, also for a pull request into an integration
+branch such as `feature/v4`, judges with the default branch's lock code, `lock_paths` and rule
+fragments: one release behind the integration branch, and trusted. It reads the pull request only
+through the API, and it holds no write permission and no secret. Require its check only after that
+release is on the default branch; required earlier, nothing reports it and every pull request waits.
 
-The base branch's code can judge only when the base is protected. So the lock, and in this repo the
+The `integrity-verdict` job runs the base branch's code, which can judge only when the base is
+protected. So the lock, and in this repo the
 `integrity-verdict` job, first check the base by exact name, in the workflow file itself, before any
 harness code runs. The base must be the default branch or one of the names in the repo variable
 `HARNESS_INTEGRITY_BASES` (comma-separated, exact names, no globs; for example `feature/v4`). Any
@@ -138,6 +143,12 @@ Some problems no label can accept. A person must fix the workflow:
 - a `pull_request_target` workflow that checks out or fetches pull request code (any string of a
   step counts: `run`, `env` and `with`).
 
+That last rule is a **tripwire, not a proof**. It reads the workflow's own steps. It does not follow a
+local reusable workflow the job calls (`uses: ./...`), and it does not see a step that asks the API for
+the head commit and fetches it. What keeps such a workflow out is that it is a workflow change: an
+agent cannot make one, a person's needs the lock label and code-owner review, and a
+`pull_request_target` workflow counts only once it is on the default branch, after a release.
+
 A person may add a **new** plant fragment (`harness/validate/plants/manifest.d/<name>.yml`), with a
 new plant script next to it, without the label. The lock reads the fragment: it may hold only
 `suites`, and every script it names must be added in the same pull request. The lock lists them. A
@@ -166,6 +177,11 @@ person makes it again by hand.
 If the integrity checks block a change that must ship, the owner removes the required check from
 the ruleset, merges, and adds it back. GH-BASELINE reports the ruleset drift every night until it
 is back.
+
+Once the default branch holds the lock, a change that its no-label rules refuse cannot pass the lock
+on any pull request: not on a development pull request, and not on the release pull request either,
+because every lock run uses the default branch's rules. Renaming a check name or a canonical job that
+the lock judges is such a change. Each one needs this step.
 
 ## B. Hidden characters, injection phrases and the outside-content stop
 
@@ -214,7 +230,8 @@ attacker down; it is not the control. The Integrity verdict and the people who r
 **The report command.** `python -m harnesslib.integrity unicode-report --tree DIR [--format md]`
 scans a whole folder as if every file were new and lists what would block, what would warn and what
 was skipped as binary. It changes nothing. Run it over a product repo before making Integrity
-verdict required, and fix or accept each blocking line.
+verdict required, and fix each blocking line. No label accepts INT-UNICODE: a line you cannot fix (in
+a vendored library, for example) needs the break glass below, so plan it before the check is required.
 
 **The stop record.** Before self-improvement sends anything to an AI, it screens the outside
 content: the finding's text and evidence (tool output, advisory and changelog text), the issue, the
@@ -369,7 +386,8 @@ Two weakening rules are new in beta.5:
   - the remaining lines in another order;
   - a new line that does not name every owner of the base (it may override an earlier line);
   - the file deleted, or 3 MB or more (GitHub does not load it);
-  - a new CODEOWNERS where GitHub looks first, if it is weaker than the file it replaces.
+  - a new CODEOWNERS where GitHub looks first, if it is weaker than the file it replaces;
+  - a line with an escaped space (`\ `) added, changed or removed. GitHub's docs say an escaped space in a path is not supported, so the check does not read the owners of such a line and treats any change to it as a hit.
 
 Analyser files, `NuGet.Config`, `.npmrc` and the other build settings are not on the list yet (beta.6).
 
@@ -381,7 +399,12 @@ An agent pull request fails when the test rules of the weakening check find any 
 - a skip added (`skip_added`);
 - a test attribute rebound or qualified with another namespace (`test_alias_added`, `test_attribute_changed`);
 - an `#if` or `#define` added to a test source (`conditional_added`);
-- a project or test-run setting that can leave tests out (`test_build_changed`). This covers a `.sln` or `.slnx` that loses a line, any change to a `conftest.py`, and any change to the pytest settings (`pytest.ini`, `[tool.pytest*]` in `pyproject.toml`, `[tool:pytest]` in `setup.cfg`, `[pytest]` in `tox.ini`).
+- a project or test-run setting that can leave tests out (`test_build_changed`):
+  - a `.sln` or `.slnx` that loses a line;
+  - any change to a `conftest.py`;
+  - a `pytest_plugins` assignment added or changed in any Python file;
+  - any change to a module that the base names in `pytest_plugins`;
+  - any change to the pytest settings (`pytest.ini`, `.pytest.ini`, `[pytest]` and `[testenv*]` in `tox.ini`, `[tool:pytest]` and `[options.entry_points]` in `setup.cfg`, and `[tool.pytest*]`, `[tool.tox]` or a `pytest11` entry point in `pyproject.toml`).
 
 This is a pattern scan of the source. Group 2 never runs, collects or imports tests (Q6), so a test can still be hidden in ways a scan cannot see, for example a parameter list emptied through a name. Only PR-06's run catches those. Whether the tests pass is still PR-06's job. A person's or Dependabot's pull request passes this check: PR-06 and review cover them.
 
