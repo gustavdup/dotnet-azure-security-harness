@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import accept, config, docsonly, result, sandbox, scanrules, sentinel_compare, trees
+from . import accept, config, docsonly, images, result, sandbox, scanrules, sentinel_compare, trees
 from .result import ERROR, FAIL, PASS, WARN, Row
 
 CHECK = "INT-SENTINEL"
@@ -92,20 +92,28 @@ def pair_problem(repo: Path, event: dict) -> str:
 
 
 def make_venv(venv: Path, tree: Path, checker: Path, *, check: bool) -> str:
-    """A venv with tree's two requirement files. check: base's req-check.sh accepts each file first and
-    pip takes wheels only. '' or why it was refused (a refusal is head_requirements_refused)."""
+    """A venv with tree's two requirement files: pip takes hashed wheels only (`--require-hashes
+    --only-binary :all:`, as the Group 2 installs, round 13 I4), so no sdist's setup code runs at install
+    time. check: base's req-check.sh accepts each file first. '' or why: "req-check: ..." for a refusal
+    (head_requirements_refused), "venv: ..." or "pip: ..." for an install that failed."""
     files = [tree / f for f in REQ_FILES if (tree / f).is_file()]
     if check:
         for f in files:
             p = subprocess.run(["bash", str(checker), str(f)], capture_output=True, text=True, timeout=120)
             if p.returncode != 0:
-                return f"{f.relative_to(tree)}: {' '.join((p.stdout + p.stderr).split())[:300]}"
-    subprocess.run([sys.executable, "-P", "-m", "venv", str(venv)], check=True, capture_output=True, timeout=300)
+                return f"req-check: {f.relative_to(tree)}: {' '.join((p.stdout + p.stderr).split())[:300]}"
+    try:
+        subprocess.run([sys.executable, "-P", "-m", "venv", str(venv)], check=True, capture_output=True, timeout=300)
+    except (subprocess.SubprocessError, OSError) as exc:
+        return f"venv: {type(exc).__name__}: {str(exc)[:200]}"
     cmd = [str(venv / "bin/python"), "-P", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps",
-           "--require-hashes"] + (["--only-binary=:all:"] if check else [])
+           "--require-hashes", "--only-binary", ":all:"]
     for f in files:
         cmd += ["-r", str(f)]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return "pip: timed out after 900 s"
     if p.returncode != 0:
         return f"pip: {' '.join(p.stderr.split())[-300:]}"
     return ""
@@ -158,8 +166,10 @@ def cmd_prepare(a) -> int:
         else:
             _save(work, head_venv="venv-head", head_requirements_changed=changed_req)
             why = make_venv(work / "venv-head", work / "head", checker, check=True)
-            if why:
-                _save(work, head_requirements_refused=why)
+            if why.startswith("req-check: "):
+                _save(work, head_requirements_refused=why[len("req-check: "):])
+            elif why:                                    # never skipped: the head side cannot run without it
+                _save(work, head_venv_failed=why)
     _save(work, errors=errors, stage="prepared")
     for e in errors:
         print(f"::error title=Integrity sentinel::{e}")
@@ -180,29 +190,60 @@ REPORT_CAP = 1 << 20
 
 def keep_report(src: Path, dest: Path) -> None:
     """Copy a sandbox's report.txt out of its writable folder: a regular file only (no link is
-    followed: O_NOFOLLOW), at most REPORT_CAP bytes. The artifact step uploads only these copies."""
+    followed: O_NOFOLLOW; a FIFO or device is never waited on: O_NONBLOCK, then fstat on the open fd),
+    at most REPORT_CAP bytes. The artifact step uploads only these copies. No read timeout: a regular
+    file read with a cap cannot block."""
     import stat
     try:
-        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return
-        data = os.read(fd, REPORT_CAP)
+        chunks, left = [], REPORT_CAP
+        while left > 0:
+            b = os.read(fd, min(left, 1 << 16))
+            if not b:
+                break
+            chunks.append(b)
+            left -= len(b)
+        data = b"".join(chunks)
     finally:
         os.close(fd)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
 
 
-def known_issues(code: Path) -> dict:
-    """{scenario name: allowed status} from the BASE code's plant manifest (run.load_manifest)."""
+def _base_manifest(code: Path):
     import importlib.util
     spec = importlib.util.spec_from_file_location("_sentinel_base_run", Path(code) / "harness/validate/plants/run.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    manifest, _ = mod.load_manifest(Path(code) / "harness/validate/plants")
+    return mod.load_manifest(Path(code) / "harness/validate/plants")
+
+
+def expected_rows(code: Path) -> list[list[str]]:
+    """[suite, name] of every row the BASE manifest expects from `run.py --quick` (every suite but gate).
+    A base row that is missing from the output is an ERROR in decide (recheck: it was ignored)."""
+    manifest, scripts = _base_manifest(code)
+    return sorted([s, str(n)] for s in scripts if s != "gate" for n in (manifest["suites"].get(s) or []))
+
+
+def report_problems(path: Path) -> list[str]:
+    """The FAIL suite lines and problem lines of a kept run.py report (base code's copy), for the table."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = [ln.strip() for ln in text.splitlines()
+           if (" FAIL " in ln or ln.startswith("  ")) and not ln.lstrip().startswith("known issue")]
+    return [" ".join(x.split())[:200] for x in out][:MAX_ITEMS]
+
+
+def known_issues(code: Path) -> dict:
+    """{scenario name: allowed status} from the BASE code's plant manifest (run.load_manifest)."""
+    manifest, _ = _base_manifest(code)
     out = {}
     for name, body in (manifest.get("known_issues") or {}).items():
         allow = str((body or {}).get("allow", "")).split()
@@ -227,7 +268,8 @@ def rule_file_changes(base_rules: Path, head_rules: Path) -> list[str]:
 def cmd_runs(a) -> int:
     work, code = Path(a.work), Path(a.code)
     st = _load(work)
-    if st.get("stage") != "prepared" or st.get("errors") or st.get("head_requirements_refused") or st.get("pair_error"):
+    if st.get("stage") != "prepared" or st.get("errors") or st.get("head_requirements_refused") or st.get("pair_error") \
+            or st.get("head_venv_failed"):
         print("sentinel: nothing to run (see the prepare step)")
         return 0
     if any(k in os.environ for k in ("GH_TOKEN", "GITHUB_TOKEN")):
@@ -245,7 +287,7 @@ def cmd_runs(a) -> int:
     if any(v != "ok" for v in check.values()):
         return 0
     try:
-        _save(work, known_issues=known_issues(code))
+        _save(work, known_issues=known_issues(code), expected_rows=expected_rows(code))
     except Exception as exc:  # noqa: BLE001 - no manifest: every not-good base row is an ERROR in decide
         _save(work, known_issues={}, errors=[f"the base plant manifest: {type(exc).__name__}: {str(exc)[:200]}"])
         return 0
@@ -263,6 +305,7 @@ def cmd_runs(a) -> int:
     # One after the other (review S3): the sides share one uid's process limit, CPU and disk, so a
     # fork storm in the pull request's run must not turn base rows into errors.
     runs = {"base": one("base"), "head": one("head")}
+    runs["base"]["problems"] = report_problems(work / "reports" / "base-report.txt")
     _save(work, runs=runs, runs_seconds=round(time.monotonic() - t0, 1))
     images = scanrules.read_images(Path(a.images)) if a.images else {}
     scans: dict = {"error": ""}
@@ -305,6 +348,9 @@ def judge(st: dict) -> tuple[list, list, str]:
         rows.append(Row(f"{CHECK}/head_requirements_refused", FAIL,
                         "the base branch's req-check refuses the pull request's requirements; a person fixes the file "
                         "(no label accepts it): " + st["head_requirements_refused"]))
+    if st.get("head_venv_failed"):
+        rows.append(Row(f"{CHECK}/head-venv", ERROR, "the pull request's requirements did not install as hashed wheels "
+                        "(nothing ran; fix the pins, then re-run): " + st["head_venv_failed"]))
     if st.get("sandbox_unavailable"):
         rows.append(Row(f"{CHECK}/sandbox_unavailable", FAIL, "bubblewrap cannot start: " + st["sandbox_unavailable"]))
     bad = {k: v for k, v in (st.get("selfcheck") or {}).items() if v != "ok"}
@@ -339,6 +385,16 @@ def judge(st: dict) -> tuple[list, list, str]:
     for i in cmp.of(sentinel_compare.LISTED):
         ok = known.get(i.name) == i.base and not i.name.endswith("(whole script)")
         (declared if ok else unclean).append(i.line())
+    # Recheck: rows the base manifest expects that the base run did not print, and a base run that
+    # did not exit 0 (run.py exits 0 when every row is good or a declared known issue).
+    missing = sorted(f"{s} / {n}" for s, n in (tuple(x) for x in st.get("expected_rows") or []) if (s, n) not in base_rows)
+    if missing:
+        rows.append(Row(f"{CHECK}/base-rows-missing", ERROR, f"{len(missing)} row(s) the base manifest expects are "
+                        "missing from the base run: they cannot be compared. Fix the base and re-run", missing[:MAX_ITEMS]))
+    if base.get("rc") != 0:
+        rows.append(Row(f"{CHECK}/base-run-failed", ERROR, f"the base tree's run exited {base.get('rc')}: the base is "
+                        "not clean, so the comparison is not trusted. Fix the base and re-run",
+                        (base.get("problems") or [])[:MAX_ITEMS]))
     if unclean:
         rows.append(Row(f"{CHECK}/base-not-clean", ERROR, f"{len(unclean)} row(s) are not good on the base and are not "
                         "declared known issues: they cannot be compared. Fix the base (or declare the issue) and re-run",
@@ -452,6 +508,18 @@ def cmd_decide(a) -> int:
 
 # --------------------------------------------------------------------------- CLI
 
+def cmd_images(a) -> int:
+    """No token in this step: the pull step that holds GH_TOKEN runs only shell over this file."""
+    try:
+        images.write(Path(a.code), a.source, Path(a.out))
+    except (images.ImageError, OSError) as exc:
+        print(f"sentinel images: {exc}")
+        Path(a.out).write_text("", encoding="utf-8")
+        return 3
+    print(Path(a.out).read_text(encoding="utf-8"), end="")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib.integrity sentinel", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -464,6 +532,9 @@ def main(argv=None) -> int:
     p.add_argument("--code", required=True); p.add_argument("--work", required=True)
     p.add_argument("--images", default=""); p.add_argument("--timeout", type=float, default=sandbox.QUICK_TIMEOUT_S)
     p.set_defaults(fn=cmd_runs)
+    p = sub.add_parser("images", help="the base's three scanner pins and mirror refs, for the image step (round 13 I1)")
+    p.add_argument("--code", required=True); p.add_argument("--source", default=""); p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_images)
     p = sub.add_parser("decide")
     p.add_argument("--work", required=True); p.add_argument("--event", required=True)
     p.add_argument("--code", default=""); p.add_argument("--out", default="")

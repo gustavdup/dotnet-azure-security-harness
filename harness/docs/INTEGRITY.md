@@ -268,6 +268,8 @@ the pull request's code, and they run inside the Checkov scanner container.
    - a base row that is not good is **not compared**. If the base manifest declares it as a known
      issue, it is listed as a warning. Otherwise the result is an error ("the base run is not clean"):
      fix the base, then re-run;
+   - a row the base manifest expects that the base run does not print, and a base run that does not
+     exit 0, are errors too: the base is not whole, so nothing is compared on trust;
    - a row only the pull request has is ignored, because the base's manifest is the judge.
 2. **The scanner rules.** The base branch's pinned Gitleaks, Semgrep and Checkov images run over a
    fixed corpus (`harness/validate/sentinel/scan-corpus/`): the fixture app, ten generated secret
@@ -286,7 +288,8 @@ reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.
 **The sandbox**
 - Each run is one bubblewrap call:
   - no network, only loopback;
-  - a cleared environment, so no token and no `GITHUB_*` variable;
+  - a cleared environment, so no token and no `GITHUB_*` variable (only `CI` and `GITHUB_ACTIONS`
+    are set, to `true`, as in the gate's own jobs);
   - a fresh `/proc` and `/dev`, so only the sandbox's own processes are visible;
   - `/home`, `/root`, `/run` and `/tmp` replaced by empty folders, so no checkout, no `.credentials`
     and no Docker socket;
@@ -296,7 +299,9 @@ reviewers cover the rest. The add-on's notes (`harness/validate/sentinel/README.
 - Before the runs, the job checks these properties from inside a sandbox. If one does not hold, the
   result is `sandbox_unsafe` (FAIL).
 - No step that runs a sandbox holds `GH_TOKEN`. The token is used only to pull the scanner images,
-  and to read the acceptance after every sandbox has ended.
+  and to read the acceptance after every sandbox has ended. The pull step runs only shell and
+  Docker. The image list comes from the sentinel's own reader of the base's three scanner
+  Dockerfiles (`harness/images/{gitleaks,semgrep,checkov}/`, lock paths), in a step with no token.
 - If bubblewrap cannot start, the result is `sandbox_unavailable` (FAIL).
 - The scanners run in Docker with `--network none`, a read-only root, no capabilities and the runner's own non-root user.
 
@@ -326,6 +331,8 @@ accepted.
 **Things no label lifts**
 - `head_requirements_refused`: the base's `req-check.sh` refuses the pull request's requirements
   files. A person fixes the file.
+- `head-venv`: the pull request's requirements do not install as hashed wheels (both venvs use
+  `--require-hashes --only-binary :all:`). A person fixes the pins.
 - A stale merge commit: GitHub had not updated the test merge yet. Re-run the jobs.
 - A sandbox that is unsafe or unavailable.
 

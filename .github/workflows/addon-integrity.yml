@@ -190,17 +190,20 @@ jobs:
             sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 && echo "user namespaces allowed for bubblewrap"
             probe || echo "::warning title=Integrity sentinel::bubblewrap cannot start; the sentinel reports sandbox_unavailable"
           fi
-      - name: Prepare (docs-only, the two trees, the two venvs; no token)
+      - name: Prepare (docs-only, the two trees, the two venvs, the scanner pins; no token)
         id: prep
         if: steps.code.outputs.bootstrap != '1'
         run: |
           "$INT_PY" -P -m harnesslib.integrity sentinel prepare --repo repo --event "$GITHUB_EVENT_PATH" \
             --code "$RUNNER_TEMP/base" --work "$RUNNER_TEMP/s"
+          # Round 13 I1: the sentinel's own pin reader (lock paths only), here with no token, so the
+          # pull step below runs no Python while it holds GH_TOKEN.
+          "$INT_PY" -P -m harnesslib.integrity sentinel images --code "$RUNNER_TEMP/base" --source "$GITHUB_REPOSITORY" \
+            --out "$RUNNER_TEMP/s/image-sources.txt" || echo "::warning title=Integrity sentinel::no scanner pins; the scans are ERROR"
       - name: Scanner images (the base branch's pins)
         if: steps.code.outputs.bootstrap != '1' && steps.prep.outputs.docs_only == '0'
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ github.repository }}
         run: |
           set -uo pipefail
           # As the gate's job setup does: the harness mirror on ghcr.io (a private package with the job token, in a
@@ -217,11 +220,12 @@ jobs:
             return 1
           }
           out="$RUNNER_TEMP/s/images.env"; : > "$out"
-          sources=$("$INT_PY" -P -m harnesslib image-sources --all --source "$SOURCE") || exit 3
+          sources="$RUNNER_TEMP/s/image-sources.txt"     # written by the prepare step (no token there)
+          [ -s "$sources" ] || exit 3
           for var in GITLEAKS_IMAGE SEMGREP_IMAGE CHECKOV_IMAGE; do
-            line=$(grep -E "^$var " <<< "$sources" || true)
+            line=$(grep -E "^$var " "$sources" || true)
             hub=$(cut -d' ' -f2 <<< "$line"); mirror=$(cut -d' ' -f3 <<< "$line")
-            [ -n "$hub" ] || hub=$("$INT_PY" -P -m harnesslib image-pins | sed -n "s/^$var=//p")
+            [ "$mirror" = "-" ] && mirror=""
             if [ -n "$mirror" ] && pull "$mirror" 1; then echo "$var=$mirror" >> "$out"
             elif pull "$hub" 0; then echo "$var=$hub" >> "$out"
             else echo "::warning title=Integrity sentinel::$var could not be pulled; that scan is ERROR"; fi
@@ -289,6 +293,8 @@ jobs:
           if [ "$LIGHT" = "pass" ] && [ "$LIGHT_JOB" = "success" ]; then
             if [ "$CENTRAL" = "1" ] && [ "$MODE" = "full" ]; then
               if [ "$SENTINEL" = "pass" ] && [ "$SENTINEL_JOB" = "success" ]; then res=pass; else why="sentinel did not run or did not pass (${SENTINEL_JOB:-not run})"; fi
+            elif [ "$MODE" != "light" ] && [ "$CENTRAL" != "0" ]; then
+              why="unknown mode '${MODE}' or central '${CENTRAL}': only light, or a product repo, passes without the sentinel"
             elif [ "$SENTINEL_JOB" = "skipped" ]; then
               res=pass
             else

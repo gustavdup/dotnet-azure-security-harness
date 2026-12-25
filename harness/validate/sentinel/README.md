@@ -25,6 +25,10 @@ sentinel. They stay with the add-on (design-for-upstream rule 10).
   product check, from a fixed list) and `sentinel-parse-<tool>` catch the one-line weakenings
   review S1 found. A weakening that no plant row exercises is still not seen.
 
+- **No seccomp filter.** The sandbox relies on namespaces, a cleared environment, no nested user
+  namespaces and a process cap. A syscall filter needs a compiled BPF program passed to bubblewrap
+  by file descriptor; it is an open 4.0.0 item.
+
 ## Canaries (release suite T8)
 `canaries/run_canaries.py` applies three known weakenings to a copy of the tree. Each must come out
 weaker:

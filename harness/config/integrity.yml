@@ -47,6 +47,10 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/lib/harnesslib/scanholds.py
   - harness/config/scan-holds.yml
   - .harness/baseline.toml
+  # the sentinel's scanner pins (integrity/images.py reads only these; round 13 I1)
+  - harness/images/gitleaks/**
+  - harness/images/semgrep/**
+  - harness/images/checkov/**
   # what the lock, light, sentinel and pin-check venvs install (round 13, I4); every harness/requirements*.txt
   - harness/requirements.txt
   - harness/requirements-dev.txt

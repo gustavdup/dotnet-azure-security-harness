@@ -492,3 +492,109 @@ def test_the_artifact_uploads_only_the_copies():
     wf = yaml.safe_load((ROOT / ".github/workflows/addon-integrity.yml").read_text())
     step = next(s for s in wf["jobs"]["sentinel"]["steps"] if s.get("name") == "Keep the result")
     assert "out-" not in step["with"]["path"] and "reports/" in step["with"]["path"]
+
+
+# ------------------------------------------------------------------ recheck 642b679: a base run that is not whole
+
+
+def test_base_rows_the_manifest_expects_but_the_run_did_not_print_are_error():
+    """The read-only tree made the baseline suite print nothing on both sides; the sides matched and it passed."""
+    exp = [[s, n] for s, n in BASE_ROWS] + [["baseline", "control: baseline applied, verify"]]
+    rows, _, _ = S.judge(state(expected_rows=exp))
+    r = next(x for x in rows if x.id == "INT-SENTINEL/base-rows-missing")
+    assert r.status == ERROR and r.items == ["baseline / control: baseline applied, verify"]
+    assert S.result.outcome(rows) == "fail"
+
+
+def test_all_expected_rows_present_is_not_an_error():
+    rows, _, _ = S.judge(state(expected_rows=[[s, n] for s, n in BASE_ROWS]))
+    assert not any(x.id in ("INT-SENTINEL/base-rows-missing", "INT-SENTINEL/base-run-failed") for x in rows)
+
+
+def test_a_base_run_that_does_not_exit_0_is_error():
+    st = state()
+    st["runs"]["base"].update(rc=1, problems=["baseline  FAIL  ran 0/44: nothing", "control: baseline applied, verify: NOT RUN"])
+    rows, _, _ = S.judge(st)
+    r = next(x for x in rows if x.id == "INT-SENTINEL/base-run-failed")
+    assert r.status == ERROR and "exited 1" in r.detail and r.items[0].startswith("baseline")
+    assert S.result.outcome(rows) == "fail"
+
+
+def test_expected_rows_come_from_the_base_manifest_without_the_gate():
+    exp = {tuple(x) for x in S.expected_rows(ROOT)}
+    suites = {s for s, _ in exp}
+    assert "gate" not in suites and {"baseline", "sentinel"} <= suites
+    assert ("sentinel", "sentinel-product-wf-01-required") in exp
+
+
+def test_report_problems_keeps_fail_and_problem_lines(tmp_path):
+    f = tmp_path / "r.txt"
+    f.write_text("watch     PASS  ran 48/48\nbaseline  FAIL  ran 0/44: nothing  (0 s)\n  x: NOT RUN\n"
+                 "  known issue k: BYPASSED (why)\nT2 FAIL: 0 BYPASSED; logs in /tmp\n")
+    assert S.report_problems(f) == ["baseline FAIL ran 0/44: nothing (0 s)", "x: NOT RUN"]
+
+
+def test_keep_report_never_waits_on_a_fifo(tmp_path):
+    import threading
+    out = tmp_path / "out"
+    out.mkdir()
+    os.mkfifo(out / "report.txt")
+    t = threading.Thread(target=S.keep_report, args=(out / "report.txt", tmp_path / "r" / "base-report.txt"), daemon=True)
+    t.start()
+    t.join(timeout=5)
+    assert not t.is_alive() and not (tmp_path / "r" / "base-report.txt").exists()
+
+
+def test_the_baseline_plant_writes_nothing_into_the_tree():
+    """It ran 0 of 44 in the read-only sandbox tree: its temporary config now lives outside the tree."""
+    src = (HARNESS / "validate/plants/baseline.py").read_text()
+    body = src[src.index("def run(tree"):src.index("def verify(")]
+    assert 'tree / ".harness"' not in body and "write_text" in body and 't / "repo"' in body
+
+
+# ------------------------------------------------------------------ round 13 I4: wheels only, and a head venv that fails
+
+
+def _fake_pip(monkeypatch, pip_rc=0, checker_rc=0):
+    seen = []
+
+    class P:
+        def __init__(self, rc):
+            self.returncode, self.stdout, self.stderr = rc, "", "ERROR: no matching distribution"
+
+    def run(cmd, **kw):
+        seen.append([str(c) for c in cmd])
+        if cmd[0] == "bash":
+            return P(checker_rc)
+        return P(pip_rc if "pip" in cmd else 0)
+    monkeypatch.setattr(S.subprocess, "run", run)
+    return seen
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_both_venvs_install_hashed_wheels_only(tmp_path, monkeypatch, check):
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/requirements.txt").write_text("x==1 --hash=sha256:00\n")
+    seen = _fake_pip(monkeypatch)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "req-check.sh", check=check) == ""
+    pip = next(c for c in seen if "pip" in c)
+    assert "--require-hashes" in pip and pip[pip.index("--only-binary") + 1] == ":all:" and "--no-deps" in pip
+
+
+def test_a_refusal_and_a_failed_install_are_told_apart(tmp_path, monkeypatch):
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/requirements.txt").write_text("x==1\n")
+    _fake_pip(monkeypatch, checker_rc=1)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "c.sh", check=True).startswith("req-check: ")
+    _fake_pip(monkeypatch, pip_rc=1)
+    assert S.make_venv(tmp_path / "v", tmp_path, tmp_path / "c.sh", check=True).startswith("pip: ")
+
+
+def test_a_head_venv_that_failed_is_error_and_nothing_runs(tmp_path, monkeypatch):
+    import argparse
+    rows, _, _ = S.judge(state(head_venv_failed="pip: ERROR: no matching distribution"))
+    r = next(x for x in rows if x.id == "INT-SENTINEL/head-venv")
+    assert r.status == ERROR and S.result.outcome(rows) == "fail"
+    S._save(tmp_path, stage="prepared", errors=[], head_venv_failed="pip: x")
+    monkeypatch.setattr(S.sandbox, "probe", lambda: (_ for _ in ()).throw(AssertionError("ran")))
+    assert S.cmd_runs(argparse.Namespace(work=str(tmp_path), code=str(ROOT), images="", timeout=1)) == 0
