@@ -557,6 +557,19 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   setup or a team's own CodeQL, and any alert created before that date, keep their normal deadlines. A
   `/language:` category in `harness/config/scan-holds.yml` is a configuration error. New alerts in
   changed code are held at once by GitHub's code scanning merge protection.
+- **The sentinel reports an error when the base run is not whole**: a row the base manifest expects is
+  missing (`INT-SENTINEL/base-rows-missing`) or the base run fails (`INT-SENTINEL/base-run-failed`).
+  Before, it compared only the rows that were there.
+- **The baseline plant suite no longer writes into the tree under test.** The sentinel reads that tree
+  read-only, so the suite had run none of its 44 rows on either side, and the sentinel had not compared
+  them. It now runs them again.
+- **The sentinel reads its scanner images through the locked `integrity/images.py`**, and only the
+  image pull and the decision steps hold the token. The three scanner image folders
+  (`harness/images/{gitleaks,semgrep,checkov}/`) are lock paths and in the generated CODEOWNERS block.
+- **The sentinel's kept report cannot hold up the run**: it is opened so that a file that is not a
+  regular file is never waited on.
+- **Both sentinel venvs install hash-pinned wheels only**, and a head venv that fails to build is an
+  ERROR.
 - **`install-callers` now writes the release template's `verdict` job** in every gate caller (it gained
   `shell: bash` in beta.5). A pin-only bump (Dependabot) keeps the old job, so WF-01 and the pin check
   fail it. Their message now names the fix: run `install-callers --version X --apply` on the bump's
