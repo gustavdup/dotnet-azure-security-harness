@@ -167,7 +167,7 @@ _SECRETS_HEAD = re.compile(r"^(?P<ind>[ \t]*)secrets:[ \t]*(?:#.*)?$")
 _SECRET_LINE = re.compile(r"^(?P<ind>[ \t]+)(?P<name>[A-Za-z_][A-Za-z0-9_]*):[ \t]*\$\{\{[ \t]*secrets\.(?P=name)[ \t]*\}\}[ \t]*$")
 
 
-def _secret_block(lines: list) -> tuple | None:
+def _by_name_block(lines: list) -> tuple | None:
     """(index of the `secrets:` line, its indent, [(index, name, indent)] of its by-name entries) of the one
     `secrets:` block that passes secrets by name; None when there is none or more than one."""
     found = []
@@ -189,13 +189,13 @@ def _secret_block(lines: list) -> tuple | None:
     return found[0] if len(found) == 1 else None
 
 
-def add_secrets(text: str, template: str) -> tuple:
+def add_by_name(text: str, template: str) -> tuple:
     """(new text, names added): the template's by-name `secrets:` lines the caller does not pass yet, added
     after its last one (FIX5-4: HARNESS_SI_VARS_TOKEN reaches the harness jobs only when the caller names it).
     Nothing is removed or reordered. A caller with no such block, or more than one, is left as it is."""
-    want = _secret_block(template.splitlines())
+    want = _by_name_block(template.splitlines())
     lines = text.splitlines(keepends=True)
-    have = _secret_block([ln.rstrip("\n").rstrip("\r") for ln in lines])
+    have = _by_name_block([ln.rstrip("\n").rstrip("\r") for ln in lines])
     if not want or not have or not have[2]:
         return text, []
     names_have = {n for _j, n, _i in have[2]}
@@ -451,13 +451,13 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
 
     def _with_secrets(target: Path, text: str, tpl: str) -> str:
         """A self-improvement caller gets the template's by-name secrets it lacks (FIX5-4)."""
-        new, added = add_secrets(text, tpl)
+        new, added = add_by_name(text, tpl)
         if added:
             out.writes[target] = new
             out.lines.append(f"secret {_rel(target, repo)}: added {', '.join(added)} to secrets: (passed by name)")
-        elif not (_secret_block(text.splitlines()) or (0, 0, []))[2]:
+        elif not (_by_name_block(text.splitlines()) or (0, 0, []))[2]:
             # No by-name block to add to (none, `secrets: inherit`, or more than one): say what to write.
-            want = [n for _j, n, _i in (_secret_block(tpl.splitlines()) or (0, 0, []))[2]]
+            want = [n for _j, n, _i in (_by_name_block(tpl.splitlines()) or (0, 0, []))[2]]
             if want:
                 name = target.name if target.name in OPTIONAL else OPTIONAL[0]
                 out.notes.append(f"{_rel(target, repo)}: pass the self-improvement secrets by name under secrets: as "

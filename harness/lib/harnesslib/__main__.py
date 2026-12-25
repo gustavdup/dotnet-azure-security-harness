@@ -1600,7 +1600,7 @@ def cmd_estate(a):
     elif a.check == "HX-VERSIONS":
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
-                                          tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES},
+                                          tokens={k: os.environ.get(k, "") for k in tokens.READER_NAMES},
                                           updates_path=S("updates.yml"), home=HOME,
                                           harness_source=_product_source())
             if a.versions_out:

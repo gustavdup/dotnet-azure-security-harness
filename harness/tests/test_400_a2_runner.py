@@ -217,8 +217,8 @@ def _symlink(wd):
 @pytest.mark.parametrize("edit,why", [
     (lambda wd: (wd / "tests" / "data.bin").write_bytes(b"\x00\x01\x02binary"), "binary"),
     (_symlink, "new file mode 120000"),
-    (lambda wd: os.chmod(wd / "src/app/calc.py", 0o755), "changes a file mode"),
-    (lambda wd: [(wd / "tests/run.sh").write_text("#!/bin/sh\n"), os.chmod(wd / "tests/run.sh", 0o755)], "100755"),
+    (lambda wd: os.chmod(wd / "src/app/calc.py", 0o700), "changes a file mode"),
+    (lambda wd: [(wd / "tests/run.sh").write_text("#!/bin/sh\n"), os.chmod(wd / "tests/run.sh", 0o700)], "100755"),
     (lambda wd: W.write("config/appsettings.Production.json", "{}\n")(wd), "never_send"),
     (lambda wd: None, "empty"),
 ])
