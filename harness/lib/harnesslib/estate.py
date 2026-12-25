@@ -59,6 +59,21 @@ def fetch_kev(url: str, http=None) -> dict:
 KEV_SCOPES = {"EST-01": "repo", "EST-01-ESTATE": "estate"}
 # The watch whose state each sweep reads, for the messages.
 KEV_WATCH = {"repo": "advisory watch", "estate": "estate advisory watch"}
+# The workflow that runs each watch and saves its state.
+KEV_WATCH_WORKFLOW = {"repo": "repo-watch.yml", "estate": "estate-watch.yml"}
+
+
+def _state_not_saved(scope: str) -> str:
+    """The usual cause of a missing or older state, and its fix (SI-off D5). The watch saves its state
+    only when notify delivered every alert ("seen" means delivered, 3.3.0 review I9), so with no alert
+    channel it never saves and this stays ERROR every night. Saving it anyway would mark KEV matches as
+    alerted that nobody saw, so the fix is a channel, not a saved state."""
+    wf = KEV_WATCH_WORKFLOW[scope]
+    return (f"{wf} saves it only once every alert is delivered. Usual cause: no alert channel delivers (no "
+            "TEAMS_WEBHOOK_URL secret and Azure off) or a delivery failed. Open the latest "
+            f"{wf} run ('save watch state false'), connect Teams or Azure (SETUP-GUIDE.md), then run it again.")
+
+
 # Dedup key prefixes a watch records an alert under: the repo watch's check id, and the estate watch's.
 # 4.0.0: the repo watch's is repo-watch (was advisory-watch; its state schema rose to 3, so an older
 # state reads as an older schema here until the watch re-seeds it).
@@ -127,12 +142,12 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     from advisory_watch.state import STATE_SCHEMA_VERSION
     if not aw_state or not isinstance(aw_state.get("feeds"), dict):
         return Outcome("ERROR", "advisory_watch_state_missing",
-                       detail=f"the nightly compares with the {KEV_WATCH[scope]}'s state; restore it from the cache")
+                       detail=f"no saved {KEV_WATCH[scope]} state to compare with. " + _state_not_saved(scope))
     if aw_state.get("schema_version") != STATE_SCHEMA_VERSION:
         # Before schema 2 "seen" also held matches a baseline absorbed without an alert (3.3.0 review I5).
         return Outcome("ERROR", "advisory_watch_state_missing",
-                       detail=f"the advisory watch's state has schema {aw_state.get('schema_version')!r}, not "
-                              f"{STATE_SCHEMA_VERSION}; the next advisory watch run re-seeds it")
+                       detail=f"the {KEV_WATCH[scope]}'s saved state has schema {aw_state.get('schema_version')!r}, not "
+                              f"{STATE_SCHEMA_VERSION}. " + _state_not_saved(scope))
     feed = (aw_state["feeds"].get("cisa_kev") or {})
     # Only alerted matches count as recorded; a match a baseline absorbed (seen_baseline) does not.
     seen = set(feed.get("seen") or {})
@@ -243,6 +258,10 @@ def _days(v, key: str) -> int:
 MAX_ALERTS = 2000   # pages of 100; more than this is reported as truncated, never silently cut
 
 
+ALERT_KEYS = {"deadlines", "closed_lookback_days"}           # estate.yml github_alerts (FIX10-5: nothing else is read)
+REMOVED_ALERT_KEYS = {"code_scanning", "secret_scanning"}     # never read; the tier variables are the switch
+
+
 def deadlines(cfg: dict) -> tuple[dict, list[str]]:
     """Days per class from estate.yml github_alerts.deadlines (defaults DEADLINE_DAYS). The 3.1.x key
     max_age_days_high (accepted in 3.2.x only) is a configuration error from 3.3.0, with the line to
@@ -257,6 +276,14 @@ def deadlines(cfg: dict) -> tuple[dict, list[str]]:
             f"estate.yml github_alerts.max_age_days_high ({old!r}) was removed in 3.3.0 (accepted in 3.2.x only). "
             f"Delete it and write `deadlines: {{kev: 2, critical: 7, high: {keep}, medium: 90}}` under github_alerts "
             "(harness/templates/settings/estate.yml)")
+    for k in cfg:
+        if k in REMOVED_ALERT_KEYS:
+            raise DeadlineError(
+                f"estate.yml github_alerts.{k} was removed in 4.0.0-beta.5: it was never read. EST-07 reads code "
+                "scanning alerts when the repo variable HARNESS_CODE_SECURITY is true and secret scanning alerts when "
+                "HARNESS_SECRET_PROTECTION is true (SETUP-GUIDE 1.5). Delete the line")
+        if k not in ALERT_KEYS:
+            raise DeadlineError(f"estate.yml github_alerts.{k} is not a setting; the settings are {', '.join(sorted(ALERT_KEYS))}")
     if raw is not None and not isinstance(raw, dict):
         raise DeadlineError("estate.yml github_alerts.deadlines must be a mapping (kev, critical, high, medium)")
     if isinstance(raw, dict):
@@ -857,7 +884,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                 if sev not in ("high", "critical"):
                     continue
                 inst = a.get("most_recent_instance") or {}
-                until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
+                # r13 I2: a core hold (scanholds.Windows) also reads the alert's own creation date.
+                if hasattr(scan_windows, "alert_until"):
+                    until = scan_windows.alert_until(a, today)
+                else:
+                    until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
                 if until:
                     held.setdefault(until, []).append(f"#{a.get('number')}"
                                                       + (" overdue" if (now - _parse_ts(a["created_at"])).days > days[sev] else ""))
@@ -866,10 +897,12 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
             for until, nums in sorted(held.items()):
                 left, n = (until - today).days, len(nums)
+                # SI-off PR-4: a core hold (scanholds.Windows) names itself; the agent-added registry has no why().
+                label = scan_windows.why(until) if hasattr(scan_windows, "why") else "agent-added code scanning job, D14"
                 if left <= 14:
-                    notes.insert(0, f"agent-added code scanning job: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
+                    notes.insert(0, f"{label.split(',')[0]}: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
                                     f"high or critical alert{'s' if n != 1 else ''} start to count for EST-07 (deadlines as for any scan)")
-                notes.append(f"held until {until} (agent-added code scanning job, D14): {n} alert{'s' if n != 1 else ''} "
+                notes.append(f"held until {until} ({label}): {n} alert{'s' if n != 1 else ''} "
                              f"({', '.join(nums[:10])}{' and more' if n > 10 else ''})")
             code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=dismissed&sort=updated"
                                        "&direction=desc&per_page=100", ("dismissed",), ("dismissed_at",), cutoff)
@@ -922,7 +955,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
     # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
-    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "held until "))]
+    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "new code scanning language:",
+                                                       "held until "))]
     if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):
@@ -1473,7 +1507,8 @@ def _manifest_components(text: str) -> list[tuple[str, str]]:
     import yaml
 
     try:
-        data = yaml.safe_load(text)
+        from .weaken import strict_load     # SEC11-1: a key written twice is refused, never the last copy
+        data = strict_load(text)
     except yaml.YAMLError as exc:
         raise ValueError(f"not YAML ({str(exc)[:80]})") from None
     comps = (data or {}).get("components") if isinstance(data, dict) else None

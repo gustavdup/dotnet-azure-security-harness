@@ -2,8 +2,8 @@
 # Commands status, doctor and access (3.4.0, plan 2.3 and 2.12, decision D15). All read only: no
 # Azure or GitHub write anywhere in this file. 4.0.0: status and doctor show self-improvement first. Contract in steps/_registry.sh; functions only.
 #
-#   status [--snapshot F]  each step installed or not (resumable progress: the next step to run), the
-#                          version per part, drift of the harness-owned part, what is the team's, what
+#   status [--snapshot F]  each step installed or not (resumable progress: the next step to run), its
+#                          deployed revision beside this release's (core, notify), the version per part, drift of the harness-owned part, what is the team's, what
 #                          is not the harness's, the federated credentials, the dashboard links and the
 #                          estate reader's object id. --snapshot F also writes the install's ids,
 #                          creation times, DCR, client ids, credentials, exports and GitHub variable
@@ -18,8 +18,19 @@
 #                          Setup never removes a role itself.
 
 status_tool() {  # status_tool NAME: one line, status 0 when the tool is there
+  if [ "$1" = python3 ]; then status_python; return; fi
   if command -v "$1" >/dev/null 2>&1; then printf '   %-8s ok\n' "$1"; return 0; fi
   printf '   %-8s MISSING (harness/docs/SETUP-GUIDE.md 0.4)\n' "$1"; return 1
+}
+
+status_python() {  # FIX10-3: the python3 every command here runs (first on PATH): its path, version and the library
+  local py ver
+  py="$(command -v python3 2>/dev/null)" || { printf '   %-8s MISSING (harness/docs/SETUP-GUIDE.md 0.4)\n' python3; return 1; }
+  ver="$(si_python_version)"
+  if si_lib_ok; then printf '   %-8s ok, %s (%s)\n' python3 "$ver" "$py"; return 0; fi
+  # Azure setup runs on any python3; self-improve, install-callers and repo-baseline need this fixed.
+  printf '   %-8s %s (%s): %s\n' python3 "${ver:-unknown version}" "$py" "$(si_lib_short)"
+  return 0
 }
 
 status_signed_in() {  # status 0 when az is there and signed in; says what to do otherwise
@@ -42,6 +53,22 @@ status_step_state() {  # status_step_state STEP: installed | not installed | unk
     return 0
   fi
   if [ "$st" = Succeeded ]; then printf installed; else printf 'not installed (%s)' "$st"; fi
+}
+
+status_revision() {  # status_revision STEP STATE: the deployed revision beside this release's (beta.5)
+  local s="$1" shipped deployed
+  shipped="$(kv SREV "$(fn "$s")")"
+  [ -n "$shipped" ] || return 0
+  case "$s" in
+    core|notify)
+      if [ "$2" != installed ]; then printf 'this release %s' "$shipped"; return 0; fi
+      deployed="$(upgrade_revision "$s")"
+      if [ -z "$deployed" ]; then printf 'deployed unknown, this release %s: run harness/azure/setup.sh upgrade' "$shipped"
+      elif [ "$deployed" -lt "$shipped" ]; then printf 'deployed %s, this release %s: run harness/azure/setup.sh upgrade (or %s)' "$deployed" "$shipped" "$s"
+      else printf 'deployed %s (current)' "$deployed"; fi ;;
+    github-alerts|github-dashboards) printf 'this release %s (not recorded: every upgrade redeploys it)' "$shipped" ;;
+    *) printf 'this release %s' "$shipped" ;;
+  esac
 }
 
 status_rows() {  # name<TAB>type<TAB>install<TAB>part<TAB>version<TAB>starter, every resource in the group
@@ -111,13 +138,13 @@ cmd_status() {
   load_install
   step "Status of install $STEM in $RG (subscription $SUB), harness $HARNESS_VERSION in this checkout"
   local s f state rows next="" done_list="" gh_dash=no est_dash=no
-  printf ' %-18s %-7s %s\n' step part state
+  printf ' %-18s %-7s %-34s %s\n' step part state revision
   for s in $STEPS_ALL; do
     f="$(fn "$s")"
     state="$(status_step_state "$s")"
     if [ "$s" = core-reader ] && [ "$state" != installed ]; then state="$(status_reader_state "$state")"; fi
     case " $STEPS_OPTIONAL " in *" $s "*) [ "$state" = installed ] || state="$state (optional)" ;; esac
-    printf ' %-18s %-7s %s\n' "$s" "$(kv SPART "$f")" "$state"
+    printf ' %-18s %-7s %-34s %s\n' "$s" "$(kv SPART "$f")" "$state" "$(status_revision "$s" "$state")"
     case "$s" in github-dashboards) gh_dash="$state" ;; estate-dashboard) est_dash="$state" ;; esac
     if [ "$state" = installed ]; then done_list="$done_list $s"; fi
   done
@@ -264,7 +291,11 @@ doctor_self_improve() {  # 4.0.0: switch, provider credentials present (names on
   # No repo in setup.env yet (a setup.env saved before the core step): the soft line, never a stop (SETUP-5).
   if [ -z "$(si_repo_list)" ] || ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1 || ! si_lib_ok; then
     si_switch_lines
-    say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in and pip install -r harness/requirements.txt)"
+    if si_lib_ok; then
+      say "   (credentials and limits: harness/azure/setup.sh self-improve doctor, with gh signed in)"
+    else
+      say "   (credentials and limits: harness/azure/setup.sh self-improve doctor; first: $SI_LIB_WHY)"
+    fi
     return 0
   fi
   si_report doctor
@@ -377,7 +408,7 @@ cmd_access() {  # cmd_access snapshot|check
       n=$((n + 1))
       if ! have="$(az role assignment list --assignee "$pid" --scope "$scope" --query "[].roleDefinitionName" -o tsv 2>/dev/null)"; then
         printf '   %-30s %-30s %s\n      %s\n' "$who" "$role" "UNREADABLE (WARN: no right to read that scope)" "$scope"
-      elif printf '%s\n' "$have" | grep -Fxq "$role"; then printf '   %-30s %-30s OK\n      %s\n' "$who" "$role" "$scope"
+      elif grep -Fxq -- "$role" <<< "$have"; then printf '   %-30s %-30s OK\n      %s\n' "$who" "$role" "$scope"
       elif [ "$scope" = /providers/Microsoft.aadiam ]; then printf '   %-30s %-30s %s\n      %s\n' "$who" "$role" "WARN: not granted (a Global Administrator's task; EST-08's Entra half reports NOT_CONFIGURED)" "$scope"
       else printf '   %-30s %-30s MISSING (run the step again; assignments can take minutes to show)\n      %s\n' "$who" "$role" "$scope"; fi
     done < <(access_identity_roles)

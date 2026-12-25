@@ -96,16 +96,22 @@ _TOOL = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 # listed pulls every mirrored image. test_scanner_mirror.py checks this against the workflows.
 JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "secrets": ("gitleaks",), "history": ("gitleaks",), "semgrep": ("semgrep",), "iac": ("checkov",),
-    "selftest": ("actionlint",),
+    # FIX11-6: the Docker tests of the self-test run the pinned Gitleaks (from the mirror, never Docker Hub).
+    "selftest": ("actionlint", "gitleaks"),
+    # The added test files run here, Docker-marked ones included (a skipped added test fails HX-SELFTEST).
+    "selftest-added": ("gitleaks",),
     # Jobs that run setup-job.sh and no scanner image.
-    "build-test": (), "security-tests": (), "selftest-added": (), "policy": (), "dependency-review": (), "verdict": (),
+    "build-test": (), "security-tests": (), "policy": (), "dependency-review": (), "verdict": (),
     "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
     "merge": (), "estate": (), "rescan": (), "finding-issues": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
     # 4.0.0 (F0): pr-gate js-audit (PR-01-JS) and startup-smoke (PR-10; repo-nightly EST-10 too), and the
     # jobs of self-improve.yml (naming-400 section 2). None runs a scanner image.
     "js-audit": (), "startup-smoke": (),
-    "si-switch": (), "si-detect": (), "si-triage": (), "si-roles": (), "si-publish": (), "si-decide": (),
-    "si-code": (), "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (), "si-review": (),
+    "si-switch": (), "si-detect": (), "si-triage": (), "si-publish": (), "si-decide": (),
+    "si-push": (), "si-assign": (), "si-approve-runs": (), "si-judge": (),
+    # 4.0.0-beta.5 (PR F): the AI jobs run the AI command line in the agent container behind the egress proxy.
+    "si-roles": ("agent-base", "egress-proxy"), "si-code": ("agent-base", "egress-proxy"),
+    "si-review": ("agent-base", "egress-proxy"),
     "si-outcome": (), "si-rollback": (), "si-ignore": (), "si-report": (), "si-health": (), "si-send": (),
     # 4.0.0-beta.4: the missed-secret detector's input runs the gate's Gitleaks command over the alerts' commits.
     "si-secret-alerts": ("gitleaks",),
@@ -146,10 +152,59 @@ def fallback_ref(mirror: str, hub: str) -> str:
     return hub
 
 
-def image_sources(images_dir: Path, base: str, job: str | None) -> list[tuple[str, str, str]]:
-    """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all)."""
+# The declared extension point for a new job (review of #325): harness/config/job-images.yml, one
+# entry per job JOB_IMAGES does not list (`jobs: {<job>: [<tool>, ...]}`), each tool a folder of
+# harness/images. An agent's new-gate task adds a job there; it never changes this file.
+JOB_IMAGES_FILE = "config/job-images.yml"
+_JOB = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
+def job_images(home: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """JOB_IMAGES with the entries of harness/config/job-images.yml (home: the harness folder). A job
+    JOB_IMAGES already lists, an unknown key, a job or tool name of another shape, or a tool with no
+    image folder is a PolicyError: the file only adds."""
+    from .weaken import strict_load
+    home = Path(home) if home is not None else Path(__file__).resolve().parents[2]
+    f = home / JOB_IMAGES_FILE
+    out = dict(JOB_IMAGES)
+    if not f.is_file():
+        return out
+    try:
+        doc = strict_load(f.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - any YAML error: the file is not usable
+        raise PolicyError(f"{JOB_IMAGES_FILE}: not valid YAML ({type(exc).__name__})") from None
+    if not isinstance(doc, dict) or set(doc) - {"version", "jobs"} or doc.get("version") != 1:
+        raise PolicyError(f"{JOB_IMAGES_FILE}: only `version: 1` and `jobs:` may be set")
+    jobs = doc.get("jobs") or {}
+    if not isinstance(jobs, dict):
+        raise PolicyError(f"{JOB_IMAGES_FILE}: jobs is not a mapping")
+    for job, tools in jobs.items():
+        if not isinstance(job, str) or not _JOB.match(job):
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {str(job)[:40]!r} is not a job id")
+        if job in JOB_IMAGES:
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job} is already in versions.JOB_IMAGES (the file only adds jobs)")
+        if not isinstance(tools, list) or not all(isinstance(t, str) and _TOOL.match(t) for t in tools):
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job}: a list of image names")
+        missing = [t for t in tools if not (home / "images" / t / "Dockerfile").is_file()]
+        if missing:
+            raise PolicyError(f"{JOB_IMAGES_FILE}: {job}: no image {', '.join(missing)} in harness/images")
+        out[job] = tuple(tools)
+    return out
+
+
+# Images a job pulls in the harness repo only, on top of JOB_IMAGES (the step that runs them is
+# `if: env.HARNESS_CENTRAL == '1'`): full-scan repo runs HX-SHELLCHECK with the actionlint image.
+CENTRAL_JOB_IMAGES: dict[str, tuple[str, ...]] = {"repo": ("actionlint",)}
+
+
+def image_sources(images_dir: Path, base: str, job: str | None, central: bool = False) -> list[tuple[str, str, str]]:
+    """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all).
+    central: the harness repo, where CENTRAL_JOB_IMAGES are pulled too."""
     pins = image_pins(images_dir)
-    tools = None if job is None or job not in JOB_IMAGES else set(JOB_IMAGES[job])
+    listed = job_images(Path(images_dir).parent)
+    tools = None if job is None or job not in listed else set(listed[job])
+    if tools is not None and central:
+        tools |= set(CENTRAL_JOB_IMAGES.get(job, ()))
     out = []
     for f in sorted(Path(images_dir).glob("*/Dockerfile")):
         tool = f.parent.name
@@ -215,8 +270,16 @@ class Usage:
     images_defined_in_workflows: dict[str, str] = field(default_factory=dict)
 
 
+# The runs-on expression of the AI jobs (si-switch validates HARNESS_AGENT_RUNNER) and the runner ids it can
+# give for the inventory. The harness-agent-* labels of the 4.1 self-hosted runners are not listed yet.
+AGENT_RUNNER_EXPR = "${{ needs.si-switch.outputs.agent_runner }}"
+AGENT_RUNNER_IDS = ("ubuntu-latest", "ubuntu-26.04")
+
+
 def _runs_on(job: dict) -> list[str]:
     r = job.get("runs-on")
+    if isinstance(r, str) and r.strip() == AGENT_RUNNER_EXPR:
+        return list(AGENT_RUNNER_IDS)
     if isinstance(r, str):
         return [r]
     if isinstance(r, list):
@@ -471,7 +534,8 @@ def resolve_pins(repo: Path, c: Component, usage: Usage) -> list[Pin]:
         return pins or [Pin(c.id, c.name, "no pins", file=src, problem="no name==version lines")]
     if src.endswith("global.json"):
         try:
-            v = str(json.loads(p.read_text(encoding="utf-8"))["sdk"]["version"])
+            from .dotnet_currency import parse_global_json
+            v = str(parse_global_json(p.read_text(encoding="utf-8-sig"))["sdk"]["version"])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return [Pin(c.id, c.name, "unreadable", file=src, problem=f"global.json has no sdk.version: {exc}"[:200])]
         return [Pin(c.id, c.name, v, version=v, file=src)]
@@ -938,8 +1002,9 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
 
 def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
               prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str],
-              present: set[str] | None = None) -> list[dict]:
-    """present: the app ecosystems with a manifest in the repo (None: unknown, treat all as present)."""
+              present: set[str] | None = None, idle: set[str] | None = None) -> list[dict]:
+    """present: the app ecosystems with a manifest in the repo (None: unknown, treat all as present).
+    idle: the job ids with nothing Dependabot could update (updates.nothing_to_update)."""
     parsed, unparsed = [], 0
     for r in runs or []:
         p = parse_run_title(r.get("display_title") or r.get("name") or "")
@@ -971,7 +1036,7 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
                "last_success": last_ok[:16].replace("T", " "), "open_prs": len(my_prs) if prs is not None else None,
                "oldest_pr_days": max(ages) if ages else None,
                "open_pr_kinds": ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())),
-               "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
+               "auto_merge": "Off: never (docker images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
                {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
                "kind": j.kind, "version_updates": j.version_updates,
                "state": "PASS", "note": ""}
@@ -986,6 +1051,10 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             # package.json): Dependabot has nothing to update, so no run is expected.
             if not ok:
                 row.update(state="NOT_TRACKED", note=f"no {j.ecosystem} manifest in this repo (nothing to update)")
+        elif idle and j.id in idle and runs is not None and not mine and not unparsed:
+            # A docker job whose Dockerfiles are all FROM scratch: no image reference to update, so no
+            # run is expected. A run that exists is judged as usual (a failed one still fails).
+            row.update(state="NOT_TRACKED", note="nothing to update (every FROM is scratch); no run expected")
         elif runs is None:
             row.update(state="ERROR", note=runs_error)
         elif not ok:
@@ -1217,8 +1286,9 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         for p in prs:
             p["_waiting_since"] = waiting_since(p, closed)
     present = {eco for eco, _ in U.find_manifests(repo)}
+    idle = {j.id for j in upd.jobs if U.nothing_to_update(repo, j)}
     rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd),
-                         present)
+                         present, idle)
 
     usage = scan_usage(repo)
     cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd), "harness_channel": upd.harness_channel}

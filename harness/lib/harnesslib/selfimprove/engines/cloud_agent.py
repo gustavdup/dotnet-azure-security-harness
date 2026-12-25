@@ -38,6 +38,7 @@ WRITE_PERMISSIONS = ("admin", "maintain", "write")
 
 RULES = """You are working on issue #{issue} in {repo} for the security harness.
 - Follow the plan in the issue. Change only what the issue's category allows ({category}).
+  A collapsed block "Earlier plans" holds plans that were replaced: never follow them.
 - A failing check is fixed in the code, never in the check: do not add suppressions, baseline
   entries, skips or allowlist lines, do not delete or weaken tests, do not lower a rollout mode.
 - Do not edit workflows, .github/, .harness/, AGENTS.md, CLAUDE.md or other agent-locked files:
@@ -192,6 +193,20 @@ def proven_task(gh, repo: str, pr: dict) -> tuple[int | None, str, dict]:
     return n, category_of(issue), issue
 
 
+def task_refusal(gh, repo: str, issue_number: int) -> str:
+    """Why the agent may not be asked to work on the task, or its runs approved ('' when it may): the same
+    check as every step that moves a task on (ghfacts.advance_refusal, FR12-4), read from the records.
+    Unreadable: refused."""
+    writers = ghfacts.writer_logins()
+    try:
+        issue = gh.request("GET", f"/repos/{repo}/issues/{int(issue_number)}") or {}
+        recs = ghfacts.records(gh, repo, int(issue_number), writers)
+        events = ghfacts.label_events(gh, repo, int(issue_number))
+    except ghmod.GitHubError as exc:
+        return f"the task's records could not be read ({exc.status})"
+    return ghfacts.advance_refusal(recs, events, ghfacts.labels_of(issue), writers)
+
+
 # ------------------------------------------------------------------ the commands
 
 
@@ -267,6 +282,12 @@ def cmd_assign(a, env=None) -> int:
         _emit(a, {"started": "false", "refused": "no_task",
                   "notes": [f"#{a.issue} is not an open harness task issue (label {names.LABEL_TASK})"]}, env)
         return 1
+    why = task_refusal(reader, repo, int(a.issue))
+    if why:
+        # A stopped task, or one nobody started since a re-plan (FR12-4): the agent is not asked.
+        _emit(a, {"started": "false", "refused": "not_working",
+                  "notes": [f"#{a.issue} may not move on ({why}): the agent is not asked"]}, env)
+        return 1
     failure = Path(a.failure).read_text(encoding="utf-8") if a.failure else ""
     pr = task_pr(reader, repo, a.issue)
     if failure and not pr:
@@ -329,11 +350,29 @@ def head_tree(gh, repo: str, base_root: Path, files: list, dest: Path) -> list[s
     return changed
 
 
-def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo: bool):
-    """The HX-BOTPR verdict on the pull request's current head, built from the API only."""
+def _files_of(gh, repo: str, pr: dict, head_sha: str) -> list:
+    """The files the pull request changes AT head_sha (SEC10-1): the compare of its base with that commit,
+    never the pull request's live file list, which follows the next push. A commit id names one tree, so
+    what the guard judges is what the approved runs run."""
+    from urllib.parse import quote
+    if not re.fullmatch(r"[0-9a-f]{40}", str(head_sha or "")):
+        raise EngineError(f"refusing a head commit id {str(head_sha)[:50]!r}")
+    base = pr.get("base") or {}
+    left = str(base.get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", left):
+        left = quote(str(base.get("ref") or ""), safe="")
+    if not left:
+        raise EngineError(f"#{pr.get('number')}: no base commit or branch; nothing is approved")
+    data = gh.request("GET", f"/repos/{repo}/compare/{left}...{head_sha}") or {}
+    return [f for f in (data.get("files") or []) if isinstance(f, dict)]
+
+
+def guard_head(gh, repo: str, pr: dict, base_root: Path, settings, harness_repo: bool, head_sha: str = ""):
+    """The HX-BOTPR verdict on the pull request at head_sha (its head when not given), built from the
+    API only: the changed files of that commit and their blobs."""
     from ... import botpr
     n = int(pr["number"])
-    files = list(gh.paginate(f"/repos/{repo}/pulls/{n}/files"))
+    files = _files_of(gh, repo, pr, head_sha or str((pr.get("head") or {}).get("sha", "")))
     want = pr.get("changed_files")
     if not isinstance(want, int) or len(files) < want:
         # Every changed file must be seen before runs are approved (SI-20): the files API stops at
@@ -377,12 +416,36 @@ def approve(reader, writer, repo: str, pr_number: int, head_sha: str, base_root:
     if sha != head_sha:
         return {"approved": False, "reason": "stale_head", "runs": [],
                 "notes": [f"head is {sha[:12]}, not {head_sha[:12]}: runs are approved for the current head only"]}
-    verdict, facts = guard_head(reader, repo, pr, base_root, settings, harness_repo)
+    # The guard lays the changed files over the default branch's checkout: a pull request into any
+    # other branch would be judged against the wrong tree (SEC10-1).
+    base_ref = str((pr.get("base") or {}).get("ref", ""))
+    default = str(((pr.get("base") or {}).get("repo") or {}).get("default_branch") or "")
+    if not default:
+        default = str((reader.request("GET", f"/repos/{repo}") or {}).get("default_branch") or "")
+    if not default or base_ref != default:
+        return {"approved": False, "reason": "not_default_base", "runs": [],
+                "notes": [f"#{pr_number} targets {base_ref!r}, not the default branch {default!r}: nothing is approved"]}
+    n, _category, _issue = proven_task(reader, repo, pr)
+    why = task_refusal(reader, repo, n) if n else ""
+    if why:
+        # The task is stopped (or not started since a re-plan): its runs wait for a person (FR12-4).
+        return {"approved": False, "reason": "not_working", "runs": [],
+                "notes": [f"task #{n} may not move on ({why}): nothing is approved; a person approves the runs"]}
+    verdict, facts = guard_head(reader, repo, pr, base_root, settings, harness_repo, head_sha)
     if not verdict.ok:
         return {"approved": False, "reason": verdict.reason or "check_weakened", "runs": [],
                 "notes": [f"HX-BOTPR {verdict.reason}: {d}" for d in verdict.details][:20]
                 or [f"HX-BOTPR refused ({verdict.reason})"]}
-    runs = copilotapi.approve_runs(writer, repo, head_sha)
+    # Read the pull request again before approving: a push after the first read makes the judged commit
+    # an old one; its runs are no longer the pull request's and nothing is approved.
+    now = reader.request("GET", f"/repos/{repo}/pulls/{int(pr_number)}") or {}
+    now_sha = str((now.get("head") or {}).get("sha", ""))
+    if now.get("state") != "open" or now_sha != head_sha or str((now.get("base") or {}).get("ref", "")) != base_ref:
+        return {"approved": False, "reason": "stale_head", "runs": [],
+                "notes": [f"the pull request moved while it was judged (head {now_sha[:12] or '-'}, judged {head_sha[:12]}): "
+                          "nothing is approved; the next push's event judges the new head"]}
+    # Only runs of exactly the judged commit and of this pull request.
+    runs = copilotapi.approve_runs(writer, repo, head_sha, int(pr_number))
     return {"approved": True, "reason": "", "runs": runs,
             "notes": [f"guard passed on {head_sha[:12]} (task #{facts.task_issue or '-'}, category {facts.category or 'strictest'})"]}
 

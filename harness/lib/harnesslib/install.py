@@ -15,8 +15,10 @@ in harness/templates/caller/ it writes `<repo-dir>/.github/workflows/<name>.yml`
   from that release; elsewhere the tag is read from GitHub. A version without a tag is refused.
 - A caller the repo does not have yet is copied from the template (`self-improve.yml` only with
   --self-improve); its `branches: [...] # your default branch` lines take the branch the repo's
-  other callers already name. A caller the repo has is only re-pinned: the rest of the file is the
-  team's, and the command says when it differs from the new template so you can compare.
+  other callers already name. A caller the repo has is re-pinned, and in a caller of the gate the
+  `verdict` job is written as the release's template has it (WF-01 and the pin check accept only that
+  job, so a team edit there has no use; review r13 C1). The rest of the file is the team's, and the
+  command says when it differs from the new template so you can compare.
 - A `uses:` line that names another harness repo is left alone and reported (`other`), unless that
   repo is given with --replace-source (for example after the harness repo was renamed or moved). When
   no caller calls this harness and at least one calls another, nothing is written and the run is
@@ -165,7 +167,7 @@ _SECRETS_HEAD = re.compile(r"^(?P<ind>[ \t]*)secrets:[ \t]*(?:#.*)?$")
 _SECRET_LINE = re.compile(r"^(?P<ind>[ \t]+)(?P<name>[A-Za-z_][A-Za-z0-9_]*):[ \t]*\$\{\{[ \t]*secrets\.(?P=name)[ \t]*\}\}[ \t]*$")
 
 
-def _secret_block(lines: list) -> tuple | None:
+def _by_name_block(lines: list) -> tuple | None:
     """(index of the `secrets:` line, its indent, [(index, name, indent)] of its by-name entries) of the one
     `secrets:` block that passes secrets by name; None when there is none or more than one."""
     found = []
@@ -187,13 +189,13 @@ def _secret_block(lines: list) -> tuple | None:
     return found[0] if len(found) == 1 else None
 
 
-def add_secrets(text: str, template: str) -> tuple:
+def add_by_name(text: str, template: str) -> tuple:
     """(new text, names added): the template's by-name `secrets:` lines the caller does not pass yet, added
     after its last one (FIX5-4: HARNESS_SI_VARS_TOKEN reaches the harness jobs only when the caller names it).
     Nothing is removed or reordered. A caller with no such block, or more than one, is left as it is."""
-    want = _secret_block(template.splitlines())
+    want = _by_name_block(template.splitlines())
     lines = text.splitlines(keepends=True)
-    have = _secret_block([ln.rstrip("\n").rstrip("\r") for ln in lines])
+    have = _by_name_block([ln.rstrip("\n").rstrip("\r") for ln in lines])
     if not want or not have or not have[2]:
         return text, []
     names_have = {n for _j, n, _i in have[2]}
@@ -260,6 +262,125 @@ def _rel(p: Path, root: Path) -> str:
         return str(p)
 
 
+def _add_parts(name: str, text: str, home: Path, src: str, sha: str, version: str, workflows: set) -> str:
+    """The caller with each registered part it holds none of appended, pinned like the caller (add only:
+    a caller that holds any job of a part keeps its own; WF-01 and the pin check judge it)."""
+    from . import wfregistry
+    doc = wfregistry.load(text) or {}
+    have = set(doc.get("jobs") or {})
+    for c in wfregistry.load_companions(home):
+        if c.caller != name:
+            continue
+        part = (home / c.part).read_text(encoding="utf-8")
+        if have & set(wfregistry.part_jobs(part)):
+            continue
+        body = part[part.index("\njobs:\n") + len("\njobs:\n"):]
+        pinned, _ = pin(body, src, sha, version, workflows | {c.workflow}, set())
+        text = text.rstrip("\n") + "\n\n" + pinned.rstrip("\n") + "\n"
+    return text
+
+
+_JOBS = re.compile(r"^jobs:[ \t]*(?:#.*)?$")
+VERDICT_JOB = "verdict"
+
+
+def _job_blocks(lines: list) -> tuple:
+    """(job indent, {job id: (first line, end line)}) of the top-level `jobs:` block of a workflow's lines
+    (line ends stripped); (0, {}) when there is no plain `jobs:` block. A job runs up to the next job or
+    top-level key; blank lines and comments at or left of the job indent at its end (the next job's
+    heading comments) are left out. A job id seen twice, or a heading that is not a plain `id:`, maps to None."""
+    start = next((i for i, ln in enumerate(lines) if _JOBS.match(ln)), None)
+    if start is None:
+        return 0, {}
+    ind, heads, stop = 0, [], len(lines)
+
+    def lead(ln: str) -> int:
+        return len(ln) - len(ln.lstrip(" "))
+    for i in range(start + 1, len(lines)):
+        ln = lines[i]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        if lead(ln) == 0:
+            stop = i
+            break
+        ind = ind or lead(ln)
+        if lead(ln) < ind:
+            return 0, {}
+        if lead(ln) == ind:
+            m = re.match(r"^ *([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$", ln)
+            heads.append((i, m.group(1) if m else ""))
+    blocks: dict = {}
+    for n, (first, name) in enumerate(heads):
+        end = heads[n + 1][0] if n + 1 < len(heads) else stop
+        while end - 1 > first and (not lines[end - 1].strip()
+                                   or (lines[end - 1].lstrip().startswith("#") and lead(lines[end - 1]) <= ind)):
+            end -= 1
+        blocks[name] = None if name in blocks or not name else (first, end)
+    return ind, blocks
+
+
+def set_verdict(rel: str, text: str, template: str) -> tuple:
+    """(new text, changed) with the caller's `verdict` job replaced by the template's, as text (the
+    template's comments come with it; the rest of the file is kept byte for byte). Unchanged when the job
+    already reads as the template's. Refused when the job cannot be found as one plain block, or the
+    result does not read as the template's job: then nothing is guessed."""
+    import yaml
+    try:
+        want = ((yaml.safe_load(template) or {}).get("jobs") or {}).get(VERDICT_JOB)
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        return text, False
+    if not isinstance(want, dict) or not isinstance(doc, dict):
+        return text, False
+    jobs = doc.get("jobs") or {}
+    if jobs.get(VERDICT_JOB) == want:
+        return text, False
+    hint = (f"copy the `{VERDICT_JOB}` job of harness/templates/caller/pr-gate.yml over yours by hand (WF-01 and the "
+            "pin check accept only that job), commit, and run again. Nothing was written")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    ind, blocks = _job_blocks(lines)
+    t_lines = template.replace("\r\n", "\n").split("\n")
+    t_ind, t_blocks = _job_blocks(t_lines)
+    have, tb = blocks.get(VERDICT_JOB), t_blocks.get(VERDICT_JOB)
+    if not have or not tb or ind < t_ind:
+        raise Refused(f"{rel}: the `{VERDICT_JOB}` job was not found as one plain job block; {hint}")
+    pad = " " * (ind - t_ind)
+    body = [(pad + ln) if ln.strip() else ln for ln in t_lines[tb[0]:tb[1]]]
+    new_lines = lines[:have[0]] + body + lines[have[1]:]
+    new = nl.join(new_lines)
+    try:
+        got = yaml.safe_load(new) or {}
+    except yaml.YAMLError:
+        got = {}
+    gj = got.get("jobs") if isinstance(got, dict) else None
+    if not isinstance(gj, dict) or gj.get(VERDICT_JOB) != want or \
+            {k: v for k, v in gj.items() if k != VERDICT_JOB} != {k: v for k, v in jobs.items() if k != VERDICT_JOB} or \
+            {k: v for k, v in got.items() if k != "jobs"} != {k: v for k, v in doc.items() if k != "jobs"}:
+        raise Refused(f"{rel}: the `{VERDICT_JOB}` job could not be written as the template's; {hint}")
+    return new, True
+
+
+def _gate_job_refusal(rel: str, text: str, src: str, movable: set = frozenset()) -> str:
+    """'' or why a caller that calls the gate cannot be re-pinned as is: the job that calls pr-gate.yml
+    must be named `harness`, the job the release's verdict jobs read (review of #330, N2; the pin
+    check and INT-WORKFLOW refuse any other id). Not renamed here: other jobs may read it by its id."""
+    from . import wfregistry
+    doc = wfregistry.load(text)
+    if doc is None:
+        return ""
+    jobs = doc.get("jobs") or {}
+    ours = {src.lower()} | set(movable)
+    ids = [j for j in wfregistry.gate_call_ids(doc)
+           if str(jobs[j].get("uses") or "").strip().lower().split("/.github/workflows/")[0] in ours]
+    if not ids or wfregistry.GATE_JOB in ids:
+        return ""
+    taken = f" (and rename or remove the job now called `{wfregistry.GATE_JOB}`)" if wfregistry.GATE_JOB in jobs else ""
+    return (f"{rel}: the job that calls {src}'s pr-gate.yml is `{ids[0]}`; this release's verdict jobs read the job "
+            f"`{wfregistry.GATE_JOB}`, and the pin check refuses any other id. Rename `{ids[0]}` to "
+            f"`{wfregistry.GATE_JOB}`{taken} and every needs.{ids[0]} that reads it, commit, and run again. Nothing was written")
+
+
 def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_improve: bool = False,
          replace_source: tuple = (), lk=None) -> Plan:
     repo, home = Path(repo).resolve(), Path(home).resolve()
@@ -286,7 +407,17 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
     templates = sorted((home / "templates" / "caller").glob("*.yml"))
     if not templates:
         raise Refused(f"no caller templates in {home / 'templates' / 'caller'}", 3)
-    workflows = {m.group("wf") for t in templates for m in _USES.finditer(t.read_text(encoding="utf-8"))}
+    # An installed add-on's caller parts (templates/caller/parts/, registered in companion-calls.d)
+    # join the template they belong to: a new caller gets them, an existing one gets them added.
+    from . import wfregistry
+    try:
+        composed = {t.name: wfregistry.compose(t.name, t.read_text(encoding="utf-8"), home) for t in templates}
+    except (OSError, wfregistry.RegistryError) as exc:
+        raise Refused(f"an add-on caller part cannot be used: {exc}", 3) from None
+
+    def _tpl(t: Path) -> str:
+        return composed[t.name]
+    workflows = {m.group("wf") for t in templates for m in _USES.finditer(_tpl(t))}
     wf_dir = repo / ".github" / "workflows"
     existing = {t.name: (wf_dir / t.name).read_text(encoding="utf-8") for t in templates if (wf_dir / t.name).is_file()}
     # Callers the team renamed: other workflow files that call a harness workflow (SETUPREL2-4).
@@ -305,13 +436,13 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
                 called.setdefault(m.group("wf"), set()).add(name)
     # The harness workflows the optional (self-improvement) callers call: a renamed caller of one of them
     # means the repo has self-improvement, so it gets the pair.
-    optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(t.read_text(encoding="utf-8"), workflows)}
+    optional_wfs = {m.group("wf") for t in templates if t.name in OPTIONAL for m in _pins(_tpl(t), workflows)}
     # Harness workflows that more than one template calls (the self-improvement pair). Only there do the
     # triggers decide which template a renamed caller stands in for; for every other template any caller
     # of its workflow stands in, whatever its triggers (FIX4-8: a full scan kept on a schedule).
     per_wf: dict = {}
     for t in templates:
-        for wf in {m.group("wf") for m in _pins(t.read_text(encoding="utf-8"), workflows)}:
+        for wf in {m.group("wf") for m in _pins(_tpl(t), workflows)}:
             per_wf[wf] = per_wf.get(wf, 0) + 1
     shared_wfs = {wf for wf, n in per_wf.items() if n > 1}
     has_si = any(o in existing for o in OPTIONAL) or bool(optional_wfs & set(called))
@@ -320,13 +451,13 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
 
     def _with_secrets(target: Path, text: str, tpl: str) -> str:
         """A self-improvement caller gets the template's by-name secrets it lacks (FIX5-4)."""
-        new, added = add_secrets(text, tpl)
+        new, added = add_by_name(text, tpl)
         if added:
             out.writes[target] = new
             out.lines.append(f"secret {_rel(target, repo)}: added {', '.join(added)} to secrets: (passed by name)")
-        elif not (_secret_block(text.splitlines()) or (0, 0, []))[2]:
+        elif not (_by_name_block(text.splitlines()) or (0, 0, []))[2]:
             # No by-name block to add to (none, `secrets: inherit`, or more than one): say what to write.
-            want = [n for _j, n, _i in (_secret_block(tpl.splitlines()) or (0, 0, []))[2]]
+            want = [n for _j, n, _i in (_by_name_block(tpl.splitlines()) or (0, 0, []))[2]]
             if want:
                 name = target.name if target.name in OPTIONAL else OPTIONAL[0]
                 out.notes.append(f"{_rel(target, repo)}: pass the self-improvement secrets by name under secrets: as "
@@ -354,10 +485,23 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
             out.lines.append(f"other  {rel}: calls {', '.join(sorted(set(foreign)))} (not changed)")
         return new
 
+    gate_tpl = next((_tpl(t) for t in templates if t.name == "pr-gate.yml"), "")
+
+    def _gate_verdict(target: Path, text: str) -> str:
+        """A caller of this harness's gate gets the release template's verdict job (review r13 C1)."""
+        if not gate_tpl or not any(m.group("wf") == "pr-gate.yml" and m.group("src").lower() == src.lower()
+                                   for m in _pins(text, workflows)):
+            return text
+        new, changed = set_verdict(_rel(target, repo), text, gate_tpl)
+        if changed:
+            out.writes[target] = new
+            out.lines.append(f"verdict {_rel(target, repo)}: the verdict job written as the v{version} template has it")
+        return new
+
     for t in templates:
         target = wf_dir / t.name
         rel = _rel(target, repo)
-        tpl = t.read_text(encoding="utf-8")
+        tpl = _tpl(t)
         rendered, _ = pin(tpl, src, sha, version, workflows, set())
         if t.name not in existing:
             stands_in = sorted({n for m in _pins(tpl, workflows) for n in called.get(m.group("wf"), ())
@@ -380,14 +524,26 @@ def plan(repo: Path, home: Path, *, version: str = "", source: str = "", self_im
         if not _pins(old, workflows):
             out.lines.append(f"keep   {rel}: it calls no harness workflow (not changed)")
             continue
+        why = _gate_job_refusal(rel, old, src, movable)
+        if why:
+            raise Refused(why)
         new = repin(target, old)
+        new = _gate_verdict(target, new)
+        added = _add_parts(t.name, new, home, src, sha, version, workflows)
+        if added != new:
+            out.writes[target] = new = added
+            out.lines.append(f"parts  {rel} (the add-on jobs added, pinned v{version})")
         if t.name in OPTIONAL:
             new = _with_secrets(target, new, tpl)
         if _shape(new) != _shape(rendered):
             out.notes.append(f"{rel} differs from the v{version} template besides the pin: compare it with "
                              f"harness/templates/caller/{t.name} (new permissions, inputs or triggers)")
     for name, old in renamed.items():
+        why = _gate_job_refusal(_rel(wf_dir / name, repo), old, src, movable)
+        if why:
+            raise Refused(why)
         new = repin(wf_dir / name, old)
+        new = _gate_verdict(wf_dir / name, new)
         if any(m.group("wf") in optional_wfs for m in _pins(new, workflows)):
             for t in templates:
                 if t.name in OPTIONAL:

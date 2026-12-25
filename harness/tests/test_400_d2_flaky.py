@@ -133,6 +133,7 @@ def run_check(tmp_path, monkeypatch, trx_files=(), history=None, quarantine=None
     monkeypatch.setenv("GITHUB_SHA", "c1")
     monkeypatch.setenv("GITHUB_RUN_ID", str(len(F.load_history(history)) + 1) if history else "1")
     monkeypatch.setenv("GITHUB_REF_NAME", "main")
+    monkeypatch.setattr(F, "_today", lambda: TODAY)   # FIX10-1: the quarantine dates are judged on TODAY, not the real clock
     res = tmp_path / "results"
     args = ["flaky", "--results", str(res), "--findings", str(tmp_path / "findings")]
     for t in trx_files:

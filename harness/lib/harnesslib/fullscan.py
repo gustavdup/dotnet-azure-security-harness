@@ -35,24 +35,28 @@ from pathlib import Path
 
 import yaml
 
-from . import mdsafe, paths, result
+from . import mdsafe, paths, result, scanprep
 
 SEVERITIES = ("critical", "high", "medium", "low")
 # The checks the scan jobs record, by area (the same checks as the pull request gate, whole tree).
 AREAS = {
     "Secrets": ("PR-04-KEYS",),
     "Dependencies": ("PR-01", "PR-01-MED"),
-    "Code": ("PR-02-HX", "PR-05", "PR-02", "PR-01-CA"),
+    "Code": ("PR-02-HX", "PR-05", "PR-02", "PR-01-CA", "HX-SHELLCHECK"),
     "Tests": ("PR-06-SEC",),
-    "Infrastructure": ("PR-07", "PR-07-BASICAUTH"),
+    "Infrastructure": ("PR-07", "PR-07-BASICAUTH", "PR-07-DOCKER"),
     "Pipeline and exceptions": ("HX-SUPPRESS", "WF-01", "PR-09"),
 }
 EXPECTED = tuple(c for checks in AREAS.values() for c in checks)
+# Recorded in the harness repo only (checks.yml requires: central): a missing result is an error only when
+# the harness step set HARNESS_CENTRAL=1 (from GitHub's own contexts, as the scan jobs use it).
+CENTRAL_ONLY = frozenset({"HX-SHELLCHECK"})
 AREA_OF = {c: a for a, checks in AREAS.items() for c in checks}
 # Severity of a finding when its scanner gives none.
 DEFAULT_SEVERITY = {"PR-04-KEYS": "critical", "PR-02-HX": "high", "PR-05": "high", "PR-06-SEC": "high",
                     "HX-SUPPRESS": "high", "PR-01": "high", "PR-01-MED": "medium", "PR-01-CA": "medium", "PR-02": "medium",
-                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "WF-01": "medium", "PR-09": "low"}
+                    "PR-07": "medium", "PR-07-BASICAUTH": "medium", "PR-07-DOCKER": "medium", "WF-01": "medium", "PR-09": "low",
+                    "HX-SHELLCHECK": "medium"}
 SEMGREP_SEVERITY = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 ROTATE_NOW = "Rotate now, then remove from code"
 ROTATE_IF_VALID = "Rotate if still valid; history rewrite optional"
@@ -129,7 +133,7 @@ def load_baseline(path: Path | None) -> set[str]:
     return {str(x) for x in (data.get("fingerprints") or [])}
 
 
-def group_secrets(history: list[dict], head: list[dict], repo: Path | None = None, baseline: set[str] | None = None,
+def group_findings(history: list[dict], head: list[dict], repo: Path | None = None, baseline: set[str] | None = None,
                   ref_lookup=None) -> dict:
     """Group Gitleaks findings by secret value. history: `gitleaks git --log-opts=--all` findings;
     head: `gitleaks dir` findings on the current tree. Both unredacted: the value is used here, in
@@ -206,16 +210,64 @@ def group_secrets(history: list[dict], head: list[dict], repo: Path | None = Non
     return {"groups": out, "hidden_by_baseline": hidden, "history_findings": len(history), "head_findings": len(head)}
 
 
+def _split_tree_copies(findings: list[dict], prefix: str = "/encoded/") -> tuple[list[dict], list[dict]]:
+    """(findings in copies of current tree files, findings in copies of blobs) of the encoded report."""
+    tree, blobs = [], []
+    for f in findings:
+        rel = str(f.get("File") or "").replace("\\", "/")
+        rel = rel[len(prefix):] if rel.startswith(prefix) else rel.lstrip("./")
+        (tree if rel.startswith("tree/") else blobs).append(f)
+    return tree, blobs
+
+
+TOO_LARGE_CHECK = "secrets in large binaries"
+
+
+def scan_failures(secrets: dict | None, statuses: dict) -> list[str]:
+    """The parts of the scan that did not run: ERROR checks, the secrets job, binaries too large to scan."""
+    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"]
+    if secrets is not None and "error" in secrets:
+        failed = ["secrets in history"] + failed
+    elif secrets and secrets.get("too_large"):
+        failed = [TOO_LARGE_CHECK] + failed
+    return failed
+
+
+def _too_large_detail(secrets: dict) -> str:
+    names = [str(p) for p in secrets.get("too_large") or []]
+    shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    return (f"{len(names)} binary file(s) too large to scan for secrets: {shown}. Keep large binaries out of the repo "
+            f"(a package feed, Git LFS, a release asset).")
+
+
 def cmd_secrets(a) -> int:
     repo = Path(a.repo)
     baseline = load_baseline(Path(a.baseline) if a.baseline else None)
+    not_scannable: list[str] = []
+    too_large: list[str] = []
     try:
+        # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required. The "encoded" report is the dir scan
+        # of the UTF-8 copies of every UTF-16/32 blob in history (git mode reads them as binary).
+        manifest = scanprep.load_manifest(getattr(a, "prep", None))
+        not_scannable = [str(p) for p in manifest.get("blocking_unreadable") or []]
+        too_large = [str(p) for p in manifest.get("too_large") or []]
         history = _load_gitleaks(Path(a.history))
         head = _load_gitleaks(Path(a.head)) if a.head else []
+        if getattr(a, "encoded", None):
+            # FIX11-5: a copy of a file in the current tree (manifest key tree/...: a UTF-16 file with a name
+            # that is not a text or source extension, a NUL-stripped binary) is in the current code, so its
+            # findings count with the head scan; copies of blobs from commits are history.
+            tree, blobs = _split_tree_copies(_load_gitleaks(Path(a.encoded)))
+            history += scanprep.map_encoded(blobs, manifest)
+            head += scanprep.map_encoded(tree, manifest)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         data = {"error": f"Gitleaks report unreadable: {str(exc)[:200]}"}
     else:
-        data = group_secrets(history, head, repo, baseline)
+        data = group_findings(history, head, repo, baseline)
+        # FIX11-5: a binary too large to scan is a part of the scan that did not run (the report fails),
+        # listed by name; not_scannable (unreadable text files) stays a count in the headline.
+        data["not_scannable"] = not_scannable
+        data["too_large"] = too_large
         data.update({
             "commits_scanned": _git_count(repo, "rev-list", "--all", "--count"),
             "branches": _git_count(repo, "for-each-ref", "--format=%(refname)", "refs/remotes"),
@@ -229,6 +281,11 @@ def cmd_secrets(a) -> int:
     if "error" in data:
         print(f"::error title=full scan::{data['error']}")
         return 3
+    # The names come from the scan-prep manifest (paths only), never from a Gitleaks finding.
+    for p in not_scannable:
+        print(f"::error title=file not scannable::{scanprep.safe_name(p)}: {scanprep.UNREADABLE_ADVICE}")
+    for p in too_large:
+        print(f"::error title=file not scannable::{scanprep.safe_name(p)}: {scanprep.TOO_LARGE_ADVICE}")
     n = len(data["groups"])
     print(f"secrets in history: {n} ({sum(g['in_head'] for g in data['groups'])} still in current code), "
           f"{data['hidden_by_baseline']} hidden by the baseline; {data['history_findings']} history findings")
@@ -424,6 +481,8 @@ def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints
         statuses["result files"] = {"status": "ERROR", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
     for cid in EXPECTED:
         r = found.get(cid)
+        if r is None and cid in CENTRAL_ONLY and os.environ.get("HARNESS_CENTRAL", "").strip() != "1":
+            continue                    # expected only when the harness step says this is the harness repo
         if r is None:
             statuses[cid] = {"status": "ERROR", "reason": "no_result", "detail": "the scan job did not record this check"}
             continue
@@ -481,6 +540,8 @@ def headline(secrets: dict | None, rows: list[dict], failed: list[str]) -> str:
                          + (" (urgent)" if in_head else ""))
         else:
             parts.append("no secrets in history")
+        if secrets.get("not_scannable"):
+            parts.append(f"{len(secrets['not_scannable'])} file(s) no scanner can read (not UTF-8, UTF-16 or UTF-32 text)")
     if rows:
         c = Counter(r["severity"] for r in rows)
         parts.append(f"{len(rows)} code finding{'s' if len(rows) != 1 else ''}: "
@@ -526,9 +587,7 @@ def do_first(secrets: dict | None, rows: list[dict], failed: list[str], limit: i
 def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, names: dict, modes: dict,
            summary_rows: int = SUMMARY_ROWS) -> tuple[str, str]:
     """(job summary, report.md). The summary caps the detail rows; report.md has all of them."""
-    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"]
-    if secrets is not None and "error" in secrets:
-        failed = ["secrets in history"] + failed
+    failed = scan_failures(secrets, statuses)
     head = []
     head.append(f"## Full security scan: {_md(meta.get('repo') or 'this repo', 100)} at {mdsafe.code(meta.get('ref') or 'HEAD', 100)} ({_md(meta.get('sha', '')[:7], 7)})")
     head.append("")
@@ -598,6 +657,8 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
     body.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for area, checks in AREAS.items():
         for cid in checks:
+            if cid in CENTRAL_ONLY and cid not in statuses:
+                continue                    # the harness repo's own check: no row in a product repo's report
             rs = [r for r in rows if r["check"] == cid]
             st = statuses.get(cid, {})
             c = Counter(r["severity"] for r in rs)
@@ -615,6 +676,8 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
         body.append("")
         for c in failed:
             d = statuses.get(c, {}).get("detail") or (secrets or {}).get("error") or ""
+            if c == TOO_LARGE_CHECK:
+                d = _too_large_detail(secrets or {})
             body.append(f"- **{_md(c, 40)}** could not run: {_md(statuses.get(c, {}).get('reason', ''), 60)} {_md(d, 200)}")
         for c, s in statuses.items():
             if s["status"] == "NOT_CONFIGURED":
@@ -705,7 +768,7 @@ def cmd_report(a) -> int:
     if step:
         with open(step, "a", encoding="utf-8") as fh:
             fh.write(summary)
-    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"] + (["secrets in history"] if "error" in secrets else [])
+    failed = scan_failures(secrets, statuses)
     print(headline(secrets, rows, failed))
     for c in failed:
         print(f"::error title=full scan::{c} could not run; the scan is incomplete (see that job's log)")
@@ -727,6 +790,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--head", help="gitleaks dir JSON report of the current tree, unredacted")
     s.add_argument("--repo", default=".")
     s.add_argument("--baseline", help="history-secrets.baseline.json (reviewed findings to hide)")
+    s.add_argument("--prep", help="the scan-prep manifest (required: without it the secrets part is not scanned)")
+    s.add_argument("--encoded", help="gitleaks dir JSON report of scan-prep's UTF-8 copies of UTF-16/32 blobs in history")
     s.add_argument("--out", required=True)
     s.set_defaults(fn=cmd_secrets)
     s = sub.add_parser("history-baseline", help="write the history baseline from a run's secrets.json")

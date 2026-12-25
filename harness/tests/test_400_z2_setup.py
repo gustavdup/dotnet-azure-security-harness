@@ -178,7 +178,7 @@ def test_question_defaults_follow_the_template_and_the_decisions():
     assert KEYS["SI_SWITCH"]["default"] == "off" and tpl["enabled"] is False          # off by default
     assert KEYS["SI_START"]["default"] == "never" == tpl["start"]                      # first week never
     assert KEYS["SI_CODE_ENGINE"]["default"] == "runner" == tpl["code_engine"]         # D1
-    assert KEYS["SI_PROVIDER"]["default"] == "copilot" == tpl["provider"]              # D2
+    assert KEYS["SI_PROVIDER"]["default"] == "claude-subscription" == tpl["provider"] == central["provider"]   # D2
     assert KEYS["SI_STARTUP_SMOKE"]["default"] == "dependency-and-agent"               # D7
     assert KEYS["SI_DATA_APPROVALS"]["default"] == "" and KEYS["SI_DATA_APPROVALS"]["ask"] == "always"   # never prefilled
     assert KEYS["HARNESS_CHANNEL"]["default"] == "stable"
@@ -233,7 +233,7 @@ def test_render_is_valid_and_takes_only_this_repos_approval(tmp_path):
 
 
 def test_settings_stages_one_file_per_repo_and_writes_nothing_to_github(tmp_path):
-    box = Box(tmp_path, {"SI_REPOS": f"{REPO},{REPO2}", "SI_CODE_ENGINE": "cloud-agent",
+    box = Box(tmp_path, {"SI_REPOS": f"{REPO},{REPO2}", "SI_PROVIDER": "copilot", "SI_CODE_ENGINE": "cloud-agent",
                          "SI_DATA_APPROVALS": f"{REPO}=alice@2027-01-04"})
     p = box.run(["self-improve", "settings"])
     assert p.returncode == 0, p.stdout + p.stderr
@@ -423,7 +423,10 @@ def test_doctor_an_organization_repo_needs_no_copilot_token(tmp_path):
     box = Box(tmp_path, {}, {REPO: spec})
     p = box.run(["self-improve", "doctor"])
     assert names.SECRET_COPILOT_TOKEN not in p.stdout, p.stdout
-    assert p.returncode == 0, p.stdout + p.stderr
+    # beta.5 (B5F): the Copilot CLI is refused for the AI roles (the agent container never reaches
+    # api.github.com); that is the only problem left.
+    problems = [ln for ln in p.stdout.splitlines() if ln.strip().startswith("- ") and "(information)" not in ln]
+    assert p.returncode == 1 and problems and all("refused for the AI roles in beta.5" in ln for ln in problems), p.stdout
     box = Box(tmp_path / "user", {}, {REPO: {**spec, "owner_type": "User"}})
     p = box.run(["self-improve", "doctor"])
     assert p.returncode == 1 and f"{names.SECRET_COPILOT_TOKEN} MISSING" in p.stdout

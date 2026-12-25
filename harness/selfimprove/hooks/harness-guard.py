@@ -11,7 +11,8 @@ Allows by exiting 0 with no output. Denies by printing one JSON object and exiti
 treat exit 2 as deny); input it cannot read is denied too.
   harness-guard.py --agent copilot|claude
 
-LOCKED_PATTERNS is a copy of harnesslib/agentpaths.py LOCKED_PATTERNS; a harness test keeps them equal.
+LOCKED_PATTERNS and HARNESS_REPO_LOCKED_NAMES are copies of the lists in harnesslib/agentpaths.py; a harness
+test keeps them equal.
 """
 import fnmatch
 import json
@@ -35,8 +36,9 @@ LOCKED_PATTERNS = (
     "**/agents.md",
     "**/claude.md",
     "**/.claude/**",
-    ".gitattributes",
+    "**/.gitattributes",
     ".gitmodules",
+    "**/.git/**",
     "**/self-improve.yml",
     "**/self-improve-ignores.yml",
     "**/rollout.yml",
@@ -60,9 +62,12 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/botpr.py",
     "harness/lib/harnesslib/agentworkflows.py",
     "harness/config/agent-workflow-actions.yml",
+    "harness/config/coverage-exclusions.yml",
+    "harness/lib/harnesslib/shellscan.py",
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",
+    "harness/lib/harnesslib/pincheck.py",
     "harness/lib/harnesslib/selfimprove/**",
     "harness/lib/harnesslib/aggregate.py",
     "harness/lib/harnesslib/result.py",
@@ -70,7 +75,23 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/gateproof.py",
     "harness/lib/harnesslib/verdict_missing.py",
     "harness/lib/harnesslib/paths.py",
-    "harness/validate/plants/run.py",
+    # 4.0.0-beta.5: the integrity checks (Group 2), their config and the plant corpus the sentinel runs.
+    # Agents cannot add plant rows any more: a person adds the plant row for an agent's new check.
+    "harness/lib/harnesslib/integrity/**",
+    "harness/config/integrity.yml",
+    "harness/lib/harnesslib/prclass.py",
+    "harness/lib/harnesslib/unicodeclass.py",
+    "harness/lib/harnesslib/ghread.py",
+    "harness/lib/harnesslib/__init__.py",
+    "harness/lib/harnesslib/wfregistry.py",
+    "harness/config/workflow-rules.d/**",
+    "harness/config/companion-calls.d/**",
+    "harness/config/egress.yml",
+    "harness/config/agent-seccomp.json",
+    # what the Group 2 venvs install (round 13, I4): a person changes the harness's own pins
+    "harness/requirements*.txt",
+    "harness/validate/sentinel/**",
+    "harness/validate/plants/**",
     "harness/validate/release-suite.sh",
     "**/conftest.py",
     "harness/version",
@@ -90,7 +111,25 @@ LOCKED_PATTERNS = (
     "harness/templates/tests/startupsmoketests/**",
     # the scheduled drills: the planted scenarios and what each must show
     "harness/validate/live/**",
+    # SEC10-2: what goes into the harness image (an ignore line can leave the rule files out) and the
+    # check that compares the built image with the source tree
+    "**/.dockerignore",
+    "**/*.dockerignore",
+    "harness/*dockerfile*",
+    "harness/bin/image-tree-check.sh",
+    "harness/bin/req-check.sh",
+    # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
+    "harness/config/release.yml",
+    "**/estate.yml",
+    # SI-off PR-4: EST-07's code and its 56-day hold for a new core CodeQL language (a later date weakens EST-07)
+    "harness/lib/harnesslib/estate.py",
+    "harness/lib/harnesslib/scanholds.py",
+    "harness/config/scan-holds.yml",
 )
+
+# Locked in the harness repo only (agentpaths.HARNESS_REPO_LOCKED_NAMES, SEC10-2): a Dockerfile or Containerfile
+# anywhere, by its file name. The harness repo is told by its tree, as agentsmd.is_harness_repo does.
+HARNESS_REPO_LOCKED_NAMES = ("dockerfile*", "containerfile*")
 
 READ_ONLY_TOOLS = {"view", "read", "glob", "grep", "ls", "list", "search", "find", "notebookread", "webfetch",
                    "websearch", "todowrite", "task", "think", "report_progress"}
@@ -123,12 +162,23 @@ def _match(p, pattern):
     return fnmatch.fnmatchcase(p, pattern) or (pattern.startswith("**/") and fnmatch.fnmatchcase(p, pattern[3:]))
 
 
-def locked(p):
+def is_harness_repo(root):
+    root = os.path.realpath(root or os.getcwd())
+    return os.path.isfile(os.path.join(root, "harness", "VERSION")) and \
+        os.path.isdir(os.path.join(root, "harness", "lib", "harnesslib"))
+
+
+def locked(p, harness_repo=False):
     if p is None:
         return ""
     for pat in LOCKED_PATTERNS:
         if _match(p, pat) or (pat.endswith("/**") and _match(p + "/x", pat)):
             return pat
+    if harness_repo:
+        name = p.rsplit("/", 1)[-1]
+        for pat in HARNESS_REPO_LOCKED_NAMES:
+            if fnmatch.fnmatchcase(name, pat):
+                return f"{pat} (harness repo)"
     return ""
 
 
@@ -156,16 +206,17 @@ def decide(event):
     if t in READ_ONLY_TOOLS:
         return ""
     found = []
+    hx = is_harness_repo(cwd)
     for key, value in strings(args):
         if t in SHELL_TOOLS or key.lower() in ("command", "cmd", "script"):
             if WRITE_IN_SHELL.search(value):
                 for tok in re.split(r"[\s;&|()<>=`]+", value):
-                    pat = locked(norm(tok, cwd)) if tok and not tok.startswith("-") else ""
+                    pat = locked(norm(tok, cwd), hx) if tok and not tok.startswith("-") else ""
                     if pat:
                         found.append((tok, pat))
         elif PATH_KEYS.search(key):
             p = norm(value, cwd)
-            pat = locked(p) if p is not None else ""
+            pat = locked(p, hx) if p is not None else ""
             if pat:
                 found.append((value, pat))
     if not found:

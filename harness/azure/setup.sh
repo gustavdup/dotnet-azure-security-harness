@@ -20,7 +20,7 @@
 #   teardown github|harness|all   remove a part (asks for the resource group name); bare: deletes nothing
 #   status | doctor         read only: what is installed, drift, next step, dashboard links; tools, sign-in, rights
 #   access snapshot|check   read only: role assignments before and after setup
-#   self-improve settings|on|off|status|doctor   4.0.0 self-improvement (GitHub only, no Azure)
+#   self-improve settings|on|off|status|doctor|identity   4.0.0 self-improvement (GitHub only, no Azure)
 #   self-improve-foundry    optional, plan only: Claude in Microsoft Foundry (what-if)
 #
 # Flags:

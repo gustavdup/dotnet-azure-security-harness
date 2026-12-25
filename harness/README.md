@@ -19,8 +19,8 @@ questions: `/harness-setup how do I add a suppression?`). Why the Azure part is 
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. 4.0.0: npm and yarn audit (PR-01-JS), the app starts (PR-10), package licences from the build's SBOM (PR-11), agent pull requests (HX-BOTPR, in the policy job); an agent's pull request always gets the full gate, draft or not. | Yes, through the single required check "Final verdict" |
-| `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST), actionlint (HX-ACTIONLINT) and ShellCheck on its shell scripts (HX-SHELLCHECK, new findings block), all only in this repo. Dependency review in Tier 1. 4.0.0: npm and yarn audit (PR-01-JS), the app starts (PR-10), package licences from the build's SBOM (PR-11), agent pull requests (HX-BOTPR, in the policy job); an agent's pull request always gets the full gate, draft or not. | Yes, through the single required check "Final verdict" |
+| `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, and JavaScript and TypeScript when the repo holds any, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `repo-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, whose repo watch never pages (its `estate-watch` does); and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.4.0; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is skipped here and tracked once, KEV pages included, by the harness repo's `estate-watch` (`harness/github/advisory-watch/README.md`) | No |
 | `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). 4.0.0: what nothing covers (HX-COVERAGE), flaky tests (HX-FLAKY), the app starts on the default branch (EST-10), self-improvement misuse also while it is off (HX-SELFIMPROVE), and with `HARNESS_FINDING_ISSUES` set to `on` one issue per finding and a backlog issue on Mondays. No Azure read: it logs in only to write its rows. | No |
 | `estate-github` (harness repo only) | 00:53 UTC, and by hand | Once for the whole estate, no Azure login for checks: KEV sweep of the shared services in the harness repo's manifest (EST-01-ESTATE), every estate component a product repo lists is watched (EST-09), organisation owners, members, apps, two-factor and base permission (GH-ORG, optional), every harness release tag is a reviewed main commit and an attested image (HX-RELEASE), the estate watch heartbeat (AW-HEARTBEAT-ESTATE) | No |
@@ -85,6 +85,7 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
 | Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
 | ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| Shell script problems | Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts | Pull requests (harness repo only) | <sub>ShellCheck, `HX-SHELLCHECK`</sub> |
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
@@ -94,6 +95,7 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Container files | Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name | Pull requests (optional) | <sub>Checkov and compose rules, `PR-07-DOCKER`</sub> |
 | Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
 | Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
 | Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) (optional) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
@@ -150,9 +152,9 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Code security scan (injection, unsafe patterns) | Code security scan (community rules), Code security scan (harness rules), ABP framework rules | <sub>`PR-02`, `PR-02-HX`, `PR-05`</sub> |
 | Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests, Package licences | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`, `PR-11`</sub> |
 | Security tests (access, tenants, secrets) | Security tests | <sub>`PR-06-SEC`</sub> |
-| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps | <sub>`PR-07`, `PR-07-BASICAUTH`</sub> |
+| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps, Container files | <sub>`PR-07`, `PR-07-BASICAUTH`, `PR-07-DOCKER`</sub> |
 | Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners, Agent pull requests cannot weaken the gate | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`, `HX-BOTPR`</sub> |
-| Harness self-test (this repo only) | Harness self-test, Workflow file errors | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`</sub> |
+| Harness self-test (this repo only) | Harness self-test, Workflow file errors, Shell script problems | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`, `HX-SHELLCHECK`</sub> |
 | npm and yarn audit (PR-01-JS) | Vulnerable npm packages | <sub>`PR-01-JS`</sub> |
 | App starts (PR-10) | The app starts | <sub>`PR-10`</sub> |
 | New dependencies review (needs GitHub Code Security) | New dependencies review | <sub>`PR-03`</sub> |
@@ -228,8 +230,17 @@ decides anything: "Final verdict" does.
   instead. The job does not fail. The same happens when the token cannot write for any reason.
 - The job needs `actions: read` for the job log links (without it the links point to the run)
   and `pull-requests: write` for the comment. It reads no secrets. With a pinned harness image
-  (every product repo) it checks nothing out; in the harness repo it checks out `harness/` only.
-  The token is passed to the one posting step only. A pull request from a branch in this repo is written by someone who can already comment.
+  (every product repo) it checks nothing out. In the harness repo it runs the harness of the pull
+  request's **base commit** (a checkout of `harness/` at the base, copied to `$RUNNER_TEMP` away
+  from the run archive; never the pull request's tree or the image the gate built from it): since
+  4.0 a pull request from `harness-si/` is written by an agent, so no code from a pull request runs
+  beside this write token (SEC10-5). The run archive the verdict job wrote is read as data. A pull
+  request that changes the archive format or `bin/archive-digest.sh` can make this display-only job
+  say the verdict did not finish; the verdict itself is not affected. The token goes to the harness
+  step (it pulls the scanner mirror, which may be private) and to the posting step.
+- In the harness repo, a pull request into a branch other than the default branch gets no comment:
+  that base is not reviewed code, so its harness is not run beside the write token. The verdict and
+  its job summary are the same; only the comment is not posted.
 - What each kind of row says:
   - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
     is a direct or a transitive reference. PR-03 names the package, version, advisory and the
@@ -368,6 +379,70 @@ exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo
 `.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
 finding unless an active PR-07 entry covers it. The checks in the lock table (section 5) always
 block: a rollout.yml that puts them in any other mode is a configuration error.
+
+**No file is skipped for its encoding or its attributes** (4.0.0-beta.5). Gitleaks and Semgrep read
+bytes, so a file saved as UTF-16 or UTF-32 (a NUL next to every letter) matched no rule and passed as
+clean, and git mode reads such a blob as binary. A `.gitattributes` in any folder could also hide
+content: `-diff` or `binary` gives git mode no patch to read, and `working-tree-encoding` makes the
+checkout write a UTF-8 file as UTF-16. Before any scanner runs, `python -m harnesslib scan-prep`
+(PR-04 and the Semgrep job in the gate, the Full security scan, and `validate/run-local.sh` without
+changing the repo) does this in the scanner's own throwaway checkout:
+
+- writes `.git/info/attributes` with every content attribute unset (git reads it before any
+  `.gitattributes`), and writes again the files a committed attribute had changed;
+- rewrites every UTF-16 or UTF-32 file, whatever its name (by its byte order mark, or by where its NUL
+  bytes sit), as UTF-8 in place, so dir mode and Semgrep read it; line numbers stay the same. A file
+  whose name is not a text or source extension (a `.pfx`, a fixture) keeps its bytes, and its UTF-8
+  copy goes with the next item's;
+- writes a UTF-8 copy of every UTF-16, UTF-32 or NUL-holding text blob the commits in the range add or
+  change (merge commits included), and Gitleaks scans those copies in a third run (`encoded`), mapped
+  back to path and commit. Git mode reads no patch for a merge commit, so a file only a merge commit
+  has (an evil merge) is copied as it is too;
+- writes a copy without its NUL bytes of every tree file and range blob left as binary that holds
+  NUL bytes (as the pre-commit hook scans staged binaries), so an ASCII secret in UTF-16 or UTF-32
+  text padded to read as neither is still found. Real binaries give no finding: none in about 3,200
+  tried with no name skipped (4.0.0-beta.5: fonts, Mach-O executables and libraries, png, jpg, gif,
+  bmp, tiff, svg, pdf, woff, dll, exe, bin), tree and copies alike; a `.pfx` is found by its name, as
+  before, once. Over 16 MiB only the printable runs of the copy are scanned; a binary whose printable text
+  alone is over 16 MiB is ERROR naming the file (in the pull request's commits; everywhere on a full
+  scan, where it fails the run and is listed under "Not checked" as "secrets in large binaries"). A
+  secret the full scan finds in a copy of a current tree file counts as still in the current code. Every copy starts with a blank line of 64 KiB, longer than any binary signature Gitleaks'
+  type check reads (`MZ` at the start, `ustar` at byte 257, the farthest at byte 32769), and the copy of
+  a file whose name dir mode skips gets a name it reads (`deploy/settings.gz` is copied as
+  `deploy/settings_gz.txt`): Gitleaks dir mode does not read a file whose name holds `.zip`, `.gz`,
+  `.tar`, `.7z`, `.rar`, `.bz2`, `.xz`, `.zst`, `.br`, `.lz4`, `.sz`, `.s2` or `.zz` anywhere (so also
+  `Directory.Build.targets` or `App.Browser.cs`), or ends in `.lz` or `.mz`, whatever it holds (Gitleaks lower-cases `İ` to `i`; a copy of a file
+  whose name is not plain ASCII is renamed too). Other copies keep the file's path, so path-scoped rules read them as the file. No copy is skipped for its bytes or its
+  name; the lines and the path reported are the file's own;
+- writes such a copy, too, of every plain text tree file that starts like a binary (`MZ`, `%PDF`,
+  `%!`, `PK`, `BZh`, `CWS`, `FWS`, `{\rtf`, `dex`, a control byte, `ustar` at byte 257 and the other
+  signatures Gitleaks' type check reads) or whose name dir mode skips (`deploy/settings.gz` holding
+  text, `Directory.Build.targets`). Dir mode skips such a file, so a secret in a `.env` whose first line
+  is `MZ_BUILD=1`, or in such a text file, was not found in the tree. A secret both scans find counts once.
+
+Git mode reads the patch of every commit in the range whatever the file's first bytes or its name:
+it is what finds a text secret when a commit adds it. A blob git reads as binary (UTF-16, NUL bytes)
+is found through its copy. Dir mode and the copies find a secret already in the tree.
+
+PR-04, PR-02, PR-02-HX and PR-05 are ERROR without its manifest, and ERROR naming the file when a text
+or source file the pull request changes holds NUL bytes and is no text encoding (save it as UTF-8; if
+it is binary, give it a name that is not a text or source extension). A known limit: EBCDIC and other
+code pages whose letters are not ASCII bytes hold no NUL, so scan-prep cannot tell them from text and
+no scanner reads them. .NET source and config files are not saved that way in practice.
+
+**No file is skipped for its name** (4.0.0-beta.5). Gitleaks' own default config skips 24 path
+patterns in every scan: images (`.svg` too), fonts, office files, `.pdf`, `.bin`, `.exe`, any
+`node_modules`, `bower_components` or vendor folder at any depth, lock files (`package-lock.json`,
+`yarn.lock`, ...), library-style names (`bootstrap*.js`, `angular*.js`, ...) and any path holding
+`gitleaks.toml`, so an `appsettings.json` under a folder named `node_modules` passed with a real secret.
+The harness config (`PR-04-gitleaks/gitleaks.toml`) extends a vendored copy of the pinned version's
+default rules (`PR-04-gitleaks/default/gitleaks.toml`, source and sha256 in its header) whose path
+allowlist keeps only `.git`, in git, dir and encoded scans, the Full security scan, `run-local.sh` and
+the local hook. A committed `node_modules`, library or lock file is scanned like any other file; a
+false positive measured on real files is allowlisted in the harness config by rule and line shape,
+never by path.
+Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
+one.
 
 HX-SUPPRESS (the suppression audit, in the policy job, always blocking) fails on each of these,
 anywhere in the repo, with the file and line:
@@ -756,7 +831,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-1 | call | Privileged directory role added | Azure alert rule `alert-<stem>-w1-privileged-role-added` (Azure and Entra part) | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
 | W-2 | call | Credential, secret or certificate added to a service principal or app | `alert-<stem>-w2-app-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
 | W-3 | text | App Service or Function deploy or config change by a non-pipeline identity | `alert-<stem>-w3-app-changed-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
-| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
+| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once per resource type it writes, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
 | W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
 | W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
 | W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | repo-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
@@ -1094,7 +1169,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.claude/skills/harness-setup/` | The Claude Code skill `/harness-setup`: one confirmed setup step at a time, and answers to "how do I ..." questions from the guide's sources, with the section to read |
 | `team-azure-alerts/` (repo root) | The team's own Azure alert rule templates, next to the starter kit; the harness never reads it |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
-| `harness/validate/run-local.sh` | Run the PR gate's checks locally with Docker, with the gate's flags (PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result) |
+| `harness/validate/run-local.sh` | Run the PR gate's checks locally with Docker, with the gate's flags (PR-03, HX-SELFTEST, HX-ACTIONLINT and HX-SHELLCHECK have no local result) |
 | `harness/validate/` (the rest) | `release-suite.sh` (all offline tiers on one commit), `docs_check.py` (links, anchors, dashes, denied names), `plants/` (planted scenarios for every security fix) and `live/` (drills and runners against test installs). How to use them: [harness/docs/TESTING.md](docs/TESTING.md) |
 | `harness/tests/` | Unit tests (`pytest`) |
 | `harness/docs/` | `USING.md` (the usage half of the Setup and usage guide), `SETUP-GUIDE.md`, `DECISIONS-3.4.md` (why the Azure setup and the jobs are split the way they are), `CHECKS.md`, `TESTING.md` (the test tiers and the release checklist), `SELF-IMPROVEMENT.md`, `BUILD-NOTES.md` (history), the lists (`TODO.md`, `TO-TEST.md`, `TO-CONFIGURE.md`) and the roadmaps |
@@ -1139,6 +1214,7 @@ in the harness repo):
 | `pip-harness` | harness | `harness/requirements.txt` | Always on | On |
 | `pip-tools` | harness | `harness/github/advisory-watch/requirements.txt` (repo-baseline has no dependencies) | Always on | On |
 | `docker-scanners` | harness | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI | Always on | On |
+| `docker-harness` | harness | `harness/Dockerfile`, the harness image (FROM scratch today: nothing to update until it gains a base image) | Always on | On |
 
 - **Harness updates** keep the harness's own pins current. That is the harness's job, so they are
   always on.
@@ -1352,8 +1428,11 @@ own reusable workflows and pinned third-party ones are not affected. Exactly one
 job id `verdict` or the name "Final verdict" (or the old name `verdict`), the caller's, and a job
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
-compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `4.0.0-beta.4 (OWNER/dotnet-azure-security-harness)`; anything else (for
+compares the pinned release with the latest release. A harness pin older than the base commit's pin
+of the same harness workflow (release order) fails WF-01 (`wf-harness-downgrade`, 4.0.0-beta.5).
+Because a pull request's gate runs from its own caller, an older release's gate would not know that
+rule: the pin check (`pin-check.yml`, below) refuses the downgrade from the base branch. Every dashboard row carries the harness
+version and source, for example `4.0.0-beta.5 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1441,7 +1520,8 @@ or the standard library, in any job. The jobs that run none of the app's code (s
 IaC, policy, the verdict, the comment) take Python and the harness path from `$GITHUB_ENV`, which
 only the harness step writes there; only the build and security test jobs need the fixed paths
 above. The verdict and comment jobs also run their Python steps from `$RUNNER_TEMP`, outside the
-checkout, and the comment job checks nothing out when the harness image is pinned.
+checkout, and the comment job checks nothing out when the harness image is pinned (in the harness
+repo it checks out the base commit's `harness/` only, for a pull request into the default branch).
 
 | Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
 |---|---|---|
@@ -1519,7 +1599,10 @@ with Read (the callers grant `packages: read`); and in the organisation settings
 Dependabot, "Grant Dependabot access to private repositories": add this repo. The product repos'
 harness-bump pull requests come from their `github-actions` Dependabot job, which must read this
 repo's tags; Actions access and package access do not cover it, and without it no bump pull request
-arrives. While this repo is public the package can be public and none of these steps is needed.
+arrives. Each product repo also needs the secret `HARNESS_RELEASE_TOKEN` (Contents: read on this
+repo only), as an Actions secret and as a Dependabot secret, set before this repo goes private: WF-01
+reads this repo's releases with it and is ERROR on every pull request without it (USING, "Private
+harness checklist"). While this repo is public the package can be public and none of these steps is needed.
 
 <a id="ghcr-housekeeping"></a>
 **Package roles and housekeeping.** In the harness package settings, Manage Actions access, give
@@ -1543,20 +1626,20 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.ghc
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v4.0.0-beta.4, the harness at `OWNER/dotnet-azure-security-harness` and the product
+The examples use release v4.0.0-beta.5, the harness at `OWNER/dotnet-azure-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v4.0.0-beta.4 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.5 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.5 https://github.com/OWNER/dotnet-azure-security-harness
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
    remote; `install-callers` in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)
    does it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v4.0.0-beta.4`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v4.0.0-beta.5`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
@@ -1583,6 +1666,11 @@ repo `OWNER/APP`, cloned side by side.
    cd APP
    python3.12 ../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline init --repo OWNER/APP
    ```
+   `init` asks for the code owners (at least one person with write access, never a bot or an agent).
+   With a single owner it asks whether that owner may bypass the review through a pull request (each
+   use is listed by GH-BASELINE) or names a second reviewer. The plan keeps the required checks in the
+   ruleset `baseline-default-branch`, which never has a bypass, and the reviews in
+   `baseline-code-owner-review`.
    Commit everything in a pull request. Then review and apply the repo settings (`--config` goes
    before the subcommand):
    ```sh
@@ -1591,6 +1679,22 @@ repo `OWNER/APP`, cloned side by side.
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
    python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
    ```
+   Once the callers are merged to the default branch, run `plan` and `plan --apply` again: repo-baseline
+   then adds the pin check, `"Harness pin check / Pin not older than the base"`, to the required checks
+   on its own. Do not list it in `branch_ruleset.required_status_checks`: a listed name is required
+   at once, before the caller is there to report it. Its caller `pin-check.yml` runs on
+   `pull_request_target`, so GitHub takes the caller and its pin from the default branch: a pull request
+   cannot move the harness back to an older release (whose gate would judge it) by editing its own
+   callers. It reads the workflow files of the pull request's merge commit through the API and never
+   checks out its code. An intentional rollback: a pull request opened by a person, with the label
+   `harness-pin-rollback`, whose latest commit someone else with write access approved. Required before the caller is on the default branch, the
+   check never reports and holds every pull request. In a public repo GitHub blocks
+   `pull_request_target` by default: allow it for `pin-check.yml` only (Settings > Actions > Policies).
+   The strongest form is an organisation ruleset that requires the workflow from the harness repo.
+   With the Integrity add-on, `install-callers` also adds the `integrity` and `integrity-verdict` jobs
+   to `pr-gate.yml`. Once that caller is on the default branch, `repo-baseline plan --apply` adds the
+   second required check, "Integrity verdict (base checked)" ([INTEGRITY.md](docs/INTEGRITY.md)). Not before: a
+   required check that never reports holds every pull request.
 6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>-<8-character hash>` (3.3.0; a credential made earlier keeps its name), and
@@ -1616,8 +1720,8 @@ pull request gate stays the enforcement.
   ../dotnet-azure-security-harness/harness/bin/install-hooks.sh --target . --msbuild
   ```
   It writes `.githooks/` in the product repo: `pre-commit` (POSIX sh, runs under Git for Windows),
-  `gitleaks.toml` (a copy of the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml`
-  with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
+  `gitleaks.toml` (the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml` merged with the
+  default rules it extends, `default/gitleaks.toml`, one self-contained file with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
   endings. It turns the hook on in that clone (`git config core.hooksPath .githooks`), and with
   `--msbuild` adds the import below to `Directory.Build.targets` (or prints it when the file exists).
   Commit `.githooks/` in a pull request. Re-run the script after each harness upgrade, so the copied
@@ -1632,9 +1736,10 @@ pull request gate stays the enforcement.
   the clone has no `.git/hooks/pre-commit` of its own. It never fails a build and says nothing unless
   it changed the setting. Without the import: `git config core.hooksPath .githooks` once per clone.
 - **What it shows:** file, line and rule for each finding; the value is always redacted. Like the
-  gate it ignores `gitleaks:allow` comments. Gitleaks 8 still reads a `.gitleaksignore` at the top of
+  gate it ignores `gitleaks:allow` comments. A staged file git shows as binary (UTF-16, UTF-32, NUL
+  bytes, or a `-diff` attribute) is copied with its NUL bytes removed and scanned too (4.0.0-beta.5). Gitleaks 8 still reads a `.gitleaksignore` at the top of
   the repo, so the hook warns about one (the gate fails HX-SUPPRESS on it).
-- **Each developer** needs Gitleaks 8.19 or later: `brew install gitleaks`, `winget install --id
+- **Each developer** needs Gitleaks 8.25 or later: `brew install gitleaks`, `winget install --id
   Gitleaks.Gitleaks`, or a release binary. The hook prints a Docker one-liner as well.
 - **Skipping:** `git commit --no-verify` skips it for one commit, and `-p:HarnessGitHooks=false` keeps a
   build from turning it on. To keep it off in one clone: `git config core.hooksPath .git/hooks`. The
@@ -1770,7 +1875,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.4 --repo OWNER/dotnet-azure-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.5 --repo OWNER/dotnet-azure-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1789,7 +1894,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.4@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.5@sha256:<digest> \
   --repo OWNER/dotnet-azure-security-harness \
   --signer-workflow OWNER/dotnet-azure-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners

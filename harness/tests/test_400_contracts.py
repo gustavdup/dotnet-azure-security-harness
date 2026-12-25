@@ -137,12 +137,13 @@ def test_schemas_accept_good_and_refuse_bad_ai_output():
 
 def test_defaults_are_off_runner_low_risk_and_the_d4_limits(tmp_path):
     s = config.load(today=TODAY)
-    assert not s.enabled and s.provider == "copilot" and s.code_engine == "runner" and s.start == "low-risk"
+    assert not s.enabled and s.provider == "claude-subscription" and s.code_engine == "runner" and s.start == "low-risk"
     assert s.issue_limits("dependency-fix") == model.IssueLimits(3, 5.0, 90, 24, 2)
     assert s.limits == {"auto_starts_per_day": 3, "auto_starts_per_week": 8, "open_agent_prs": 2, "spend_usd_per_day": 10,
-                        "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30}
+                        "spend_usd_per_month": 50, "issues_per_run": 3, "reopen_cooldown_days": 30,
+                        "plan_max_age_days": 14}
     assert s.agent_editable_workflows == ("code-scanning", "additive") and not s.data_approved
-    assert s.role("code") == model.RoleSpec("code", "copilot", "auto", "high", engine="runner")
+    assert s.role("code") == model.RoleSpec("code", "claude-subscription", "auto", "high", engine="runner")
     assert s.role("review").copilot_code_review == "off" and s.role("plan").engine == ""
 
 
@@ -444,8 +445,11 @@ SI_COMMANDS = {"switch", "detect", "triage", "role", "publish", "decide", "code"
                "apply-review", "outcome", "rollback", "lessons", "ignore", "backlog-report", "finding-issues", "status",
                "doctor", "health",
                # 4.0.0-beta.4 (group L): the missed-secret detector's input (si-secret-alerts)
-               "secret-alerts", "secret-alerts-match"}
-CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md"}
+               "secret-alerts", "secret-alerts-match",
+               # 4.0.0-beta.5 (SI-13): a go-ahead or /replan on a stale plan makes it again
+               "replan"}
+CHECK_COMMANDS = {"coverage", "flaky", "botpr", "js-audit", "startup-smoke", "licences", "agents-md",
+                  "container-scan"}   # beta.5 (SI-off C2): PR-07-DOCKER
 
 
 def test_command_names_are_frozen_and_every_target_exists():
@@ -483,10 +487,13 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
 
 
 def test_switch_command_and_configuration_errors(tmp_path):
-    repo = _repo_with_settings(tmp_path, "enabled: true\n")
+    # beta.5 (B5F): a provider the agent container allows (the central default, copilot, is refused when on),
+    # and the switch adds the validated agent runner and the egress hosts.
+    repo = _repo_with_settings(tmp_path, "enabled: true\nprovider: claude-subscription\n")
     out = tmp_path / "gh_out"
     p = _run(["self-improve", "switch", "--github-output"], {names.VAR_SWITCH: "on", "GITHUB_OUTPUT": str(out)}, cwd=repo)
-    assert p.returncode == 0 and out.read_text() == "enabled=on\nreason=on\nmissed_secrets=on\n"
+    assert p.returncode == 0 and out.read_text() == (
+        "enabled=on\nreason=on\nmissed_secrets=on\nagent_runner=ubuntu-latest\negress_hosts=api.anthropic.com\n"), p.stderr
     (tmp_path / "b").mkdir()
     bad = _repo_with_settings(tmp_path / "b", "per_issue: {max_attempts: 9}\n")
     p = _run(["self-improve", "decide", "--issue", "1", "--out", "o"], {names.VAR_SWITCH: "on"}, cwd=bad)
@@ -532,8 +539,9 @@ def test_lock_table_fix_hints_and_job_images_cover_the_new_ids():
     assert {"HX-BOTPR", "HX-SELFIMPROVE"} <= P.LOCKED and {"HX-COVERAGE", "HX-FLAKY"} <= P.PERMANENT_WARN_OK
     hints = yaml.safe_load((HARNESS / "config" / "fix-hints.yml").read_text())["checks"]
     assert NEW_IDS <= set(hints)
-    for job in ("js-audit", "startup-smoke", "si-detect", "si-code", "si-push", "si-judge"):
+    for job in ("js-audit", "startup-smoke", "si-detect", "si-push", "si-judge"):
         assert versions.JOB_IMAGES[job] == ()
+    assert versions.JOB_IMAGES["si-code"] == ("agent-base", "egress-proxy")   # beta.5 (B5F): the agent container
 
 
 def test_a_planned_result_that_arrives_is_unexpected_never_missing(tmp_path):

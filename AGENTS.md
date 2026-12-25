@@ -33,12 +33,14 @@ merges it. The gate runs these checks:
 - `PR-06-SEC` Security tests
 - `PR-07` Azure infrastructure settings
 - `PR-07-BASICAUTH` Basic-auth publishing on web apps
+- `PR-07-DOCKER` Container files
 - `PR-09` .NET SDK version
 - `WF-01` Security gate wiring
 - `WF-02` Workflow hygiene
 - `HX-SUPPRESS` Switched-off or ignored scanners
 - `HX-SELFTEST` Harness self-test (the harness repo only)
 - `HX-ACTIONLINT` Workflow file errors (the harness repo only)
+- `HX-SHELLCHECK` Shell script problems (the harness repo only)
 - `HX-BOTPR` Agent pull requests cannot weaken the gate
 - `PR-01-JS` Vulnerable npm packages
 - `PR-10` The app starts
@@ -49,7 +51,15 @@ merges it. The gate runs these checks:
 - A failing check is fixed in the code, never in the check.
 - Never add a suppression, a baseline entry, an allowlist line, an ignore file entry or a skip marker
   to make a check pass.
-- Never delete a test, weaken a test or mark it as skipped. Add tests; do not remove them.
+- Never delete a test, weaken a test or mark it as skipped. Add tests; do not remove them. A test
+  switched off any other way counts the same: commented out, put under `#if`, its class made
+  non-public, abstract, static or generic, a test attribute rebound by a `using` alias, or a test
+  project's build settings changed. On an agent's pull request the gate checks that every test of the
+  base commit still runs.
+- In the harness repo itself, a new check is new files only: a new module in `harness/lib/harnesslib/`,
+  and new entries in the extension points (`harness/config/checks.yml`, `harness/config/job-images.yml`,
+  `harness/config/agent-added.yml`). A new-gate task never changes an existing harness file or an
+  existing entry, and never adds `sitecustomize.py`, a `.pth` file or an `__init__.py`.
 - Never change a workflow, its permissions or `continue-on-error`. Change a harness settings file in
   `.harness/` only when the task names that file.
 - Change only what the task asks for. When the fix needs a path you may not change, stop and say so
@@ -77,8 +87,9 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `**/agents.md`
 - `**/claude.md`
 - `**/.claude/**`
-- `.gitattributes`
+- `**/.gitattributes`
 - `.gitmodules`
+- `**/.git/**`
 - `**/self-improve.yml`
 - `**/self-improve-ignores.yml`
 - `**/rollout.yml`
@@ -101,9 +112,12 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/botpr.py`
 - `harness/lib/harnesslib/agentworkflows.py`
 - `harness/config/agent-workflow-actions.yml`
+- `harness/config/coverage-exclusions.yml`
+- `harness/lib/harnesslib/shellscan.py`
 - `harness/lib/harnesslib/weaken.py`
 - `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`
+- `harness/lib/harnesslib/pincheck.py`
 - `harness/lib/harnesslib/selfimprove/**`
 - `harness/lib/harnesslib/aggregate.py`
 - `harness/lib/harnesslib/result.py`
@@ -111,7 +125,20 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/gateproof.py`
 - `harness/lib/harnesslib/verdict_missing.py`
 - `harness/lib/harnesslib/paths.py`
-- `harness/validate/plants/run.py`
+- `harness/lib/harnesslib/integrity/**`
+- `harness/config/integrity.yml`
+- `harness/lib/harnesslib/prclass.py`
+- `harness/lib/harnesslib/unicodeclass.py`
+- `harness/lib/harnesslib/ghread.py`
+- `harness/lib/harnesslib/__init__.py`
+- `harness/lib/harnesslib/wfregistry.py`
+- `harness/config/workflow-rules.d/**`
+- `harness/config/companion-calls.d/**`
+- `harness/config/egress.yml`
+- `harness/config/agent-seccomp.json`
+- `harness/requirements*.txt`
+- `harness/validate/sentinel/**`
+- `harness/validate/plants/**`
 - `harness/validate/release-suite.sh`
 - `**/conftest.py`
 - `harness/version`
@@ -129,6 +156,17 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/startup.py`
 - `harness/templates/tests/startupsmoketests/**`
 - `harness/validate/live/**`
+- `**/.dockerignore`
+- `**/*.dockerignore`
+- `harness/*dockerfile*`
+- `harness/bin/image-tree-check.sh`
+- `harness/bin/req-check.sh`
+- `harness/config/release.yml`
+- `**/estate.yml`
+- `harness/lib/harnesslib/estate.py`
+- `harness/lib/harnesslib/scanholds.py`
+- `harness/config/scan-holds.yml`
+- every file whose name starts with `Dockerfile` or `Containerfile` (any case), in any folder (this repo only)
 
 ### Pull requests
 

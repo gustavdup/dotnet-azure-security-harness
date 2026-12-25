@@ -110,3 +110,27 @@ def enforce(gh, repo: str, issue_number: int, label: str, result: GoAhead) -> No
             raise
     gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments",
                {"body": f"The label `{label}` was removed: it does not count. {result.reason}."})
+
+
+def person_problem(gh, repo: str, login: str, user_type: str, settings) -> str:
+    """'' when this person may act like a go-ahead does (the /replan command, SI-13), else why not: the
+    same rules as check() applies to whoever added the label (a person, not an agent identity, listed in
+    go_ahead_by or a repo admin when it is empty, with write or admin access now). Fails closed."""
+    if not login:
+        return "the event names no person"
+    if user_type == "Bot" or login.lower().endswith("[bot]"):
+        return f"{login} is a bot; only a person can ask for this"
+    try:
+        if login.lower() in agent_logins(gh, repo):
+            return f"{login} is an agent identity; only a person can ask for this"
+        perm = permission(gh, repo, login)
+    except GitHubError as exc:
+        return f"could not read who may ask ({exc.status}); it does not count"
+    if settings.go_ahead_by:
+        if login.lower() not in {x.lower() for x in settings.go_ahead_by}:
+            return f"{login} is not listed in go_ahead_by"
+    elif perm != "admin":
+        return f"{login} is not a repo admin (go_ahead_by is empty, so admins give the go-ahead)"
+    if perm not in WRITE_PERMISSIONS:
+        return f"{login} has {perm} permission now; this needs write or admin"
+    return ""

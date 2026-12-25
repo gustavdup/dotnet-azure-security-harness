@@ -151,12 +151,17 @@ To reset a starter rule you edited, or to add one a later release ships:
 
 ## How the rules avoid missing late rows
 
-Entra and Activity Log rows can arrive minutes after the event. Each rule looks back 2 hours by
-`TimeGenerated` but keeps only rows **ingested** since the previous run plus 5 minutes
-(`ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m)`, built from the one parameter). The
-5-minute overlap means a late row or a run that starts a little late is never missed. The rules
-are stateless, so a row ingested in the overlap of two runs alerts twice, by design: a second
-alert for the same event is cheaper than a missed one.
+Entra and Activity Log rows can arrive minutes after the event, and Azure does not start every run
+of a rule on time. Each rule looks back 3 hours by `TimeGenerated` and keeps the rows **ingested** in
+the last 120 minutes, grouped by `Slot`, the period (`evaluationFrequencyMinutes`) a row was ingested
+in, counted once that period ended 5 minutes ago. The rules are stateful with `Slot` as the
+dimension: Azure fires each slot with rows once, however many runs read it, and resolves it by itself
+2 to 3 periods after it leaves the 120 minutes (e-mail and SMS receivers then get a Resolved notice).
+So a run that is late, retried or skipped, or a schedule that a redeploy moves, loses nothing as long
+as some run happens within about 120 minutes minus a period minus 5 minutes; a longer outage of the
+rule evaluation loses the rows of that gap. An alert arrives up to a period plus 5 minutes after its
+row. (Before 4.0.0-beta.5 the rules looked back the period plus 5 minutes and were stateless: a row in
+that overlap alerted twice, and a run more than 5 minutes late lost rows.)
 
 ## Basic-auth publishing (W-3 prerequisite)
 

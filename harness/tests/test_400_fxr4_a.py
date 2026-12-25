@@ -108,14 +108,14 @@ SCOPES = [
     (r"^/actions/runs\b", "actions"),
     (r"^/actions/variables\b", None),     # never readable with a job token: job_variable reads the env first
     (r"^/collaborators/[^/]+/permission$", None),   # metadata (every token)
-    (r"^/(git|commits|branches|contents)\b", "contents"),
+    (r"^/(git|commits|branches|contents|compare)\b", "contents"),
     (r"^$", None),                         # the repo itself: metadata
 ]
 
 
 def _scope(rest: str, query: str = "") -> str | None:
     if rest == "/graphql":
-        return "issues" if "userContentEdits" in query else "pull-requests"
+        return "issues" if ("userContentEdits" in query or "IssueComment" in query) else "pull-requests"
     for rx, scope in SCOPES:
         if re.search(rx, rest):
             return scope

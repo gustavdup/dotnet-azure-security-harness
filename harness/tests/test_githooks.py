@@ -70,9 +70,11 @@ def repo(tmp_path):
     r = tmp_path / "app"
     r.mkdir()
     _git(r, "init", "-q", env=env)
-    (r / ".githooks").mkdir()
-    shutil.copy(HOOK, r / ".githooks" / "pre-commit")
-    shutil.copy(PR04_CONFIG, r / ".githooks" / "gitleaks.toml")
+    # 4.0.0-beta.5: the hook's gitleaks.toml is the merged file install-hooks.sh writes (the gate's
+    # config extends the vendored default rules by a /harness path a local Gitleaks cannot open).
+    p = subprocess.run([SH, str(INSTALL), "--target", str(r), "--no-enable"], capture_output=True, text=True, env=env)
+    assert p.returncode == 0, p.stderr
+    assert (r / ".githooks" / "pre-commit").read_bytes() == HOOK.read_bytes()
     return r, env
 
 
@@ -126,9 +128,9 @@ def test_no_gitleaks_prints_how_to_install_and_lets_the_commit_through(repo):
 def test_old_gitleaks_or_a_tool_error_never_blocks(repo, tmp_path):
     r, env = repo
     bindir, log = _stub(tmp_path, "x")
-    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log), STUB_VERSION="v8.18.4")
-    assert old.returncode == 0 and "Gitleaks 8.18.4" in old.stderr and "too old" in old.stderr
-    assert "NOT CHECKED FOR SECRETS" in old.stderr and "8.19 or later" in old.stderr
+    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log), STUB_VERSION="v8.24.3")
+    assert old.returncode == 0 and "Gitleaks 8.24.3" in old.stderr and "too old" in old.stderr
+    assert "NOT CHECKED FOR SECRETS" in old.stderr and "8.25 or later" in old.stderr
     err = _run_hook(r, env, bindir, STUB_MODE="error", STUB_LOG=str(log))
     assert err.returncode == 0 and "stopped with exit 1" in err.stderr and "NOT CHECKED FOR SECRETS" in err.stderr
 
@@ -147,7 +149,7 @@ def test_a_gitleaks_the_hook_cannot_drive_says_so_loudly(repo, tmp_path):
     old7 = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION="7.6.1")
     assert old7.returncode == 0 and "too old" in old7.stderr
     # Any supported version that finds a staged secret blocks, whatever its version string looks like.
-    for v in ("v8.19.0", "8.24.3", "v8.30.1"):
+    for v in ("v8.25.0", "8.29.1", "v8.30.1"):
         found = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), STUB_VERSION=v)
         assert found.returncode == 1 and "COMMIT BLOCKED" in found.stderr, v
 
@@ -232,7 +234,9 @@ def test_install_copies_the_gate_config_and_turns_the_hook_on(repo, tmp_path):
     assert (hooks / "pre-commit").read_bytes() == HOOK.read_bytes() and os.access(hooks / "pre-commit", os.X_OK)
     assert (hooks / "githooks.targets").read_bytes() == TARGETS.read_bytes()
     copied = (hooks / "gitleaks.toml").read_text()
-    assert copied.endswith(PR04_CONFIG.read_text()) and "install-hooks.sh" in copied.splitlines()[0] + copied.splitlines()[1]
+    assert "install-hooks.sh" in copied.splitlines()[0] and "\n[extend]" not in copied
+    defaults = (PR04_CONFIG.parent / "default" / "gitleaks.toml").read_text().replace("\n[allowlist]\n", "\n[[allowlists]]\n")
+    assert defaults in copied and copied.index(defaults) < copied.index('id = "abp-jwt-security-key"')
     assert _git(r, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".githooks"
     assert "githooks/githooks.targets" in (r / "Directory.Build.targets").read_text()
     again = subprocess.run([SH, str(INSTALL), "--target", str(r), "--msbuild"], capture_output=True, text=True, env=env)
@@ -328,3 +332,64 @@ def test_targets_leave_other_hook_setups_alone_and_never_break_the_build(tmp_pat
     shutil.rmtree(nogit / ".git")
     b = _build(nogit, env)
     assert b.returncode == 0 and "warning" not in b.stdout.lower(), b.stdout
+
+
+# --------------------------------------------------------------------------- 4.0.0-beta.5 FR10-1/FR10-2
+
+
+def test_stub_staged_binary_looking_file_gets_a_dir_scan_of_a_nul_free_copy(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "src").mkdir()
+    (r / "src/S.cs").write_bytes("class S { }\n".encode("utf-16"))
+    (r / "README.md").write_text("plain\n")
+    _git(r, "add", "-A", env=env)
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0, p.stderr
+    calls = log.read_text().splitlines()
+    assert any(c.startswith("dir ") and "--exit-code 42" in c for c in calls), calls
+    assert "1 staged file(s) git shows as binary" in p.stderr
+
+
+def test_stub_quoted_name_is_copied_by_its_real_name(repo, tmp_path):
+    # review of #307 M3: --numstat without -z quotes such a name, so cat-file found no file.
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "src").mkdir()
+    (r / 'src/a "b"\tc.cs').write_bytes("class S { }\n".encode("utf-16"))
+    _git(r, "add", "-A", env=env)
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0, p.stderr
+    assert "1 staged file(s) git shows as binary" in p.stderr
+
+
+def test_stub_no_binary_looking_file_no_second_scan(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    (r / "README.md").write_text("plain\n")
+    _git(r, "add", "-A", env=env)
+    assert _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log)).returncode == 0
+    assert not any(c.startswith("dir ") for c in log.read_text().splitlines())
+
+
+@pytest.mark.skipif(not (shutil.which("gitleaks") or shutil.which("docker")), reason="neither Gitleaks nor Docker")
+@pytest.mark.parametrize("how", ["utf16", "nested-minus-diff", "quoted-name"])
+def test_real_gitleaks_blocks_a_staged_secret_git_shows_as_binary(repo, tmp_path, how):
+    r, env = repo
+    env = {**env, "HARNESS_GITLEAKS": str(_real_gitleaks(tmp_path)), "TMPDIR": str(tmp_path)}
+    value = "ghp_" + "Zq8Lr2Xv9TnB4wKp7YhD3sFj6Gm1Hc5Ae0Uy"   # built at run time
+    text = 'class S { const string T = "' + value + '"; }\n'
+    (r / "src").mkdir()
+    if how == "utf16":
+        (r / "src/S.cs").write_bytes(text.encode("utf-16"))
+    elif how == "quoted-name":
+        # review of #307 M3: git quotes a name with a quote, tab or backslash unless -z is used.
+        (r / 'src/a "b"\tc\\d.cs').write_bytes(text.encode("utf-16"))
+    else:
+        (r / "src/.gitattributes").write_text("*.cs -diff\n")
+        (r / "src/S.cs").write_text(text)
+    _git(r, "add", "-A", env=env)
+    p = subprocess.run([SH, ".githooks/pre-commit"], cwd=r, capture_output=True, text=True, env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "github-pat" in p.stdout + p.stderr and value not in p.stdout + p.stderr
+    assert "in a file git shows as binary" in p.stdout + p.stderr

@@ -1,0 +1,15 @@
+# 4.0.0-beta.5 PR F: the outbound limit of the self-improvement AI jobs (b5f_egress.py). In-process, with a
+# fake Docker runner: a GitHub host in the allowlist, a Docker socket mount and a bad runner label are refused;
+# the clean setup runs the AI command line in the agent container on the internal network.
+suites:
+  egress:
+    script: b5f_egress.py
+    scenarios:
+      - si-egress-github-host-listed
+      - si-egress-socket-mount
+      - si-egress-runner-label-bad
+      - si-egress-clean
+      - si-egress-git-mask
+      - si-egress-git-filter
+      - si-egress-gitattributes-patch
+      - si-egress-git-control

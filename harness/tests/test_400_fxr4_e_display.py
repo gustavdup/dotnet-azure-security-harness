@@ -51,7 +51,7 @@ def test_g3_a_removed_security_test_row_names_the_test():
 
 
 def test_sid1_code_spans_keep_angle_brackets_and_prose_is_still_defused():
-    zw = "​"
+    zw = "\u200b"
     s = issues.ai_text("Use `AbpZeroDbMigrator<HarnessSampleDbContext>` when `Id > 0`; <b>x</b> @bob #12")
     assert f"`AbpZeroDbMigrator<{zw}HarnessSampleDbContext>`" in s and "`Id > 0`" in s
     assert "&lt;" not in s.split(";")[0]

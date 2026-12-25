@@ -312,9 +312,9 @@ ADVERSARIAL = {
     "merge-key": NEW.replace("      contents: read\n", "      <<: {contents: write}\n"),
     "second-document": NEW + "---\nname: other\n",
     "crlf": NEW.replace("\n", "\r\n"),
-    "bom": "﻿" + NEW,
+    "bom": "\ufeff" + NEW,
     "tab": NEW.replace("name: Scan more", "name:\tScan more"),
-    "bidi": NEW.replace("# Agent-added scan (synthetic).", "# Agent-added scan ‮(synthetic)."),
+    "bidi": NEW.replace("# Agent-added scan (synthetic).", "# Agent-added scan \u202e(synthetic)."),
     "look-alike": NEW.replace("[ruby]", "[lаng-a]"),
     "yaml11-no": NEW.replace("persist-credentials: false", "persist-credentials: no"),
     "yaml-tag": NEW.replace("timeout-minutes: 60", "timeout-minutes: !!int 60"),
@@ -420,7 +420,7 @@ def test_wrong_context_is_refused(tmp_path, kw, why):
 # 18. file shape
 def test_an_executable_workflow_is_refused(tmp_path):
     b, h, ch = trees(tmp_path, {REL: None}, {REL: NEW})
-    os.chmod(h / REL, 0o755)
+    os.chmod(h / REL, 0o700)   # owner execute bit: what git records as 100755
     refused(B.judge(facts(changed_files=ch), b, h, True, KINDS), "executable")
 
 

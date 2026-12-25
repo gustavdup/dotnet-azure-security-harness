@@ -65,6 +65,7 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
 | Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
 | ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| Shell script problems | Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts | Pull requests (harness repo only) | <sub>ShellCheck, `HX-SHELLCHECK`</sub> |
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
@@ -74,6 +75,7 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Container files | Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name | Pull requests (optional) | <sub>Checkov and compose rules, `PR-07-DOCKER`</sub> |
 | Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
 | Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
 | Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) (optional) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
@@ -129,7 +131,8 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
   virtual environment, so make one once: `python3.12 -m venv ~/.venvs/harness &&
   ~/.venvs/harness/bin/pip install --require-hashes -r harness/requirements.txt`, then run those
   commands with `~/.venvs/harness/bin/python` (or activate it, which also serves `setup.sh
-  self-improve`). `repo-baseline` needs no package.
+  self-improve`: it runs the `python3` first on PATH, and `setup.sh doctor` shows which one and its
+  version). `repo-baseline` needs no package.
 - Docker (for the local run and for Bicep builds)
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
@@ -143,8 +146,9 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 **Harness repo owner, once per release.** Check that "Mirror scanner images to ghcr.io" ran green on
 `main` (the merge starts it; if it did not run, Actions, Run workflow). The five `scanners/<tool>`
 packages are public while the harness repo is public. When it goes private, give each product repo
-read access to them under "Manage Actions access", as for the harness image. See
-[README, scanner mirror](../README.md#scanner-mirror).
+read access to them under "Manage Actions access", as for the harness image, and set the secret
+`HARNESS_RELEASE_TOKEN` in each product repo first (Appendix B; USING, "Private harness checklist"),
+or WF-01 is ERROR on every pull request. See [README, scanner mirror](../README.md#scanner-mirror).
 
 ### 0.5 Time
 
@@ -161,7 +165,7 @@ read access to them under "Manage Actions access", as for the harness image. See
 
 A product repo does not copy the harness code. It keeps the short caller workflows (one per harness
 workflow it uses), a settings folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v4.0.0-beta.4`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v4.0.0-beta.5`, the harness repo
 `OWNER/dotnet-azure-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
@@ -171,14 +175,14 @@ them with yours.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v4.0.0-beta.4 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.5 -R OWNER/dotnet-azure-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.5 https://github.com/OWNER/dotnet-azure-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-azure-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
-   The release tags are annotated, so some Git versions print `warning: refs/tags/v4.0.0-beta.4 ... is
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v4.0.0-beta.5 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
 2. Copy the caller workflows into `.github/workflows/` and pin them with `install-callers`. From
@@ -198,8 +202,8 @@ them with yours.
    `self-improve.yml` and `self-improve-pr.yml`. For a beta release it also writes `harness_channel: beta` to
    `.harness/updates.yml` when that file exists (on a first install it does not yet: see step 3). It commits nothing: review and commit the files. It ends with the
    `repo-baseline init` command of 1.3 (allowed actions).
-   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.4`,
-   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.4`.
+   Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.5`,
+   for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.5`.
    Keep each caller's `packages: read` grant: the jobs pull the harness image with it. Keep the
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
@@ -265,7 +269,7 @@ them with yours.
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
 `codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml` and
 `self-improve-pr.yml`, each with the
-40-character SHA and `# v4.0.0-beta.4`;
+40-character SHA and `# v4.0.0-beta.5`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -561,7 +565,10 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
      `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline
      (`harness/README.md#sizing-the-backlog`).
    Then open the pull request (1.9) and check that its counts match.
-2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
+2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog. Set the two
+   `baselines:` entries' `expires` too (Checkov and Semgrep, at the end of the file), at most 90 days
+   ahead: every date in the template is an example from the harness's own install, and a baseline
+   whose `expires` has passed is a configuration error that blocks every pull request (HX-POLICY).
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
 4. Dated baselines (Checkov, WF-02): on a pull request they are read from the base commit, so the
@@ -641,6 +648,21 @@ repo-baseline (1.3) does this. To check or do it by hand:
    `/.github/` in the pull request (3.4.0): the nightly GH-GATEPROOF finds every merge that had no
    real gate run, and the organisation required workflow below prevents it. See [What "Final verdict" proves](../README.md#required-check-trust).
 2. Tick "Require branches to be up to date before merging".
+3. After the pull request of 1.9 is merged (not before), also add
+   `Harness pin check / Pin not older than the base`, source **GitHub Actions**. With repo-baseline:
+   run `plan --apply` again; it adds the pin check on its own once `pin-check.yml` is on the default
+   branch. Do not list it in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`: a
+   listed name is required at once, before the caller is there to report it. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
+   `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
+   a pull request cannot move the harness back to an older release, whose gate would then judge it.
+   The ruleset matches the check by name and app only, so the pin check and WF-01 refuse any other job
+   with that name.
+   Required before `pin-check.yml` is on the default branch, the check never reports and holds every
+   pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first
+   (Settings > Actions > Policies, as for `self-improve-pr.yml` in 1.1). An intentional rollback of the
+   harness: open the pull request yourself, add the label `harness-pin-rollback` (repo-baseline creates
+   it) and have someone else with write access (a person, not a bot or agent) approve its latest
+   commit. An approval does not start the check: a person must then re-run the failed check.
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
 passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its
@@ -744,7 +766,7 @@ The pull request gate stays the enforcement: the light check runs Gitleaks on ev
    ```
 2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
    `Directory.Build.targets` with the other onboarding files.
-3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
+3. Tell the team to install Gitleaks 8.25 or later (`brew install gitleaks`, `winget install --id
    Gitleaks.Gitleaks`). Their next local build turns the hook on.
 4. After each harness upgrade, run step 1 again (init, or `install-hooks.sh`) so the copied rules
    match the gate.
@@ -782,7 +804,7 @@ their fixes, and the checks not run, so a coding agent can read what to fix.
    them in a pull request:
    ```sh
    cd dotnet-azure-security-harness/harness/lib
-   HARNESS_REPO_ROOT=../../../APP python3 -m harnesslib agents-md --write
+   HARNESS_REPO_ROOT=../../../APP ~/.venvs/harness/bin/python -m harnesslib agents-md --write   # the Python of 0.4
    ```
    The block sits between two marker lines; text outside them is never changed. It holds these
    draft rules, how the repo builds and tests, what the gate checks and the paths an agent may not
@@ -917,7 +939,8 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    Environments > harness-self-improve > Environment secrets), never as a repo or organisation secret:
    `gh secret set HARNESS_SI_APP_PRIVATE_KEY --env harness-self-improve -R OWNER/APP` (it reads the
    value from your terminal). A repo-level one fails repo-baseline's `secrets.self_improve` row.
-7. **Agent instructions**: `python3 -m harnesslib agents-md --write` (1.13 step 2) and merge.
+7. **Agent instructions**: from `harness/lib` of the harness clone, `HARNESS_REPO_ROOT=../../../APP
+   ~/.venvs/harness/bin/python -m harnesslib agents-md --write` (1.13 step 2; the Python of 0.4) and merge.
 8. **Switch on**: `harness/azure/setup.sh self-improve on --repo OWNER/APP`. It shows the plan and asks;
    it is refused unless the default-branch `self-improve.yml` is valid, enabled and data-approved.
 9. **Prove it**: `harness/azure/setup.sh self-improve doctor --repo OWNER/APP` (add `--live` for one
@@ -1990,7 +2013,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v4.0.0-beta.4` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v4.0.0-beta.5` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is
@@ -2189,7 +2212,7 @@ extension per gate.
 1. Change `PAGE_SMS`, `PAGE_VOICE`, `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS`, `BACKUP_SMS`, `BACKUP_VOICE` or `EMAILS` in
    `harness/azure/setup.env` (or answer the questions again), then run
    `harness/azure/setup.sh plan notify` and `harness/azure/setup.sh notify` (2.4). Only the notify
-   step runs: no rule is rewritten. It pages once through W-4 (action groups are written): tell the
+   step runs: no rule is rewritten. It pages through W-4, once per resource type it writes (action groups and Logic Apps): tell the
    outgoing on-call person.
 2. A new e-mail address must enter Azure's one-time confirmation code within 30 minutes, or it gets
    no alerts. The plan lists the new receivers.
@@ -2208,7 +2231,7 @@ Without Azure: change the UptimeRobot SMS contact.
 2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
    and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c),
    `setup.sh estate-vpn` (V-3b, V-6b). A rule step refuses while the text group does not exist:
-   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take a new level with
+   run `setup.sh notify` first. Each run pages through W-4, once per resource type it writes. The W-5 web tests take a new level with
    `setup.sh estate-alerts --rule web-tests` (needs the team's `harness/azure/estate/alerts.parameters.json`).
 3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
    difference.
@@ -2400,6 +2423,7 @@ Part 5, Fire drill
 | `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Secrets, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
+| `HARNESS_RELEASE_TOKEN` | Secret | Repo, twice: an Actions secret and a Dependabot secret of the same name | Only when the harness repo is private (set it before it goes private) | pr-gate WF-01 (the harness release lookup only) | Fine-grained token, **Contents: Read** on the harness repo only (`gh secret set HARNESS_RELEASE_TOKEN -R OWNER/APP` and `gh secret set HARNESS_RELEASE_TOKEN --app dependabot -R OWNER/APP`); without it WF-01 is ERROR on every pull request |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |
 | `HARNESS_AGENT_LOGINS` | Variable | Repo | Optional | pr-gate (full gate, HX-BOTPR), self-improve | Agent and machine user logins, comma separated; with self-improvement also the App's `<slug>[bot]` |
 | `HARNESS_FULL_DRAFT_AUTHORS` | Variable | Repo | Optional | pr-gate | Logins whose drafts get the full gate |

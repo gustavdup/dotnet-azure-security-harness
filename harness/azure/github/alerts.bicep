@@ -10,7 +10,7 @@
 //   az deployment group create -g <rg> -n harness-github-alerts -f harness/azure/github/alerts.bicep \
 //     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=ag-<stem>-page pageTextActionGroupName=ag-<stem>-page-text \
 //        notifyActionGroupName=ag-<stem>-notify pageLevels="$(python3 harness/azure/lib/paging_levels.py --json)"
-// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner once.
+// Every deploy writes alert rules, which W-4 reports: it pages the on-call owner (once per resource type it writes).
 
 targetScope = 'resourceGroup'
 
@@ -92,9 +92,11 @@ var levelGroup = {
 
 // ---- how the rules read the rows ------------------------------------------------------------
 //
-// Event rules (W-6, verdict failed on main, finding opened, W-4) run every evaluationFrequencyMinutes
-// and keep only rows ingested since the last run, over a 2-hour window, so a late row is still caught
-// once. They are stateless: every new row alerts.
+// Event rules (W-6, verdict failed on main, finding opened, SI-1, SI-2, SI-3, SI-5) run every
+// evaluationFrequencyMinutes. Each run reads the rows ingested in the last holdMinutes (an overlap of
+// many runs), groups them by ingestion slot (Slot: the period the row was ingested in, counted once
+// the slot ended lagMinutes ago) and is stateful with Slot as its dimension: each slot with rows fires
+// once, whatever run reads it first, and resolves by itself after holdMinutes (run timing: the 4.0.0-beta.5 note below).
 //
 // Missed-run rules run every hour over the longest window Azure allows a log alert, 2 days (a rule's
 // query cannot see older rows): the newest completed check row of a workflow per repo in that window,
@@ -108,17 +110,39 @@ var levelGroup = {
 // Workflow keys (the `workflow` column, 3.4.0): repo-nightly and repo-watch run in every connected
 // repo; estate-github, estate-azure and estate-watch only in the harness repo (estateRepo).
 
-// 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one period
-// apart and a row is not always queryable the second it is ingested. The price is a rare second alert.
+// 4.0.0-beta.5 (review of #328): a page is never missed for run timing, and fires once per key.
+// - Overlap: every event rule reads the last holdMinutes of ingestion time on every run, so a run that
+//   is late, retried, skipped or re-anchored by a redeploy loses nothing as long as some run happens
+//   within holdMinutes - evaluationFrequencyMinutes - lagMinutes (about 1.5 hours here).
+// - Dedupe by state: the rules are stateful (autoMitigate) and split by a key dimension, so Azure fires
+//   a key once and keeps it fired while the query returns it. Keys: Slot (the ingestion period of a row
+//   rule, counted only once it ended lagMinutes ago, so all its rows are queryable), or the item of a
+//   keyed rule (W-4 change, overdue item, run). A key resolves 2 to 3 periods after it leaves the hold;
+//   e-mail and SMS receivers then get a Resolved notice (the Teams and escalation Logic Apps skip it).
+// - holdMinutes 120 (240 for the hourly rules): longer than the escalation wait (15) plus a period plus
+//   the lag, so a key never resolves before the backup page (the escalation cancels on Resolved).
+// - At most keyCap keys per run: Azure evaluates at most 300 alerts per run of a stateful rule and
+//   keeps at most 5,000 fired (what happens beyond is not documented). The keys past keyCap, oldest
+//   first, share one overflow key per period of first_seen, so they still alert, and an item that
+//   arrives while an older overflow key is fired gets a new overflow key and alerts within a period.
+// 3.3.0 (M29) looked back the period plus 5 minutes with stateless rules: a row in that overlap paged
+// twice (W-4 after setup core, every live run) and a run more than 5 minutes late lost rows.
 var freq = 'PT${evaluationFrequencyMinutes}M'
-var overlapMinutes = 5
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
+var lagMinutes = 5
+var holdMinutes = 120
+var holdHourlyMinutes = 240
+var keyCap = 250
+var fresh = 'ingestion_time() > ago(${holdMinutes}m) and bin(ingestion_time(), ${evaluationFrequencyMinutes}m) + ${evaluationFrequencyMinutes}m <= ago(${lagMinutes}m) | extend Slot = tostring(bin(ingestion_time(), ${evaluationFrequencyMinutes}m))'
+var firstSeenHeld = 'first_seen > ago(${holdMinutes}m) and first_seen <= ago(${lagMinutes}m)'
+var capKeys = '| order by first_seen asc | extend n = row_number() | extend Key = iff(n <= ${keyCap}, Key, strcat("more than ${keyCap} items, first seen from ", tostring(bin(first_seen, ${evaluationFrequencyMinutes}m)), ", see the query results")) | project-away n'
+var capKeysHourly = '| order by first_seen asc | extend n = row_number() | extend Key = iff(n <= ${keyCap}, Key, strcat("more than ${keyCap} items, first seen from ", tostring(bin(first_seen, 60m)), ", see the query results")) | project-away n'
 
 // Overdue items carry a due date and a stable dedup_key and are sent again as a fresh snapshot row
 // while open. The rule looks at the latest row per item, keeps it only when it is still Open and past
-// due, and alerts when the first row that was already past due when written arrived in the last hour:
-// one alert per item when it becomes overdue, none on the following snapshots.
-var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
+// due, and returns the item (Key: repo and dedup_key) while the first row that was already past due
+// when written arrived in the hold: one alert per item when it becomes overdue, none on the following
+// snapshots (first_seen never moves while that row is in the 2-day window).
+var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_seen = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_seen > ago(${holdHourlyMinutes}m) and first_seen <= ago(${lagMinutes}m) | extend Key = strcat(repo, " ", dedup_key)'
 
 var completed = '("PASS", "FAIL", "BASELINE")'
 var expectedList = string(expectedRepos)
@@ -142,10 +166,10 @@ var rules = [
     display: 'Security harness: actively exploited vulnerability in something we run (W-6, page)'
     severity: 0
     query: '${tableName} | where ${fresh} | where RecordType == "alert" and route == "page" and status == "FAIL" and state == "Open"'
-    window: 'PT2H'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }
@@ -201,11 +225,11 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
-    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${holdHourlyMinutes}m) and first_seen <= ago(${lagMinutes}m) | extend Key = strcat(repo, " run ", run_id) ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Key'
     enabled: missedRunRulesEnabled
     deploy: true
   }
@@ -215,11 +239,11 @@ var rules = [
     item: 'verdict'
     display: 'Security harness: main branch verdict failed (deploys held)'
     severity: 2
-    query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and (isempty(event) or event == "push") and overall in ("FAIL", "ERROR", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and (isempty(event) or event == "push") and overall in ("FAIL", "ERROR", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id, Slot'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }
@@ -231,11 +255,11 @@ var rules = [
     item: 'finding'
     display: 'Security harness: critical or high finding opened, or a scheduled check in ERROR (notify)'
     severity: 1
-    query: '${tableName} | where ${fresh} | where RecordType == "alert" and ((severity in ("critical", "high") and status == "FAIL") or status == "ERROR") and state == "Open" and route == "teams" and workflow != "pr-gate" | project TimeGenerated, repo, workflow, check_id, status, severity, advisory_id, component_id, alert_title, run_url'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "alert" and ((severity in ("critical", "high") and status == "FAIL") or status == "ERROR") and state == "Open" and route == "teams" and workflow != "pr-gate" | project TimeGenerated, Slot, repo, workflow, check_id, status, severity, advisory_id, component_id, alert_title, run_url'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: securityRulesEnabled
   }
@@ -244,11 +268,11 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: security item past its due date (notify)'
     severity: 2
-    query: '${overdueBase} | where isnull(kev) or kev == false'
+    query: '${overdueBase} | where isnull(kev) or kev == false ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Key'
     enabled: true
     deploy: securityRulesEnabled
   }
@@ -257,11 +281,11 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: actively exploited vulnerability past its due date (page)'
     severity: 0
-    query: '${overdueBase} | where kev == true'
+    query: '${overdueBase} | where kev == true ${capKeysHourly}'
     window: 'P2D'
     frequency: 'PT1H'
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Key'
     enabled: true
     deploy: securityRulesEnabled
   }
@@ -272,13 +296,17 @@ var rules = [
     // says so first. 3.4.0 (group V): a Tags API write logs Microsoft.Resources/tags/write and also the
     // resource's own write (with that authorization action); a tag-only change is not a blinding
     // change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
+    // 4.0.0-beta.5: keyed by the CorrelationId (the row's own _ItemId when it has none), the operation,
+    // the caller and the target: for a delete (or a Logic App disable) the resource, so every delete
+    // pages; for a write the resource type, so one deploy of many rules of one type pages once and
+    // another type in the same change pages on its own (a reused correlation id cannot hide a later
+    // change). The alert lists each resource with its row count (Resources, up to 50).
     suffix: 'w4-monitoring-changed'
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
     severity: 0
-    query: replace('''
+    query: replace(replace('''
 AzureActivity
-| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
     "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/DELETE",
@@ -294,12 +322,19 @@ AzureActivity
     "MICROSOFT.INSIGHTS/WEBTESTS/WRITE", "MICROSOFT.INSIGHTS/WEBTESTS/DELETE",
     "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
 | where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"
-| project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
-''', '__FRESH__', fresh)
-    window: 'PT2H'
+| extend Change = coalesce(CorrelationId, _ItemId), Operation = toupper(OperationNameValue)
+| extend Target = iff(Operation endswith "/DELETE" or Operation endswith "/DISABLE/ACTION", _ResourceId, extract("^(.*)/[^/]+$", 1, Operation))
+| summarize fs = min(ingestion_time()), arg_min(TimeGenerated, CallerIpAddress), n = count() by Change, Operation, Caller, Target, _ResourceId
+| summarize first_seen = min(fs), arg_min(TimeGenerated, CallerIpAddress), Resources = make_bag(bag_pack(_ResourceId, n), 50), Rows = sum(n) by Change, Operation, Caller, Target
+| where __HELD__
+| extend Key = strcat(Operation, " by ", Caller, " on ", Target, " (", Change, ")")
+__CAP__
+| project TimeGenerated, Key, Operation, Target, Resources, Rows, Caller, CallerIpAddress, CorrelationId = Change, first_seen
+''', '__HELD__', firstSeenHeld), '__CAP__', capKeys)
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Key'
     enabled: true
     deploy: activityRulesEnabled
   }
@@ -337,11 +372,11 @@ AzureActivity
     item: 'SI-1'
     display: 'Security harness: self-improvement guard refused an agent change (protected path, weakened check, patch refused)'
     severity: 1
-    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and reason in (${siGuardReasons}) | project TimeGenerated, repo, run_id, issue_number, pr_number, stage, outcome, reason, check_id, actor'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and reason in (${siGuardReasons}) | project TimeGenerated, Slot, repo, run_id, issue_number, pr_number, stage, outcome, reason, check_id, actor'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }
@@ -353,11 +388,11 @@ AzureActivity
     item: 'SI-2'
     display: 'Security harness: self-improvement misuse (go-ahead not allowed, merge by a harness identity, activity while off)'
     severity: 1
-    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and (stage == "misuse" or reason in (${siMisuseReasons})) | project TimeGenerated, repo, run_id, issue_number, pr_number, stage, outcome, reason, actor'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and (stage == "misuse" or reason in (${siMisuseReasons})) | project TimeGenerated, Slot, repo, run_id, issue_number, pr_number, stage, outcome, reason, actor'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }
@@ -368,11 +403,11 @@ AzureActivity
     item: 'SI-3'
     display: 'Security harness: self-improvement limit reached (a task stopped or an issue waits)'
     severity: 2
-    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and ((stage == "stop" and reason in (${siCapStops})) or (outcome == "waiting" and reason in (${siCapWaits}))) | project TimeGenerated, repo, run_id, issue_number, stage, outcome, reason'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "self_improve_event" and ((stage == "stop" and reason in (${siCapStops})) or (outcome == "waiting" and reason in (${siCapWaits}))) | project TimeGenerated, Slot, repo, run_id, issue_number, stage, outcome, reason'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }
@@ -398,7 +433,7 @@ AzureActivity
     item: 'SI-4'
     display: 'Security harness: self-improvement is on and has not completed its weekly run for 8 days'
     severity: 2
-    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, switch_state, last_run) by repo = tolower(repo) | where switch_state == "on" | extend last = todatetime(last_run) | where isnull(last) or last < now() - ${siRunMaxDays}d | project repo, last_run | extend TimeGenerated = now()'
+    query: '${tableName} | where TimeGenerated > ago(2d) and RecordType == "self_improve_status" and isnotempty(repo) | summarize arg_max(TimeGenerated, switch_state, last_run) by repo = tolower(repo) | where switch_state == "on" | extend last_run_at = todatetime(last_run) | where isnull(last_run_at) or last_run_at < now() - ${siRunMaxDays}d | project repo, last_run | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -414,11 +449,11 @@ AzureActivity
     item: 'SI-5'
     display: 'Security harness: a scheduled drill passed the gate (not blocked)'
     severity: 1
-    query: '${tableName} | where ${fresh} | where RecordType == "alert" and source == "drill" and status == "FAIL" and severity == "high" | project TimeGenerated, repo, run_id, check_id, component_id, alert_title, summary, run_url'
-    window: 'PT2H'
+    query: '${tableName} | where ${fresh} | where RecordType == "alert" and source == "drill" and status == "FAIL" and severity == "high" | project TimeGenerated, Slot, repo, run_id, check_id, component_id, alert_title, summary, run_url'
+    window: 'PT3H'
     frequency: freq
-    stateful: false
-    dimension: ''
+    stateful: true
+    dimension: 'Slot'
     enabled: true
     deploy: true
   }

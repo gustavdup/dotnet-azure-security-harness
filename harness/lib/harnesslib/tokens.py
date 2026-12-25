@@ -21,7 +21,7 @@ that says what to do, never a bare exception name, and never the token or the re
 """
 from __future__ import annotations
 
-SECRET_NAMES = ("ESTATE_READER_TOKEN", "BASELINE_TOKEN")
+READER_NAMES = ("ESTATE_READER_TOKEN", "BASELINE_TOKEN")
 JOB_TOKEN = "the job token"
 ORDER = {
     "EST-07": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
@@ -51,7 +51,7 @@ def header_safe(token: str) -> bool:
 def pick(env, check: str, job_token_var: str = "GH_API_TOKEN") -> tuple[str, str]:
     """(name, cleaned token) for a check: the first secret in its order that is set, else the job
     token from `job_token_var` (or GITHUB_TOKEN). name is the secret name or JOB_TOKEN."""
-    for name in ORDER.get(check, SECRET_NAMES):
+    for name in ORDER.get(check, READER_NAMES):
         tok = clean(env.get(name))
         if tok:
             return name, tok

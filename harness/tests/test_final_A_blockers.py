@@ -34,13 +34,13 @@ def _breaks(ch: str) -> bool:
 # terminal or the runner treats as control or space, and a sample of ordinary ones.
 SPLITTERS = [chr(c) for c in range(0x110000) if _breaks(chr(c))]
 SPECIAL = sorted(set(SPLITTERS) | {chr(c) for c in range(0x20)} | {chr(c) for c in range(0x7f, 0xa0)}
-                 | {" ", " ", "\ud800", "\udfff"} | {chr(c) for c in range(0x110000) if chr(c).isspace()})
+                 | {"\u2028", "\u2029", "\ud800", "\udfff"} | {chr(c) for c in range(0x110000) if chr(c).isspace()})
 
 
 def test_the_splitters_are_the_known_set():
     """If Python ever adds a line break character, the property test below covers it; this only
     makes sure the run-time list is not empty or wrong."""
-    assert {"\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "} == set(SPLITTERS)
+    assert {"\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"} == set(SPLITTERS)
 
 
 @pytest.mark.parametrize("ch", SPECIAL, ids=lambda c: f"U+{ord(c):04X}")
@@ -56,7 +56,7 @@ def test_no_character_in_a_value_turns_a_fail_into_a_pass(tmp_path, ch):
     assert len(text.splitlines()) == len(R.KEY_ORDER)
 
 
-@pytest.mark.parametrize("ch", ["\x85", " ", "\r", "\x0b"])
+@pytest.mark.parametrize("ch", ["\x85", "\u2028", "\r", "\x0b"])
 def test_every_written_field_stays_on_one_line(tmp_path, ch):
     r = R.finish(tmp_path, "PR-02-HX", "FAIL", f"new{ch}findings", passed=0, total=1, detail=f"a{ch}b",
                  rule=f"r{ch}STATUS=PASS")
@@ -73,8 +73,8 @@ def test_a_repeated_key_is_refused():
 
 
 def test_lines_end_at_newline_only():
-    r = R.parse("CHECK_ID=X\r\nSTATUS=FAIL\r\nDETAIL=a\x85STATUS=PASS PASSED=1\n")
-    assert (r.status, r.passed, r.detail) == ("FAIL", 0, "a\x85STATUS=PASS PASSED=1")
+    r = R.parse("CHECK_ID=X\r\nSTATUS=FAIL\r\nDETAIL=a\x85STATUS=PASS\u2028PASSED=1\n")
+    assert (r.status, r.passed, r.detail) == ("FAIL", 0, "a\x85STATUS=PASS\u2028PASSED=1")
 
 
 def test_read_dir_and_read_owned_refuse_a_file_with_a_repeated_status(tmp_path):
@@ -130,7 +130,7 @@ def _repo(tmp_path: Path, app_yml: dict) -> Path:
 
 
 @pytest.mark.parametrize("key", APP_KEYS)
-@pytest.mark.parametrize("ch", ["\n", "\r", "\x85", " ", " ", "\x1b", "\x00", "\x9b"],
+@pytest.mark.parametrize("ch", ["\n", "\r", "\x85", "\u2028", "\u2029", "\x1b", "\x00", "\x9b"],
                          ids=lambda c: f"U+{ord(c):04X}")
 def test_app_values_with_a_line_break_or_control_are_refused(tmp_path, monkeypatch, key, ch):
     monkeypatch.delenv("HARNESS_SETTINGS_DIR", raising=False)
@@ -208,8 +208,8 @@ def test_setup_job_writes_the_app_lines_then_the_harness_variables_last(tmp_path
     GOOD_APP + "PYTHONPATH=/home/runner/work/app/app/tools/x\n",               # a fifth line
     GOOD_APP.replace("APP_INFRA_DIR=none", "BASH_ENV=/tmp/x.sh"),            # a foreign name
     GOOD_APP.replace("global.json", "global.json\x85PYTHONPATH=/x"),          # U+0085
-    GOOD_APP.replace("global.json", "global.json BASH_ENV=/x"),          # U+2028
-    GOOD_APP.replace("global.json", "global.json x"),                    # U+2029
+    GOOD_APP.replace("global.json", "global.json\u2028BASH_ENV=/x"),          # U+2028
+    GOOD_APP.replace("global.json", "global.json\u2029x"),                    # U+2029
     GOOD_APP.replace("global.json", "global.json\rPYTHONPATH=/x"),            # CR
     GOOD_APP.replace("global.json", "g\x1b[31m"),                             # ESC
     GOOD_APP.replace("APP_SOLUTION=App.sln", "APP_ROOT=src"),                 # a name twice

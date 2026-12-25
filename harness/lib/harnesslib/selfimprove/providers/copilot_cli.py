@@ -40,8 +40,16 @@ CODE_DENY = ("shell(git push:*)", "shell(git remote:*)", "shell(git config:*)", 
              "shell(gh:*)", "shell(ssh:*)", "shell(scp:*)", "shell(nc:*)")
 
 
+# The Copilot API hosts (harness/config/egress.yml lists the same; a test keeps them equal). The Copilot CLI
+# also needs api.github.com, which the agent container never reaches, so beta.5 refuses this provider for the
+# AI roles (si-roles, si-code, si-review): egress.REFUSED, in self-improve switch and in doctor below. The
+# cloud agent engine (copilotapi.py) runs on GitHub, not in the container, and is not refused by this rule.
+ENDPOINTS = ("api.githubcopilot.com", "api.individual.githubcopilot.com", "api.business.githubcopilot.com")
+
+
 class CopilotCli(Provider):
     name = "copilot"
+    endpoints = ENDPOINTS
     credentials = (names.SECRET_COPILOT_TOKEN,)   # or none: the job token in an organization's repo
     binary = "copilot"
     # The CLI has no path-scoped read denial: roles.py keeps never_send files out of the checkout.
@@ -110,7 +118,7 @@ class CopilotCli(Provider):
         home = _cli.scratch_dir("si-copilot-home-")
         (home / "settings.json").write_text(json.dumps(self.settings_json(spec), indent=1) + "\n")
         cwd = call.workdir if call.tools != "none" and call.workdir else str(_cli.scratch_dir("si-role-"))
-        answer = self.cli.run(argv, prompt, self.child_env(str(home)), cwd, call.timeout_s).strip()
+        answer = self.cli.run(argv, prompt, self.child_env(str(home)), cwd, call.timeout_s, tools=call.tools).strip()
         if call.output_schema is not None:
             answer = _strip_fence(answer)
         text, value = parse_output(call, answer)
@@ -119,10 +127,13 @@ class CopilotCli(Provider):
 
     def doctor(self, spec: RoleSpec, env: dict, live: bool = False) -> list:
         problems = []
+        if spec.engine != "cloud-agent":
+            from ..egress import REFUSED
+            problems.append(f"{self.name}: {REFUSED['copilot']}")
         if not _cli.first(env, names.SECRET_COPILOT_TOKEN, "COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"):
             problems.append(f"{self.name}: no credential: in an organization's repo give the job "
                             f"copilot-requests: write; otherwise set the secret {names.SECRET_COPILOT_TOKEN}")
-        can_call = not problems and spec.engine != "cloud-agent"
+        can_call = False   # refused under the agent container (beta.5); the cloud agent has no live test
         if spec.engine == "cloud-agent" and spec.effort:
             problems.append(f"{self.name}: effort {spec.effort} not honoured: Copilot cloud agent has no effort setting "
                             "(closest option: engine runner, or a stronger or lighter model)")

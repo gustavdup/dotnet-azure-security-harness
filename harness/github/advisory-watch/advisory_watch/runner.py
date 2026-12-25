@@ -174,9 +174,28 @@ def _retire_reason(t: dict, comp: Component | None, scope: str) -> str | None:
         return f"{comp.id} is a repo component, tracked by {REPO_WATCH}"
     if t.get("kev"):
         return None
-    if comp.managed_by == "vendor" and t.get("customer_action") is not True:
+    # Only a vendor "No" retires an item (4.0.0-beta.5, SI-off D3). An unknown answer (an item from
+    # before 3.3.1 that no run has read since, because MSRC could not be read or the document left the
+    # lookback, or an advisory with no Customer Action Required note) keeps it open: see
+    # _unknown_action_note.
+    if comp.managed_by == "vendor" and t.get("customer_action") is False:
         return f"{comp.id} is run and patched by the vendor (managed_by: vendor) and the advisory asks no customer action"
     return None
+
+
+def _unknown_action_note(t: dict, comp: Component | None, feeds: dict) -> str:
+    """Why a vendor-managed item is still open: its customer action is not known (SI-off D3)."""
+    if comp is None or comp.managed_by != "vendor" or t.get("kev") or isinstance(t.get("customer_action"), bool):
+        return ""
+    feed = t.get("feed") or "the vendor"
+    if (feeds.get(feed) or {}).get("status") == "ERROR":
+        why = f"the {feed} feed could not be read in this run (ERROR), so"
+    elif "customer_action" in t:
+        why = "the advisory does not say whether customer action is required, so"
+    else:
+        why = "no run has read the advisory's Customer Action Required answer yet, so"
+    return (f" {comp.id} is vendor-managed, but {why} the item stays open rather than being closed as "
+            "\"no customer action\"; it closes when the vendor says No, or with a decision in advisory-decisions.yml.")
 
 
 def _scope_note(scope: str, skipped: list[str]) -> None:
@@ -298,8 +317,10 @@ def run(
                             "customer_action": m.advisory.customer_action,
                             "first_seen": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                             "due": due.isoformat().replace("+00:00", "Z")}
-        if key in tracked and "customer_action" not in tracked[key]:
-            tracked[key]["customer_action"] = m.advisory.customer_action   # items from before 3.3.1 (K2)
+        if key in tracked and tracked[key].get("customer_action") is None:
+            # Items from before 3.3.1 (K2) have no answer; one stored as None (not stated) takes the
+            # vendor's answer once it gives one, so the item can close on a later "No" (SI-off D3).
+            tracked[key]["customer_action"] = m.advisory.customer_action
         upgrade = False
         if state.is_seen(feed_id, key):
             if LEVEL_RANK[level] <= LEVEL_RANK[prev]:
@@ -570,7 +591,8 @@ def run(
         item = {**t, "dedup_key": key, "state": "Resolved" if dec else "Open",
                 "summary": (f"Decided {dec['decision']} by {dec['owner']} (approved by {dec['approved_by']}) on {dec['date']}, "
                             f"until {dec['expires']}." if dec
-                            else f"{lead}No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
+                            else f"{lead}No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}."
+                            + _unknown_action_note(t, by_comp.get(t.get("component_id")), summary["feeds"]))}
         items.append(item)
     for item in items:
         if item["state"] == "Resolved" and item["dedup_key"] in tracked:

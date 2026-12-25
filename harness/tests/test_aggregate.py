@@ -8,7 +8,7 @@ from harnesslib import result as R
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-07-BASICAUTH", "PR-07-DOCKER", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK",
           "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
 NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF", "AW-HEARTBEAT", "HX-VERSIONS",
                     "HX-COVERAGE"]   # 4.0.0
@@ -27,6 +27,16 @@ def _baselines(config_dir):
         (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
         (root / b["file"]).write_text("{}")
     return root
+
+
+def _fresh_baselines(config_dir, today):
+    """FIX10-1: give the copy's dated baselines an expiry 30 days after `today`, so a test that judges the
+    copy with the real clock never depends on the day the suite runs."""
+    import re
+    from datetime import timedelta
+    f = config_dir / "rollout.yml"
+    f.write_text(re.sub(r"(?m)^(\s+expires:\s*)\d{4}-\d{2}-\d{2}", lambda m: m.group(1) + (today + timedelta(days=30)).isoformat(),
+                        f.read_text()))
 
 
 def run(tmp_path, config_dir, workflow="pr-gate", event="pull_request", tiers=None, now=NOW):
@@ -49,12 +59,12 @@ def test_missing_result_blocks(tmp_path, config_dir):
 
 def test_harness_repo_run_without_the_selftest_job_blocks(tmp_path, config_dir):
     # 3.2.0: the selftest job runs only when gate.yml passes selftest: true. A change that drops it
-    # leaves HX-SELFTEST and HX-ACTIONLINT missing in the harness repo's run, which blocks.
-    _all_pass(tmp_path / "res", [i for i in PR_IDS if i not in ("HX-SELFTEST", "HX-ACTIONLINT")])
+    # leaves HX-SELFTEST, HX-ACTIONLINT and HX-SHELLCHECK missing in the harness repo's run, which blocks.
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i not in ("HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK")])
     v = run(tmp_path, config_dir, tiers={"central": True})
     assert v.exit_code == 1
     assert {r.check_id: r.reason for r in v.rows if r.outcome == "BLOCK"} == {
-        "HX-SELFTEST": "missing_result", "HX-ACTIONLINT": "missing_result"}
+        "HX-SELFTEST": "missing_result", "HX-ACTIONLINT": "missing_result", "HX-SHELLCHECK": "missing_result"}
     # A product repo's run does not expect them.
     v = run(tmp_path, config_dir, tiers={"central": False})
     assert v.exit_code == 0, [r for r in v.rows if r.outcome != "PASS"]
@@ -306,6 +316,8 @@ def test_a_digest_value_cannot_re_key_regroup_or_replace_seals(tmp_path, config_
     jobs = sorted({owners[c] for c in PR_IDS})
     digs = [f"{j}={R.results_digest(res / f'harness-results-{j}')}" for j in jobs if j != "build-test"] + [f"build-test={good}"]
     import json
+    from datetime import date
+    _fresh_baselines(config_dir, date.today())   # M.main judges with the real clock
     old = (M.SETTINGS, M.CENTRAL, M.REPO)
     M.SETTINGS, M.CENTRAL, M.REPO = config_dir, config_dir, root
     try:

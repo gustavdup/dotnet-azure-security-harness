@@ -275,6 +275,19 @@ tools:
       p/terraform:        { languages: [], ecosystems: [], infrastructure: [terraform], pipelines: [] }
       p/typescript:       { languages: [typescript], ecosystems: [], infrastructure: [], pipelines: [] }
 
+  # ShellCheck: shell scripts, every file it is given. Also its run through the harness's own command
+  # (python -m harnesslib shellcheck, HX-SHELLCHECK), which passes it every shell file of the repo.
+  shellcheck:
+    kind: code-scanning
+    match: { run: '(?:\S*/)?shellcheck(?:\s|$)|python3?\s+-m\s+harnesslib(?:\.fullscan\s+cmd)?\s+shellcheck(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [shell], ecosystems: [], infrastructure: [], pipelines: [] }
+
   checkov:
     kind: infrastructure
     match: { run: '(?:\S*/)?checkov(?:\s|$)' }
@@ -296,6 +309,17 @@ tools:
       helm:                { languages: [], ecosystems: [], infrastructure: [helm], pipelines: [] }
       kubernetes:          { languages: [], ecosystems: [], infrastructure: [kubernetes], pipelines: [] }
       terraform:           { languages: [], ecosystems: [], infrastructure: [terraform], pipelines: [] }
+
+  container-scan:
+    kind: infrastructure
+    match: { run: 'python3?\s+-m\s+harnesslib(?:\.fullscan\s+cmd)?\s+container-scan(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [], infrastructure: [docker-compose, dockerfile], pipelines: [] }
 
   trivy-config:
     kind: infrastructure

@@ -11,7 +11,8 @@
 # that is not Dependabot's own (fix-330 M5): the `disarm` job turns auto-merge off for every event a
 # person causes on a Dependabot pull request (a push, an "Update branch"), and `merge` refuses while
 # such a commit is on the branch and turns auto-merge off when it refuses (also when a step before the
-# decision failed). Auto-merge is armed with --match-head-commit, so it never merges a head it did not
+# decision failed). 4.0.0-beta.5 (MF2): a pull request that changes any .github/workflows/ file (a
+# workflow pin) is never auto-merged: a person reviews it. Auto-merge is armed with --match-head-commit, so it never merges a head it did not
 # judge, and `disarm-when-off` turns it off when updates.yml says off or cannot be read (3.3.1).
 # Dependabot pull requests are grouped
 # (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
@@ -204,8 +205,27 @@ jobs:
         run: |
           python -m harnesslib automerge --author "$AUTHOR" --ecosystem "$ECOSYSTEM" --directory "$DIRECTORY" \
             --update-type "$UPDATE_TYPE" --dependency-group "$GROUP" --base "$BASE" --pr "$NUMBER" >> "$GITHUB_OUTPUT"
+      - name: No workflow change (a workflow pin needs a person, the Integrity lock)
+        id: workflows
+        # 4.0.0-beta.5 (MF2): a pull request that changes any .github/workflows/ file is never
+        # auto-merged; a person reviews it (in the harness repo, and adds harness-integrity-change).
+        # The list comes from the API; a list that cannot be read is a refusal (ok stays unset).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # Both names of a renamed file (review of #330, S11); `.github/actions/` waits on the lock too.
+          files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          if grep -qE '^\.github/(workflows|actions)/|^(harness)/requirements[^/]*\.txt$' <<< "$files"; then
+            echo "::notice title=Dependabot auto-merge::a workflow, action or harness requirements pin needs a person: the Integrity lock"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: gh pr merge --auto --squash
-        if: steps.decide.outputs.allow == 'true'
+        if: steps.decide.outputs.allow == 'true' && steps.workflows.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -215,7 +235,7 @@ jobs:
       - name: Turn auto-merge off when not allowed
         # always(): also when an earlier step failed before decide wrote allow (an image pull, the
         # setup, an exception), so a merge armed for an older head never stays armed (3.3.1, R2-331-6).
-        if: always() && steps.decide.outputs.allow != 'true'
+        if: always() && (steps.decide.outputs.allow != 'true' || steps.workflows.outputs.ok != 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}

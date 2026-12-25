@@ -18,19 +18,18 @@ QUESTIONS = json.loads((ROOT / "harness/azure/setup-questions.json").read_text()
 
 # --------------------------------------------------------------------------- M29: overlap between runs
 
-def test_every_freshness_cutoff_is_longer_than_the_rule_period():
-    """A rule that keeps only rows ingested since its previous run looks back its period plus an
-    overlap, never exactly one period (a row between two runs would be in neither)."""
+def test_every_event_rule_holds_its_rows_and_dedupes_by_state():
+    """4.0.0-beta.5 (replaces 3.3.0 M29's period plus 5 minutes, which paged twice for a row in the
+    overlap and lost rows when a run was more than 5 minutes late): event rules read the last
+    holdMinutes of ingestion time and are stateful with a key, so every run overlaps and a key fires once.
+    The full check per rule is test_400_alerts_fix.py."""
     for f in RULE_FILES:
         text = f.read_text()
-        overlap = int(re.search(r"var overlapMinutes = (\d+)", text).group(1))
-        assert overlap >= 2
-        assert "var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'" in text
-        assert "ingestion_time() > ago(${evaluationFrequencyMinutes}m)" not in text
+        assert int(re.search(r"var lagMinutes = (\d+)", text).group(1)) >= 2
+        assert int(re.search(r"var holdMinutes = (\d+)", text).group(1)) >= 120
+        assert "overlapMinutes" not in text
     text = GITHUB.read_text()
-    # The hourly rules that alert once per item or run: their "first seen" cutoff is 60 + overlap.
-    assert "first_overdue > ago(${60 + overlapMinutes}m)" in text
-    assert "first_seen > ago(${60 + overlapMinutes}m)" in text
+    assert "first_seen > ago(${holdHourlyMinutes}m) and first_seen <= ago(${lagMinutes}m)" in text   # overdue, verdict missing
     assert not re.search(r"first_\w+ > ago\(1h\)", text)
     for f in RULE_FILES:
         assert not re.search(r"ingestion_time\(\) > ago\(\d+m\)", f.read_text())   # no hard-coded window

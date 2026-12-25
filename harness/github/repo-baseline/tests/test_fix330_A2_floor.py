@@ -56,7 +56,8 @@ class LastPushFloorTests(unittest.TestCase):
         cfg = base_cfg()
 
         def m(r):
-            rs = r[f"{B}/rulesets/1"].data
+            # 4.0.0-beta.5 (B5E): last-push approval lives in the review ruleset (4).
+            rs = r[f"{B}/rulesets/4"].data
             for rule in rs["rules"]:
                 if rule["type"] == "pull_request":
                     rule["parameters"]["require_last_push_approval"] = False

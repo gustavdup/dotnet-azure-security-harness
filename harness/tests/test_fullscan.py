@@ -48,7 +48,7 @@ REFS = {C1: (["main", "release/1"], ["v1.0"]), C2: (["main"], []), C3: (["featur
 
 
 def _groups(baseline=None):
-    return F.group_secrets(HISTORY, HEAD, baseline=baseline, ref_lookup=lambda c: REFS.get(c, ([], [])))
+    return F.group_findings(HISTORY, HEAD, baseline=baseline, ref_lookup=lambda c: REFS.get(c, ([], [])))
 
 
 # --------------------------------------------------------------------------- secrets in history
@@ -87,7 +87,7 @@ def test_the_history_baseline_hides_reviewed_old_secrets_but_never_one_still_in_
 
 
 def test_a_secret_only_in_the_current_tree_is_reported(tmp_path):
-    data = F.group_secrets([], HEAD, ref_lookup=lambda c: ([], []))
+    data = F.group_findings([], HEAD, ref_lookup=lambda c: ([], []))
     (g,) = data["groups"]
     assert g["in_head"] and g["first_commit"] == "" and g["id"].startswith("HEAD:appsettings.Production.json:")
 
@@ -97,12 +97,17 @@ def test_secrets_command_reads_reports_and_writes_no_value(tmp_path):
     (tmp_path / "d.json").write_text(json.dumps(HEAD))
     subprocess.run(["git", "init", "-q", str(tmp_path / "r")], check=True)
     out = tmp_path / "secrets.json"
+    # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required (no manifest: not scanned, exit 3).
     assert F.main(["secrets", "--history", str(tmp_path / "h.json"), "--head", str(tmp_path / "d.json"),
+                   "--repo", str(tmp_path / "r"), "--out", str(out)]) == 3
+    prep = tmp_path / "prep.json"
+    prep.write_text(json.dumps({"version": 1, "attributes_neutralised": True, "encoded": {}, "blocking_unreadable": []}))
+    assert F.main(["secrets", "--prep", str(prep), "--history", str(tmp_path / "h.json"), "--head", str(tmp_path / "d.json"),
                    "--repo", str(tmp_path / "r"), "--out", str(out)]) == 0
     data = json.loads(out.read_text())
     assert len(data["groups"]) == 2 and V1 not in out.read_text() and V2 not in out.read_text()
     (tmp_path / "bad.json").write_text("{not json")
-    assert F.main(["secrets", "--history", str(tmp_path / "bad.json"), "--out", str(out)]) == 3
+    assert F.main(["secrets", "--prep", str(prep), "--history", str(tmp_path / "bad.json"), "--out", str(out)]) == 3
     assert "error" in json.loads(out.read_text())
 
 
@@ -123,7 +128,8 @@ def test_history_baseline_command_merges(tmp_path):
 def _scan_dirs(tmp_path: Path, infra: str = ""):
     res, fnd, raw = tmp_path / "results", tmp_path / "findings", tmp_path / "raw"
     for c in F.EXPECTED:
-        result.start(res, c)
+        if c not in F.CENTRAL_ONLY:          # a product repo's scan: the harness repo's own checks do not run
+            result.start(res, c)
     result.finish(res, "PR-02", "FAIL", "new_findings", 0, 1, new_findings=2, backlog_findings=1)
     result.write_findings(fnd, "PR-02", [
         {"file": "src/A.cs", "line": 10, "rule": "csharp-weak-hash", "message": "csharp-weak-hash"},
@@ -137,7 +143,7 @@ def _scan_dirs(tmp_path: Path, infra: str = ""):
                                           "version": "4.8.5", "severity": "High", "advisory": "https://github.com/advisories/GHSA-x",
                                           "message": "NU1903 System.Data.SqlClient 4.8.5"}])
     result.finish(res, "PR-06-SEC", "FAIL", "no_security_tests_found", 0, 1, new_findings=1, detail="no security test project")
-    for c in ("PR-01-MED", "PR-01-CA", "PR-04-KEYS", "PR-05", "WF-01", "HX-SUPPRESS", "PR-09", "PR-07-BASICAUTH"):
+    for c in ("PR-01-MED", "PR-01-CA", "PR-04-KEYS", "PR-05", "WF-01", "HX-SUPPRESS", "PR-09", "PR-07-BASICAUTH", "PR-07-DOCKER"):
         result.finish(res, c, "PASS", "ok", 1, 1)
     if infra:
         result.finish(res, "PR-07", "ERROR", infra, 0, 1, detail="checkov canary failed")
@@ -229,7 +235,7 @@ def test_missing_job_results_count_as_not_run(tmp_path):
     hints = F.Hints(ROOT / "harness" / "config" / "fix-hints.yml")
     rows, statuses = F.collect_findings(tmp_path / "none", tmp_path / "none", tmp_path / "none", hints, {}, {})
     assert rows == [] and all(s["status"] == "ERROR" for s in statuses.values())
-    assert F.headline({"groups": []}, [], list(statuses)).startswith(f"No secrets in history; no code findings; {len(F.EXPECTED)} scans could not run")
+    assert F.headline({"groups": []}, [], list(statuses)).startswith(f"No secrets in history; no code findings; {len(F.EXPECTED) - len(F.CENTRAL_ONLY)} scans could not run")
 
 
 def test_long_reports_stay_under_the_summary_limit(tmp_path):

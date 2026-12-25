@@ -370,7 +370,7 @@ def test_full_scan_secrets_without_a_value_are_separate_groups():
     from harnesslib import fullscan as FS
     a = {"RuleID": "r", "File": "a.cs", "StartLine": 1, "Commit": "c1", "Fingerprint": "c1:a.cs:r:1", "Date": "2026-01-01"}
     b = {"RuleID": "r", "File": "b.cs", "StartLine": 2, "Commit": "c2", "Fingerprint": "c2:b.cs:r:2", "Date": "2026-01-02"}
-    out = FS.group_secrets([a, b], [], None, baseline={"c1:a.cs:r:1"}, ref_lookup=lambda c: ([], []))
+    out = FS.group_findings([a, b], [], None, baseline={"c1:a.cs:r:1"}, ref_lookup=lambda c: ([], []))
     assert len(out["groups"]) == 1 and out["hidden_by_baseline"] == 1
 
 

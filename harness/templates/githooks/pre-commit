@@ -22,7 +22,7 @@ say() { printf '%s\n' "harness pre-commit: $*" >&2; }
 
 hint() {
   say "$1"
-  say "  install Gitleaks 8 (8.19 or later):"
+  say "  install Gitleaks 8 (8.25 or later):"
   say "    macOS:   brew install gitleaks"
   say "    Windows: winget install --id Gitleaks.Gitleaks"
   say "    Linux:   download a release binary from the gitleaks project on GitHub"
@@ -58,21 +58,22 @@ version=$(printf '%s\n' "$version_out" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9]
 if [ "$version_code" -ne 0 ] || [ -z "$version" ]; then
   loud "Gitleaks at $gitleaks_path does not run: 'gitleaks version' exited $version_code" \
        "and said: $(printf '%s' "$version_out" | tr '\n' ' ' | cut -c1-200)"
-  hint "Fix or reinstall Gitleaks (8.19 or later)."
+  hint "Fix or reinstall Gitleaks (8.25 or later)."
   exit 0
 fi
 major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}
 
-# `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command).
-if [ "$major" -lt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -lt 19 ]; }; then
-  loud "Gitleaks $version at $gitleaks_path is too old: the hook needs 8.19 or later (the 'git' command)."
+# `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command),
+# and the rules need 8.25 (4.0.0-beta.5): `[[allowlists]]`, and the vendored default rules' minVersion.
+if [ "$major" -lt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -lt 25 ]; }; then
+  loud "Gitleaks $version at $gitleaks_path is too old: the hook needs 8.25 or later (the 'git' command and the rules)."
   hint "Upgrade Gitleaks."
   exit 0
 fi
 if ! git_help=$("$gitleaks_bin" git --help 2>&1) \
    || ! printf '%s' "$git_help" | grep -q -- '--pre-commit' || ! printf '%s' "$git_help" | grep -q -- '--staged'; then
   loud "Gitleaks $version at $gitleaks_path does not offer 'git --pre-commit --staged', which this hook drives." \
-       "This version cannot be driven by the hook: tell the harness owner (8.19 to 8.30 are tested)."
+       "This version cannot be driven by the hook: tell the harness owner (8.25 to 8.30 are supported)."
   hint "Install a supported Gitleaks."
   exit 0
 fi
@@ -90,17 +91,50 @@ if [ -e .gitleaksignore ]; then
   say "  does not allow secret exceptions: the pull request gate fails HX-SUPPRESS on that file. Remove it."
 fi
 noignore=$(mktemp -d 2>/dev/null || mktemp -d -t harness-hook)
-trap 'rmdir "$noignore" 2>/dev/null' EXIT INT TERM
+binscan=$(mktemp -d "${TMPDIR:-/tmp}/harness-hook-bin.XXXXXX" 2>/dev/null || mktemp -d -t harness-hook-bin)
+trap 'rmdir "$noignore" 2>/dev/null; rm -rf "$binscan"' EXIT INT TERM
 
 "$gitleaks_bin" git --pre-commit --staged --config "$config" --redact --verbose --no-banner --no-color \
   --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn .
 code=$?
+
+# Staged files git shows as binary (a NUL byte, or a -diff or binary attribute in any .gitattributes)
+# are not read by the scan above. A file saved as UTF-16 or UTF-32 has a NUL next to every letter;
+# the gate scans a UTF-8 copy of it (4.0.0-beta.5). Here each such file is copied with its NUL bytes
+# removed (UTF-16 or UTF-32 letters then read as plain text) and Gitleaks scans the copies.
+if [ "$code" -eq 0 ]; then
+  tab=$(printf '\t')
+  nbin=0
+  mkdir "$binscan/files"
+  # -z: names exactly as they are (git quotes a name with a quote, tab or backslash otherwise). A
+  # name with a line break is skipped here; the gate still scans it.
+  git diff --cached -z --numstat --no-renames --diff-filter=ACMRT 2>/dev/null | tr '\000' '\n' > "$binscan/list"
+  while IFS= read -r line; do
+    case "$line" in "-${tab}-${tab}"*) ;; *) continue ;; esac
+    git cat-file -e ":${line#"-${tab}-${tab}"}" 2>/dev/null || continue
+    f=${line#"-${tab}-${tab}"}
+    mkdir -p "$binscan/files/$(dirname -- "$f")"
+    git cat-file -p ":$f" 2>/dev/null | LC_ALL=C tr -d '\000' > "$binscan/files/$f"
+    nbin=$((nbin + 1))
+  done < "$binscan/list"
+  if [ "$nbin" -gt 0 ]; then
+    say "also scanning $nbin staged file(s) git shows as binary (UTF-16, UTF-32, NUL bytes or a -diff attribute)"
+    "$gitleaks_bin" dir "$binscan/files" --config "$config" --redact --verbose --no-banner --no-color \
+      --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn
+    code=$?
+    [ "$code" -eq "$found_code" ] && binfound=1
+  fi
+fi
 
 if [ "$code" -eq 0 ]; then
   exit 0
 fi
 if [ "$code" -eq "$found_code" ]; then
   say "COMMIT BLOCKED: a secret is staged (file, line and rule above; the value is redacted)."
+  if [ "${binfound:-0}" = 1 ]; then
+    say "  It is in a file git shows as binary (the path above is a temporary copy; the file name is in it)."
+    say "  A key container file (.pfx, .p12, .snk with a private key, ...) counts too: the gate's PR-04 blocks it as well."
+  fi
   say "  Remove it from the staged file (git restore --staged <file>, then edit), and keep it in a secret"
   say "  store (Key Vault, user-secrets, a pipeline secret) instead. Nothing has left this machine yet,"
   say "  so there is nothing to rotate unless it was committed or pushed before."

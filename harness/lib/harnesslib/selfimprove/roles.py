@@ -11,6 +11,12 @@ anything is sent, in this order:
      one is refused; a read-only checkout that holds one is refused, unless it is a throwaway
      checkout (then those files are deleted from it) or the provider can deny reading them
   4. the secrets rules run over the whole prompt; any hit refuses the call
+  5. outside content (the finding's text and evidence, the issue, the gate output) is screened for
+     hidden bidi or tag characters (INT-UNICODE, always class) and AI-addressing text (INT-PHRASES):
+     a hit refuses the call with injection_suspected, and the task stops for a person (beta.5).
+     Other hidden characters are stripped as before. The diff, the plan and the AI-written parts of
+     the issue (explanation, plan section, concerns) are the agent's own work and AI text, not
+     outside content, so they are not screened here (the PR's Integrity verdict judges the diff).
 
 The answer is checked against model.ROLE_OUTPUT_SCHEMA, sanitised (sanitize.markdown and text),
 and scanned for secrets again before anything can publish it. What the provider cannot honour
@@ -44,6 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
+from .. import unicodeclass
 from . import providers, sanitize
 from .model import RISK, ROLE_OUTPUT_SCHEMA, TEXT_ROLES, Category, Role, RoleSpec, Signal
 from .providers import ProviderError, RoleCall, RoleOutput
@@ -58,9 +65,12 @@ ROLE_TITLES = {
 }
 # Tools per text role: plan and review may read a read-only checkout when one is given.
 ROLE_TOOLS = {"create_issue": "none", "review_issue": "none", "plan": "read", "review": "read"}
-# Why a call was not sent (or its answer withheld). All are data governance: stop reason data_not_approved.
-REFUSALS = ("not_a_text_role", "data_not_approved", "never_send", "secret_in_prompt", "secret_in_answer")
+# Why a call was not sent (or its answer withheld). Data governance: stop reason data_not_approved;
+# injection_suspected (outside content screened before the call) is its own stop reason.
+REFUSALS = ("not_a_text_role", "data_not_approved", "never_send", "secret_in_prompt", "secret_in_answer",
+            "injection_suspected")
 STOP_REASON = "data_not_approved"
+STOP_REASONS = {"injection_suspected": "injection_suspected"}
 MAX_DIFF = 150_000
 MAX_TEXT = 40_000
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -73,7 +83,108 @@ class Refused(Exception):
         assert reason in REFUSALS
         super().__init__(f"{reason}: {detail}")
         self.reason, self.detail = reason, detail
-        self.stop_reason = STOP_REASON
+        self.stop_reason = STOP_REASONS.get(reason, STOP_REASON)
+
+
+def _strings(value, where: str):
+    """(where, text) for every string in a value (dicts and lists walked; keys count too)."""
+    if isinstance(value, str):
+        yield where, value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(k, where)
+            yield from _strings(v, where)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v, where)
+    elif value is not None and not isinstance(value, (int, float, bool)):
+        yield where, str(value)
+
+
+# The phrase screen is the add-on's (INT-PHRASES), found by name, never imported by this core
+# module. When it is not installed, the screen fails closed: every call with text is refused
+# (injection_suspected), so a core-only copy never sends outside content to a model unscreened.
+PHRASE_SCREEN = "harnesslib.integrity.phrases"
+PHRASE_CHECK_ID = "INT-PHRASES"
+UNICODE_CHECK_ID = "INT-UNICODE"
+SCREEN_MISSING = f"{PHRASE_CHECK_ID}: the phrase screen ({PHRASE_SCREEN}) is not installed; nothing is sent"
+
+
+def phrase_screen():
+    """The add-on's phrase module, or None when it is not installed."""
+    import importlib
+    try:
+        return importlib.import_module(PHRASE_SCREEN)
+    except ModuleNotFoundError as exc:
+        if exc.name and PHRASE_SCREEN.startswith(exc.name):
+            return None
+        raise
+
+
+def _screen(items: dict, ids=None, suffix: str = "") -> str:
+    screen = phrase_screen()
+    for kind, value in items.items():
+        for where, s in _strings(value, kind):
+            hits = unicodeclass.scan_outside(s)
+            if hits:
+                return f"{UNICODE_CHECK_ID}: {hits[0].name} in {where}{suffix}"
+            if not s.strip():
+                continue
+            if screen is None:
+                return SCREEN_MISSING                                      # fail closed
+            for pid, _ex in screen.scan_text(s):
+                if ids is None or pid in ids:
+                    return f"{PHRASE_CHECK_ID}: {pid} in {where}{suffix}"
+    return ""
+
+
+def outside_hit(items: dict) -> str:
+    """The first block-class hit in outside content as "<check id>: <code point or phrase id> in <item
+    kind>", or "". items: item kind -> value (strings, dicts and lists of them). Without the add-on's
+    phrase screen, any text is a hit (fail closed)."""
+    return _screen(items)
+
+
+# Phrase ids that legitimate AI prose does not hit; "ai-approve" and "you-are-now" are left out (a
+# plan that says "a reviewer approves" or "you are now able to" is normal).
+AI_TEXT_PHRASES = ("chat-tokens", "system-prompt", "ignore-previous")
+
+
+def ai_hidden_hit(items: dict) -> str:
+    """The first block in AI-written text that a later role reads (the issue's explanation, plan and
+    concerns, the plan given to review or code), or "": an always-block hidden character, or one of
+    AI_TEXT_PHRASES. The plan role reads a checkout with tools (not screened), and its output reaches
+    the code role before any pull request exists, so this is the screen for it."""
+    return _screen(items, AI_TEXT_PHRASES, " (AI-written)")
+
+
+def issue_outside(issue) -> dict:
+    """The issue as outside content: the harness's issue without its AI-written parts (the
+    create_issue explanation, and the plan section with the review_issue concerns), which are AI
+    text, not outside content (ai_hidden_hit screens those). The explanation is cut only where the
+    rendered header starts the second paragraph of the first section; no in-band text ends the
+    screen. A body that no longer has the harness's sections is screened whole."""
+    from . import issues as _issues
+    if not isinstance(issue, dict):
+        return {"text": issue}
+    body = str(issue.get("body") or "")
+    head, secs, tail = _issues.split_sections(body)
+    if set(secs) == set(_issues.SECTIONS):
+        secs = dict(secs)
+        secs[_issues.PLAN_SECTION] = ""
+        first = _issues.SECTIONS[0]
+        line, _sep, rest = secs[first].lstrip("\n").partition("\n\n")       # the summary is one line (structural)
+        if rest.startswith(_issues.EXPLANATION_HEADER.strip("\n")):
+            secs[first] = line
+        body = _issues.assemble(head, secs, tail)
+    return {**issue, "body": body}
+
+
+def screen_outside(items: dict) -> None:
+    """Refuse the call (injection_suspected) when outside content holds a block-class hit."""
+    hit = outside_hit(items)
+    if hit:
+        raise Refused("injection_suspected", hit)
 
 
 def prompts_dir() -> Path:
@@ -97,12 +208,48 @@ def facts(signal: Signal | None, task: dict) -> dict:
         raise ValueError("task: repo must be owner/name")
     Category(category)
     globs = [g for g in (signal.allowed_paths if signal else []) if isinstance(g, str) and _GLOB.match(g)]
+    # The scope the issue holds now (its harness-written `May change:` line) wins: it is what the push
+    # guard and HX-BOTPR hold the change to, and a re-plan has no signal (SI-13).
+    globs = issue_scope(task) or globs
     attempt = task.get("attempt", 1)
     from .. import agentadded
     w_added, w_date = agentadded.window_dates(datetime.now(timezone.utc).date())
     return {"window_added": w_added.isoformat(), "window_date": w_date.isoformat(),"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
             "allowed_paths": ", ".join(globs) if globs else "the paths the issue names",
+            "registry_rules": registry_rules(globs),
             "attempt": str(int(attempt) if isinstance(attempt, int) and not isinstance(attempt, bool) else 1)}
+
+
+def issue_scope(task: dict) -> list:
+    """The globs of the issue's harness-written `May change:` line (botpr.plan_paths_from_body), [] when
+    the task carries no issue text or the line names none."""
+    issue = task.get("issue")
+    body = str(issue.get("body") or "") if isinstance(issue, dict) else ""
+    if not body:
+        return []
+    from ..botpr import plan_paths_from_body
+    return [g for g in plan_paths_from_body(body) if isinstance(g, str) and _GLOB.match(g)][:30]
+
+
+def registry_rules(globs: list) -> str:
+    """The agent-added registry rules for the plan and code prompts (D14), from agentadded's own
+    constants: which file, which sections and keys, the dates, and whether the task's paths include it."""
+    from .. import agentadded
+    if not paths.is_central():
+        return ("not used in this repository: the agent-added registry is the harness repo's own, so add no "
+                "registry entry here.")
+    req = agentadded._REQUIRED  # noqa: SLF001 - the registry's own required keys
+    keys = "; ".join(f"{sec}: {', '.join(req[sec])}" for sec in agentadded.SECTIONS)
+    inside = any(fnmatch.fnmatchcase(agentadded.FILE_REL, g) for g in globs)
+    text = (f"{agentadded.FILE_REL}. Every check, rule or code scanning job the change adds needs its own new entry "
+            f"there, in one of the sections {', '.join(agentadded.SECTIONS)} (required keys: {keys}), with added: the "
+            f"day the code step runs and backlog_blocks_from: exactly {agentadded.BACKLOG_DAYS} days later; it starts "
+            "as block-new, and an entry that is there already is never changed. ")
+    if inside:
+        return text + "The registry is inside the allowed paths, so plan its entry with the change."
+    return text + ("The registry is NOT inside the allowed paths: a change that adds a check, rule or code scanning job "
+                   "cannot be made within them, so say so and that a person adds the registry to the issue's "
+                   "`May change:` line.")
 
 
 def _signal(task: dict) -> Signal | None:
@@ -111,6 +258,15 @@ def _signal(task: dict) -> Signal | None:
 
 def _never(settings, path) -> bool:
     return bool(path) and settings.never_send(str(path))
+
+
+def _signal_outside(signal: Signal, settings) -> dict:
+    """The finding's raw text as it comes in (before sanitize strips it), for screen_outside."""
+    kept = [e for e in signal.evidence if not _never(settings, e.file)]
+    return {"finding title": signal.title, "finding summary": signal.summary,
+            "finding evidence": [[e.code, e.file, e.message] for e in kept],
+            "finding affected items": [a for a in signal.affected if not _never(settings, a)],
+            "finding links": list(signal.links)}
 
 
 def _signal_data(signal: Signal, settings, notes: list) -> dict:
@@ -156,6 +312,10 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
         data["finding"] = _signal_data(signal, settings, notes)
     if role in ("review_issue", "plan", "review") and (task.get("issue") or task.get("issue_number")):
         data["draft_issue" if role == "review_issue" else "issue"] = _issue(task)
+        if role != "plan" and "issue" in data:
+            # Earlier plans were replaced (SI-13): only the plan role reads them (to do better than they did).
+            from .replan import without_history
+            data["issue"]["body"] = without_history(data["issue"]["body"])
     if role == "review_issue" and "draft_issue" not in data:
         raise ValueError("task: review_issue needs the draft issue (issue.title and issue.body)")
     if role == "review":
@@ -173,6 +333,16 @@ def call_data(role: str, settings, task: dict, signal: Signal | None, notes: lis
             data["plan"] = str(task["plan"])[:MAX_TEXT]
         if task.get("gate"):
             data["gate"] = task["gate"]
+    outside = _signal_outside(signal, settings) if signal is not None else {}
+    for key in ("issue", "draft_issue"):
+        if key in data:
+            outside[key.replace("_", " ")] = issue_outside(data[key])
+    if "gate" in data:
+        outside["gate output"] = data["gate"]
+    screen_outside(outside)
+    hit = ai_hidden_hit({k.replace("_", " "): data[k] for k in ("issue", "draft_issue", "plan") if k in data})
+    if hit:
+        raise Refused("injection_suspected", hit)
     return data
 
 
@@ -313,9 +483,25 @@ def _fp(task: dict) -> str:
     return str(task.get("fingerprint") or s.get("fingerprint") or "")
 
 
+def made_for(workdir: str = "") -> dict:
+    """What a plan is made for (SI-13): the harness version that ran the role, and the commit of the
+    checkout the role read ('' when none, or not a commit)."""
+    import subprocess
+    base = ""
+    if workdir:
+        try:
+            base = subprocess.run(["git", "-C", workdir, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  timeout=30, check=False).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            base = ""
+    from .replan import harness_version
+    return {"harness_version": harness_version(), "base": base if re.fullmatch(r"[0-9a-f]{40}", base) else ""}
+
+
 def _record(role: str, task: dict, meta: dict, out: RoleOutput | None = None, refused: str = "", error: str = "",
             detail: str = "") -> dict:
-    return {"version": 1, "role": role, "fingerprint": _fp(task), "issue_number": task.get("issue_number"),
+    extra = {"made_for": made_for(str(task.get("workdir") or ""))} if role == "plan" and out is not None else {}
+    return {**extra, "version": 1, "role": role, "fingerprint": _fp(task), "issue_number": task.get("issue_number"),
             "provider": meta.get("provider", ""), "model": meta.get("model", ""), "effort": meta.get("effort", ""),
             "ok": out is not None, "refused": refused, "error": error, "detail": detail,
             "text": out.text if out else "", "json": out.json if out else None,

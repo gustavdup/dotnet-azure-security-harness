@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
+from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanholds, scanners, scanprep, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -293,7 +293,7 @@ def _finish(check_id: str, o: scanners.Outcome) -> int:
     found = [_locate(f) for f in o.findings]
     result.write_findings(FINDINGS, check_id, found)
     r = result.finish(RESULTS, check_id, **o.finish_kwargs())
-    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {r.detail[:200]}")
+    print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {scanprep.safe_name(r.detail[:200])}")
     return 0
 
 
@@ -664,15 +664,21 @@ def _base_tree_app(ref: str, raw: dict):
     return root, sln, list(data["test_globs"] or []), list(data["security_test_projects"] or [])
 
 
-def _tests_in(project_paths: list[str], files: list[str], read) -> set[str]:
-    """Class.Method of the test methods in the C# files under each project's folder."""
+def _tests_in(project_paths: list[str], files: list[str], read, compiled: bool = False, abstract: set | None = None) -> set[str]:
+    """Class.Method of the test methods in the C# files under each project's folder. compiled: only those
+    outside every #if block (what any build compiles; recheck of #325, S3). abstract: filled with the
+    abstract classes the files declare."""
+    from . import weaken
     dirs = {str(Path(p).parent).replace("\\", "/") for p in project_paths}
     out: set[str] = set()
     for f in files:
         if not f.lower().endswith(".cs") or "/bin/" in f or "/obj/" in f:
             continue
         if any(d == "." or f.startswith(d + "/") for d in dirs):
-            out |= scanners.test_names(read(f) or "")
+            text = read(f) or ""
+            out |= scanners.test_names(weaken._outside_conditionals(text) if compiled else text)  # noqa: SLF001
+            if abstract is not None:
+                abstract |= scanners.abstract_types(text)
     return out
 
 
@@ -684,15 +690,75 @@ def _allowed_removals(check: str) -> set[str]:
             and s.approved_by.strip().lower() != s.owner.strip().lower()}
 
 
-def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
+def _agent_pr() -> bool:
+    """True when this pull request is an agent's, by the same rule as HX-BOTPR (botpr.applies), from the
+    event values the workflow step passes in its own env: block (HARNESS_PR_AUTHOR, HARNESS_PR_AUTHOR_TYPE,
+    HARNESS_PR_HEAD_REF, HARNESS_AGENT_LOGINS), and HARNESS_PR_CLASS when the step passes it."""
+    from . import botpr
+    author = os.environ.get("HARNESS_PR_AUTHOR", "").strip()
+    if not author or not _base():
+        return False
+    # 4.0.0-beta.5 (PR325b-S4, review A4): the class prclass.classify gave (commit authors and
+    # committers included), read with a token in an earlier step before any app code ran (`pr-class`).
+    # It can only make the rule stricter.
+    if _classified_agent():
+        return True
+    facts = botpr.PrFacts(repo="", pr_number=0, author_login=author,
+                          author_type=os.environ.get("HARNESS_PR_AUTHOR_TYPE", "").strip(),
+                          head_ref=os.environ.get("HARNESS_PR_HEAD_REF", "").strip())
+    return botpr.applies(facts, botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "")))
+
+
+def _classified_agent() -> bool:
+    """HARNESS_PR_CLASS, when the step passes it: anything but person or dependabot (empty: the class
+    step did not finish) is an agent's pull request. Not passed: no class (the env rule alone)."""
+    if "HARNESS_PR_CLASS" not in os.environ:
+        return False
+    return os.environ["HARNESS_PR_CLASS"].strip() not in ("person", "dependabot")
+
+
+def _pr_class() -> str:
+    """prclass.classify for this run's pull_request event, read with GH_TOKEN (read only); "agent" when
+    anything is missing or fails (fail closed); "" when the event is not a pull request."""
+    event_path, token = os.environ.get("GITHUB_EVENT_PATH", ""), os.environ.get("GH_TOKEN", "")
+    from . import prclass
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return prclass.AGENT
+    if not isinstance(event, dict) or "pull_request" not in event:
+        return ""
+    if not token:
+        return prclass.AGENT
+    from .selfimprove import gh as ghmod
+    try:
+        gh = ghmod.client(token_env="GH_TOKEN", read_only=True)
+    except ghmod.GitHubError:
+        return prclass.AGENT
+    cls, _ = prclass.classify(event, gh)
+    return cls
+
+
+def cmd_pr_class(a):
+    """Print this pull request's class (agent, person, dependabot) for a later step (PR-06)."""
+    print(_pr_class() or "none")
+    return 0
+
+
+def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
     """(removed projects, removed tests, kept tests) for one kind of test project, compared with the base
     commit (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the
-    source) are compared for the security tests only; a unit test may come and go, a unit test project
-    may not. kept: the base's security tests the pull request still has (each must run)."""
+    source) are compared for the security tests, and for the unit tests of an agent's pull request
+    (review of #325: the run is the judge of "a test deleted or skipped", whatever the syntax); a
+    person's unit test may come and go, a unit test project may not. kept: the base's tests the pull
+    request still has in its source (each must run, and a skip is not a pass), outside any #if block on
+    the base (a DEBUG-only test does not run in the gate's Release build, on the base either; recheck of
+    #325, S3), each mapped to True when its class is abstract on the base (it runs under a derived
+    class's name)."""
     ref = _base()
     raw = _base_app_raw()
     if not ref or raw is None:
-        return [], [], set()
+        return [], [], {}
     base_app = _base_tree_app(ref, raw)
     if base_app is None:
         # Never a quiet skip: the comparison could not be made.
@@ -709,12 +775,14 @@ def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
     head_names = {Path(p).stem.lower() for p in head_p}
     gone = sorted({Path(p).stem for p in base_p if Path(p).stem.lower() not in head_names} - allowed)
     tests: list[str] = []
-    kept: set[str] = set()
-    if kind == "security":
+    kept: dict[str, bool] = {}
+    if kind == "security" or _agent_pr():
         base_files = [f for f in _git("ls-tree", "-r", "--name-only", "-z", ref).stdout.decode().split("\0") if f]
         b_tests, h_tests = _tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read)
         tests = scanners.removed_tests(b_tests, h_tests, allowed)
-        kept = {t for t in b_tests & h_tests if t not in allowed}
+        abstract: set = set()
+        compiled = _tests_in(base_p, base_files, base_read, compiled=True, abstract=abstract)
+        kept = {t: t.rsplit(".", 1)[0] in abstract for t in sorted(compiled & h_tests) if t not in allowed}
     return gone, tests, kept
 
 
@@ -722,10 +790,15 @@ def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[s
     if not gone and not tests and not not_run:
         return o
     check = "PR-06-SEC" if kind == "security" else "PR-06"
-    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
-             + [(t, f"security test {t} is in the source but did not run") for t in not_run])
+    label = "security test" if kind == "security" else "unit test"
+    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"{label} {t} is gone") for t in tests]
+             + [(t, f"{label} {t} is in the source but did not run (if it does not run on the base commit either, a "
+                    "filter the repo already has for example, a person adds it to suppressions.yml)") for t in not_run])
     what = [x for _, x in items]
-    reason = "security_test_removed" if kind == "security" else "unit_test_project_removed"
+    # An agent's pull request that loses a unit test, or keeps it in the source where it no longer runs,
+    # is tests_fewer (review of #325); a removed unit test project stays unit_test_project_removed.
+    reason = ("security_test_removed" if kind == "security" else
+              "unit_test_project_removed" if gone else "tests_fewer")
     found = [{"file": None, "line": None, "rule": reason, "test": name,
               "message": f"{x} (the base commit has it). A removal needs an approved, dated {check} entry in "
                          "suppressions.yml (approved_by someone other than the owner)"} for name, x in items]
@@ -780,10 +853,14 @@ def cmd_parse_trx(a):
             security, unit = _test_projects()
             projects = security if a.projects == "security" else unit
             gone, tests, kept = _removed_tests(a.projects)
-            # A base security test still in the source must also run: a class made internal or a method
-            # behind #if stays in the source but leaves the run (matched by method name).
-            ran = scanners.trx_method_names(paths) if paths else set()
-            not_run = sorted(t for t in kept if t.rsplit(".", 1)[-1] not in ran) if ran else []
+            # A base test still in the source must also run: a class made internal or abstract, or a method
+            # behind #if, stays in the source but leaves the run. Matched as Class.Method (recheck of #325,
+            # M3); a test of a class abstract on the base runs under a derived class's name, so any class
+            # that ran the method counts for it.
+            ran = scanners.trx_class_methods(paths) if paths else set()
+            ran_methods = {r.rsplit(".", 1)[-1] for r in ran}
+            not_run = sorted(t for t, abstract in kept.items()
+                             if t not in ran and not (abstract and t.rsplit(".", 1)[-1] in ran_methods)) if ran else []
             if not projects:
                 o = scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
                                      detail=("no test project name matches app.yml security_test_projects"
@@ -846,7 +923,8 @@ def cmd_parse_junit(a):
 
 def cmd_parse_gitleaks(a):
     reports = dict(x.split("=", 1) for x in a.report)
-    return _finish("PR-04", scanners.parse_gitleaks(reports))
+    # 4.0.0-beta.5 FR10-1: the scan-prep manifest is required; without it PR-04 is ERROR.
+    return _finish("PR-04", scanners.parse_gitleaks(reports, a.prep, require_prep=True))
 
 
 def cmd_keyfiles(a):
@@ -902,7 +980,8 @@ def cmd_parse_semgrep(a):
     suppressed = policy.fingerprint_suppressions(active)
     windows = agentadded.load_central(CENTRAL).rule_windows(scanners.SEMGREP_CHECKS, today)   # D14
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
-                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows)
+                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows,
+                                  prep=a.prep, require_prep=True)
     for cid, o in outs.items():
         _finish(cid, o)
     if not a.diff_aware and Path(a.report).is_file():
@@ -1038,6 +1117,14 @@ def cmd_wf_guard(a):
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
                 guards.gate_settings_dirs(base_files), used))
+            # FR12-3: no harness pin older than the base commit's (an intentional rollback: a person's pull
+            # request with the rollback label, added by someone with write access).
+            if source and not source.startswith("unknown"):
+                down = guards.pin_downgrade_problems(files, base_files, source)
+                if down and getattr(a, "event_path", None):
+                    ok, _why = _pin_rollback(a.event_path)
+                    down = [] if ok else down
+                both = guards.with_problems(both, down)
         event_path = getattr(a, "event_path", None)
         if event_path is not None and not event_path.strip():
             # The workflow passes --event-path only on a pull request: empty means the payload is missing (K4).
@@ -1055,6 +1142,24 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
     return 0
+
+
+def cmd_pin_check(a):
+    from . import pincheck
+    return pincheck.main()
+
+
+def _pin_rollback(event_path: str) -> tuple[str, str]:
+    """guards.pin_rollback_allowed for this pull request's event (a read that fails: not allowed)."""
+    from . import botpr
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return "", f"the pull request event could not be read ({type(exc).__name__})"
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip() or str(((event or {}).get("repository") or {}).get("full_name") or "")
+    head_sha = str((((event or {}).get("pull_request") or {}).get("head") or {}).get("sha") or "")
+    return guards.pin_rollback_allowed(event, guards._release_lookup(harness=False), repo,
+                                       botpr.parse_agent_logins(os.environ.get("HARNESS_AGENT_LOGINS", "") + " " + os.environ.get("HARNESS_FULL_DRAFT_AUTHORS", "")), head_sha)
 
 
 def _pr_skip_ci_problems(event_path: str, base: str) -> list:
@@ -1304,6 +1409,17 @@ def _tracked_files() -> list[str]:
     return [f for f in out.split("\0") if f]
 
 
+def cmd_shellcheck(a):
+    """HX-SHELLCHECK (harness repo only): ShellCheck on the repo's shell scripts, block-new (shellscan.py)."""
+    from . import shellscan
+    if not paths.is_central():
+        result.start(RESULTS, shellscan.CHECK_ID)
+        return _finish(shellscan.CHECK_ID, scanners.Outcome("NOT_RUN", "not_central",
+                                                            detail="HX-SHELLCHECK runs in the harness repo only"))
+    return _with_start(shellscan.CHECK_ID,
+                       lambda: shellscan.scan(REPO, HOME, a.image or shellscan.image_from_env(), _base(a.base_ref)))
+
+
 def cmd_suppression_audit(a):
     """HX-SUPPRESS: scanner ignore files and other ways around a check outside suppressions.yml."""
     def run():
@@ -1427,8 +1543,11 @@ def cmd_estate(a):
                                      estate.suppression_claims(sup.active), gh_graphql=lambda q, v: gh_graphql(q, v, reader),
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
                                      kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)),
-                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only)
-                                     scan_windows=agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO) if paths.is_central() else None,
+                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only);
+                                     # SI-off PR-4: a new core CodeQL language's alerts wait 56 days (every repo, scan-holds.yml)
+                                     scan_windows=scanholds.Windows(scanholds.load_central(CENTRAL),
+                                                                    agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO)
+                                                                    if paths.is_central() else None),
                                      today=_today())
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
@@ -1481,7 +1600,7 @@ def cmd_estate(a):
     elif a.check == "HX-VERSIONS":
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
-                                          tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES},
+                                          tokens={k: os.environ.get(k, "") for k in tokens.READER_NAMES},
                                           updates_path=S("updates.yml"), home=HOME,
                                           harness_source=_product_source())
             if a.versions_out:
@@ -1521,7 +1640,7 @@ def cmd_image_sources(a):
     if not base:
         print("::warning title=harness::the harness repo is not known (no SOURCE): scanner images come from Docker Hub", file=sys.stderr)
         return 0
-    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job):
+    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job, central=paths.is_central()):
         print(f"{var} {hub} {mirror}")
     return 0
 
@@ -1956,6 +2075,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("check"); s.set_defaults(fn=cmd_start)
+    s = sub.add_parser("pr-class", help="PR-06: the pull request's class (prclass), read before any app code runs")
+    s.set_defaults(fn=cmd_pr_class)
     s = sub.add_parser("finish"); s.add_argument("check"); s.add_argument("status"); s.add_argument("reason")
     for k in ("passed", "total", "new", "backlog"):
         s.add_argument(f"--{k}", type=int, default=0)
@@ -1990,10 +2111,23 @@ def main(argv=None) -> int:
     s.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request")); s.add_argument("--job")
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--findings")
     s.add_argument("--max-annotations", type=int, default=50); s.set_defaults(fn=cmd_job_status)
-    s = sub.add_parser("parse-gitleaks"); s.add_argument("--report", action="append", required=True, help="mode=path"); s.set_defaults(fn=cmd_parse_gitleaks)
+    s = sub.add_parser("parse-gitleaks"); s.add_argument("--report", action="append", required=True, help="mode=path")
+    s.add_argument("--prep", help="the scan-prep manifest (required: without it PR-04 is ERROR)"); s.set_defaults(fn=cmd_parse_gitleaks)
+    s = sub.add_parser("scan-prep", help="prepare the checkout for Gitleaks and Semgrep: neutral git attributes, UTF-16/32 "
+                                         "files as UTF-8, UTF-8 copies of the range's UTF-16/32 blobs; writes a manifest")
+    s.add_argument("--dir", default="."); s.add_argument("--manifest", required=True)
+    s.add_argument("--range", help="the commits of the scan (Gitleaks --log-opts); a file no scanner can read blocks only "
+                                   "when the range changes it")
+    s.add_argument("--all-refs", action="store_true", help="the range is every commit of every branch and tag (git log --all)")
+    s.add_argument("--encoded-out", help="folder for the UTF-8 copies of the range's UTF-16/32 blobs (outside the checkout)")
+    s.add_argument("--scope-all", action="store_true", help="a file no scanner can read blocks wherever it is (full scan)")
+    s.add_argument("--copies-out", help="change nothing in --dir: write the UTF-8 copies here (run-local.sh mounts them)")
+    s.add_argument("--attributes-out", help="with --copies-out: where to write the neutral attributes file")
+    s.set_defaults(fn=scanprep.cmd_scan_prep)
     s = sub.add_parser("keyfiles"); s.set_defaults(fn=cmd_keyfiles)
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
-    s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
+    s.add_argument("--baseline"); s.add_argument("--prep", help="the scan-prep manifest (required: without it ERROR)")
+    s.set_defaults(fn=cmd_parse_semgrep)
     s = sub.add_parser("semgrep-baseline", help="write a dated-baseline fingerprint file from a full-scan Semgrep JSON report")
     s.add_argument("--report", required=True); s.add_argument("--out", required=True)
     s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
@@ -2012,6 +2146,8 @@ def main(argv=None) -> int:
     s.add_argument("--event-path", default=None, help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
                                                     "checks its title, body and commits for skip-CI markers")
     s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("pin-check", help="the harness pin check (pin-check.yml, pull_request_target): no harness pin older than the base branch's")
+    s.set_defaults(fn=cmd_pin_check)
     s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")
     s.add_argument("--base-ref", default=""); s.set_defaults(fn=cmd_scope_changes)
     s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")
@@ -2021,6 +2157,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_locked_findings)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
+    s = sub.add_parser("shellcheck", help="HX-SHELLCHECK (harness repo only): ShellCheck on the shell scripts, new findings block")
+    s.add_argument("--image", default="", help="the image that ships shellcheck [$ACTIONLINT_IMAGE]")
+    s.add_argument("--base-ref", default="", help="pull request base commit: findings it already has are backlog "
+                                                  "(else HARNESS_BASE_REF; none: all backlog)")
+    s.set_defaults(fn=cmd_shellcheck)
     s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")
     s.add_argument("dir")
     s.add_argument("--seal", help="comma-separated checks: print a seal (checks:sha256) over just their files")

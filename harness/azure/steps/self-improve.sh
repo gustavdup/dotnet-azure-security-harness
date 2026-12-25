@@ -21,10 +21,14 @@
 #                          credentials present (names only), limits, startup smoke, harness channel.
 #   self-improve doctor    the same, plus the problems; exit 1 when a repo that is on (or enabled) has one.
 #                          --live: also one tiny call per role, with the credentials in the person's own shell.
+#   self-improve identity  beta.5 (B5E): the agent identity floor per repo, read only: the App has neither the
+#                          Workflows nor the Administration permission, is no code owner and no ruleset bypass actor;
+#                          the Copilot engine needs two code owners. Exit 1 on a FAIL or an ERROR (unreadable is
+#                          ERROR: a personal account's App needs HARNESS_SI_APP_KEY_FILE, a local copy of its key).
 # The repos: --repo OWNER/REPO (repeatable), --all-repos (SI_REPOS and GITHUB_REPO), else SI_REPOS, else GITHUB_REPO.
 # A bare `self-improve` changes nothing and lists these.
 
-SI_TARGETS="settings on off status doctor"
+SI_TARGETS="settings on off status doctor identity"
 
 si_load() {  # the answers, without the Azure placement (no subscription is needed here)
   load_config "$CONFIG"
@@ -52,8 +56,35 @@ si_py() {  # si_py ARGS...: harness/azure/lib/selfimprove_setup.py with the self
   env "${envs[@]}" PYTHONPATH="$ROOT/harness/lib${PYTHONPATH:+:$PYTHONPATH}" python3 -P "$HERE/lib/selfimprove_setup.py" "$@"
 }
 
-si_lib_ok() {  # status 0 when python3 can load the harness library (pyyaml)
-  PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import yaml, harnesslib.selfimprove.config' >/dev/null 2>&1
+si_python_version() {  # the version of the python3 on PATH (the one every self-improve command runs), e.g. 3.9.6
+  python3 --version 2>&1 | awk '/^Python [0-9]/ { print $2; exit }'
+}
+
+si_lib_ok() {  # status 0 when python3 can load the harness library; otherwise SI_LIB_WHY says what to do (FIX10-3)
+  local py ver
+  SI_LIB_WHY="" SI_LIB_SHORT=""
+  py="$(command -v python3 2>/dev/null)" || { SI_LIB_WHY="python3 is not installed (harness/docs/SETUP-GUIDE.md 0.4)"; return 1; }
+  ver="$(si_python_version)"
+  case "$ver" in
+    3.1[1-9]*|3.[2-9][0-9]*|[4-9].*) ;;
+    *) SI_LIB_WHY="python3 is ${ver:-of an unknown version} ($py); this command needs Python 3.11 or later: activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4 (or put a python3 of 3.11 or later first on PATH), then run this again"
+       SI_LIB_SHORT="too old for self-improve, install-callers and repo-baseline (they need 3.11 or later: SETUP-GUIDE 0.4)"
+       return 1 ;;
+  esac
+  if ! python3 -P -c 'import yaml' >/dev/null 2>&1; then
+    SI_LIB_WHY="python3 $ver ($py) has no PyYAML: install the packages of harness/requirements.txt into that Python (its own pip), or activate the virtual environment of harness/docs/SETUP-GUIDE.md 0.4, then run this again"
+    SI_LIB_SHORT="no PyYAML: install harness/requirements.txt into this Python, or the virtual environment of SETUP-GUIDE 0.4"
+    return 1
+  fi
+  if ! PYTHONPATH="$ROOT/harness/lib" python3 -P -c 'import harnesslib.selfimprove.config' >/dev/null 2>&1; then
+    SI_LIB_WHY="python3 $ver ($py) cannot load the harness library from $ROOT/harness/lib (run this from a full harness checkout)"
+    SI_LIB_SHORT="cannot load the harness library from $ROOT/harness/lib"
+    return 1
+  fi
+}
+
+si_lib_short() {  # the one-line reason for a status line, after si_lib_ok returned 1
+  printf '%s' "${SI_LIB_SHORT:-$SI_LIB_WHY}"
 }
 
 si_stage_dir() {  # where settings writes; a .gitignore inside keeps it out of any commit
@@ -69,7 +100,7 @@ si_settings() {
   ask_step_keys self-improve
   validate_keys
   [ "$DRY" = 1 ] || save_config
-  si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml), then run this again"
+  si_lib_ok || die "$SI_LIB_WHY"
   local r out rc bad=0 stage repos
   repos="$(si_repos)" || exit 1
   if [ "$DRY" = 1 ]; then stage="$RUNTMP/self-improve-staged"; else stage="$(si_stage_dir)"; fi
@@ -110,7 +141,7 @@ si_env_ok() {  # si_env_ok OWNER/REPO: the environment harness-self-improve exis
 
 si_switch_on() {  # all or nothing: refused for every repo when one is not ready
   local r rc cur why plan="" d n=0 repos
-  si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"
+  si_lib_ok || die "$SI_LIB_WHY"
   repos="$(si_repos)" || exit 1
   REFUSED=""
   step "Self-improvement on: repo variable $SI_SWITCH_VAR"
@@ -121,7 +152,11 @@ si_switch_on() {  # all or nothing: refused for every repo when one is not ready
     d="$RUNTMP/si-gate-$n"; mkdir -p "$d"
     rc=0; si_file_get "$r" .harness/self-improve.yml "$d/self-improve.yml" || rc=$?
     if [ "$rc" = 1 ]; then refuse "$r: .harness/self-improve.yml could not be read from the default branch"; continue; fi
-    rc=0; why="$(si_py gate --settings "$d/self-improve.yml")" || rc=$?
+    # Q17 (B5E): the default branch's baseline.toml, for the code-owner count (cloud-agent needs two owners).
+    local bl=() brc=0
+    si_file_get "$r" .harness/baseline.toml "$d/baseline.toml" || brc=$?
+    case "$brc" in 0) bl=(--baseline "$d/baseline.toml") ;; *) bl=(--baseline "") ;; esac  # unreadable: never a pass
+    rc=0; why="$(si_py gate --settings "$d/self-improve.yml" ${bl[@]+"${bl[@]}"})" || rc=$?
     if [ "$rc" != 0 ]; then refuse "$r: $why"; continue; fi
     # The environment holds every self-improvement secret: only the default branch may use it (FX-R1a, SETUP-4).
     SI_ENV_WHY=""
@@ -190,7 +225,7 @@ si_off_note() {
 si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 when a counted problem exists
   local mode="$1" r d n=0 rc fail=0 repos
   si_load
-  if ! si_lib_ok; then say "Self-improvement: not shown (python3 cannot load the harness library: pip install -r harness/requirements.txt)"; return 0; fi
+  if ! si_lib_ok; then say "Self-improvement: not shown ($SI_LIB_WHY)"; return 0; fi
   repos="$(si_repos)" || exit 1
   for r in $repos; do
     n=$((n + 1)); d="$RUNTMP/si-report-$n"
@@ -203,6 +238,20 @@ si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 w
   say ""
   if [ "$fail" = 0 ]; then say "self-improve doctor: no problem that counts (problems count only where self-improvement is on or enabled)."
   else say "self-improve doctor: problem(s) above."; return 1; fi
+}
+
+si_identity() {  # beta.5 (B5E): selfimprove_setup.py identity per repo (read only); 1 when one has a FAIL or ERROR
+  local r rc fail=0 repos
+  si_load
+  si_lib_ok || die "$SI_LIB_WHY"
+  repos="$(si_repos)" || exit 1
+  for r in $repos; do
+    rc=0; si_py identity --repo "$r" || rc=$?
+    [ "$rc" = 0 ] || fail=1
+  done
+  say ""
+  if [ "$fail" = 0 ]; then say "self-improve identity: the floor holds."
+  else say "self-improve identity: FAIL or ERROR above (unreadable is never a pass)."; return 1; fi
 }
 
 si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the variable only (never dies)
@@ -222,19 +271,21 @@ si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the va
   say "   details (provider, roles, credentials by name, limits, channel): harness/azure/setup.sh self-improve status"
 }
 
-cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor
+cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor|identity
   if [ "${SI_LIVE:-0}" = 1 ] && [ "${1:-}" != doctor ]; then echo "--live applies only to: self-improve doctor" >&2; exit 2; fi
   case "${1:-}" in
     settings) si_settings ;;
     on|off) si_switch "$1" ;;
     status) si_report status ;;
     doctor) si_report doctor ;;
+    identity) si_identity ;;
     "") say "self-improve changes nothing without a target. Choose one:"
         say "   harness/azure/setup.sh self-improve settings   ask the settings, stage .harness/self-improve.yml per repo for a pull request"
         say "   harness/azure/setup.sh self-improve on         set the master switch $SI_SWITCH_VAR=on (refused until the repo's file is enabled and approved)"
         say "   harness/azure/setup.sh self-improve off        set it to off (never refused)"
         say "   harness/azure/setup.sh self-improve status     switch, provider, roles, credentials by name, limits, channel"
-        say "   harness/azure/setup.sh self-improve doctor     the same, plus the problems (exit 1 when a repo that is on has one)" ;;
+        say "   harness/azure/setup.sh self-improve doctor     the same, plus the problems (exit 1 when a repo that is on has one)"
+        say "   harness/azure/setup.sh self-improve identity   the agent identity floor: App permissions, code owners, bypass actors" ;;
     *) echo "self-improve takes one of: $SI_TARGETS" >&2; exit 2 ;;
   esac
 }

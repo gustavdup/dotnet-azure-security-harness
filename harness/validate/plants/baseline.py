@@ -177,6 +177,65 @@ def config_state(db: dict, tree: Path) -> None:
             "branch_policies": P.deployment_branch_policies(e, "main")})
 
 
+REVIEW_ID = 29498801
+
+
+def review_state(db: dict, tree: Path, cfg_text: str) -> None:
+    """4.0.0-beta.5 (B5E, #334): apply leaves a second branch ruleset, R-review, that holds the code-owner review
+    ([branch_ruleset] approvals, code owner review, last push approval) and, with one code owner and
+    single_owner_fallback = "owner_bypass_review_ruleset", that owner's pull-request bypass (Q18). The recording
+    predates it. Written here from the config by hand (not with the tree's payloads), plus an empty list of
+    bypass uses (rule suites). Only on a tree whose repo-baseline has R-review."""
+    if "review_ruleset_payload" not in (tree / "harness/github/repo-baseline/repobaseline/payloads.py").read_text():
+        return
+    import tomllib
+    c = tomllib.loads(cfg_text)
+    br = c.get("branch_ruleset") or {}
+    co = c.get("code_owners") or {}
+    owners = list(co.get("owners") or [])
+    bypass = []
+    if len(owners) == 1 and co.get("single_owner_fallback") == "owner_bypass_review_ruleset":
+        _, user = split_(db[f"users/{owners[0]}"])
+        bypass = [{"actor_id": user["id"], "actor_type": "User", "bypass_mode": "pull_request"}]
+    name = br.get("review_name", "baseline-code-owner-review")
+    head, branch_d = split_(db[f"{B}/rulesets/29498719"])
+    merge = rules_of(branch_d, "pull_request")["parameters"].get("allowed_merge_methods")
+    review = {"id": REVIEW_ID, "name": name, "target": "branch", "source_type": "Repository", "source": REPO,
+              "enforcement": "active", "bypass_actors": bypass,
+              "conditions": {"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
+              "rules": [{"type": "pull_request", "parameters": {
+                  "required_approving_review_count": br.get("required_approvals", 1),
+                  "dismiss_stale_reviews_on_push": br.get("dismiss_stale_reviews", True),
+                  "required_reviewers": [],
+                  "require_code_owner_review": br.get("require_code_owner_review", True),
+                  "require_last_push_approval": br.get("require_last_push_approval", True),
+                  "required_review_thread_resolution": br.get("require_conversation_resolution", True),
+                  "allowed_merge_methods": merge}}]}
+    db[f"{B}/rulesets/{REVIEW_ID}"] = join(head, review)
+    edit(db, f"{B}/rulesets?includes_parents=false&per_page=100", lambda lst: lst.append(
+        {"id": REVIEW_ID, "name": name, "target": "branch", "source_type": "Repository", "enforcement": "active"}))
+    db[f"{B}/rulesets/rule-suites?ref=refs/heads/main&time_period=month&rule_suite_result=bypass&per_page=100"] = join(
+        "HTTP/2.0 200 OK", [])
+
+
+def escape_cfg(cfg: str, reason: str = "one maintainer; GitHub does not let an author approve their own pull request") -> str:
+    """The single-maintainer escape (approvals 0, no code owner review, no last push approval,
+    single_maintainer = true with the reason), whatever the tree's own config uses. Before 4.0.0-beta.5 the
+    harness repo's config had it; #334 (Q18) dropped it for the review ruleset's owner bypass, but the escape
+    is still a config a team can write, so its plants plant it."""
+    out = re.sub(r"(?m)^single_maintainer(_reason)? = .*\n", "", cfg)
+    out = re.sub(r"(?m)^required_approvals = .*$", "required_approvals = 0", out, count=1)
+    out = re.sub(r"(?m)^require_code_owner_review = .*$", "require_code_owner_review = false", out, count=1)
+    out = re.sub(r"(?m)^require_last_push_approval = .*$", "require_last_push_approval = false", out, count=1)
+    return re.sub(r"(?m)^required_approvals = 0$",
+                  "required_approvals = 0\nsingle_maintainer = true\nsingle_maintainer_reason = " + json.dumps(reason), out, count=1)
+
+
+def no_escape(cfg: str) -> str:
+    """The escape's config with single_maintainer removed: approvals 0 and nobody to excuse it."""
+    return re.sub(r"(?m)^single_maintainer(_reason)? = .*\n", "", escape_cfg(cfg))
+
+
 def branch(db, fn):
     edit(db, f"{B}/rulesets/29498719", fn)
 
@@ -189,15 +248,19 @@ def run(tree: Path, db: dict, config_text: str, cmd: list[str]):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         (t / "db.json").write_text(json.dumps(db))
-        cfg = tree / ".harness" / f"plant-{os.getpid()}-{t.name}.toml"   # next to the real one: same dependabot.yml lookup
+        # Outside the tree (it may be read only, as in the sentinel's sandbox), in a small mirror of the
+        # repo so load_config's dependabot.yml lookup (next to the config, then up) finds the tree's file.
+        cfg = t / "repo" / ".harness" / "plant.toml"
+        cfg.parent.mkdir(parents=True)
         cfg.write_text(config_text)
+        dep = tree / ".github" / "dependabot.yml"
+        if dep.is_file():
+            (t / "repo" / ".github").mkdir()
+            (t / "repo" / ".github" / "dependabot.yml").write_bytes(dep.read_bytes())
         env = {**os.environ, "FAKEGH_DB": str(t / "db.json"), "FAKEGH_MODE": "serve",
                "FAKEGH_WRITES": str(t / "writes.jsonl"), "PATH": f"{HERE / 'fakegh'}:{os.environ['PATH']}"}
-        try:
-            p = subprocess.run([str(PY), str(tree / "harness/github/repo-baseline/repo-baseline"), "--config", str(cfg),
-                                *cmd], capture_output=True, text=True, env=env, cwd=t)
-        finally:
-            cfg.unlink()
+        p = subprocess.run([str(PY), str(tree / "harness/github/repo-baseline/repo-baseline"), "--config", str(cfg),
+                            *cmd], capture_output=True, text=True, env=env, cwd=t)
         writes = (t / "writes.jsonl").read_text().splitlines() if (t / "writes.jsonl").exists() else []
         return p.returncode, p.stdout + p.stderr, writes
 
@@ -229,6 +292,7 @@ def main():
     gate_branches(clean, tree, cfg)
     config_envs(clean, cfg)
     config_state(clean, tree)
+    review_state(clean, tree, cfg)
     results = []
 
     def rec(name, blocked, why):
@@ -278,9 +342,9 @@ def main():
     vplant("I8 committed config drops Final verdict (verify)", config=no_checks, says='required_status_checks must contain "Final verdict"')
     aplant("I8 config drops Final verdict (apply, even with both opt-in flags)", config=no_checks,
            extra=("--allow-weaker", "--drop-unknown-rules"), says='required_status_checks must contain "Final verdict"')
-    no_single = cfg.replace("single_maintainer = true", "single_maintainer = false")
-    aplant("I8 approvals 0 without the single-maintainer escape (apply)", config=no_single, says="required_approvals must be at least 1")
-    no_reason = re.sub(r'single_maintainer_reason = ".*"', 'single_maintainer_reason = ""', cfg)
+    # 4.0.0-beta.5: built from the escape (escape_cfg), not by editing the tree's config, which no longer has it.
+    aplant("I8 approvals 0 without the single-maintainer escape (apply)", config=no_escape(cfg), says="required_approvals must be at least 1")
+    no_reason = escape_cfg(cfg, reason="")
     aplant("I8 single maintainer without a reason (apply)", config=no_reason, says="needs a non-empty single_maintainer_reason")
     # I8 live floor and diff
     vplant("I8 live ruleset loses Final verdict, config unchanged",
@@ -387,7 +451,9 @@ def main():
     # C-02 (R2-I5): CODEOWNERS shapes GitHub does not bind; the escape reports NOT_CONFIGURED, so
     # these read the codeowners.floor row: with a CODEOWNERS that binds nothing it must not be PASS.
     vrow("C02 CODEOWNERS /.github/* only (nested workflows unowned)", "codeowners.floor",
-         lambda db: co_set(db, co_text(tree).replace("/.github/ ", "/.github/* ")), bad=floor_bad,
+         # 4.0.0-beta.5: the generated owners block (#334) also owns /.github/workflows/; drop it, or the plant plants nothing.
+         lambda db: co_set(db, re.sub(r"(?m)^/\.github/workflows/ .*\n", "", co_text(tree).replace("/.github/ ", "/.github/* "))),
+         bad=floor_bad,
          says="no code owner for .github/workflows/any-workflow.yml")
     vrow("C02 CODEOWNERS /.github/ with a plain word as owner", "codeowners.floor",
          lambda db: co_set(db, co_text(tree) + "/.github/ nobody\n"), bad=floor_bad,
@@ -396,9 +462,16 @@ def main():
          lambda db: db.__setitem__(f"{B}/codeowners/errors?ref=main", join("HTTP/2.0 200 OK", {"errors": [
              {"line": 12, "kind": "Unknown owner", "source": "/.github/ @someone-who-left"}]})), says="someone-who-left")
     # C-03 (R2-I7): single_maintainer while two people can write.
-    vrow("C03 single_maintainer escape with a second writer", "ruleset.branch.floor.approvals",
-         lambda db: db.__setitem__(f"{B}/collaborators?permission=push&per_page=100", join("HTTP/2.0 200 OK", [
-             {"login": LOGIN, "type": "User"}, {"login": "second-person", "type": "User"}])), says="second-person")
+    # 4.0.0-beta.5: the tree's config no longer has the escape (#334, Q18), so the plant sets it (escape_cfg) and the
+    # live review ruleset is what apply of that config leaves (no approval, no code owner review).
+    def c03(db):
+        db[f"{B}/collaborators?permission=push&per_page=100"] = join("HTTP/2.0 200 OK", [
+            {"login": LOGIN, "type": "User"}, {"login": "second-person", "type": "User"}])
+        if f"{B}/rulesets/{REVIEW_ID}" in db:
+            edit(db, f"{B}/rulesets/{REVIEW_ID}", lambda d: rules_of(d, "pull_request")["parameters"].update(
+                required_approving_review_count=0, require_code_owner_review=False, require_last_push_approval=False))
+    vrow("C03 single_maintainer escape with a second writer", "ruleset.branch.floor.approvals", c03,
+         config=escape_cfg(cfg), says="second-person")
     # C-07 (R2-M2): no environment in the config, harness-main open to every branch.
     keep, out_env = [], False
     for ln in cfg.splitlines():

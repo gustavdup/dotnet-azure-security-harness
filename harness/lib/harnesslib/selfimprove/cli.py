@@ -62,6 +62,9 @@ SELF_IMPROVE: dict[str, tuple] = {
               _a("--workdir", default="", help="read-only checkout (plan, review)")]),
     "publish": (f"{PKG}.issues", "cmd_publish", "C2", "write role outputs into the issue sections and the status comment",
                 [_a("--task", required=True), _a("--role-output", action="append", default=[], help="ROLE=FILE")]),
+    "replan": (f"{PKG}.replan", "cmd_replan", "C1",
+               "a go-ahead or /replan on a stale plan: keep the old plan, reset it, write the tasks file (plan role only)",
+               [ISSUE, OUT, _a("--event", default="", help="event payload file (default $GITHUB_EVENT_PATH)")]),
     "decide": (f"{PKG}.controller", "cmd_decide", "C1", "go-ahead, start policy and limits: start=yes|no, engine, wait_reason",
                [ISSUE, OUT]),
     "code": (f"{PKG}.engines.runner", "cmd_code", "A2", "engine runner, AI job: edit the checkout, write the patch",
@@ -121,6 +124,9 @@ CHECKS: dict[str, tuple] = {
                        _a("--run", action="store_true", help="start the hosts and write the result")]),
     "licences": ("harnesslib.licences", "main", "N3", "PR-11: licences from the build's SBOM",
                  [_a("--check", default="PR-11", choices=("PR-11",)), _a("--sbom-out", default="")]),
+    "container-scan": ("harnesslib.containerscan", "main", "C2", "PR-07-DOCKER: Dockerfiles (Checkov) and compose files",
+                       [_a("--list", default="", help="write the Dockerfiles to scan here, one a line, and stop"),
+                        _a("--report", default="", help="Checkov's dockerfile report (JSON)")]),
     "agents-md": ("harnesslib.agentsmd", "main", "I1", "write or check the generated block in AGENTS.md",
                   [_a("--write", action="store_true"), _a("--check", action="store_true")]),
 }
@@ -215,6 +221,19 @@ def cmd_switch(a) -> int:
     # token is minted and no alert is read for a detector that is off.
     ms = (getattr(settings, "missed_secrets", None) or {}).get("enabled", True) is not False
     lines = [f"enabled={'on' if s.on else 'off'}", f"reason={s.reason}", f"missed_secrets={'on' if ms else 'off'}"]
+    if s.on:
+        # 4.0.0-beta.5 (PR F): the runner of the AI jobs and the hosts their agent container may reach.
+        # A bad HARNESS_AGENT_RUNNER, a refused provider (copilot) or a GitHub host in the list stops the run.
+        from . import egress
+        try:
+            runner = egress.agent_runner(os.environ.get(egress.RUNNER_ENV, ""), os.environ.get("GITHUB_EVENT_NAME", ""))
+            used = egress.ai_providers(settings)
+            hosts = egress.allowlist(egress.load(), used["text"] + used["code"], os.environ.get(egress.FOUNDRY_ENV, ""),
+                                     getattr(settings, "egress_mirrors", ()))
+        except egress.EgressError as exc:
+            print(f"::error title=self-improvement::{exc}", file=sys.stderr)
+            return EXIT_CONFIG
+        lines += [f"agent_runner={runner}", f"egress_hosts={' '.join(hosts)}"]
     print("\n".join(lines))
     if a.github_output and os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

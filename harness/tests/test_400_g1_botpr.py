@@ -142,7 +142,8 @@ def test_policy_lock_table_change_is_protected_even_when_larger(tmp_path):
     b, h, ch = trees(tmp_path, {rel: 'LOCKED = frozenset({"A"})\n'}, {rel: 'LOCKED = frozenset({"A", "B"})\n'})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "protected_path"
     b, h, ch = trees(tmp_path / "2", {rel: 'LOCKED = frozenset({"A"})\n'}, {rel: 'LOCKED = frozenset({"A"})\nAPPLIED = {}\n'})
-    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
+    # Not the lock table; but new-gate never changes an existing harness code file (review of #325).
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "check_weakened"
 
 
 # ---------------------------------------------------------------- the workflow exception
@@ -179,8 +180,15 @@ def test_workflow_exception_is_for_harness_categories_only(tmp_path, category):
 
 def test_new_gate_only_adds_to_existing_harness_files(tmp_path):
     rel = "harness/lib/harnesslib/scanners.py"
+    # Review of #325: an existing harness code file is never changed by new-gate, not even by an addition.
     b, h, ch = trees(tmp_path, {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 2\nC = 3\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "check_weakened"
+    # Recheck of #325 (M1): an extension point gains entries; any other existing harness file stays as it is.
+    jobs = "harness/config/job-images.yml"
+    b, h, ch = trees(tmp_path / "1", {jobs: "version: 1\njobs:\n"}, {jobs: "version: 1\njobs:\n  hx-new: [semgrep]\n"})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).ok
+    b, h, ch = trees(tmp_path / "1b", {"harness/config/x.yml": "a: 1\n"}, {"harness/config/x.yml": "a: 1\nb: 2\n"})
+    assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "check_weakened"
     b, h, ch = trees(tmp_path / "2", {rel: "A = 1\nB = 2\n"}, {rel: "A = 1\nB = 3\n"})
     assert B.judge(facts(changed_files=ch, category="new-gate", go_ahead=True), b, h, True).reason == "outside_category"
     b, h, ch = trees(tmp_path / "3", {"harness/docs/X.md": "a\nb\n"}, {"harness/docs/X.md": "a\nc\n"})
@@ -458,7 +466,8 @@ def _link_pr(tmp_path, *, author="alice", author_type="User", head_ref="chore/li
             return {"status": "behind" if path.rsplit("...", 1)[1] in on_default else "diverged"}
         return real(method, path, *a, **k)
     f.request = request
-    ev = G.event(n, author, author_type, head_ref, "1" * 40, "2" * 40, body, commits=len(commits))
+    ev = G.event(n, author, author_type, head_ref, "1" * 40, commits[-1][0] if commits else "2" * 40, body,
+                 commits=len(commits))     # GitHub's list holds the head commit
     ev["pull_request"]["base"]["ref"] = base_ref
     if default_in_event:
         ev["repository"]["default_branch"] = "main"
@@ -553,7 +562,10 @@ def test_agent_changes_existing_entry_refused(tmp_path):
 
 def test_agent_new_checkov_check_needs_entry(tmp_path):
     rel = "harness/github/pr-gate/PR-07-checkov/custom-checks/new_check.py"
-    head = {rel: 'class C:\n    id = "HX_NEW_ONE"\n'}
+    # The shape a Checkov check file must have (recheck of #325, S1).
+    head = {rel: ('from checkov.arm.base_resource_check import BaseResourceCheck\n\n\nclass C(BaseResourceCheck):\n'
+                  '    def __init__(self) -> None:\n        super().__init__(name="n", id="HX_NEW_ONE", categories=(), '
+                  'supported_resources=("Microsoft.KeyVault/vaults",))\n\n\ncheck = C()\n')}
     v = _judge(tmp_path, {}, head)
     assert v.reason == "outside_category" and "rule HX_NEW_ONE of PR-07" in " ".join(v.details)
     assert _judge(tmp_path / "2", {}, {**head, G.REGISTRY: G.registry(rules=[("PR-07", "HX_NEW_ONE")])}).ok

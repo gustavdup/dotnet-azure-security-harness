@@ -50,11 +50,13 @@ CHECK_JOB = {
     "PR-01-MED": "Build, vulnerable packages and unit tests", "PR-06": "Build, vulnerable packages and unit tests",
     "PR-06-SEC": "Security tests (access, tenants, secrets)",
     "PR-07": "Azure infrastructure settings", "PR-07-BASICAUTH": "Azure infrastructure settings",
+    "PR-07-DOCKER": "Azure infrastructure settings",
     "PR-09": "Pipeline safety and .NET version", "WF-01": "Pipeline safety and .NET version",
     "WF-02": "Pipeline safety and .NET version", "HX-SUPPRESS": "Pipeline safety and .NET version",
     "PR-03": "New dependencies review (needs GitHub Code Security)",
     "HX-SELFTEST": "Harness self-test (this repo only)",
     "HX-ACTIONLINT": "Harness self-test (this repo only)",
+    "HX-SHELLCHECK": "Harness self-test (this repo only)",
     "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
     # 4.0.0
     "PR-01-JS": "npm and yarn audit (PR-01-JS)", "PR-10": "App starts (PR-10)",
@@ -70,7 +72,7 @@ DEFAULT_GROUP = {
     "PR-01": "Dependencies", "PR-01-MED": "Dependencies", "PR-03": "Dependencies", "PR-09": "Dependencies",
     "PR-01-CA": "Code", "PR-02": "Code", "PR-02-HX": "Code", "PR-05": "Code",
     "PR-06": "Tests", "PR-06-SEC": "Tests",
-    "PR-07": "Infrastructure", "PR-07-BASICAUTH": "Infrastructure",
+    "PR-07": "Infrastructure", "PR-07-BASICAUTH": "Infrastructure", "PR-07-DOCKER": "Infrastructure",
     "WF-01": "Pipeline and exceptions", "WF-02": "Pipeline and exceptions", "HX-SUPPRESS": "Pipeline and exceptions",
     "HX-POLICY": "Pipeline and exceptions",
     "HX-RESULTS": "Pipeline and exceptions",
@@ -80,7 +82,7 @@ DEFAULT_TITLE = {"HX-POLICY": "Harness settings valid", "HX-RESULTS": "Result fi
 DEFAULT_PROTECTS = {"HX-POLICY": "Expired or invalid suppressions, baselines and rollout settings",
                     "HX-RESULTS": "Scan results lost or changed between the scan jobs and the verdict"}
 # Harness internals (checks.yml `internal`; this set when it is absent): collapsed unless one fails.
-DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "AW-HEARTBEAT", "HX-VERSIONS"})
+DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK", "AW-HEARTBEAT", "HX-VERSIONS"})
 # Checks whose mode cannot be changed (policy.LOCKED and the aggregator's own checks).
 ALWAYS_BLOCKS = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-POLICY", "HX-RESULTS"})
 WARN_LABEL = "harness: warnings"
@@ -112,7 +114,8 @@ class Hints:
 
     @staticmethod
     def load(path: Path) -> "Hints":
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        from .weaken import strict_load     # SEC11-1: fix-hints.yml is agent-writable (new-gate)
+        data = strict_load(Path(path).read_text(encoding="utf-8")) or {}
         if not isinstance(data, dict):
             raise ValueError(f"{path}: not a mapping")
         out = Hints()
@@ -1219,7 +1222,10 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         what = "blocks this pull request" if r["outcome"] == "BLOCK" else "could not run (not a pass)"
         msg = f"{r.get('check_id')} {r.get('name', '')}: {what}. {r.get('reason', '')}"
         if h.fix and h.level == "reason":
-            msg += ". Fix: " + re.sub(r"\{[a-z_]+\}", "", h.fix)
+            # FIX10-8: {job} is the job's plain name here (an annotation is not markdown), as the summary names it.
+            job = CHECK_JOB.get(r.get("check_id", ""), "")
+            fix = h.fix.replace("{job}", f"{job} job" if job else "run")
+            msg += ". Fix: " + re.sub(r" ?\{[a-z_]+\}", "", fix)
         notes.append(report.annotation("error", msg[:900], title=f"verdict: {r.get('check_id')}"))
     for r in (verdict or {}).get("rows") or []:
         # 3.3: one warning per warned check, so a pass with warnings does not look like a clean pass.

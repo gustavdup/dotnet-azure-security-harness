@@ -3,7 +3,7 @@
 One set of tests, run the same way after every change and before every release. It proves that
 the harness still stops what it was built to stop (planted attacks end BLOCKED, never BYPASSED),
 that good code still passes, and that the live parts on GitHub and Azure still work on a test
-install. Tiers T1, T2 and T7 are offline and scripted; T3 to T6 run against a test product repo
+install. Tiers T1, T2 and T7 are offline and scripted, and T8 (Integrity add-on) is scripted on Linux; T3 to T6 run against a test product repo
 and a test Azure install, and ask the owner before every step that changes or posts anything.
 
 Never point a live tier at a real product repo or a production install: the drills push
@@ -20,9 +20,12 @@ throwaway secrets and keys, and the Azure drills create and delete resources.
 | T5 release | The release is the reviewed main commit plus the image pins, built by the release workflow, attested, verifiable by anyone | `harness/validate/live/release.sh --repo OWNER/HARNESS --version X.Y.Z --suite-summary SUMMARY --execute` | R0 to R6 PASS (`releasecheck verify` exits 0, `gh attestation verify` passes); R7 (the pin reaches the product repos) is a manual step | about 30 min with the approvals | none | every release |
 | T6 upgrade and fresh install | A product repo moves from the last release by the CHANGELOG steps alone; a new install from SETUP-GUIDE alone works; both tear down cleanly | `harness/validate/live/upgrade.sh upgrade ...` and `... fresh ...` | U2 and U6 PASS, smoke checks green; fresh install: F1 PASS, smoke green, teardown done | upgrade: 1 hour; fresh: half a day | fresh: a throwaway resource group for a day | upgrade: every release; fresh: every minor release, and after a SETUP-GUIDE or `setup.sh` change |
 | T7 docs | Every relative link and anchor in every Markdown file opens; no em or en dash in any tracked file; no denied name in public text | `harness/validate/release-suite.sh --tier T7`; set `HARNESS_DOCS_DENYLIST` to a names file kept outside the repo. Without it T7 FAILS: the names were not checked. A `--quick` run skips only the names check and prints "names NOT checked" | links, dashes and denylist PASS | seconds | none | every pull request with docs, every release |
+| T8 sentinel canaries (Integrity add-on only) | The sentinel reports each of three canary weakenings by its own row, and the sandbox holds (no network, no environment, no Docker socket, read-only code) | `harness/validate/release-suite.sh --tier T8` on Linux with bubblewrap and Docker | every canary weaker by its own row; the sandbox tests PASS | about 10 minutes | none | every release; by hand on a pull request that changes the sentinel (not run there automatically yet) |
 
-`release-suite.sh` with no `--tier` runs T1, T2 (full) and T7 and prints one summary; it exits 0
-only when all three pass. A `--quick` run is never a release pass.
+`release-suite.sh` with no `--tier` runs T1, T2 (full) and T7, plus T8 where the Integrity add-on is
+installed (`harness/validate/sentinel/` exists), and prints one summary; it exits 0 only when all of
+them pass. `--tier T8` in a tree without the add-on FAILS ("the Integrity add-on is not installed
+here"). A `--quick` run is never a release pass.
 
 **Exit codes of the live runners** (`drills.sh`, `azure.sh`, `release.sh`, `upgrade.sh`, 3.4.0):
 0 every step ran and passed, 1 a step failed, 4 INCOMPLETE: a step was held or skipped, or
@@ -51,7 +54,7 @@ In this order. Record each result (the summaries and logs) in the release pull r
 
 | Part | Automated | Manual (a person) |
 |---|---|---|
-| T1, T2, T7 | all | none |
+| T1, T2, T7, T8 | all | none |
 | T3 | planting, pushing, opening, waiting, reading the verdict and the comment, verify, close and delete | each push, pull request and close is confirmed by the owner; reading comments in full (R3); billed minutes of draft runs; the collaborator change for GH-ACCESS |
 | T4 | A1 to A5 queries and rule lists; A7 planted rows through the alert rules (VPN rules too); A8 the parts, tags and deployment names | Grafana filters and header links; the fire drills' waiting and alert history; Teams once connected |
 | T5 | preflight, verify, attestation, starting the runs | approving each run in the `harness-release` environment; the tag (repo admin) |
@@ -241,10 +244,25 @@ docker run --rm -v "$PWD:/repo" -w /repo "$(grep -m1 '^FROM' harness/images/acti
 The three ignores are the same as the gate's: GitHub accepts these permission scopes and context
 properties, but actionlint does not know them yet.
 
+## Shell script scan (local)
+
+CI (HX-SHELLCHECK, harness repo only) runs ShellCheck from the same pinned actionlint image on every shell
+script HX-COVERAGE counts as shell, at `--severity=info` (unquoted variables, SC2086, included). Findings the pull request's base commit
+already has are backlog and warn; new ones block (rollout.yml `block-new`). A ShellCheck directive line with a `disable=`
+key (in any position) that the pull request adds or changes counts as a new finding. The same run locally, from the repo root:
+
+```bash
+ACTIONLINT_IMAGE="$(grep -m1 '^FROM' harness/images/actionlint/Dockerfile | cut -d' ' -f2)" HARNESS_CENTRAL=1 \
+  PYTHONPATH=harness/lib python -m harnesslib shellcheck --base-ref "$(git merge-base origin/main HEAD)"
+```
+
 ## Self-test duration
 
 The harness self-test and T1 grew with 4.0.0. The owner decided not to optimise them in 4.0.0:
-measure the real gate and self-test durations once 4.0.0 runs on the test app, then decide.
+measure the real gate and self-test durations once 4.0.0 runs on the test app, then decide. The
+selftest job's limit is 40 minutes (4.0.0-beta.5): on 24 Dec 2026 the job took 18 to 23 minutes, too
+close to the earlier 30. Its Docker tests run the pinned Gitleaks image that the job pulled from the
+ghcr.io mirror (`--pull never`; skipped when the image is not on the machine), never Docker Hub.
 
 Add a scenario with every security fix: the plant in the right suite, its name in `manifest.yml`,
 and a run that shows it BYPASSED before the fix and BLOCKED after.

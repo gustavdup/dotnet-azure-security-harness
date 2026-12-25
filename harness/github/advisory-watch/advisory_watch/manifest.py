@@ -31,6 +31,53 @@ MATCH_KEYS = {"vendors", "products", "product_patterns", "kev_product_patterns",
               "github_repos", "dotnet_channel"}
 
 
+class _NoDuplicateKeys(yaml.SafeLoader):
+    """yaml.SafeLoader that refuses a key written twice in one mapping (SEC11-1). PyYAML keeps the last
+    copy, so one added line could replace a value set above it (a feed turned off, a component no
+    longer internet-facing) with no error. Same rule as the harness's own reader (harnesslib.weaken),
+    kept here so advisory_watch stays self-contained: `<<: *anchor` merges may override, a second `<<`
+    is a repeated key."""
+
+
+def _no_duplicates(loader, node, deep=False):
+    if isinstance(node, yaml.MappingNode):
+        seen: set = set()
+        merges = 0
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                merges += 1
+                if merges > 1:
+                    raise yaml.constructor.ConstructorError(None, None, "the key '<<' is written twice", key_node.start_mark)
+                continue
+            key = loader.construct_object(key_node, deep=deep)
+            try:
+                dup = key in seen
+                seen.add(key)
+            except TypeError:
+                continue
+            if dup:
+                raise yaml.constructor.ConstructorError(None, None, f"the key {key!r} is written twice", key_node.start_mark)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
+
+
+class NotYaml(yaml.YAMLError):
+    """A Python error while reading (an integer over the digit limit, nesting past the recursion limit)."""
+
+
+def strict_load(text: str):
+    """yaml.safe_load, but a key written twice (or a recursive anchor) is a yaml.YAMLError, and so is any
+    other failure to read (review of #320 M1): the caller's ConfigError, never a crash."""
+    try:
+        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(f"not valid YAML ({type(exc).__name__})") from None
+
+
 def _list(value, where: str) -> list:
     if value is None:
         return []
@@ -41,7 +88,7 @@ def _list(value, where: str) -> list:
 
 def load_manifest(path: str | Path) -> list[Component]:
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = strict_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError(f"cannot read manifest {path}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("components"), list):
@@ -138,7 +185,7 @@ def load_manifest(path: str | Path) -> list[Component]:
 
 def load_yaml(path: str | Path) -> dict:
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = strict_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):

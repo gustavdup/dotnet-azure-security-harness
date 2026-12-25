@@ -21,12 +21,12 @@ import re
 import secrets as _secrets
 import unicodedata
 
+from ..unicodeclass import HIDDEN_RX
 from .model import MAX_EVIDENCE_LINES, MAX_MESSAGE, Evidence
 
 # Hidden characters: zero-width, joiners, bidi controls and marks, word joiner, BOM, soft hyphen,
 # tag characters. Control characters (category Cc) other than newline and tab go too.
-_HIDDEN = re.compile("[­؜ᅟᅠ឴឵᠎​-‏‪-‮⁠-⁯"
-                     "ㅤ︀-️﻿ﾠ\U000e0000-\U000e007f]")
+_HIDDEN = HIDDEN_RX            # every invisible or format code point (default deny)
 _COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)")

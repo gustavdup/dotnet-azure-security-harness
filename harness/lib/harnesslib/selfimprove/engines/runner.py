@@ -61,7 +61,12 @@ COPILOT_ONLY_ENV = ("GITHUB_TOKEN",)
 
 # git with nothing from the checkout's own config able to run a command
 _GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "diff.external=",
-             "-c", "core.pager=cat", "-c", "credential.helper="]
+             "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.attributesFile=/dev/null"]
+# ... and no system or user config or attributes either (a filter, textconv or diff driver is a command).
+_GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ATTR_NOSYSTEM": "1"}
+# Files that can name a filter, diff or merge driver, or another repository: never in an AI patch.
+_GIT_META_FILES = (".gitattributes", ".gitmodules")
 _DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
 _PLAIN_PATH = re.compile(r"^[A-Za-z0-9._@+\-][A-Za-z0-9._@+\-/]*$")
 
@@ -79,7 +84,7 @@ class Refusal(Exception):
 
 def _git(workdir, *args, check=True, input_=None, env=None) -> str:
     p = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), *args], capture_output=True, input=input_,
-                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, check=False)
+                       env={**os.environ, **_GIT_ENV, **(env or {})}, check=False)
     if check and p.returncode != 0:
         raise EngineError(f"git {args[0]} failed: {p.stderr.decode(errors='replace').strip()[:200]}")
     return p.stdout.decode(errors="replace")
@@ -131,18 +136,65 @@ def ai_job_problems(env: dict, workdir, provider: str) -> list:
     return sorted(set(out))
 
 
-def extract_patch(workdir, base_sha: str, out_patch, keep=()) -> dict:
+def clean_git_dir(workdir) -> Path:
+    """A copy of the checkout's .git, taken before the AI call, in a folder the agent container never sees.
+    extract_patch reads the working tree with it, never with the .git the AI's commands could reach."""
+    src = Path(workdir) / ".git"
+    if src.is_symlink() or not src.is_dir():
+        raise EngineError(f"{src} is not a plain git folder")
+    dst = Path(tempfile.mkdtemp(prefix="si-git-")) / "git"
+    shutil.copytree(src, dst, symlinks=True)
+    return dst
+
+
+# Empty files Claude Code's command sandbox (bubblewrap) creates at the top of a writable working folder, to
+# mount over (its deny list); they stay after the call. Never part of a change: removed when new and empty.
+_SANDBOX_PLACEHOLDERS = re.compile(r"^(\.env(\..+)?|\.gitmodules|\.npmrc|\.yarnrc(\.yml)?|bunfig\.toml|package\.json|"
+                                   r"package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$")
+
+
+def drop_sandbox_placeholders(workdir, before: set) -> list:
+    """Remove the command sandbox's empty placeholder files that were not there before the call."""
+    out = []
+    for f in Path(workdir).iterdir():
+        if (f.name not in before and _SANDBOX_PLACEHOLDERS.match(f.name) and not f.is_symlink() and f.is_file()
+                and f.stat().st_size == 0):
+            f.unlink()
+            out.append(f.name)
+    return sorted(out)
+
+
+def _nested_git(workdir: Path) -> list:
+    """Paths below the work tree named .git (another repository), the top one excepted. Symlinks not followed."""
+    out = []
+    for root, dirs, files in os.walk(workdir, followlinks=False):
+        here = Path(root)
+        for n in [*dirs, *files]:
+            if n.lower() == ".git" and here != workdir:
+                out.append(str((here / n).relative_to(workdir)))
+        dirs[:] = [d for d in dirs if not (here == workdir and d == ".git")]
+    return out
+
+
+def extract_patch(workdir, base_sha: str, out_patch, keep=(), git_dir=None) -> dict:
     """The change in the working tree (committed or not) against base_sha, as one text patch.
-    keep: paths put back to base_sha first (files withheld from the AI, never part of a change)."""
+    keep: paths put back to base_sha first (files withheld from the AI, never part of a change).
+    git_dir: the clean copy of .git (clean_git_dir); git runs with it, with no hook, fsmonitor, filter,
+    textconv or external diff, and no system or user config."""
     workdir = Path(workdir)
-    present = set(_git(workdir, "ls-tree", "-r", "--name-only", base_sha).splitlines())
+    nested = _nested_git(workdir)
+    if nested:
+        raise EngineError(f"the working tree holds another git repository ({', '.join(nested[:3])}): refused")
+    gd = Path(git_dir) if git_dir else workdir / ".git"
+    pin = [f"--git-dir={gd}", f"--work-tree={workdir}"]
+    present = set(_git(workdir, *pin, "ls-tree", "-r", "--name-only", base_sha).splitlines())
     restore = [p for p in keep if p in present]
     if restore:
-        _git(workdir, "checkout", base_sha, "--", *restore)
-    _git(workdir, "add", "-A")
-    raw = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), "diff", "--cached", "--binary", "--full-index",
+        _git(workdir, *pin, "checkout", base_sha, "--", *restore)
+    _git(workdir, *pin, "add", "-A")
+    raw = subprocess.run(["git", *_GIT_SAFE, "-C", str(workdir), *pin, "diff", "--cached", "--binary", "--full-index",
                           "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base_sha],
-                         capture_output=True, check=False)
+                         capture_output=True, check=False, env={**os.environ, **_GIT_ENV})
     if raw.returncode != 0:
         raise EngineError(f"git diff failed: {raw.stderr.decode(errors='replace')[:200]}")
     Path(out_patch).write_bytes(raw.stdout)
@@ -216,6 +268,8 @@ def parse_patch(raw: bytes, never_send=None) -> list:
         if (not _PLAIN_PATH.match(p) or p.startswith("/") or p.endswith("/") or "//" in p
                 or any(x in ("", ".", "..") for x in parts) or any(x.lower() == ".git" for x in parts)):
             bad.append(f"{p!r}: not a plain repo path")
+        if parts[-1].lower() in _GIT_META_FILES:
+            bad.append(f"{p}: git attributes or submodules (can name a filter or driver): a person changes it")
         if p in seen:
             bad.append(f"{p}: named twice")
         seen.add(p)
@@ -262,8 +316,11 @@ def new_contents(workdir, patch_path, files: list) -> dict:
     """path -> bytes (None: deleted) after the patch, applied to a copy of the changed files only."""
     work = Path(tempfile.mkdtemp(prefix="runner-apply-"))
     try:
+        top = Path(workdir).resolve()
         for f in files:
             src = Path(workdir) / f.path
+            if not src.resolve().is_relative_to(top) and (src.exists() or src.is_symlink()):
+                raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: leads outside the checkout (a symlink)"])
             if f.action != "add":
                 if src.is_symlink() or not src.is_file():
                     raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: not a plain file in the checkout"])
@@ -273,7 +330,8 @@ def new_contents(workdir, patch_path, files: list) -> dict:
                 raise Refusal(StopReason.PATCH_REFUSED.value, [f"{f.path}: added but already in the checkout"])
         subprocess.run(["git", "init", "-q", str(work)], capture_output=True, check=True)
         p = subprocess.run(["git", *_GIT_SAFE, "-C", str(work), "apply", "--whitespace=nowarn",
-                            str(Path(patch_path).resolve())], capture_output=True, check=False)
+                            str(Path(patch_path).resolve())], capture_output=True, check=False,
+                           env={**os.environ, **_GIT_ENV})
         if p.returncode != 0:
             raise Refusal(StopReason.PATCH_REFUSED.value,
                           [f"the patch does not apply to the checkout: {p.stderr.decode(errors='replace')[:200]}"])
@@ -401,23 +459,73 @@ class BranchMoved(EngineError):
 
 
 def require_working(gh, repo: str, issue_number: int, issue: dict, env: dict) -> None:
-    """Push only for a task the harness is working on (SI-16): the harness-working label and, of the
-    harness's start, resume, stop and done records, the newest is a start or resume; and no newer run
+    """Push only for a task the harness is working on (SI-16): no harness-working label a person put on,
+    of the harness's start, resume, stop and done records the newest is a start or resume, nothing
+    ghfacts.advance_refusal refuses (FR12-4); and no newer run
     took the task over (FIX4-6). A re-run of an old run (its old start artifact) pushes nothing."""
     from .. import ghfacts
     labels = [lb["name"] if isinstance(lb, dict) else str(lb) for lb in issue.get("labels") or []]
     recs = ghfacts.records(gh, repo, int(issue_number), _writers(env))
+    if ghfacts.unacked(recs) or ghfacts.unverified(recs):
+        # A harness record comment was edited after it was written, or GitHub could not say (R2): not
+        # trusted, nothing is pushed.
+        raise TaskNotWorking(f"#{issue_number} has a harness record comment that was edited after it was written "
+                             "(or whether it was could not be read)")
+    events = ghfacts.label_events(gh, repo, int(issue_number))
+    working = ghfacts.last_labeled(events, names.LABEL_WORKING)
+    if names.LABEL_WORKING in labels and str(((working or {}).get("actor") or {}).get("login", "")) not in _writers(env):
+        # Only the harness puts harness-working on (with its start or resume record; R2).
+        err = TaskNotWorking(f"#{issue_number}: {names.LABEL_WORKING} was put on by someone other than the harness")
+        err.label_by = str(((working or {}).get("actor") or {}).get("login", "")) or "unknown"
+        err.label_at = str((working or {}).get("created_at") or "")
+        raise err
+    # The records decide, not the labels (FR12-4): with harness-working taken off by a person the task is
+    # still worked on, as the judge and the code role read it (one rule for every job, no AI call wasted).
     newest = ghfacts.last(recs, "start", "resume", "stop", "done")
-    if names.LABEL_WORKING not in labels or newest is None or newest.kind not in ("start", "resume"):
+    if newest is None or newest.kind not in ("start", "resume"):
         state = newest.kind if newest else "no start record"
-        raise TaskNotWorking(f"#{issue_number} is not being worked on ({state}"
-                             f"{'' if names.LABEL_WORKING in labels else ', no ' + names.LABEL_WORKING + ' label'})")
+        raise TaskNotWorking(f"#{issue_number} is not being worked on ({state})")
+    # The same check as every other step that moves a task on (FR12-4): a stop in effect, no work since a
+    # re-plan, or a record the label timeline says was deleted.
+    why = ghfacts.advance_refusal(recs, events, labels, _writers(env))
+    if why:
+        raise TaskNotWorking(f"#{issue_number} may not move on ({why})")
     # A task that is working, but under a newer workflow run (a resume, a judged attempt or a review
     # written by a later run): this run is an old one, re-run or late, and pushes and stops nothing (FIX4-6).
     this = ghfacts.run_id(env)
     newer = ghfacts.newest_run(recs)
     if this and newer > int(this):
         raise TaskNotWorking(f"#{issue_number} is being worked on under a newer run ({newer}); this run ({this}) is an old one")
+
+
+WORKING_NOTICE = "The harness pushed nothing:"
+
+
+def _working_label_notice(gh, repo: str, issue_number: int, exc) -> None:
+    """Say once on the issue why nothing was pushed when a person put harness-working on (R2): only the
+    harness puts it on, with its start or resume record. Best effort; the refusal holds either way."""
+    who = getattr(exc, "label_by", "")
+    if not who:
+        return
+    try:
+        since = ghfacts_parse(getattr(exc, "label_at", ""))
+        for c in gh.paginate(f"/repos/{repo}/issues/{issue_number}/comments"):
+            if str(c.get("body") or "").startswith(WORKING_NOTICE) and (since is None or
+                                                                       (ghfacts_parse(c.get("created_at")) or since) >= since):
+                return
+        from ..issues import code_span
+        gh.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": (
+            f"{WORKING_NOTICE} the label `{names.LABEL_WORKING}` was put on by {code_span(who, 60)}, not by the harness. "
+            f"Only the harness puts it on, with its start or resume record. To go on, take the label off; a person "
+            f"allowed to give the go-ahead then adds `{names.LABEL_GO_AHEAD}` (the harness may first record the "
+            "run that stopped as stranded).")})
+    except Exception as exc2:  # noqa: BLE001 - the notice is best effort
+        print(f"note: no notice written ({type(exc2).__name__})", file=sys.stderr)
+
+
+def ghfacts_parse(value):
+    from .. import ghfacts
+    return ghfacts.parse_time(value)
 
 
 def task_facts(gh, repo: str, issue_number: int, env: dict) -> dict:
@@ -529,6 +637,19 @@ def _instructions(task: dict) -> str:
         raise EngineError(f"task file: {str(exc)[:200]}") from None
 
 
+def code_data(task: dict, failure: str = "") -> dict:
+    """The quoted data the code role gets: the issue as GitHub has it, without the earlier plans a
+    re-plan kept (SI-13: the code role follows the current plan only), the plan, the failure summary."""
+    from ..replan import without_history
+    issue = task.get("issue") or {}
+    data = {"issue": {"title": str(issue.get("title") or ""), "body": without_history(str(issue.get("body") or ""))}}
+    if task.get("plan"):
+        data["plan"] = str(task["plan"])
+    if failure:
+        data["failure"] = str(failure)
+    return data
+
+
 ANSWER_CHARS = 300
 
 
@@ -561,6 +682,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     if _git(workdir, "status", "--porcelain").strip():
         raise EngineError("the checkout is not clean before the AI runs")
     base_sha = _git(workdir, "rev-parse", "HEAD").strip()
+    clean = clean_git_dir(workdir)
     meta_base = {"version": PATCH_VERSION, "issue": int(task.get("issue_number") or 0),
                  "attempt": int(task.get("attempt") or 1), "base_sha": base_sha, "provider": spec.provider,
                  "model": spec.model, "effort": spec.effort}
@@ -571,12 +693,16 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
     for p in withheld:
         (workdir / p).unlink(missing_ok=True)
     instructions = _instructions(task)
-    issue = task.get("issue") or {}
-    data = {"issue": {"title": str(issue.get("title") or ""), "body": str(issue.get("body") or "")}}
-    if task.get("plan"):
-        data["plan"] = str(task["plan"])
-    if failure:
-        data["failure"] = str(failure)
+    data = code_data(task, failure)
+    # Outside content (the issue as GitHub has it, the gate's failure output) is screened before the
+    # call, as roles.call_data does for the text roles (beta.5 INT-UNICODE and INT-PHRASES).
+    from ..roles import ai_hidden_hit, issue_outside, outside_hit
+    hit = (outside_hit({"issue": issue_outside(data.get("issue") or {}), "failure output": data.get("failure")})
+           or ai_hidden_hit({"issue": data.get("issue") or {}, "plan": data.get("plan") or ""}))
+    if hit:
+        _git(workdir, "checkout", "--", ".", check=False)
+        return CodeOutcome("", {**meta_base, "refused": StopReason.INJECTION_SUSPECTED.value}, notes=notes + [
+            f"outside content held {hit}: nothing was sent"], refused=StopReason.INJECTION_SUSPECTED.value)
     prompt = instructions + "\n" + json.dumps(data, sort_keys=True)
     if _secrets_in(prompt):
         _git(workdir, "checkout", "--", ".", check=False)
@@ -590,6 +716,7 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         _git(workdir, "checkout", "--", ".", check=False)
         return CodeOutcome("", {**meta_base, "refused": StopReason.LIMIT_BUDGET.value}, notes=notes + [
             "the per-issue AI budget is used up: no call was made"], refused=StopReason.LIMIT_BUDGET.value)
+    before = {f.name for f in workdir.iterdir()}
     call = RoleCall(role="code", instructions=instructions, data=data, output_schema=None, tools="code",
                     workdir=str(workdir), max_budget_usd=max(budget, 0.0), max_turns=MAX_TURNS,
                     timeout_s=CODE_TIMEOUT_S)
@@ -603,7 +730,8 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
         # With a change, it is pushed as this attempt and the gate judges it (a red gate asks for a fix
         # as usual); with none, the task stops as before. The spend is not reported: it is estimated at
         # the call's whole cap where the provider counts USD, never as nothing.
-        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+        drop_sandbox_placeholders(workdir, before)
+        meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
         if not meta.get("files"):
             raise EngineError(f"provider {spec.provider}: {str(exc)[:200]} (no file changed)") from None
         from ..providers.base import RoleOutput
@@ -613,7 +741,8 @@ def run_code(settings, provider, workdir, task: dict, out_patch, failure: str = 
                          notes=[f"the code call reached its {limit} limit ({one_line_reason(exc)}): the edits made up "
                                 "to then are pushed as this attempt and the full gate judges them"])
         print(f"code: {out.notes[0]}", file=sys.stderr)
-    meta = extract_patch(workdir, base_sha, out_patch, keep=withheld)
+    drop_sandbox_placeholders(workdir, before)
+    meta = extract_patch(workdir, base_sha, out_patch, keep=withheld, git_dir=clean)
     meta.update({k: v for k, v in meta_base.items() if k != "base_sha"})
     if not meta.get("files"):
         # No file changed: keep why, from the role's own final words (one line, made safe, no secret),
@@ -1037,12 +1166,19 @@ def code_facts_from_github(task: dict, issue_number: int, settings, env: dict | 
     task's category (trusted, else the strictest one) and the per-issue AI budget left, which is the
     budget (with a person's raise) minus every usage record since the start. The task file may only
     lower the budget, never raise it."""
-    from .. import controller, gh as ghmod
+    from .. import controller, ghfacts, gh as ghmod
     env = dict(os.environ if env is None else env)
     step = controller.Step.from_env(env, settings=settings, client=ghmod.client(env, read_only=True))
     f = step.facts(int(issue_number))
     if not f.is_task:
         raise EngineError(f"#{int(issue_number)} is not a self-improvement task issue written by the harness")
+    why = ghfacts.refusal_of(f, step.writers)
+    if why:
+        # A stopped task, or one nobody started since a re-plan (FR12-4): no AI call, no hand-over.
+        raise TaskNotWorking(f"#{int(issue_number)} may not move on ({why}): no code is written")
+    # The push job's own rule, before the AI call (a done task, a newer run): what it would refuse is
+    # never paid for.
+    require_working(step.reader, step.repo, int(issue_number), f.issue, env)
     lim = step.limits_for(f)
     out = dict(task)
     if not out.get("issue"):
@@ -1094,6 +1230,11 @@ def cmd_code(a) -> int:
         task = code_facts_from_github(task, int(a.issue), settings)
         spec = settings.role("code")
         outcome = run_code(settings, _provider(settings, spec), a.workdir, task, a.out_patch, failure)
+    except TaskNotWorking as exc:
+        # Refused before the AI call (FR12-4): no patch and no hand-over (the push job refuses too).
+        print(f"code: {exc}", file=sys.stderr)
+        _outputs({"patch": "", "refused": "not_working"})
+        return EXIT_NO
     except EngineError as exc:
         print(f"code: could not run: {exc}", file=sys.stderr)
         write_handover(a.out_patch, int(a.issue), attempt, "failed", StopReason.PROVIDER_ERROR.value, str(exc))
@@ -1221,7 +1362,7 @@ def _usage_once(gh, repo: str, issue_number: int, meta: dict) -> bool:
         want = {"usd": f"{u.usd:.4f}", "tokens_in": str(int(u.tokens_in)), "tokens_out": str(int(u.tokens_out)),
                 "role": "code", "attempt": str(attempt)}
         for r in ghfacts.records(gh, repo, issue_number, _writers(os.environ)):
-            if r.kind == "usage" and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
+            if r.kind == "usage" and not r.edited and all(str(r.fields.get(k, "")) == v for k, v in want.items()):
                 return False
         ghfacts.record_usage(gh, repo, issue_number, u, "code", attempt)
         return True
@@ -1274,6 +1415,7 @@ def cmd_push(a) -> int:
             require_working(client, repo, int(a.issue), facts["issue"], os.environ)
         except TaskNotWorking as exc:
             kept = _usage_once(client, repo, int(a.issue), meta)
+            _working_label_notice(client, repo, int(a.issue), exc)
             _warn(f"push: {str(exc)[:300]}: nothing pushed and the task keeps its state"
                   + ("; the AI call's usage is recorded" if kept else ""))
             _outputs({"pushed": "false", "refused": "not_working"})

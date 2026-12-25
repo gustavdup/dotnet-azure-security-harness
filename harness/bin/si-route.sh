@@ -4,9 +4,10 @@
 # Reads only names, numbers and branch prefixes from the environment (the workflow passes every
 # event value through env, never into the script text). A label name, a comment's first word and a
 # branch name are compared, never run. Writes to $GITHUB_OUTPUT:
-#   route     scan | manual | report | health | dependabot | check-error | judge | resume | ignore |
-#             approve | outcome | rollback | none
-#   issues    [N] for route resume (the issue whose go-ahead or raise label a person added)
+#   route     scan | manual | report | health | dependabot | check-error | judge | resume | replan |
+#             ignore | approve | outcome | rollback | none
+#   issues    [N] for route resume (the issue whose go-ahead or raise label a person added) and replan
+#             (a /replan comment)
 #   issue     the issue number (resume, ignore)
 #   pr, head_sha   the pull request (approve, outcome, rollback)
 #   run_id    the workflow run that triggered this one (dependabot, check-error, judge)
@@ -47,6 +48,8 @@ case "${EVENT:-}" in
     if [ "${ISSUE_IS_PR:-false}" != true ]; then
       first="${COMMENT:-}"; first="${first%%[[:space:]]*}"
       case "$first" in /snooze|/wontfix) route=ignore; num "${ISSUE:-}" issue; issue="$ISSUE" ;; esac
+      # /replan: a person asks for a new plan (SI-13); si-triage checks who asked before anything runs.
+      case "$first" in /replan) route=replan; num "${ISSUE:-}" issue; issue="$ISSUE"; issues="[$ISSUE]" ;; esac
     fi ;;
   pull_request_target)
     if reserved "${PR_HEAD_REF:-}"; then

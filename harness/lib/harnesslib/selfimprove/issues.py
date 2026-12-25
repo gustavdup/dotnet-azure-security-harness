@@ -55,15 +55,15 @@ _MARK_FINDING_RE = re.compile(r"<!-- harness-si:finding check=([A-Z][A-Z0-9-]{1,
 
 def one_line(value, limit: int = 300) -> str:
     """Control characters and line breaks become spaces, runs of spaces collapse, capped."""
-    s = re.sub(r"[\x00-\x1f\x7f  ]+", " ", str(value if value is not None else ""))
+    s = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", str(value if value is not None else ""))
     return re.sub(r" {2,}", " ", s).strip()[:limit]
 
 
 def _defuse(s: str) -> str:
     """No mention, issue reference, HTML (so no hidden marker) or heading survives."""
     s = s.replace("<", "&lt;").replace(">", "&gt;")
-    s = re.sub(r"@(?=[A-Za-z0-9])", "@​", s)
-    s = re.sub(r"#(?=\d)", "#​", s)
+    s = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", s)
+    s = re.sub(r"#(?=\d)", "#\u200b", s)
     return s
 
 
@@ -332,6 +332,11 @@ def _affected_text(signal: Signal) -> str:
     return "\n".join(f"- {code_span(a)}" for a in signal.affected[:50]) or "Not listed."
 
 
+# The rendered start of the create_issue explanation. The summary before it is one line, so it can
+# never hold this (it starts with a blank line): roles.issue_outside cuts the screened copy here.
+EXPLANATION_HEADER = "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n"
+
+
 def render(signal, settings, text: IssueText | None = None) -> tuple:
     """(title, body) of the task issue for a model.Signal; body starts with names.issue_marker()."""
     signal.validate()
@@ -342,7 +347,7 @@ def render(signal, settings, text: IssueText | None = None) -> tuple:
 
     what = one_line(signal.summary, 2000) if signal.summary else title
     if text.explanation:
-        what += "\n\n**Explanation (AI, `create_issue` role; a proposal, checked by a person):**\n\n" + ai_text(text.explanation)
+        what += EXPLANATION_HEADER + ai_text(text.explanation)
 
     if text.plan:
         approach = "**Proposal (AI, `plan` role; not yet reviewed by a person):**\n\n" + ai_text(text.plan)
@@ -575,7 +580,7 @@ def _started(gh, repo: str, n: int, labels: list) -> bool:
     if names.LABEL_WORKING in labels:
         return True
     from . import ghfacts
-    return any(r.kind in ghfacts.WORK_START_KINDS for r in ghfacts.records(gh, repo, n))
+    return any(r.kind in ghfacts.WORK_START_KINDS or r.edited for r in ghfacts.records(gh, repo, n))   # edited: started (R2)
 
 
 def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> int:
@@ -615,6 +620,15 @@ def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> i
         else:
             which = SECTIONS[:6]
         new_body = replace_sections(old, body, which)
+        if PLAN_SECTION in which and has_plan(old):
+            # The plan written for the old scope is kept under the earlier plans (SI-13), not dropped.
+            from . import replan
+            h, secs, t = split_sections(new_body)
+            secs = dict(secs)
+            secs[PLAN_SECTION] = replan.archived(split_sections(old)[1].get(PLAN_SECTION) or "", (
+                f"**Plan written for the earlier scope**, replaced on {_now_text(gh)[:10]}: the detector routes the work "
+                "another way"))
+            new_body = assemble(h, secs, t)
         patch = {"body": new_body}
         if title and title != found.get("title"):
             patch["title"] = title
@@ -642,6 +656,13 @@ def _update_open(gh, repo: str, found: dict, signal, title: str, body: str) -> i
         return n
     if wanted:
         keep = {}          # started: the key stays as it was, so the change is still seen if work stops
+        if not signal.issue_only and signal.allowed_paths:
+            # What the detector names now, kept for a re-plan (SI-13): a go-ahead or /replan on the stopped
+            # task applies it with the new plan. Written once per scope.
+            from . import ghfacts, replan
+            last = ghfacts.last(ghfacts.records(gh, repo, n), "scope")
+            if last is None or last.fields.get("key") != key or last.edited:      # an edited record is not used
+                replan.scope_record(gh, repo, n, key, list(signal.allowed_paths))
     new_body = replace_sections(old, body, (SECTIONS[1], SECTIONS[2]))
     if new_body != old:
         gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"body": new_body})
@@ -840,7 +861,28 @@ def role_columns(rec: dict | None, spec=None) -> dict:
 
 # Why a text role gave no answer, as the row's reason: the record's own code when it is one of these,
 # else provider_error (the provider ran and failed or its answer was refused).
-ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved")
+ROLE_FAILURE_REASONS = ("task_file_unreadable", "data_not_approved", "injection_suspected")
+
+
+INJECTION_SUSPECTED = "injection_suspected"
+INJECTION_STOP_TEXT = ("The harness has not started this task: outside content the AI would have read (issue or "
+                       "comment text, advisory or changelog text, tool output) holds hidden bidi or tag characters or "
+                       "text that addresses an AI, so nothing was sent ({detail}). A person reads it and takes over; "
+                       "the text roles are not asked again while this stop is in effect.")
+
+
+def injection_stop(gh, repo: str, n: int, records: dict | None) -> bool:
+    """A text role was refused with injection_suspected (beta.5): write the stop record, then hand the
+    issue to a person (record first, R2). True when it did."""
+    from . import ghfacts
+    hit = next((r for r in (records or {}).values() if isinstance(r, dict) and r.get("refused") == INJECTION_SUSPECTED), None)
+    if hit is None:
+        return False
+    ghfacts.record(gh, repo, n, "stop", INJECTION_STOP_TEXT.format(detail=one_line(hit.get("detail") or "", 200)),
+                   reason=INJECTION_SUSPECTED)
+    issue = gh.request("GET", f"/repos/{repo}/issues/{n}") or {}
+    _hand_to_person(gh, repo, n, [x.get("name") for x in issue.get("labels") or [] if isinstance(x, dict)])
+    return True
 
 
 def role_failure_reason(rec: dict | None) -> str:
@@ -881,9 +923,12 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
     # risk" (a person's `May change:` line), "Limits" and "Who does what" stay as they are on GitHub
     # (SIGATE2-3). A body that lost its headings is written again from the render.
     body = fresh if rewritten else replace_sections(old, fresh, SECTIONS[:4])
+    body = _keep_plan_history(old, body)
     if body != issue.get("body"):
         gh.request("PATCH", f"/repos/{repo}/issues/{issue_number}", {"body": body})
     from . import ghfacts
+    if "plan" in outputs:
+        _record_plan(gh, repo, issue_number, body, records.get("plan") if records else None)
     for role, u in (usage or {}).items():
         if u is not None and (u.usd or u.tokens_in or u.tokens_out):
             ghfacts.record_usage(gh, repo, issue_number, u, role)
@@ -911,36 +956,94 @@ def publish(gh, repo: str, issue_number: int, signal: Signal, settings, outputs:
               outcome="error", reason=role_failure_reason(records.get(role)), issue_number=issue_number,
               dedup_key=signal.fingerprint, category=signal.category, repo=repo,
               **role_columns(records.get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: records.get(r) for r in (failed or {})})
+    return body
+
+
+def _keep_plan_history(old_body: str, body: str) -> str:
+    """body with the earlier plans of old_body's plan section kept (SI-13): a publish writes the plan
+    section again from the render, which knows nothing of them."""
+    from . import replan
+    _h, old_secs, _t = split_sections(old_body or "")
+    olds = replan.split_history(old_secs.get(PLAN_SECTION) or "")[1]
+    head, secs, tail = split_sections(body or "")
+    if not olds or set(secs) != set(SECTIONS) or replan.HISTORY_MARK in (secs.get(PLAN_SECTION) or ""):
+        return body
+    secs = dict(secs)
+    current = replan.split_history(secs[PLAN_SECTION])[0]
+    plan, concerns = replan._parts(current)  # noqa: SLF001 - same package
+    secs[PLAN_SECTION] = replan.compose(plan, concerns, olds)
+    return assemble(head, secs, tail)
+
+
+def _record_plan(gh, repo: str, n: int, body: str, rec: dict | None) -> None:
+    """The `plan` record of a plan just published: the harness version and base commit the plan role
+    ran with (its output file), and the hash of the plan as the issue shows it (replan.py)."""
+    from . import replan
+    section = split_sections(body or "")[1].get(PLAN_SECTION) or ""
+    made = (rec or {}).get("made_for") if isinstance((rec or {}).get("made_for"), dict) else {}
+    replan.plan_record(gh, repo, n, section, version=str(made.get("harness_version") or ""),
+                       base=str(made.get("base") or ""))
+
+
+def publish_plan(gh, repo: str, issue_number: int, settings, outputs: dict, task: Task | None = None,
+                 failed: dict | None = None, usage: dict | None = None, records: dict | None = None) -> str:
+    """A re-plan (replan.py): only the plan section changes. The new plan replaces the placeholder; the
+    issue review's concerns and the earlier plans stay; the rest of the body is left as it is (no signal
+    is needed). Returns the new body."""
+    from . import ghfacts, replan
+    issue = gh.request("GET", f"/repos/{repo}/issues/{issue_number}")
+    old = issue.get("body") or ""
+    if not is_harness_author(issue.get("user")) or names.fingerprint_from_body(old) is None or not splits(old):
+        raise ValueError(f"issue #{issue_number} is not a harness task issue with its sections")
+    lines = []
+    body = old
+    if "plan" in outputs:
+        head, secs, tail = split_sections(old)
+        secs = dict(secs)
+        secs[PLAN_SECTION] = replan.with_new_plan(secs.get(PLAN_SECTION) or "",
+                                                  replan.PROPOSAL_HEAD + "\n\n" + ai_text(outputs["plan"][0]))
+        body = assemble(head, secs, tail)
+        if body != old:
+            gh.request("PATCH", f"/repos/{repo}/issues/{issue_number}", {"body": body})
+        _record_plan(gh, repo, issue_number, body, (records or {}).get("plan"))
+        lines.append("a new plan from the plan role (re-plan): a person reads it before the go-ahead")
+    for role, u in (usage or {}).items():
+        if u is not None and (u.usd or u.tokens_in or u.tokens_out):
+            ghfacts.record_usage(gh, repo, issue_number, u, role)
+    for role, why in (failed or {}).items():
+        lines.append(f"the {role} role gave no answer: {why}; no work starts until the issue has a plan "
+                     "(a go-ahead or /replan asks again, or a person writes one)")
+    set_status(gh, repo, issue_number, task, lines, fields={"State": "new plan" if "plan" in outputs else "no plan"})
+    fp = names.fingerprint_from_body(old) or ""
+    cat = task.category if task is not None else ""
+
+    def spec(role):
+        try:
+            return settings.role(role)
+        except Exception:  # noqa: BLE001 - a row without the settings' names is still a row
+            return None
+    if "plan" in outputs:
+        audit(stage="plan", outcome="ok", reason="replan", issue_number=issue_number, dedup_key=fp, category=cat or None,
+              repo=repo, **role_columns((records or {}).get("plan"), spec("plan")))
+    for role, why in (failed or {}).items():
+        audit(stage="plan", outcome="error", reason=role_failure_reason((records or {}).get(role)),
+              issue_number=issue_number, dedup_key=fp, category=cat or None, repo=repo,
+              **role_columns((records or {}).get(role), spec(role)))
+    injection_stop(gh, repo, issue_number, {r: (records or {}).get(r) for r in (failed or {})})
     return body
 
 
 def cmd_publish(a) -> int:
     def go():
         data = load_task_file(Path(a.task))
+        if data.get("replan"):
+            return _publish_replan(a, data)
         signal = Signal.from_dict(data["signal"])
         repo = data.get("repo") or signal.target_repo or _repo_env()
         n = int(data["issue_number"])
         task = Task.from_dict(data["task"]) if data.get("task") else None
-        outputs, failed, usage, records = {}, {}, {}, {}
-        for item in a.role_output or []:
-            role, _, path = str(item).partition("=")
-            if role not in ("create_issue", "review_issue", "plan") or not path:
-                raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
-            rec = role_record(Path(path))
-            records[role] = rec
-            why = role_failure(rec)
-            if why:
-                failed[role] = why          # never published as if it were an answer
-                continue
-            if isinstance(rec.get("usage"), dict):
-                u = rec["usage"]
-                try:
-                    usage[role] = Usage(usd=float(u.get("usd") or 0), estimated=bool(u.get("estimated", True)),
-                                        tokens_in=int(u.get("tokens_in") or 0), tokens_out=int(u.get("tokens_out") or 0),
-                                        minutes=float(u.get("minutes") or 0))
-                except (TypeError, ValueError):
-                    pass
-            outputs[role] = _role_output(Path(path))
+        outputs, failed, usage, records = _read_role_outputs(a)
         for role in ("create_issue", "review_issue", "plan"):
             if role not in outputs and role not in failed:
                 failed[role] = "no output file (the AI job did not write one)"
@@ -950,6 +1053,44 @@ def cmd_publish(a) -> int:
         print(f"issue #{n}: published {', '.join(outputs) or 'nothing new'}")
         return 0
     return run_command("publish", go)
+
+
+def _publish_replan(a, data: dict) -> int:
+    repo = data.get("repo") or _repo_env()
+    n = int(data["issue_number"])
+    task = Task.from_dict(data["task"]) if data.get("task") else None
+    outputs, failed, usage, records = _read_role_outputs(a)
+    if "plan" not in outputs and "plan" not in failed:
+        failed["plan"] = "no output file (the AI job did not write one)"
+    settings = _settings()
+    publish_plan(writer(settings, repo), repo, n, settings, {k: v for k, v in outputs.items() if k == "plan"}, task,
+                 failed={k: v for k, v in failed.items() if k == "plan"}, usage=usage, records=records)
+    print(f"issue #{n}: re-plan published {'plan' if 'plan' in outputs else 'nothing new'}")
+    return 0
+
+
+def _read_role_outputs(a) -> tuple:
+    outputs, failed, usage, records = {}, {}, {}, {}
+    for item in a.role_output or []:
+        role, _, path = str(item).partition("=")
+        if role not in ("create_issue", "review_issue", "plan") or not path:
+            raise ValueError(f"--role-output {item!r}: ROLE=FILE with ROLE create_issue, review_issue or plan")
+        rec = role_record(Path(path))
+        records[role] = rec
+        why = role_failure(rec)
+        if why:
+            failed[role] = why          # never published as if it were an answer
+            continue
+        if isinstance(rec.get("usage"), dict):
+            u = rec["usage"]
+            try:
+                usage[role] = Usage(usd=float(u.get("usd") or 0), estimated=bool(u.get("estimated", True)),
+                                    tokens_in=int(u.get("tokens_in") or 0), tokens_out=int(u.get("tokens_out") or 0),
+                                    minutes=float(u.get("minutes") or 0))
+            except (TypeError, ValueError):
+                pass
+        outputs[role] = _role_output(Path(path))
+    return outputs, failed, usage, records
 
 
 # ------------------------------------------------------------------ one issue per nightly finding (row 16)

@@ -294,16 +294,43 @@ STOP_WORDS = {
     StopReason.CONFIRMATION_RED.value: "the full gate on the ready pull request was red twice",
     StopReason.PROVIDER_ERROR.value: "the AI provider failed or its answer was refused",
     StopReason.DATA_NOT_APPROVED.value: "sending this repo's code to the provider is not approved",
-    StopReason.NO_CHANGE.value: "the AI changed no file (its answer is quoted below); a go-ahead given after the stop retries",
+    StopReason.NO_CHANGE.value: ("the AI changed no file (its answer is quoted below); a go-ahead given after the stop "
+                                 "makes a new plan first (a plan a person wrote is retried as it is)"),
     StopReason.READY_REFUSED.value: "GitHub refused to mark the pull request ready for review or to put it back to draft",
     StopReason.WORKFLOW_NOT_GREEN.value: "a workflow the pull request adds or changes has no green run of its own on the head commit",
+    StopReason.RECORD_EDITED.value: ("a harness record comment on this issue was edited after the harness wrote it (anyone "
+                                     "with write access can edit a comment and its author stays the harness), so the "
+                                     "records are not trusted for the limits; no label restarts it (to start again, a "
+                                     "person closes the issue as completed, and the detector opens a new issue if it "
+                                     "still finds the problem); the edited comments are named below"),
+    StopReason.RECORD_MISSING.value: ("the label timeline shows a harness record that the issue's comments no longer hold "
+                                      "(a record comment was deleted), so the records are not trusted for the limits; no "
+                                      "label restarts it (to start again, a person closes the issue as completed, and the "
+                                      "detector opens a new issue if it still finds the problem)"),
+    StopReason.RECORD_UNVERIFIED.value: ("GitHub could not say whether a harness record comment was edited (its update "
+                                         "time moved, as it also does when a comment is hidden); nothing runs now and the "
+                                         "next run asks again"),
+    StopReason.WORKING_LABEL_NOT_HARNESS.value: (
+        f"the label `{names.LABEL_WORKING}` was put on by someone other than the harness (only the harness puts it on, "
+        "with its start or resume record), so the records and the labels disagree and the harness does not go on; a "
+        f"person allowed to give the go-ahead adds `{names.LABEL_GO_AHEAD}` to go on, or comments `/replan`"),
+    StopReason.PR_CLOSED.value: (
+        "the task's pull request was closed without merging, which ends the attempt; a person allowed to give the "
+        f"go-ahead adds `{names.LABEL_GO_AHEAD}` to try again, or comments `/replan` for a new plan first"),
     StopReason.NO_PLAN.value: ("the issue has no plan yet, so no work started: the plan role gave no answer or its job "
                                "did not run (the status comment says which); no AI was asked to write code"),
+    StopReason.INJECTION_SUSPECTED.value: (
+        "outside content the AI would have read (issue or comment text, advisory or changelog text, tool output) "
+        "holds hidden bidi or tag characters or text that addresses an AI, so nothing was sent; a person reads it "
+        "and takes over"),
 }
 
 
-def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", details: list | None = None) -> None:
-    """Stop the task: label, record, one pull request comment, assignment, status, audit row."""
+def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", details: list | None = None,
+            extra: dict | None = None) -> None:
+    """Stop the task: record, label, one pull request comment, assignment, status, audit row. The record
+    comes first (R2): a write that fails after it leaves a stop without its label, never a harness label
+    without its record (which ghfacts.missing would read as a deleted record)."""
     task, n = f.task, f.task.issue_number
     StopReason(reason)
     words = STOP_WORDS.get(reason, reason.replace("_", " "))
@@ -316,8 +343,8 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
         text += (f" To try again once the cause is fixed, a person allowed to give the go-ahead adds the label "
                  f"`{names.LABEL_GO_AHEAD}` (remove it first if it is on).")
     body = text + ("\n\n" + "\n".join(details[:MAX_FAILURE_LINES]) if details else "")
+    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason, **_totals(f), **(extra or {}))
     _labels(step, n, add=[names.LABEL_NEEDS_HUMAN], remove=[names.LABEL_WORKING, names.LABEL_WAITING])
-    ghfacts.record(step.gh, step.repo, n, "stop", body, reason=reason)
     if f.pr and f.pr.get("state") == "open":
         if not f.pr.get("draft"):
             try:
@@ -337,6 +364,39 @@ def handoff(step: Step, f: ghfacts.Facts, reason: str, numbers: str = "", detail
     _status(step, task, [f"Stopped: {words}" + (f" ({numbers})" if numbers else "")])
     step.row(Stage.STOP.value, "stopped", reason, task)
     step.row(Stage.HANDOFF.value, "ok", reason, task)
+
+
+def edited_stop(step: Step, f: ghfacts.Facts, out: dict) -> bool:
+    """True when the records cannot be trusted (R2), and then:
+    - a record comment was edited after the harness wrote it and no record_edited stop came after the
+      edit (ghfacts.trusted): stop record_edited, naming each comment;
+    - the label timeline shows a record the comments no longer hold (ghfacts.missing): stop record_missing;
+    - GitHub could not say whether a record comment was edited (ghfacts.edit_times): nothing runs and
+      nothing is written; the next run asks again (record_unverified)."""
+    if not f.is_task:
+        return False
+    n = f.task.issue_number
+    if not f.edited and f.missing:
+        _, _, gap = ghfacts.start_gap(f.records, f.events, step.writers)
+        _stop(step, f, out, StopReason.RECORD_MISSING.value, "a record comment was deleted",
+              [f"- {x}" for x in f.missing], extra={"gap": max(gap, 0)})
+        return True
+    if not f.edited and f.unverified:
+        ids = ", ".join(str(r.comment_id) for r in f.unverified[:10])
+        out.update(start="no", next="none", stop_reason=StopReason.RECORD_UNVERIFIED.value,
+                   why=f"{STOP_WORDS[StopReason.RECORD_UNVERIFIED.value]} (comments {ids})")
+        step.notes.append(f"record comments {ids}: whether they were edited could not be read; nothing ran")
+        return True
+    if not f.edited:
+        return False
+    details = []
+    for r in f.edited[:MAX_FAILURE_LINES]:
+        when = ghfacts.iso(r.updated) if r.updated else "unknown"
+        details.append(f"- comment {r.comment_id} (https://github.com/{step.repo}/issues/{n}#issuecomment-{r.comment_id}): "
+                       f"its marker now says kind `{r.was or r.kind}`; edited at {when}, written at {ghfacts.iso(r.at)}")
+    _stop(step, f, out, StopReason.RECORD_EDITED.value,
+          f"{len(f.edited)} record comment{'s' if len(f.edited) != 1 else ''} edited", details)
+    return True
 
 
 def stop_task(gh, repo: str, issue_number: int, reason: str, details: list | None = None, settings=None,
@@ -554,8 +614,10 @@ def _roles_budget(step: Step, n: int, signal, new: bool) -> tuple[float, bool]:
     issue = step.reader.request("GET", f"/repos/{step.repo}/issues/{n}") or {}
     recs = ghfacts.records(step.reader, step.repo, n, step.writers)
     left = max(round(float(lim.budget_usd) - ghfacts.usage_of(recs).usd, 4), 0.0)
+    begun = ghfacts.last(recs, "start", "replan")       # a re-plan whose plan role failed counts as not begun
     retry = (not signal.issue_only and issue.get("state") == "open" and left > 0
-             and ghfacts.last(recs, "start") is None and not issues.has_plan(issue.get("body") or ""))
+             and (begun is None or begun.kind == "replan") and not issues.has_plan(issue.get("body") or "")
+             and ghfacts.stop_in_effect(recs) != StopReason.INJECTION_SUSPECTED.value)   # a person takes over (beta.5)
     return left, retry
 
 
@@ -630,15 +692,28 @@ def _safe_name(text: str) -> str:
     return issues.code_span(issues.one_line(text, 60), 60)
 
 
+def _totals(f: ghfacts.Facts) -> dict:
+    """The running totals a stop or resume record carries (R2): spend and minutes of the usage records
+    (cum=, cmin=) and the review rounds (round=), so deleting usage or review comments lowers nothing."""
+    use = ghfacts.usage_of(f.records)
+    return {"cum": f"{use.usd:.4f}", "cmin": f"{use.minutes:.2f}", "round": int(f.task.review_rounds)}
+
+
 def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start") -> None:
     spec = step.settings.role("code")
-    _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
-            remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     extra = _unjudged_attempts(step, f) if kind == "resume" else ""
+    from . import replan
+    wall = "reset" if kind == "resume" and by.startswith("go-ahead:") and replan.wall_reset(f) else None
+    if wall:
+        extra += (" It resumes on a new plan a person approved: wall time counts from now; attempts, review rounds, "
+                  "spend and minutes count on from the first start.")
     ghfacts.record(step.gh, step.repo, f.task.issue_number, kind,
                    f"Work {'resumes' if kind == 'resume' else 'starts'} ({by}): engine {spec.engine}, provider {spec.provider}, "
                    f"model {spec.model}, effort {spec.effort}." + extra, by=by, engine=spec.engine,
-                   run=ghfacts.run_id(step.env))
+                   run=ghfacts.run_id(step.env), wall=wall, **(_totals(f) if kind == "resume" else {}))
+    # The record first, then the label (R2, as in handoff).
+    _labels(step, f.task.issue_number, add=[names.LABEL_WORKING],
+            remove=[names.LABEL_WAITING, names.LABEL_NEEDS_HUMAN] if kind == "resume" else [names.LABEL_WAITING])
     out.update(start="yes", engine=spec.engine, started_by=by, wait_reason="",
                branch=_task_branch(f))
     if kind == "resume":
@@ -648,7 +723,10 @@ def _start(step: Step, f: ghfacts.Facts, by: str, out: dict, kind: str = "start"
             out["pr_number"] = int(f.pr["number"])
         failure = _last_red_text(step, f)
         if failure:
-            out["failure"] = ("Work resumes after a person raised a limit. The last full gate run was red "
+            why = ("after a person raised a limit" if by.startswith("raise:") else
+                   "on a new plan" if ghfacts.last(f.records, "replan", "start", "resume", "stop") is not None
+                   and ghfacts.last(f.records, "replan", "start", "resume", "stop").kind == "replan" else "after a stop")
+            out["failure"] = (f"Work resumes {why}. The last full gate run was red "
                               "(harness-written summary):\n\n" + failure)
     f.task.state, f.task.started_by = TaskState.WORKING.value, by
     _status(step, f.task, [f"Working: started by {by}"])
@@ -682,10 +760,22 @@ def _decide(step: Step, n: int, out: dict) -> None:
                       if task.category in {c.value for c in HARNESS_REPO_ONLY} and not paths.is_central()
                       else "issue only: a person makes this change; nothing starts")
         return
-    if task.state == TaskState.NEEDS_HUMAN.value:
+    if edited_stop(step, f, out):
+        out["start"] = "no"
+        return
+    if task.state == TaskState.NEEDS_HUMAN.value or task.stop_reason:
+        # Stopped: the stop record decides, not the needs-human or working label (anyone with triage
+        # access can change a label; that never turns a stop into a fresh start, FR12-4).
         _maybe_resume(step, f, out)
         return
-    if f.started and names.LABEL_WORKING in f.labels:
+    if task.state in ACTIVE_STATES:
+        # Work is going on as the records say (ghfacts.working_now), with or without the working label: a
+        # label taken off never makes a second start. A working label a person put on stops the task.
+        if ghfacts.refusal_of(f, step.writers) == StopReason.WORKING_LABEL_NOT_HARNESS.value \
+                and ghfacts.stop_record(f.records) is None:
+            label_stop(step, f, out)
+            out["start"] = "no"
+            return
         stranded = _stranded(step, f)
         if stranded:
             _recover(step, f, out, *stranded)
@@ -694,6 +784,41 @@ def _decide(step: Step, n: int, out: dict) -> None:
         out["started_by"] = task.started_by
         return
     _decide_open(step, f, out)
+
+
+ACTIVE_STATES = (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value)
+
+
+def _refused(step: Step, f: ghfacts.Facts, out: dict, what: str) -> bool:
+    """True (and said, no comment written) when the task may not move on (ghfacts.advance_refusal, FR12-4): a
+    stop in effect that no start, resume or re-plan came after, no work since the last re-plan, or
+    harness-working put on by a person. A label change never lifts a stop, so nothing more happens here."""
+    why = ghfacts.refusal_of(f, step.writers)
+    if not why:
+        return False
+    if why == StopReason.WORKING_LABEL_NOT_HARNESS.value and not f.task.stop_reason \
+            and ghfacts.stop_record(f.records) is None:
+        # Only when no stop is in effect yet: once written, the stop's own reason (the same words) is a refusal
+        # like any other and is never written again (a second stop would make a go-ahead read as given before it).
+        # A person put harness-working on: say so once with a stop, so a go-ahead or /replan lifts it the usual
+        # way (never a silent freeze).
+        label_stop(step, f, out)
+        return True
+    out["why"] = f"{what}: the task may not move on ({why}); the records decide, not the labels"
+    step.notes.append(out["why"])
+    if names.LABEL_WORKING in f.labels:
+        # The labels say working, the records do not: a label changed by hand (a misuse row, no comment).
+        step.row(Stage.MISUSE.value, "refused", "not_working", f.task)
+    return True
+
+
+def label_stop(step: Step, f: ghfacts.Facts, out: dict) -> None:
+    """Stop the task as working_label_not_harness, naming who put harness-working on and when."""
+    ev = ghfacts.last_labeled(f.events, names.LABEL_WORKING) or {}
+    who = str((ev.get("actor") or {}).get("login", "")) or "unknown"
+    step.row(Stage.MISUSE.value, "refused", "not_working", f.task, actor=who)
+    _stop(step, f, out, StopReason.WORKING_LABEL_NOT_HARNESS.value, f"put on by {_safe_name(who)}",
+          [f"- `{names.LABEL_WORKING}` put on by {_safe_name(who)} at {ev.get('created_at') or 'unknown'}"])
 
 
 def _stranded(step: Step, f: ghfacts.Facts) -> tuple | None:
@@ -790,7 +915,8 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         # With the budget used up nothing retries: then it stops for a person, and the stop clears by
         # itself once the issue has a plan (_retry).
         left = float(step.settings.issue_limits(task.category).budget_usd) - ghfacts.usage_of(f.records).usd
-        if left > 0 and ghfacts.last(f.records, "start") is None:
+        begun = ghfacts.last(f.records, "start", "replan")     # a re-plan whose plan role failed: not begun
+        if left > 0 and (begun is None or begun.kind == "replan"):
             out.update(start="no", why="no plan yet: the next scan asks the plan role again (no work starts without one)")
             _status(step, task, ["No plan yet, so no work started: the plan role gave no answer or its job did not run "
                                  "(see above). The next scan asks it again while the issue's AI budget lasts; a person "
@@ -805,9 +931,11 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
         return
     if names.LABEL_GO_AHEAD in f.labels:
         ga = goahead.check(step.reader, step.repo, n, step.settings)
+        if ga.valid and _plan_not_read(step, f, out):
+            return
         if ga.valid:
             step.row(Stage.GO_AHEAD.value, "ok", "", task, actor=ga.by)
-            _start(step, f, f"go-ahead:{ga.by}", out)
+            _start(step, f, f"go-ahead:{ga.by}", out, kind=_again(f))
             return
         goahead.enforce(step.gh, step.repo, n, names.LABEL_GO_AHEAD, ga)
         f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
@@ -823,7 +951,15 @@ def _decide_open(step: Step, f: ghfacts.Facts, out: dict) -> None:
     if reason:
         _wait(step, f, reason, out, c)
         return
-    _start(step, f, "policy", out)
+    _start(step, f, "policy", out, kind=_again(f))
+
+
+def _again(f: ghfacts.Facts) -> str:
+    """"resume" for a task that started before (it was re-planned since, SI-13), else "start". A resume
+    keeps the count since the first start: attempts, review rounds, spend, minutes and wall time, which
+    the engines check before each further fix (as for a retry by a go-ahead)."""
+    return "resume" if ghfacts.last(f.records, "start") is not None else "start"
+
 
 
 def _ignored(f: ghfacts.Facts) -> bool:
@@ -835,8 +971,11 @@ def _ignored(f: ghfacts.Facts) -> bool:
 # Stops a person can retry with a new go-ahead (added after the stop): the AI call failed or was
 # refused, so nothing about the task itself was wrong. A stop before the start (no plan) clears by
 # itself once the issue has a plan (the next scan asks the plan role again, or a person writes one).
+# Never record_edited (R2): the edit may have erased a stop (a security stop, a limit) or lowered a
+# figure that no record can give back, so a person takes the task over.
 RETRY_BY_GO_AHEAD = (StopReason.PROVIDER_ERROR.value, StopReason.DATA_NOT_APPROVED.value, StopReason.NO_CHANGE.value,
-                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value)
+                     StopReason.NO_PLAN.value, StopReason.PUSH_BLOCKED.value, StopReason.SWITCHED_OFF.value,
+                     StopReason.WORKING_LABEL_NOT_HARNESS.value, StopReason.PR_CLOSED.value)
 
 RAISE_LIFTS = {StopReason.LIMIT_ATTEMPTS.value: names.LABEL_RAISE_ATTEMPTS,
                StopReason.LIMIT_BUDGET.value: names.LABEL_RAISE_BUDGET,
@@ -926,7 +1065,24 @@ def _retry(step: Step, f: ghfacts.Facts, out: dict) -> bool:
     if not issues.has_plan(f.issue.get("body") or ""):
         out.update(why="stopped: the issue has no plan", stop_reason=f.task.stop_reason)
         return True
+    if _plan_not_read(step, f, out):
+        return True
     _start(step, f, f"retry:{ga.by}", out, kind="resume")
+    return True
+
+
+def _plan_not_read(step: Step, f: ghfacts.Facts, out: dict) -> bool:
+    """True (and said) when a valid go-ahead must not start code (SI-13, replan.go_ahead_problem): it was
+    given before the last re-plan, or the plan is stale and was not made again in this run. The label
+    is taken off with the reason, so adding it again runs the re-plan step."""
+    from . import replan
+    why = replan.go_ahead_problem(step, f)
+    if not why:
+        return False
+    goahead.enforce(step.gh, step.repo, f.task.issue_number, names.LABEL_GO_AHEAD, goahead.GoAhead(False, reason=why))
+    f.labels = [x for x in f.labels if x != names.LABEL_GO_AHEAD]
+    out.update(start="no", why=why, stop_reason=f.task.stop_reason)
+    step.row(Stage.GO_AHEAD.value, "refused", "plan_stale", f.task)
     return True
 
 
@@ -1100,9 +1256,9 @@ def _run_pr(step: Step, run: dict) -> dict | None:
     return None
 
 
-def _stop(step, f, out, reason, numbers="", details=None):
+def _stop(step, f, out, reason, numbers="", details=None, extra=None):
     out.update(next="stop", stop_reason=reason, why=STOP_WORDS.get(reason, reason) + (f" ({numbers})" if numbers else ""))
-    handoff(step, f, reason, numbers, details)
+    handoff(step, f, reason, numbers, details, extra)
 
 
 def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
@@ -1124,7 +1280,11 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if not f.is_task or f.pr is None or int(f.pr["number"]) != int(pr["number"]):
         out["why"] = "the pull request does not belong to a harness task"
         return
-    if task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value) or f.pr.get("state") != "open":
+    if edited_stop(step, f, out):
+        return
+    if _refused(step, f, out, "not judged"):
+        return
+    if task.state not in ACTIVE_STATES or f.pr.get("state") != "open":
         out["why"] = f"the task is {task.state}; nothing to do"
         return
     if str((f.pr.get("head") or {}).get("sha", "")) != sha:
@@ -1276,6 +1436,8 @@ def changed_workflows_red(step: Step, f: ghfacts.Facts, sha: str) -> str:
 
 
 def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
+    if _refused(step, f, out, "not marked ready"):
+        return
     red = changed_workflows_red(step, f, sha)
     if red:
         _stop(step, f, out, StopReason.WORKFLOW_NOT_GREEN.value, sha[:7], [red])
@@ -1295,6 +1457,8 @@ def _ready(step: Step, f: ghfacts.Facts, sha: str, out: dict, why: str) -> None:
 
 
 def _finish(step: Step, f: ghfacts.Facts, sha: str, ready: bool, out: dict) -> None:
+    if _refused(step, f, out, "not finished"):
+        return
     if not ready and not _ready_call(step, f, out, mark_ready, "mark ready for review"):
         return
     reviewers = request_reviewers(step, f)
@@ -1365,7 +1529,8 @@ def _review_failure(raw) -> tuple[str, str]:
     if raw.get("_unreadable") is not None:
         return StopReason.PROVIDER_ERROR.value, "no readable review answer: the review job failed or wrote none"
     if raw.get("refused"):
-        reason = StopReason.DATA_NOT_APPROVED.value
+        reason = (StopReason.INJECTION_SUSPECTED.value if raw["refused"] == StopReason.INJECTION_SUSPECTED.value
+                  else StopReason.DATA_NOT_APPROVED.value)
         return reason, f"the review call was refused ({sanitize.text(raw['refused'], 40)})"
     if raw.get("error"):
         return (StopReason.PROVIDER_ERROR.value,
@@ -1407,8 +1572,21 @@ def head_green(step: Step, f: ghfacts.Facts) -> bool:
 def _apply_review(step: Step, n: int, raw, out: dict) -> None:
     f = step.facts(n)
     task = f.task
-    if not f.is_task or f.pr is None or f.pr.get("state") != "open" or \
-            task.state not in (TaskState.WORKING.value, TaskState.REVIEWING.value, TaskState.READY.value):
+    if f.is_task and (f.edited or f.missing or f.unverified):
+        # What the review used is recorded all the same (it was spent), then the task stops (R2).
+        _review, usage = parse_review(raw)
+        if usage is not None:
+            ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
+        edited_stop(step, f, out)
+        return
+    if f.is_task and ghfacts.refusal_of(f, step.writers):
+        # What the review used is recorded (it was spent); nothing else moves (FR12-4).
+        _review, usage = parse_review(raw)
+        if usage is not None:
+            ghfacts.record_usage(step.gh, step.repo, n, usage, "review", task.attempts)
+        _refused(step, f, out, "the review is not applied")
+        return
+    if not f.is_task or f.pr is None or f.pr.get("state") != "open" or task.state not in ACTIVE_STATES:
         out["why"] = f"nothing to review: the task is {task.state}"
         return
     if _ignored(f):

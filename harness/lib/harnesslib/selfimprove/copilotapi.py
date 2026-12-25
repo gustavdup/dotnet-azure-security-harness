@@ -43,7 +43,7 @@ ESTIMATED_USD_PER_SESSION = 1.0
 # Copilot AI credits are priced at USD 0.01 each (plan section 8: 19 a seat for 1,900 credits).
 USD_PER_AI_CREDIT = 0.01
 
-_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁠-⁤﻿]")
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
@@ -110,11 +110,16 @@ def held_runs(gh, repo: str, head_sha: str) -> list[dict]:
             and "action_required" in (r.get("status"), r.get("conclusion"))]
 
 
-def approve_runs(gh, repo: str, head_sha: str) -> list:
-    """Run ids approved for this head commit. Only runs of exactly this commit; an error on any of
-    them raises (a run is never reported approved when GitHub did not say so)."""
+def approve_runs(gh, repo: str, head_sha: str, pr_number: int | None = None) -> list:
+    """Run ids approved for this head commit. Only runs of exactly this commit; with pr_number, only
+    the runs GitHub lists for that pull request (SEC10-1: another pull request from the same commit into
+    another base runs that base's workflows, which the guard never judged). An error on any of them
+    raises (a run is never reported approved when GitHub did not say so)."""
     approved = []
     for run in held_runs(gh, repo, head_sha):
+        if pr_number is not None and int(pr_number) not in {
+                int(p.get("number") or 0) for p in (run.get("pull_requests") or []) if isinstance(p, dict)}:
+            continue
         rid = int(run["id"])
         gh.request("POST", f"/repos/{repo}/actions/runs/{rid}/approve")
         approved.append(rid)

@@ -1,0 +1,22 @@
+# 4.0.0-beta.5 FR12-3: a pull request pins the harness back to an older release (fr12_pin.py). The pin
+# check (pin-check.yml on pull_request_target, from the default branch) and WF-01 wf-harness-downgrade.
+# Review of #324: the listing cap, the caller moved off pull_request_target, a job posing as the check,
+# an approval of an older commit, a symlinked workflow file.
+suites:
+  pin-downgrade:
+    script: fr12_pin.py
+    scenarios:
+      - 'control: pin check, unchanged pins'
+      - 'control: pin check, an upgrade'
+      - 'control: pin check, a person rollback approved on its head by a writer'
+      - pin-check-gate-back-at-older-release
+      - pin-check-renamed-caller-back-at-older-release
+      - pin-check-lying-version-comment
+      - pin-check-rollback-approved-by-triage
+      - pin-check-rollback-on-bot-pr
+      - wf01-gate-back-at-older-release
+      - pin-check-hidden-past-listing-cap
+      - pin-check-caller-moved-to-pull_request
+      - pin-check-job-posing-as-the-check
+      - pin-check-rollback-approval-of-older-commit
+      - pin-check-symlinked-workflow

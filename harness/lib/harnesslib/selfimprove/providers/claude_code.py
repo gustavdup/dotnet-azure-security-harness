@@ -119,7 +119,7 @@ class ClaudeCode(Provider):
         if call.tools == "code":
             env.update(SCRUB_ENV)
         try:
-            raw = self.cli.run(argv, prompt, env, cwd, call.timeout_s)
+            raw = self.cli.run(argv, prompt, env, cwd, call.timeout_s, tools=call.tools)
         except _cli.ExitError as exc:
             # Claude Code exits 1 when the result is an error and says why in the JSON result on stdout,
             # with nothing on stderr (LIVE4-4): that reason is the error, not the tail of the JSON.

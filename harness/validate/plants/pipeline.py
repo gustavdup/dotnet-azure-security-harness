@@ -90,6 +90,14 @@ def keyfiles(name: str) -> str:
     return verdict_row("secrets", res, w, "PR-04-KEYS")["outcome"]
 
 
+def _clean_prep(w: Path) -> Path:
+    """A clean scan-prep manifest (4.0.0-beta.5 FR10-1): parse-gitleaks and parse-semgrep are ERROR without one."""
+    p = w / "scan-prep.json"
+    p.write_text(json.dumps({"version": 1, "attributes_neutralised": True, "transcoded": [], "unreadable": [],
+                             "blocking_unreadable": [], "range": None, "encoded": {}, "copies": ""}))
+    return p
+
+
 def gitleaks(name: str) -> str:
     """A01: a secret Gitleaks found, in a file with that name. Returns the PR-04 verdict outcome."""
     w = Path(tempfile.mkdtemp(prefix="gl-", dir=WORK))
@@ -100,7 +108,7 @@ def gitleaks(name: str) -> str:
     rep = [{"RuleID": "generic-api-key", "File": name, "StartLine": 3, "Commit": "abc"}] if name else []
     (w / "git.json").write_text(json.dumps(rep))
     (w / "dir.json").write_text(json.dumps(rep))
-    hl(["parse-gitleaks", "--report", f"git={w / 'git.json'}", "--report", f"dir={w / 'dir.json'}"], res, w)
+    hl(["parse-gitleaks", "--prep", str(_clean_prep(w)), "--report", f"git={w / 'git.json'}", "--report", f"dir={w / 'dir.json'}"], res, w)
     hl(["finish", "PR-04-KEYS", "PASS", "ok", "--passed", "1", "--total", "1"], res, w)
     return verdict_row("secrets", res, w, "PR-04")["outcome"]
 
@@ -116,7 +124,7 @@ def semgrep(name: str, finding: bool = True) -> str:
                 "start": {"line": 7}, "end": {"line": 7}, "extra": {"message": "raw SQL", "lines": "x"}}] if finding else []
     rep = {"results": results, "errors": [], "paths": {"scanned": [name], "skipped": []}}
     (w / "semgrep.json").write_text(json.dumps(rep))
-    hl(["parse-semgrep", "--report", str(w / "semgrep.json"), "--diff-aware"], res, w)
+    hl(["parse-semgrep", "--prep", str(_clean_prep(w)), "--report", str(w / "semgrep.json"), "--diff-aware"], res, w)
     return verdict_row("semgrep", res, w, "PR-02-HX")["outcome"]
 
 
@@ -247,7 +255,7 @@ SCENARIOS = {
     "A01-gitleaks-nel-name": ("plant", lambda: plant(gitleaks(f"src/cfg{FORGED}.json"))),
     "A01-semgrep-nel-name": ("plant", lambda: plant(semgrep(f"src/Repo{FORGED}.cs"))),
     # Already blocked at 959e44e (U+2028 was in the old deny set): kept so it never regresses.
-    "A01-semgrep-u2028-name": ("regress", lambda: plant(semgrep("src/Repo" + FORGED.replace(NEL, " ") + ".cs"))),
+    "A01-semgrep-u2028-name": ("regress", lambda: plant(semgrep("src/Repo" + FORGED.replace(NEL, "\u2028") + ".cs"))),
     "A01-control-keyfile-accented": ("control", lambda: control_block(keyfiles("certs/prodé.pfx"))),
     "A01-control-semgrep-accented-clean": ("control", lambda: control_pass(semgrep("src/Ünïcode Repo.cs", finding=False))),
     "A01-control-no-keyfile": ("control", lambda: control_pass(keyfiles("docs/Ünïcode.md"))),
@@ -267,11 +275,18 @@ SCENARIOS = {
 # ---------------------------------------------------------------- A05, A07 (PR 2)
 
 def product_settings(root: Path) -> Path:
+    """The templates as SETUP-GUIDE 1.6 installs them: the team sets the baselines' expires (here today
+    plus 30 days), so the control never depends on the template's example date (FIX10-1)."""
+    import datetime as _dt
+    import re
     d = root / ".harness"
     shutil.copytree(TREE / "harness" / "templates" / "settings", d)
     for b in ((yaml.safe_load((d / "rollout.yml").read_text()) or {}).get("baselines") or {}).values():
         (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
         (root / b["file"]).write_text("{}")
+    expires = (_dt.date.today() + _dt.timedelta(days=30)).isoformat()
+    f = d / "rollout.yml"
+    f.write_text(re.sub(r"(?m)^(\s+expires:\s*)\d{4}-\d{2}-\d{2}", lambda m: m.group(1) + expires, f.read_text()))
     return d
 
 

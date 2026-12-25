@@ -248,7 +248,8 @@ def detect(ctx) -> list:
     app = _app_of(repo_root)
     rep = coverage.inventory(repo_root, Path(ctx.harness_home), app,
                              default_setup=default_setup_languages(ctx.gh, ctx.repo),
-                             harness_repo=ctx.repo if ctx.is_harness_repo else ctx.harness_repo)
+                             harness_repo=ctx.repo if ctx.is_harness_repo else ctx.harness_repo,
+                             central=bool(ctx.is_harness_repo))
     if rep.coverage is not None and rep.coverage.incomplete:
         # What the called workflows run is not known: no signal rather than a partial list (the
         # detect step lists this detector as failed; HX-COVERAGE reports ERROR inventory_incomplete).

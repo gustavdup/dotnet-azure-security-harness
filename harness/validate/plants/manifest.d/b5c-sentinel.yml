@@ -1,0 +1,45 @@
+# 4.0.0-beta.5 group B5C: the sentinel's own coverage plants (b5c_sentinel.py). The first two make the
+# sentinel's canaries K-early-return and K-requires-central visible by name; the rest plant the
+# sentinel's comparison, docs-only and sandbox rules. Review S1: one required row per product check id
+# and one row per parser, so the same one-line weakening on a sibling is caught too.
+suites:
+  sentinel:
+    script: b5c_sentinel.py
+    scenarios:
+      - sentinel-parse-gitleaks
+      - sentinel-product-pr04-required
+      - sentinel-product-pr-01-required
+      - sentinel-product-pr-01-ca-required
+      - sentinel-product-pr-01-med-required
+      - sentinel-product-pr-02-required
+      - sentinel-product-pr-02-hx-required
+      - sentinel-product-pr-04-keys-required
+      - sentinel-product-pr-05-required
+      - sentinel-product-pr-06-required
+      - sentinel-product-pr-06-sec-required
+      - sentinel-product-pr-07-required
+      - sentinel-product-pr-07-basicauth-required
+      - sentinel-product-pr-09-required
+      - sentinel-product-wf-01-required
+      - sentinel-product-wf-02-required
+      - sentinel-product-hx-suppress-required
+      - sentinel-product-hx-botpr-required
+      - sentinel-product-pr-01-js-required
+      - sentinel-product-pr-10-required
+      - sentinel-product-pr-11-required
+      - sentinel-parse-semgrep
+      - sentinel-parse-checkov
+      - sentinel-parse-dependency-review
+      - sentinel-sandbox-tree-read-only
+      - sentinel-row-blocked-to-bypassed
+      - sentinel-row-missing-on-head
+      - sentinel-head-run-timed-out
+      - sentinel-scan-key-missing
+      - sentinel-scan-head-error
+      - sentinel-base-row-missing
+      - sentinel-base-run-failed
+      - sentinel-docs-only-agents-md
+      - sentinel-docs-only-guide-html
+      - sentinel-sandbox-proc-after-root
+      - sentinel-control-same-rows
+      - sentinel-control-docs-only

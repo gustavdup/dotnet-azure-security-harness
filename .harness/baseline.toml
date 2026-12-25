@@ -92,7 +92,9 @@ name = "baseline-default-branch"
 # Three developers. One approval is the most a team of three can sustain:
 # with two, every pull request needs both other people, and one person on
 # leave blocks all merges.
-required_approvals = 0  # TEST REPO: one person, cannot approve own PRs; the team uses 1
+# 4.0.0-beta.5 (Q18): one code owner, so the review ruleset (R-review) holds these with the owner's bypass, used
+# through a pull request and listed by verify ([code_owners] below). The required checks have no bypass.
+required_approvals = 1
 # A new push after approval clears the approval. Without it, an approved
 # pull request can be changed and merged without anyone seeing the change.
 dismiss_stale_reviews = true
@@ -103,15 +105,11 @@ dismiss_stale_reviews = true
 # one person away, the remaining two must avoid pushing to each other's
 # branches. This is intended: it stops one person from merging their own code
 # by pushing on top of someone else's approval.
-require_last_push_approval = false  # TEST REPO: needs a second reviewer
+require_last_push_approval = true
 # Makes CODEOWNERS binding. Without it CODEOWNERS only requests a review.
 # Three-person trade-off: every code owner team must hold at least two people,
 # or the only owner cannot get their own change to .github/ or infra/ merged.
-require_code_owner_review = false  # TEST REPO: the only code owner is also the PR author
-# TEST REPO: the escape from the approvals floor (approvals >= 1, code owner review). verify reports
-# ruleset.branch.floor.approvals as NOT_CONFIGURED with this reason, never PASS. A team must not use it.
-single_maintainer = true
-single_maintainer_reason = "one maintainer; GitHub does not let an author approve their own pull request"
+require_code_owner_review = true
 require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
 # "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
@@ -289,6 +287,16 @@ paths = [
   "/fixture-app/infra/",
   "/examples/",
 ]
+
+[code_owners]
+# 4.0.0-beta.5: the code owners of the integrity and settings paths (the generated block at the end of
+# .github/CODEOWNERS: the Integrity lock's paths, harness/config/, this file, the workflows, CODEOWNERS).
+owners = ["gustavdup"]  # TEST REPO
+# 1 owner: GitHub does not let an owner approve their own pull request. Fallback (Q18): a bypass
+# for the single owner on the review ruleset only, each use listed. At hand-over: add a second
+# owner and remove the bypass.
+single_owner_fallback = "owner_bypass_review_ruleset"
+note = "TEST REPO"  # marks each line of the generated CODEOWNERS block as this sample repo's value
 
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing

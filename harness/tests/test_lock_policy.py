@@ -22,7 +22,7 @@ HARNESS = Path(__file__).resolve().parent.parent
 TODAY = date(2026, 12, 15)
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-07-BASICAUTH", "PR-07-DOCKER", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT", "HX-SHELLCHECK",
           "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]   # 4.0.0
 
 
@@ -501,7 +501,11 @@ def test_every_wf_rule_is_classified():
             "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir", "wf-skip-ci-marker",
             # 4.0.0 (W1): the pin's channel and release, and the self-improvement workflow's rules.
             "wf-harness-channel", "wf-harness-release", "wf-si-switch", "wf-si-untrusted", "wf-si-ai-credential",
-            "wf-si-write-secret", "wf-si-write-scope", "wf-si-prt-split"} == G.WF_INTEGRITY_RULES
+            "wf-si-write-secret", "wf-si-write-scope", "wf-si-prt-split",
+            # 4.0.0-beta.5 (FR12-3): a harness pin older than the base commit's.
+            "wf-harness-downgrade", "wf-pin-check-caller",
+            # 4.0.0-beta.5: reserved check names, the integrity jobs of a product caller.
+            "wf-reserved-name", "wf-companion-caller", "wf-registry"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy

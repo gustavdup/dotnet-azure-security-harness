@@ -31,6 +31,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
 | Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
 | ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| Shell script problems | Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts | Pull requests (harness repo only) | <sub>ShellCheck, `HX-SHELLCHECK`</sub> |
 | **Tests** | | | |
 | Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
 | Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
@@ -40,6 +41,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Container files | Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name | Pull requests (optional) | <sub>Checkov and compose rules, `PR-07-DOCKER`</sub> |
 | Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
 | Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
 | Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) (optional) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
@@ -264,6 +266,17 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
 
+### Shell script problems
+
+<sub>ShellCheck, `HX-SHELLCHECK`, Code</sub>
+
+**Protects against:** Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts.
+
+- **When:** Pull requests (harness repo only)
+- **Detail:** ShellCheck on the harness's own shell scripts (new findings block)
+- **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
+- **Job:** Harness self-test (this repo only)
+
 ### Unit tests
 
 <sub>xUnit, `PR-06`, Tests</sub>
@@ -344,6 +357,18 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
+
+### Container files
+
+<sub>Checkov and compose rules, `PR-07-DOCKER`, Infrastructure</sub>
+
+**Protects against:** Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name.
+
+- **When:** Pull requests (optional)
+- **Detail:** Dockerfiles and compose files
+- **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
+- **Job:** Azure infrastructure settings
+- **Turn it on:** Runs when the repo holds a Dockerfile or a docker-compose or compose file (the harness tree is not scanned in the harness repo)
 
 ### Firewall configuration changes
 
@@ -568,6 +593,28 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Owner:** [Security owner]; response card [`watch-missed`](USING.md#5-response-cards)
 <!-- end generated:check-reference -->
 
+## Integrity checks (Group 2)
+
+The Integrity add-on (4.0.0-beta.5) runs these after the gate and reports them in the second required
+check, "Integrity verdict (base checked)". They are not in `checks.yml`, so they are not in the generated tables above.
+They run from the base branch's code; their list, mode and who they bind are in
+`harness/config/integrity.yml`. What each one looks at, and how a person accepts a change:
+[INTEGRITY.md](INTEGRITY.md).
+
+| Check | Runs | Binds | What it asks |
+| --- | --- | --- | --- |
+| INT-UNICODE | every repo, every push | everyone | Does the change add hidden or invisible characters (blocks in code and agent-read files, warns elsewhere)? |
+| INT-PHRASES | every repo, every push | agents block; a person gets a warning | Does added text, a new path, a commit message or the title or body address an AI? |
+| INT-LOCKS | every repo, every push | agents | Does an agent's pull request change an agent-locked file? |
+| INT-WORKFLOW | every repo, every push | everyone | Is the integrity wiring of the workflows intact (the verdict jobs, the reserved check names, the companion call)? |
+| INT-SETTINGS | every repo, ready pull requests | agents block; a person gets a notice; Dependabot never changes settings | Are the harness settings, CODEOWNERS and `baseline.toml` no weaker than the base? |
+| INT-BASETESTS | every repo, ready pull requests | agents | Is every base test still there, discoverable and not skipped (read from the source, never run)? |
+| INT-SENTINEL | harness repo, ready pull requests | all | Do the base branch's quick plant suites, and the pinned scanners over a fixed corpus, find everything with the pull request's harness that they find with the base's? Runs with no network and no secrets; docs-only pull requests skip it; the label `harness-integrity-loosen` accepts an intentional loosening. |
+
+In the harness repo the Integrity lock ("Integrity files unchanged (base checked)") also runs, on its
+own, from the default branch's code (`pull_request_target`): it fails on a change to an integrity file
+until a person accepts it.
+
 ## Reasons added in 3.4.0 (planned as 3.3.1)
 
 The tables above are generated. These are the reasons (the `reason` of a result, shown in the
@@ -580,6 +627,7 @@ detail and used in `fix-hints.yml`) that 3.4.0 added or changed (3.3.1 was never
 | PR-01 | `nuget_audit_no_vulnerability_source` | ERROR | A NuGet.Config whose audit sources leave out nuget.org, or whose package sources are cleared to feeds without nuget.org and have no audit source. HX-SUPPRESS fails with it. Never a pass |
 | PR-07 | `bicep_outside_infra_dir` | backlog finding | A `.bicep` file outside `infra_dir`. PR-07-BASICAUTH reads those files too. Warns until PR-07's `backlog_blocks_from`, then blocks |
 | PR-06-SEC | `security_test_removed` | FAIL | A security test (`Class.Method`) or a security test project that the base commit has and the pull request does not, or one still in the source that did not run ("in the source but did not run"). Blocks unless an approved, dated PR-06-SEC suppression allows it |
+| PR-06 | `tests_fewer` | FAIL (4.0.0-beta.5) | On an agent's pull request (author a bot other than Dependabot, a `HARNESS_AGENT_LOGINS` login, or a `harness-si/` or `copilot/` branch): a unit test (`Class.Method`) the base commit has that is gone from the source, or still in the source and did not run (a class made abstract or internal, a test under `#if`, a test attribute rebound by an alias). The same rule as PR-06-SEC's, for unit tests. A person's unit test may still come and go |
 | PR-06 | `unit_test_project_removed` | FAIL | A unit test project that the base commit has and the pull request does not. It no longer switches PR-06 to not configured. The reason is `unit_test_project_removed` also when the removal leaves no unit test project and `require_unit_tests` is set |
 | HX-SELFTEST | `tests_not_run` | FAIL (4.0.0) | On a pull request in the harness repo: a test that the base commit collects (its own code, checked out as a worktree, collected before the pull request's tests run), whose function the pull request still defines in the same file (read from the head commit, not the work tree), did not run. A test file that makes itself a pytest plugin and drops the other tests is caught this way. A test the pull request deletes or renames is not this finding |
 | HX-SELFTEST | `added_tests_missing` | ERROR (4.0.0) | On a pull request in the harness repo: the pull request adds test files, which never run in the selftest job (a test can change its own run, the other test files or the record step), and the results of the job that runs them (selftest-added) are missing, or the list of added files could not be made. Never a pass |
@@ -587,6 +635,11 @@ detail and used in `fix-hints.yml`) that 3.4.0 added or changed (3.3.1 was never
 | HX-SELFTEST | `base_tests_unreadable` | ERROR (4.0.0) | The base commit's tests could not be collected (or the collection lists none), so there is nothing to compare with. Never a pass |
 | WF-02 | `wf-expression-injection` | FAIL (4.0.0) | A `run:` script, or the `script:` of `actions/github-script`, expands with `${{ }}` a value an outside person sets: the pull request title, body, head branch or label, `github.head_ref`, an issue, comment, review or discussion text, a commit message or author, a `workflow_run` branch or commit message, a label, milestone or release text, or an object holding them (`toJSON(github.event)`). An `env.NAME` whose value holds one counts too, also through other env entries. A comparison whose value is only true or false is not reported. Not followed: `inputs.*` (chosen by the caller or the person who starts the run) and step or job outputs. GitHub pastes the value into the script before the shell runs it (expression injection). Fix: pass it through `env:` and read `"$NAME"`. Workflow hygiene: new findings always block; a dated baseline makes existing ones backlog |
 | WF-01 | `wf-settings-dir` | FAIL | A gate caller passes a `settings-dir` other than the base commit's callers. Locked: it blocks |
+| WF-01 | `wf-harness-downgrade` | FAIL (4.0.0-beta.5) | A harness pin older, in release order, than the base commit's pin of the same harness workflow (matched by the workflow it calls, not the caller's file name), or a version comment that is no release. The gate of a pull request runs from the pull request's own caller, so this rule protects only from this release on; the pin check (`pin-check.yml`, on `pull_request_target`, so it runs from the default branch) refuses the same downgrade on the merge commit whatever release the head pins. An intentional rollback: a person's pull request with the label `harness-pin-rollback` whose latest commit someone else with write access approved. Locked: it blocks |
+| WF-01 | `wf-pin-check-caller` | FAIL (4.0.0-beta.5) | The pin check caller runs on anything but `pull_request_target` alone (types opened, synchronize, reopened, labeled, unlabeled at least), has a job that is not the one pinned call of `pin-check.yml`, an `if:` or another job name; or another job has a name that could report "Harness pin check / Pin not older than the base". The pin check also refuses removing the caller, unless the rollback is intentional. Locked: it blocks |
+| WF-01 | `wf-reserved-name` | FAIL (4.0.0-beta.5) | A job outside the canonical ones has a reserved check name (the three verdicts, the pin check's, and the names an add-on registers in `config/workflow-rules.d`), or a name expression that could render as one. Locked: it blocks |
+| WF-01 | `wf-companion-caller` | FAIL (4.0.0-beta.5) | A product gate caller holds the jobs of an add-on's caller part (registered in `config/companion-calls.d`) in another shape than the part, or calls the companion workflow at another pin than the gate. From the companion's first release on the pin check also requires the part (`companion_called`). Nothing to check without an add-on. Locked: it blocks |
+| WF-01 | `wf-registry` | FAIL (4.0.0-beta.5) | A harness fragment in `config/workflow-rules.d` or `config/companion-calls.d` cannot be read, has an unknown key or repeats an id: fail closed. Locked: it blocks |
 | WF-01 | `skip_ci_marker` | FAIL | The pull request title, body or a commit message holds a GitHub skip-CI marker (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, a `skip-checks: true` trailer; any case or spacing). GitHub would run no workflows on the merge commit. Locked: it blocks. The finding's rule is `wf-skip-ci-marker` |
 | EST-07 | held alerts (detail) | PASS or FAIL (4.0.0-beta.4) | Harness repo only: an open code scanning alert of a job a self-improvement task added (`harness/config/agent-added.yml` `scans`) is held until the entry's date and listed as "held until <date>" instead of failing; from 14 days before, the detail says how many start to count then. From the date the normal deadlines apply, as for every other scan |
 | PR-02, PR-02-HX, PR-05, PR-07 | `agent_rule_window` | FAIL, decided WARN (4.0.0-beta.4) | Only findings of a rule a self-improvement task added (`agent-added.yml` `rules`), in code the pull request does not change, before the rule's date: the result carries `WINDOW_FINDINGS` and the report says "(new rule, blocks from <date>)". Warns whatever the check's mode, even in a locked check. A new finding still blocks; from the date the findings count like the check's others |

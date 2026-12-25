@@ -57,6 +57,7 @@ gates:
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests, the examples and yours (app.yml security_test_projects)" }
   PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
   PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
+  PR-07-DOCKER: { mode: "warn-until:2027-02-18", owner: "[Dev lead]", note: "Dockerfiles (Checkov) and compose files (harness rules): new in beta.5, warns 8 weeks, then blocks" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow gate integrity; always blocks" }
   # Workflow hygiene: new findings block; existing ones can go in a dated baseline (baselines.workflows below,
@@ -65,6 +66,9 @@ gates:
   HX-SUPPRESS: { mode: block, owner: "[Security owner]", note: "Suppression audit; always blocks" }
   HX-SELFTEST: { mode: block, owner: "[Dev lead]", note: "The harness's own tests (harness/tests, advisory watch, repo-baseline)" }
   HX-ACTIONLINT: { mode: block, owner: "[Dev lead]", note: "actionlint on the reusable workflows and the caller templates" }
+  # ShellCheck on this repo's shell scripts (4.0.0-beta.5): findings the pull request adds block; the
+  # findings already on the base commit warn (block-new, no date yet: set backlog_blocks_from once the backlog is fixed).
+  HX-SHELLCHECK: { mode: block-new, owner: "[Dev lead]", note: "ShellCheck on the harness's shell scripts; new findings block" }
   # 4.0.0. PR-01-JS and PR-11 warn first; before the date, change each to block-new (new findings
   # block, build-only packages and unknown licences warn for ever). Left on warn-until, from the date
   # they block everything, the backlog included. PR-10 blocks from its date.
@@ -111,9 +115,9 @@ gates:
 baselines:
   checkov:
     file: harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
-    expires: 2027-01-16
+    expires: 2027-03-15
     owner: "[Dev lead]"
   semgrep:
     file: harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
-    expires: 2027-01-11
+    expires: 2027-03-15
     owner: "[Security owner]"

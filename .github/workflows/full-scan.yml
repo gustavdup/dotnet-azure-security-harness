@@ -117,6 +117,12 @@ jobs:
           mkdir -p "$raw" "$RUNNER_TEMP/gitleaks-noignore" harness-out/full-scan
           chmod 700 "$raw"
           noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
+          # 4.0.0-beta.5 FR10-1/FR10-2: no committed .gitattributes decides what git shows, every
+          # UTF-16/32 file is rewritten as UTF-8 for the tree scan, and every UTF-16/32 blob in history
+          # gets a UTF-8 copy for a dir scan of its own (git mode reads those blobs as binary).
+          python -m harnesslib scan-prep --dir . --all-refs --scope-all --encoded-out "$raw/encoded" \
+            --manifest "$raw/prep.json" || exit 3
+          find . -name .gitleaksignore -not -path './.git/*' -print -delete
           echo "Refs: $(git for-each-ref refs/remotes | wc -l) branches, $(git tag | wc -l) tags, $(git rev-list --all --count) commits"
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$raw":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
             git /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="--all" "${noallow[@]}" \
@@ -124,11 +130,15 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$raw":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
             dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
             --report-format json --report-path /out/head.json --exit-code 0 --no-banner
+          docker run --rm -v "$raw/encoded":/encoded:ro -v "$HARNESS_HOME":/harness:ro -v "$raw":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            dir /encoded --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
+            --report-format json --report-path /out/encoded.json --exit-code 0 --no-banner
           baseline=()
           if [ -f "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json" ]; then
             baseline=(--baseline "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json")
           fi
-          python -m harnesslib.fullscan secrets --history "$raw/history.json" --head "$raw/head.json" --repo . \
+          python -m harnesslib.fullscan secrets --prep "$raw/prep.json" --history "$raw/history.json" --encoded "$raw/encoded.json" \
+            --head "$raw/head.json" --repo . \
             "${baseline[@]}" --out harness-out/full-scan/secrets.json
       - name: Delete the unredacted reports
         if: always()
@@ -172,6 +182,8 @@ jobs:
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
           excl=$(python -m harnesslib semgrep-excludes) || exit 3
           if [ -n "$excl" ]; then extra+=("$excl"); fi
+          # 4.0.0-beta.5 FR10-1: every UTF-16/32 file as UTF-8 (as in the gate); before the ignore file.
+          python -m harnesslib scan-prep --dir . --scope-all --manifest "$RUNNER_TEMP/semgrep/prep.json" || exit 3
           # The harness's own root .semgrepignore: it turns Semgrep's default ignore list (test/, tests/,
           # build/, vendor/, ...) off, so a C# file in such a folder is scanned (3.3.0 fix A2).
           python -m harnesslib semgrep-ignorefile --dir . || exit 3
@@ -182,7 +194,7 @@ jobs:
       - name: Record PR-02, PR-02-HX and PR-05 (every finding, the dated baseline marked)
         if: always()
         run: |
-          python -m harnesslib.fullscan cmd parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --baseline "$(python -m harnesslib path baseline:semgrep)"
+          python -m harnesslib.fullscan cmd parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --prep "$RUNNER_TEMP/semgrep/prep.json" --baseline "$(python -m harnesslib path baseline:semgrep)"
           # The artefact keeps rule, file, line and severity only: never the matched text (3.3.0 fix M7).
           python -m harnesslib.fullscan raw --kind semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --out harness-out/raw/semgrep.json
       - *upload
@@ -277,7 +289,7 @@ jobs:
         run: python -m harnesslib.fullscan cmd parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
       - *upload
 
-  # ------------------------------------------------------------------ b. Checkov and the Bicep guard (PR-07, PR-07-BASICAUTH)
+  # ------------------------------------------------------------------ b. Checkov and the Bicep guard (PR-07, PR-07-BASICAUTH, PR-07-DOCKER)
   iac:
     name: Checkov and Bicep guard, whole infra folder
     runs-on: ubuntu-24.04
@@ -292,7 +304,7 @@ jobs:
       - *setup-python
       - *harness
       - name: Start results
-        run: for c in PR-07 PR-07-BASICAUTH; do python -m harnesslib start "$c"; done
+        run: for c in PR-07 PR-07-BASICAUTH PR-07-DOCKER; do python -m harnesslib start "$c"; done
       - name: What to scan (app.yml infra_dir; none records PR-07 as not configured)
         id: scope
         run: echo "dir=$(python -m harnesslib iac-scope)" >> "$GITHUB_OUTPUT"
@@ -315,9 +327,30 @@ jobs:
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib.fullscan cmd bicep-guard
+      - name: Dockerfiles and compose files (PR-07-DOCKER; new in beta.5, warns first)
+        if: always()
+        run: |
+          # Repo-wide, not only infra_dir: every tracked Dockerfile or Containerfile (any case) and compose file
+          # (vendored folders left out; the harness tree too, in the harness repo). Dockerfiles go to
+          # Checkov's dockerfile framework, with the same pinned image as PR-07; compose files to the
+          # harness rules (Checkov has no compose framework). A listed Dockerfile the report does not
+          # name is a finding, and a missing report is ERROR: nothing is silently unscanned.
+          mkdir -p "$RUNNER_TEMP/checkov"
+          python -m harnesslib container-scan --list "$RUNNER_TEMP/dockerfiles.txt"
+          args=()
+          while IFS= read -r f; do args+=(-f "$f"); done < "$RUNNER_TEMP/dockerfiles.txt"
+          report=""
+          if [ "${#args[@]}" -gt 0 ]; then
+            report="$RUNNER_TEMP/checkov/dockerfile.json"
+            rc=0
+            docker run --rm --network none -v "$PWD":/repo:ro -w /repo "$CHECKOV_IMAGE" "${args[@]}" --framework dockerfile \
+              --compact --soft-fail -o json > "$report" || rc=$?
+            [ "$rc" -eq 0 ] || echo "::warning title=PR-07-DOCKER::Checkov exited $rc"
+          fi
+          python -m harnesslib.fullscan cmd container-scan --report "$report"
       - *upload
 
-  # ------------------------------------------------------------------ b. key files, workflows, suppressions, SDK (PR-04-KEYS, WF-01, HX-SUPPRESS, PR-09)
+  # ------------------------------------------------------------------ b. key files, workflows, suppressions, SDK (PR-04-KEYS, WF-01, HX-SUPPRESS, PR-09, HX-SHELLCHECK)
   repo:
     name: Key files, workflow hardening, suppression audit and SDK currency
     runs-on: ubuntu-24.04
@@ -343,6 +376,9 @@ jobs:
       - name: .NET SDK currency (PR-09)
         if: always()
         run: python -m harnesslib.fullscan cmd currency --check PR-09
+      - name: ShellCheck on the shell scripts (HX-SHELLCHECK, harness repo only)
+        if: always() && env.HARNESS_CENTRAL == '1'
+        run: python -m harnesslib.fullscan cmd shellcheck --image "$ACTIONLINT_IMAGE"
       - *upload
 
   # ------------------------------------------------------------------ the report

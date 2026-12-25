@@ -74,17 +74,20 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: notifyActionGroupName
 }
 
-// Look back one period plus 5 minutes by ingestion time, as the starter rules do (estate/README.md,
-// "How the rules avoid missing late rows"): a late row is never missed, an overlap row alerts twice.
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + 5}m)'
+// As the starter rules do (estate/README.md, "How the rules avoid missing late rows"): read the rows
+// ingested in the last 120 minutes, grouped by Slot (the period they were ingested in, counted once it
+// ended 5 minutes ago), with Slot as the alert's dimension and the rule stateful: each slot with rows
+// alerts once, and a late or skipped run loses nothing while some run happens within about 1.5 hours.
+var fresh = 'ingestion_time() > ago(120m) and bin(ingestion_time(), ${evaluationFrequencyMinutes}m) + ${evaluationFrequencyMinutes}m <= ago(5m) | extend Slot = tostring(bin(ingestion_time(), ${evaluationFrequencyMinutes}m))'
 
-// Replace this query with your own. Every row it returns is one alert.
+// Replace this query with your own. Keep `| where __FRESH__` first and Slot in the output: every
+// slot with rows is one alert.
 var query = '''
 AzureActivity
 | where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.NETWORK/NETWORKSECURITYGROUPS/SECURITYRULES/WRITE", "MICROSOFT.NETWORK/NETWORKSECURITYGROUPS/SECURITYRULES/DELETE")
-| project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
+| project TimeGenerated, Slot, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
 '''
 
 resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
@@ -98,12 +101,19 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
     enabled: true
     scopes: [ resourceId('Microsoft.OperationalInsights/workspaces', workspaceName) ]
     evaluationFrequency: 'PT${evaluationFrequencyMinutes}M'
-    windowSize: 'PT2H'
+    windowSize: 'PT3H'
     criteria: {
       allOf: [
         {
           query: replace(query, '__FRESH__', fresh)
           timeAggregation: 'Count'
+          dimensions: [
+            {
+              name: 'Slot'
+              operator: 'Include'
+              values: [ '*' ]
+            }
+          ]
           operator: 'GreaterThan'
           threshold: 0
           failingPeriods: {
@@ -113,7 +123,7 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
         }
       ]
     }
-    autoMitigate: false
+    autoMitigate: true
     actions: {
       actionGroups: [ level == 'call' ? agPage.id : (level == 'text' ? agPageText.id : agNotify.id) ]
     }

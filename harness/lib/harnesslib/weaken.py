@@ -49,6 +49,10 @@ RULES = (
     "scope_narrowed", "name_redefined",
     # 4.0.0 beta.4 (D14): agent-added.yml, the warn windows of what an agent adds
     "window_added", "window_changed",
+    # 4.0.0 beta.5 (FR12-1): what changes which tests the compiler or the runner sees, without a skip word
+    "test_alias_added", "conditional_added", "test_attribute_changed", "test_build_changed",
+    # 4.0.0 beta.5 (B5D, INT-SETTINGS): the repo's ruleset floor in baseline.toml, and CODEOWNERS
+    "ruleset_floor_lowered", "codeowners_weaker",
 )
 
 # ---------------------------------------------------------------- reading
@@ -74,10 +78,19 @@ class _NoDuplicateKeys(yaml.SafeLoader):
 
 
 def _no_duplicates(loader, node, deep=False):
+    if not isinstance(node, yaml.MappingNode):
+        # `!!map xy` (a tag on a scalar or a list): construct_mapping raises the YAML error (review of #320 M1).
+        return loader.construct_mapping(node, deep=deep)
     seen = set()
+    merges = 0
     for key_node, _ in node.value:
         if key_node.tag == "tag:yaml.org,2002:merge":
-            continue           # `<<: *anchor`: merged keys may be overridden, that is what merge is for
+            # `<<: *anchor`: merged keys may be overridden, that is what merge is for. A second `<<:`
+            # in one mapping is a key written twice like any other (`<<: [*a, *b]` merges several).
+            merges += 1
+            if merges > 1:
+                raise yaml.constructor.ConstructorError(None, None, "the key '<<' is written twice", key_node.start_mark)
+            continue
         key = loader.construct_object(key_node, deep=deep)
         try:
             dup = key in seen
@@ -92,11 +105,43 @@ def _no_duplicates(loader, node, deep=False):
 _NoDuplicateKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+class NotYaml(yaml.YAMLError):
+    """Text the reader fails on with a Python error, not a YAML error: an integer over Python's digit
+    limit, nesting deeper than the recursion limit, a value that cannot be built (review of #320 M1).
+    A yaml.YAMLError, so every caller that refuses unreadable YAML refuses this too (fail closed)."""
+
+    def __init__(self, exc: BaseException):
+        super().__init__(f"{type(exc).__name__}")
+        self.problem = type(exc).__name__
+
+
+def strict_load(text: str):
+    """yaml.safe_load with a key written twice refused (ConstructorError, a yaml.YAMLError): for every
+    config file an agent pull request may touch (SEC10-4, SEC11-1), so the last copy of a repeated key
+    never silently wins at runtime. Any other failure to read is a yaml.YAMLError too (NotYaml)."""
+    try:
+        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(exc) from None
+
+
+def strict_load_all(text: str) -> list:
+    """Every document of the text, read as strict_load reads one."""
+    try:
+        return list(yaml.load_all(text, Loader=_NoDuplicateKeys))  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError:
+        raise
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise NotYaml(exc) from None
+
+
 def _yaml(text: str | None):
     if text is None:
         return None
     try:
-        return yaml.load(text, Loader=_NoDuplicateKeys)  # noqa: S506 - a SafeLoader subclass
+        return strict_load(text)
     except yaml.constructor.ConstructorError as exc:
         if "written twice" in str(exc.problem or ""):
             raise _Unreadable(f"not valid YAML: {exc.problem}") from None
@@ -163,8 +208,11 @@ def _rule_exception_file(rel, base, head, out):
 
 
 def _rule_guard(rel, base, head, out):
-    """guard.yml: an allowlist grows, or the key file extensions shrink."""
+    """guard.yml: an allowlist grows, or the key file extensions shrink, or the file goes (the harness
+    default applies then, which the base did not choose)."""
     if _name(rel) != "guard.yml" or head is None:
+        if _name(rel) == "guard.yml" and base is not None:
+            out.append(Weakening("scope_narrowed", rel, "guard.yml deleted (falls back to the harness default)"))
         return
     b, h = _yaml(base) or {}, _yaml(head) or {}
     if not isinstance(h, dict):
@@ -221,6 +269,12 @@ def _rule_registry(rel, base, head, out):
         for flag in ("optional", "planned"):
             if hc.get(flag) and not c.get(flag):
                 out.append(Weakening("registry_check_optional", rel, f"{cid}: {flag}: true"))
+        # Recheck of #325 (M1): requires, events and job decide where and when a check is expected at all
+        # (requires: central takes it out of every product repo's verdict, events: [push] off every pull
+        # request). Any change to them on an existing check is a person's change.
+        for key in ("requires", "events", "job"):
+            if c.get(key) != hc.get(key):
+                out.append(Weakening("registry_check_optional", rel, f"{cid}: {key} changed ({c.get(key)!r} to {hc.get(key)!r})"))
         if h[cid][0] != wf:
             out.append(Weakening("registry_check_removed", rel, f"{cid}: moved from {wf} to {h[cid][0]}"))
 
@@ -341,6 +395,71 @@ def _allowlist_items(node, rule: str = "", inside: bool = False) -> set:
     return out
 
 
+def _allowlist_tables(node, rule: str = "") -> list:
+    """(rule id, table) for every allowlist table of a Gitleaks config ("" for the global ones)."""
+    out = []
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            tables = v if isinstance(v, list) else [v]
+            if "allowlist" in str(k).lower():
+                out += [(rid, t) for t in tables if isinstance(t, dict)]
+            else:
+                for t in tables:
+                    if isinstance(t, (dict, list)):
+                        out += _allowlist_tables(t, rid)
+    elif isinstance(node, list):
+        for x in node:
+            out += _allowlist_tables(x, rule)
+    return out
+
+
+def _table_narrower(new, old) -> bool:
+    """The head table (rule, table) lets through no more than the base one: the same rule and non-list
+    keys; every list a subset of the base's (fewer alternatives). An AND table keeps every part the base
+    has (a part dropped from an AND widens it); targetRules is kept whenever the base has it."""
+    (nr, n), (orr, o) = new, old
+    if nr != orr:
+        return False
+    is_and = str(o.get("condition", "")).strip().upper() == "AND"
+    if (str(n.get("condition", "")).strip().upper() == "AND") != is_and:
+        return False
+    for k in set(n) | set(o):
+        nv, ov = n.get(k), o.get(k)
+        if isinstance(ov, list) or isinstance(nv, list):
+            if nv is None and (is_and or k == "targetRules"):
+                return False
+            if nv is not None and not isinstance(nv, list):
+                return False
+            if not set(map(str, nv or [])) <= set(map(str, ov or [])):
+                return False
+            if k == "targetRules" and ov and not nv:
+                return False
+        elif k not in ("description", "condition") and nv != ov:
+            return False
+    return True
+
+
+def _and_allowlists(node, rule: str = "") -> Counter:
+    """How many allowlist tables with condition = "AND" each rule id has ("" for the global ones)."""
+    out: Counter = Counter()
+    if isinstance(node, dict):
+        rid = str(node.get("id") or rule)
+        for k, v in node.items():
+            tables = v if isinstance(v, list) else [v]
+            if "allowlist" in str(k).lower():
+                for t in tables:
+                    if isinstance(t, dict) and str(t.get("condition", "")).strip().upper() == "AND":
+                        out[rid or "<global>"] += 1
+            for t in tables:
+                if isinstance(t, (dict, list)):
+                    out += _and_allowlists(t, rid)
+    elif isinstance(node, list):
+        for x in node:
+            out += _and_allowlists(x, rule)
+    return out
+
+
 def _toml(text: str | None, rel: str):
     if text is None:
         return None
@@ -359,16 +478,83 @@ def _rule_gitleaks(rel, base, head, out):
     new = _allowlist_items(h) - _allowlist_items(b)
     if new:
         out.append(Weakening("allowlist_added", rel, f"{len(new)} allowlist value(s) added"))
+    # Review of #329, S1: each head allowlist table must be no wider than some base table of the same rule.
+    wider = [t for t in _allowlist_tables(h) if not any(_table_narrower(t, o) for o in _allowlist_tables(b))]
+    if wider:
+        out.append(Weakening("allowlist_added", rel, f"{len(wider)} allowlist table(s) wider than any base table "
+                                                     "(a part moved, targetRules removed, or values swapped)"))
+    # PR318-N1: an allowlist with condition = "AND" drops a finding only when every part matches; without
+    # it (OR, Gitleaks' default) any one part does, so removing the AND widens the allowlist.
+    lost_and = _and_allowlists(b) - _and_allowlists(h)
+    if lost_and:
+        out.append(Weakening("allowlist_added", rel, f'condition = "AND" removed: {", ".join(sorted(lost_and))[:120]}'))
     ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}   # noqa: E731
     gone = ids(b) - ids(h)
     if gone:
         out.append(Weakening("scope_narrowed", rel, f"rules removed: {', '.join(sorted(gone))[:120]}"))
+    # A rule kept by id with its regex, path, keywords, entropy or secret group changed can match less
+    # (review of #318 M4: `{36}` made `{360}` in the vendored defaults). Allowlists are judged above; the
+    # description is text only.
+    def defs(d):
+        return {str(r.get("id")): {k: v for k, v in r.items() if k not in ("allowlists", "description")}
+                for r in (d.get("rules") or []) if isinstance(r, dict)}
+    bd, hd = defs(b), defs(h)
+    changed = sorted(i for i in set(bd) & set(hd) if bd[i] != hd[i])
+    if changed:
+        out.append(Weakening("scope_narrowed", rel, f"rules changed: {', '.join(changed)[:120]}"))
     be, he = b.get("extend") or {}, h.get("extend") or {}
     if be.get("useDefault") and not he.get("useDefault"):
         out.append(Weakening("scope_narrowed", rel, "extend.useDefault turned off"))
+    # 4.0.0-beta.5: the harness config extends a vendored copy of the default rules by path. A path
+    # that goes or points elsewhere drops or swaps every default rule; the vendored file is a
+    # gitleaks.toml too, so a rule removed or an allowlist grown there is caught above.
+    if be.get("path") and he.get("path") != be.get("path"):
+        out.append(Weakening("scope_narrowed", rel, f"extend.path changed from {str(be.get('path'))[:80]}"))
     dis = set(map(str, he.get("disabledRules") or [])) - set(map(str, be.get("disabledRules") or []))
     if dis:
         out.append(Weakening("scope_narrowed", rel, f"extend.disabledRules: {', '.join(sorted(dis))[:120]} added"))
+
+
+# The vendored copy of Gitleaks' default rules that the harness config extends (4.0.0-beta.5).
+GITLEAKS_DEFAULT = "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+
+
+def _gitleaks_default_ids_reused(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """Review of #329, S2: under [extend], Gitleaks merges a rule over the default rule with the same id, so
+    a rule added with a default rule's id can replace that rule's regex. The default ids come from the
+    file extend.path names in the base (repo-relative), else the base's vendored copy, else the harness's own."""
+    own = Path(__file__).resolve().parents[2] / "github/pr-gate/PR-04-gitleaks/default/gitleaks.toml"
+    for rel in sorted(changed):
+        n = _name(rel)
+        if not (n == "gitleaks.toml" or n.endswith(".gitleaks.toml")):
+            continue
+        base, head = _text(base_root, rel), _text(head_root, rel)
+        if head is None:
+            continue
+        b, h = _toml(base, rel) or {}, _toml(head, rel) or {}
+        ext = h.get("extend") if isinstance(h.get("extend"), dict) else None
+        if ext is None:
+            continue
+        ids = lambda d: {str(r.get("id")) for r in (d.get("rules") or []) if isinstance(r, dict)}  # noqa: E731
+        added = ids(h) - ids(b)
+        if not added:
+            continue
+        bext = b.get("extend") if isinstance(b.get("extend"), dict) else {}
+        cands = [str(x).lstrip("/") for x in (bext.get("path"), ext.get("path")) if x]
+        root = base_root.resolve()
+        files = [(root / c).resolve() for c in cands] + [root / GITLEAKS_DEFAULT]
+        files = [f for f in files if f.is_relative_to(root)] + [own]
+        src = next((f for f in files if f.is_file()), None)
+        if src is None:
+            continue
+        try:
+            dflt = ids(tomllib.loads(src.read_text(encoding="utf-8", errors="replace")))
+        except (tomllib.TOMLDecodeError, ValueError):
+            continue
+        reused = sorted(added & dflt)
+        if reused:
+            out.append(Weakening("scope_narrowed", rel, f"a rule added under [extend] reuses a default rule id "
+                                                        f"(it replaces that rule): {', '.join(reused)[:120]}"))
 
 
 def _is_rule_file(rel: str) -> bool:
@@ -415,15 +601,21 @@ def _decorator_name(d) -> str:
     return d.attr if isinstance(d, ast.Attribute) else (d.id if isinstance(d, ast.Name) else "")
 
 
+def _no_bom(text: str) -> str:
+    """Without one leading UTF-8 byte order mark: Python compiles a file saved with one (Visual Studio
+    does), ast.parse of the decoded text does not (review of #320 M3)."""
+    return text[1:] if text.startswith("\ufeff") else text
+
+
 def _top_level_defs(text: str | None, rel: str) -> Counter:
     """How often each top-level function or class name is bound at the top of a Python module (a
     def, a class, or a plain assignment to the same name)."""
     if text is None:
         return Counter()
     try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return Counter()     # a file that does not parse fails its own tests; nothing to compare here
+        tree = ast.parse(_no_bom(text))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return Counter()     # a changed head that does not parse is unreadable (_rule_python_redefined)
     defs = Counter()
     names = set()
     for node in tree.body:
@@ -445,6 +637,13 @@ def _rule_python_redefined(rel, base, head, out):
     first, so an appended `def parse_x(...)` that always passes would take over the real parser."""
     if head is None or not _name(rel).endswith(".py"):
         return
+    if head != base:
+        try:
+            ast.parse(_no_bom(head))
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+            # SEC11-1 audit: a file the guard cannot parse cannot be compared (an empty count would pass
+            # it), so it is unreadable, never a pass.
+            raise _Unreadable(f"Python file does not parse ({getattr(exc, 'msg', None) or type(exc).__name__})") from None
     b, h = _top_level_defs(base, rel), _top_level_defs(head, rel)
     more = sorted(n for n, c in h.items() if c > 1 and c > b.get(n, 0))
     if more:
@@ -485,7 +684,10 @@ def _later(b, h) -> bool:
 
 
 def _rule_rollout(rel, base, head, out):
-    if _name(rel) != "rollout.yml" or base is None or head is None:
+    if _name(rel) != "rollout.yml" or base is None:
+        return
+    if head is None:
+        out.append(Weakening("rollout_loosened", rel, "rollout.yml deleted (falls back to the harness default)"))
         return
     b, h = _yaml(base) or {}, _yaml(head) or {}
     if not isinstance(h, dict) or not isinstance(b, dict):
@@ -565,24 +767,177 @@ def _rule_plants(rel, base, head, out):
 
 _TEST_EXT = (".py", ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".csproj", ".fsproj",
              ".vbproj", ".json", ".ini", ".cfg", ".toml")
+# The .NET test attributes (xUnit, NUnit, MSTest), by the name a test carries. FR12-1: a qualifier is
+# allowed ([Xunit.Fact], [global::Xunit.Fact]) and counted, so a test is a test however it is written.
+_NET_TEST_ATTRS = r"(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|InlineData|DataRow)"
+_NET_TEST_ATTR = re.compile(r"\[\s*<?\s*(?:global\s*::\s*)?((?:[A-Za-z_]\w*\s*\.\s*)*)" + _NET_TEST_ATTRS + r"(?:Attribute)?\b")
 _TEST_COUNT = (
     re.compile(r"^\s*(?:async\s+)?def\s+test", re.M),                       # pytest / unittest
-    re.compile(r"\[\s*(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod|InlineData|DataRow)\b"),   # .NET
+    _NET_TEST_ATTR,                                                         # .NET
     re.compile(r"(?<![\w.])(?:it|test)\s*\("),                              # jest / mocha / vitest
     re.compile(r"^\s*func\s+Test\w*\s*\(", re.M),                           # go
 )
 _SKIP = (
-    re.compile(r"pytest\.mark\.(?:skip|skipif|xfail)|pytest\.(?:skip|xfail)\s*\(|unittest\.skip|\bskipTest\s*\(|"
+    re.compile(r"\b\w+\s*\.\s*mark\s*\.\s*(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|unittest\.skip|\bskipTest\s*\(|"
                r"collect_ignore|--ignore\b|--deselect\b|-k\s*[\"']?not\b"),
     re.compile(r"\bSkip\s*=|\[\s*(?:Ignore|Explicit)\b|<\s*Compile\s+Remove\b|<\s*IsTestProject\s*>\s*false", re.I),
     re.compile(r"\b(?:it|test|describe)\s*\.\s*(?:skip|only|todo)\b|(?<![\w.])x(?:it|test|describe)\s*\(|"
                r"(?<![\w.])f(?:it|describe)\s*\("),
     re.compile(r"\bt\.Skip(?:Now|f)?\s*\("),
+    # FR12-1: the forms the words above miss. Python: a module-wide pytestmark (also from `from pytest
+    # import mark`), importorskip, SkipTest raised anywhere, __test__ = False, expectedFailure. .NET: a
+    # [Skip...] attribute, Skippable tests, xUnit v3 SkipUnless/SkipWhen, Assert.Skip/Ignore/Inconclusive.
+    re.compile(r"\bpytestmark\b|\bimportorskip\b|\bSkipTest\b|(?<![\w.])mark\s*\.\s*(?:skip|skipif|xfail)\b|"
+               r"\b__test__\s*=|\bexpectedFailure\b|"
+               r"\bparametrize\s*\(\s*[^,()]+,\s*(?:\[\s*\]|\(\s*\)|set\s*\(\s*\)|\{\s*\})"),   # an empty parameter list
+    # Review of #329, S3: a skip reached through an import or an alias (`from pytest import skip`,
+    # `import pytest as pt`, `S = pytest.mark`).
+    re.compile(r"\bfrom\s+pytest\s+import\b[^\n]*\b(?:skip|xfail|mark|importorskip)\b|\bimport\s+pytest\s+as\b|"
+               r"=\s*pytest\s*\.\s*mark\b"),
+    re.compile(r"\[\s*(?:[A-Za-z_]\w*\s*\.\s*)*Skip\w*|\bSkippable(?:Fact|Theory)\b|\bSkip(?:Unless|When|Type|Exceptions)\s*=|"
+               r"\bAssert\s*\.\s*(?:Skip\w*|Ignore|Inconclusive)\s*\(|\bSkip\s*\.\s*(?:If|Unless)\w*\s*\("),
 )
 
 
 def _count(patterns, text: str | None) -> int:
     return sum(len(p.findall(text or "")) for p in patterns)
+
+
+_NET_SRC = (".cs", ".csx", ".fs", ".fsx", ".fsi", ".vb")
+# Comments and string literals of C#-like source, in one left-to-right pass (a `//` inside a string is
+# no comment, a quote inside a comment no string). Review of #325: a test commented out, or a directive
+# split by `/* */`, must read as the compiler reads it.
+_NET_NOISE = re.compile(r'//[^\n]*|/\*.*?\*/|"""[\s\S]*?"""|\$?@"(?:[^"]|"")*"|@\$"(?:[^"]|"")*"|\$?"(?:[^"\\\n]|\\.)*"|'
+                        r"'(?:[^'\\\n]|\\.){1,8}'", re.S)
+_NET_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})")
+
+
+def net_clean(text: str | None) -> str:
+    """A .NET source as the compiler reads its names: comments gone (their line breaks kept), string and
+    character literals emptied, Unicode escapes in identifiers decoded (`Sk\\u0069p` is `Skip`), and the
+    verbatim-identifier `@` dropped (`@FactAttribute` is `FactAttribute`)."""
+    def blank(m):
+        g = m.group(0)
+        if g.startswith(("//", "/*")):
+            return " " + "\n" * g.count("\n")
+        return '""' + "\n" * g.count("\n")
+    t = _NET_NOISE.sub(blank, text or "")
+
+    def dec(m):
+        try:
+            return chr(int(m.group(1) or m.group(2), 16))
+        except (ValueError, OverflowError):
+            return m.group(0)
+    t = _NET_ESCAPE.sub(dec, t)
+    return re.sub(r"@(?=[A-Za-z_])", "", t)
+
+
+_TYPE_DECL = re.compile(r"(?P<mods>(?:\b(?:public|private|protected|internal|static|abstract|sealed|partial|file|unsafe|new|"
+                        r"readonly|ref)\s+)*)\b(?:class|struct|record(?:\s+class|\s+struct)?)\s+(?P<name>\w+)")
+
+
+def _type_spans(t: str) -> list:
+    """(start, end, runnable) of every class, struct or record body in cleaned C#. runnable: public and
+    neither abstract nor static (a test runner builds an instance of a public, concrete class only)."""
+    out = []
+    for m in _TYPE_DECL.finditer(t):
+        i = m.end()
+        while i < len(t) and t[i] not in "{;":
+            i += 1
+        if i >= len(t) or t[i] == ";":
+            continue
+        depth, j = 0, i
+        while j < len(t):
+            if t[j] == "{":
+                depth += 1
+            elif t[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        mods = set(m.group("mods").split())
+        generic = t[m.end():i].lstrip().startswith("<")      # an open generic class is never built by a runner
+        out.append((i, j, "public" in mods and not mods & {"abstract", "static", "file"} and not generic))
+    return out
+
+
+def _net_tests(text: str) -> int:
+    """Test attributes outside #if blocks whose enclosing types are all public and concrete (C#). A test
+    class made abstract, internal or static, or tests moved into a private nested class, run no more."""
+    t = _outside_conditionals(net_clean(text))
+    spans = _type_spans(t)
+    n = 0
+    for m in _NET_TEST_ATTR.finditer(t):
+        around = [sp for sp in spans if sp[0] < m.start() < sp[1]]
+        if all(sp[2] for sp in around):
+            n += 1
+    return n
+_PP_OPEN = re.compile(r"^\s*#\s*if\b", re.I)
+_PP_CLOSE = re.compile(r"^\s*#\s*end\s*if\b", re.I)
+
+
+def _outside_conditionals(text: str) -> str:
+    """The lines of a .NET source outside every #if ... #endif block (any branch). The compiler may drop
+    what is inside, so a test there is not counted as one that runs."""
+    out, depth = [], 0
+    for line in (text or "").splitlines():
+        if _PP_OPEN.match(line):
+            depth += 1
+        elif _PP_CLOSE.match(line):
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _py_tests(text: str) -> int | None:
+    """How many tests pytest collects from a Python module, read as code (None when it does not
+    parse): `test*` functions at the top, and `test*` methods of a top-level class named Test* or one
+    with a ...TestCase base. A class renamed so pytest no longer collects it counts as fewer tests."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return None
+    # Review of #329, S3: a test unbound at the top after its def (`del test_x`, `test_x = None`) is not
+    # collected, nor is a Test* class with an __init__ (pytest skips it with a warning).
+    found: dict = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            found[node.name] = 1
+        elif isinstance(node, ast.ClassDef):
+            bases = [_decorator_name(b) for b in node.bases]
+            if node.name.startswith("Test") or any(b.endswith("TestCase") for b in bases):
+                meths = [x for x in node.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))]
+                if node.name.startswith("Test") and not any(b.endswith("TestCase") for b in bases) \
+                        and any(x.name == "__init__" for x in meths):
+                    found[node.name] = 0
+                else:
+                    found[node.name] = sum(1 for x in meths if x.name.startswith("test"))
+        elif isinstance(node, ast.Delete):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    found.pop(t.id, None)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(t, ast.Name) and t.id in found:
+                    found[t.id] = 0
+    return sum(found.values())
+
+
+def test_count(rel: str, text: str | None) -> int:
+    """The tests a runner would discover in one file, by a scan of the source (FR12-1): Python by its
+    syntax tree, .NET by its test attributes outside #if blocks, other languages by their test calls."""
+    if text is None:
+        return 0
+    name = _name(rel)
+    if name.endswith(".py"):
+        n = _py_tests(text)
+        return n if n is not None else len(_TEST_COUNT[0].findall(text))
+    if name.endswith((".cs", ".csx")):
+        return _net_tests(text)
+    if name.endswith(_NET_SRC):
+        return len(_NET_TEST_ATTR.findall(_outside_conditionals(net_clean(text))))
+    return _count(_TEST_COUNT, text)
 
 
 def _is_test_file(rel: str) -> bool:
@@ -595,17 +950,242 @@ def _rule_tests(rel, base, head, out):
         out.append(Weakening("test_deleted", rel, "test file deleted"))
         return
     if is_test and base is not None:
-        b, h = _count(_TEST_COUNT, base), _count(_TEST_COUNT, head)
+        b, h = test_count(rel, base), test_count(rel, head)
         if h < b:
             out.append(Weakening("tests_fewer", rel, f"{b} -> {h} tests"))
     # a skip marker anywhere (test runner settings live outside test folders too)
-    if head is not None and (is_test or _name(rel) in ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
-                                                        "jest.config.js", "jest.config.ts", "vitest.config.ts",
-                                                        "directory.build.props", "directory.build.targets",
-                                                        ".runsettings") or _name(rel).endswith((".csproj", ".runsettings"))):
-        b, h = _count(_SKIP, base), _count(_SKIP, head)
+    if head is not None and (is_test or _is_net_test_source(rel, base, head)
+                             or _name(rel) in ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
+                                               "jest.config.js", "jest.config.ts", "vitest.config.ts",
+                                               "directory.build.props", "directory.build.targets",
+                                               ".runsettings") or _name(rel).endswith((".csproj", ".runsettings"))):
+        clean = net_clean if _name(rel).endswith(_NET_SRC) else (lambda x: x or "")
+        b, h = _count(_SKIP, clean(base)), _count(_SKIP, clean(head))
         if h > b:
             out.append(Weakening("skip_added", rel, f"{h - b} skip marker(s) added"))
+
+
+# ---------------------------------------------------------------- .NET tests switched off without a skip word (FR12-1)
+
+# A .NET source file belongs to the tests when it sits on a test path or names a test framework or a test
+# attribute (an SDK project compiles every source file below its folder, whatever the folder is called).
+_NET_TEST_HINT = re.compile(r"\b(?:Xunit|NUnit|MSTest|TUnit|Microsoft\s*\.\s*VisualStudio\s*\.\s*TestTools)\b|"
+                            + _NET_TEST_ATTR.pattern)
+
+
+def _is_net_test_source(rel: str, base: str | None, head: str | None) -> bool:
+    if not _name(rel).endswith(_NET_SRC):
+        return False
+    return agentpaths.is_test_path(rel) or bool(_NET_TEST_HINT.search(base or "")) or bool(_NET_TEST_HINT.search(head or ""))
+
+
+_ATTR_NAMES = r"(?:" + _NET_TEST_ATTRS[3:-1] + r"|TestClass|TestFixture|ClassData|MemberData)(?:Attribute)?"
+_FRAMEWORK_NAMES = r"(?:Xunit|NUnit|MSTest|TUnit|Microsoft|VisualStudio|TestTools|UnitTesting)"
+# A name bound to another type: a C# using alias (global or not), a VB Imports alias, an F# type
+# abbreviation, an extern alias, or a type declared with a test attribute's name (a type in the file's
+# own namespace wins over every using directive). `global using FactAttribute = System.ObsoleteAttribute;`
+# in one new file turns every [Fact] of the project into [Obsolete].
+_ALIAS = (
+    re.compile(r"(?:^|;)\s*global\s+using\s+(?:static\s+)?\w+\s*=", re.M),                              # any global alias
+    re.compile(r"(?:^|;)\s*using\s+(?:static\s+)?(?:" + _ATTR_NAMES + "|" + _FRAMEWORK_NAMES + r")\s*=", re.M),
+    re.compile(r"(?:^|;)\s*using\s+(?:static\s+)?\w+\s*=\s*[\w.:]*\b" + _ATTR_NAMES + r"\s*;", re.M),     # an alias for one
+    re.compile(r"^\s*Imports\s+\w+\s*=", re.M | re.I),                                             # VB alias
+    re.compile(r"^\s*type\s+" + _ATTR_NAMES + r"\s*=", re.M),                                      # F# abbreviation
+    re.compile(r"(?:^|;)\s*extern\s+alias\b", re.M),
+    re.compile(r"\b(?:class|record|struct|interface|delegate|enum|Class|Structure|Interface)\s+" + _ATTR_NAMES + r"\b"),
+    # an assembly- or module-level attribute (a test framework or orderer swapped for the whole project)
+    re.compile(r"\[\s*<?\s*(?:assembly|module)\s*:"),
+)
+# A preprocessor conditional or symbol: the compiler drops what it hides, and the [Fact] text stays.
+_CONDITIONAL = re.compile(r"^\s*#\s*(?:if|elif|else|define|undef|const)\b", re.M | re.I)
+# The namespaces a qualified test attribute may name: [Xunit.Fact] is a test, [Fake.Fact] is not.
+_TEST_ATTR_QUALIFIERS = ("", "xunit.", "nunit.framework.", "microsoft.visualstudio.testtools.unittesting.", "tunit.core.")
+
+
+def _odd_qualifiers(text: str | None) -> Counter:
+    out: Counter = Counter()
+    for m in _NET_TEST_ATTR.finditer(text or ""):
+        q = re.sub(r"\s+", "", m.group(1)).lower()
+        if q not in _TEST_ATTR_QUALIFIERS:
+            out[q] += 1
+    return out
+
+
+def _rule_net_tests(rel, base, head, out):
+    """FR12-1: a .NET test source that gains a using alias, a global alias, a type named like a test
+    attribute, a preprocessor conditional, or a test attribute qualified with a namespace that is not a
+    test framework's. Counted against the base, so a file that already has one keeps it."""
+    if head is None or not _is_net_test_source(rel, base, head):
+        return
+    base, head = net_clean(base), net_clean(head)
+    if _count(_ALIAS, head) > _count(_ALIAS, base):
+        out.append(Weakening("test_alias_added", rel, "a using alias, global alias, assembly-level attribute or type named "
+                                                      "like a test attribute or framework (it can rebind every [Fact] of the "
+                                                      "project)"))
+    b, h = len(_CONDITIONAL.findall(base or "")), len(_CONDITIONAL.findall(head))
+    if h > b:
+        out.append(Weakening("conditional_added", rel, f"{h - b} preprocessor conditional(s) or symbol(s) added "
+                                                       "(#if, #elif, #else, #define, #undef)"))
+    odd = _odd_qualifiers(head) - _odd_qualifiers(base)
+    if odd:
+        out.append(Weakening("test_attribute_changed", rel, f"a test attribute of another namespace: "
+                                                            f"{', '.join(sorted(odd))[:100]}"))
+
+
+# What a .NET project, build or test-run settings file may never gain in an agent change: symbols that
+# switch code off, items that leave sources out of the build, implicit global usings and aliases, test
+# filters, and build logic (a target, an import, a task) that can do any of that at build time.
+_BUILD_NAMES = (".csproj", ".fsproj", ".vbproj", ".props", ".targets", ".slnf")
+# Directory.Build.rsp: MSBuild reads it by itself, so a `-p:VSTestTestCaseFilter=...` there filters the run.
+_TEST_RUN_FILES = (".runsettings", "testconfig.json", "xunit.runner.json", ".rsp")
+_BUILD_MARKERS = re.compile(
+    r"<\s*DefineConstants\b|<\s*Compile\s+(?:Remove|Update)\b|\bExclude\s*=|<\s*EnableDefault\w*Items\s*>\s*false|"
+    r"<\s*DefaultItemExcludes\b|<\s*Using\b[^>]*\b(?:Alias|Static)\s*=|<\s*Using\s+Remove\b|<\s*ImplicitUsings\b|"
+    r"<\s*EnableDefault\w*Items\s*>(?!\s*true\s*<)|<\s*IsTestProject\s*>(?!\s*true\s*<)|"
+    r"<\s*IsTestingPlatformApplication\s*>(?!\s*true\s*<)|"
+    r"TestCaseFilter|<\s*Filter\b|--filter\b|--treenode-filter\b|TestingPlatformCommandLineArguments|"
+    r"<\s*IsTestProject\s*>\s*false|<\s*IsTestingPlatformApplication\s*>\s*false|<\s*Target\b|<\s*Import\b|"
+    r"<\s*UsingTask\b|<\s*Exec\b|<\s*ItemGroup\b[^>]*\bCondition\s*=|<\s*Compile\b[^>]*\bCondition\s*=|"
+    # Recheck of #325 (M3): a settings file the test run reads, named by a property (any file name), or a
+    # VSTest / Microsoft.Testing.Platform property (filters, run settings, arguments).
+    r"\bRunSettingsFilePath\b|<\s*RunSettings\b|\bVSTest\w*|(?<![\w.])TestingPlatform\w*", re.I)
+
+
+def _xml_clean(text: str | None) -> str:
+    """MSBuild XML as MSBuild reads it: comments gone, entities decoded (`f&#97;lse` is `false`)."""
+    import html
+    return html.unescape(re.sub(r"<!--.*?-->", " ", text or "", flags=re.S))
+
+
+def _rule_test_build(rel, base, head, out):
+    n = _name(rel)
+    if head is None:
+        return
+    if n.endswith(_TEST_RUN_FILES):
+        if base != head and (_added_lines(base, head) or _removed_lines(base, head)):
+            out.append(Weakening("test_build_changed", rel, "a test run settings file changed (a person changes it)"))
+        return
+    if not n.endswith(_BUILD_NAMES):
+        return
+    b, h = len(_BUILD_MARKERS.findall(_xml_clean(base))), len(_BUILD_MARKERS.findall(_xml_clean(head)))
+    if h > b:
+        out.append(Weakening("test_build_changed", rel, f"{h - b} build setting(s) that can leave tests or code out "
+                                                        "(DefineConstants, Compile Remove, Exclude, a Using alias, a "
+                                                        "test filter or run settings property, a Target or Import)"))
+
+
+# The ini-style files and sections pytest reads its settings from, and the sections that load a plugin or
+# pass pytest options: setup.cfg's entry points (a pytest11 plugin) and tox's [testenv*] commands (review of
+# #329 recheck, R3). `.pytest.ini` is pytest's own file (7.0 and later).
+_PY_TEST_INI = {"pytest.ini": ("pytest",), ".pytest.ini": ("pytest",), "tox.ini": ("pytest", "testenv*"),
+                "setup.cfg": ("tool:pytest", "options.entry_points")}
+
+
+def _ini_sections(text: str | None, names: tuple) -> list:
+    """The content lines of the named [sections] of an ini-style file (`name*` matches a prefix)."""
+    out, inside = [], False
+    for line in (text or "").splitlines():
+        st = line.strip()
+        m = re.match(r"^\[([^\]]+)\]", st)
+        if m:
+            sec = m.group(1).strip().lower()
+            inside = any(sec == n or (n.endswith("*") and sec.startswith(n[:-1])) for n in names)
+            if inside:
+                out.append(f"[{sec}]")
+            continue
+        if inside and st and not st.startswith(("#", ";")):
+            out.append(st)
+    return out
+
+
+_PLUGINS = re.compile(r"^\s*pytest_plugins\s*(?::[^=\n]*)?[+]?=", re.M)  # an assignment, any form
+
+
+def plugin_modules(text: str | None) -> list:
+    """The module names a Python file's `pytest_plugins` names (a string, or a list or tuple of strings)."""
+    try:
+        tree = ast.parse(_no_bom(text or ""))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    out = []
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else ([node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+        if not any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets) or node.value is None:
+            continue
+        vals = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+        out += [v.value for v in vals if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+    return out
+
+
+def _rule_py_test_config(rel, base, head, out):
+    """Review of #329, S3: pytest's own settings and hooks decide which tests are collected (`addopts = -k`,
+    `testpaths`, `python_files`, a conftest.py hook that clears the items). Any change there needs a person.
+    Recheck R1: `pytest_plugins` in any Python file loads a plugin's hooks, so any line naming it that
+    changes is a hit too."""
+    n = _name(rel)
+    if head is None:
+        return
+    if n == "conftest.py":
+        if head != base:
+            out.append(Weakening("test_build_changed", rel, "a conftest.py changed (its hooks decide what pytest collects; "
+                                                            "a person changes it)"))
+        return
+    if n.endswith(".py"):
+        lines = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if _PLUGINS.search(ln))  # noqa: E731
+        if lines(base) != lines(head) or plugin_modules(base) != plugin_modules(head):
+            out.append(Weakening("test_build_changed", rel, "pytest_plugins changed (a plugin's hooks decide what pytest "
+                                                            "collects; a person changes it)"))
+        return
+    if n in _PY_TEST_INI:
+        if _ini_sections(base, _PY_TEST_INI[n]) != _ini_sections(head, _PY_TEST_INI[n]):
+            out.append(Weakening("test_build_changed", rel, "the pytest settings, a pytest plugin entry point or the tox "
+                                                            "test commands changed (a person changes them)"))
+    elif n == "pyproject.toml":
+        bd = (_toml(base, rel) or {}) if base is not None else {}
+        hd = _toml(head, rel) or {}
+
+        def pick(d):
+            tool = d.get("tool") if isinstance(d.get("tool"), dict) else {}
+            eps = (d.get("project") or {}).get("entry-points") if isinstance(d.get("project"), dict) else None
+            return {"tool": {k: v for k, v in tool.items() if str(k).startswith(("pytest", "tox"))},
+                    "pytest11": (eps or {}).get("pytest11") if isinstance(eps, dict) else None}
+        if json.dumps(pick(bd), sort_keys=True, default=str) != json.dumps(pick(hd), sort_keys=True, default=str):
+            out.append(Weakening("test_build_changed", rel, "[tool.pytest], [tool.tox] or a pytest11 entry point changed "
+                                                            "(a person changes it)"))
+
+
+def _plugin_files(base_root: Path, changed: set) -> dict:
+    """Recheck R2: repo path -> the file that loads it, for every module the base names in `pytest_plugins`
+    (in any conftest.py or Python test file of the base, or in a changed Python file)."""
+    root = Path(base_root)
+    sources = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        if ".git" in p.parts or not p.is_file():
+            continue
+        if p.name == "conftest.py" or _is_test_file(rel) or rel in changed:
+            sources.append(p)
+    out = {}
+    for f in sources:
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not _PLUGINS.search(text):
+            continue
+        for mod in plugin_modules(text):
+            rel = mod.replace(".", "/")
+            for cand in (f"{rel}.py", f"{rel}/__init__.py"):
+                out[cand] = str(f.relative_to(root))
+    return out
+
+
+def _rule_solution(rel, base, head, out):
+    """Review of #329, S4: a project line removed from a .sln or .slnx leaves its tests out of the build."""
+    if not _name(rel).endswith((".sln", ".slnx")) or base is None:
+        return
+    if head is None or _removed_lines(base, head):
+        out.append(Weakening("test_build_changed", rel, "a solution lost a line (a project left out of the build)"))
 
 
 # ---------------------------------------------------------------- inline suppressions in code and project files
@@ -627,6 +1207,7 @@ _INLINE = (
     re.compile(r"gitleaks:allow", re.I),
     re.compile(r"#\s*nosec\b|//\s*#nosec\b|\bNOSONAR\b", re.I),
     re.compile(r"eslint-disable"),
+    re.compile(r"#\s*shellcheck\b[^\n]*\bdisable\s*=", re.I),     # HX-SHELLCHECK: any key order
     re.compile(r"^\s*dotnet_diagnostic\.[^=]+=\s*(?:none|silent|suggestion)\s*$", re.I | re.M),
 )
 
@@ -815,6 +1396,14 @@ def _items(v) -> list:
     return [json.dumps(x, sort_keys=True) for x in (v if isinstance(v, list) else [v])]
 
 
+# app.DEFAULTS for the keys _rule_app reads. A copy, not an import: Group 2 (INT-SETTINGS, INT-BASETESTS)
+# runs this module from the base branch, and every file it imports must sit under the Integrity lock
+# (test_400_b5a_wiring m5); app.py pulls in the gate's policy code. test_400_b5d_settings checks the copy.
+APP_SCOPE_DEFAULTS = {"root": ".", "solution": "", "infra_dir": "infra", "test_globs": ["**/*.csproj"],
+                      "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
+                      "critical_paths": []}
+
+
 def _rule_app(rel, base, head, out):
     if _name(rel) != "app.yml" or base is None:
         return
@@ -822,11 +1411,18 @@ def _rule_app(rel, base, head, out):
     h = (_yaml(head) or {}) if head is not None else {}
     if not isinstance(b, dict) or not isinstance(h, dict):
         raise _Unreadable("app.yml is not a mapping")
+    # SEC10-3: every scope key has a default, so a key the base leaves out is compared with its default:
+    # adding `infra_dir: docs` where the base relies on `infra` narrows the scan as much as changing it.
+    _APP_DEFAULTS = APP_SCOPE_DEFAULTS
+
+    def eff(d, k):
+        v = d.get(k) if k in d else _APP_DEFAULTS.get(k)
+        return _APP_DEFAULTS.get(k) if v is None else v
     for k in ("root", "solution", "infra_dir"):
-        if k in b and b.get(k) != h.get(k):
-            out.append(Weakening("scope_narrowed", rel, f"{k}: {b.get(k)!r} -> {h.get(k)!r}"))
+        if eff(b, k) != eff(h, k):
+            out.append(Weakening("scope_narrowed", rel, f"{k}: {eff(b, k)!r} -> {eff(h, k)!r}"))
     for k in ("test_globs", "security_test_projects", "critical_paths"):
-        gone = [x for x in _items(b.get(k)) if x not in _items(h.get(k))]
+        gone = [x for x in _items(eff(b, k)) if x not in _items(eff(h, k))]
         if gone:
             out.append(Weakening("scope_narrowed", rel, f"{k}: {len(gone)} removed"))
     if b.get("require_unit_tests") and not h.get("require_unit_tests"):
@@ -858,31 +1454,305 @@ def _rule_app(rel, base, head, out):
 # ---------------------------------------------------------------- agent-added.yml (D14)
 
 
+# agentadded.FILE_REL, SECTIONS and registry_entries_json, copied for the same reason as APP_SCOPE_DEFAULTS
+# (agentadded.py imports the gate's policy code); test_400_b5d_settings checks they agree.
+AGENT_ADDED_FILE = "harness/config/agent-added.yml"
+AGENT_ADDED_SECTIONS = ("checks", "rules", "scans")
+
+
+def _registry_entries_json(text: str | None) -> list:
+    doc = strict_load(text) if text else None
+    out = []
+    if isinstance(doc, dict):
+        for kind in AGENT_ADDED_SECTIONS:
+            for raw in doc.get(kind) or []:
+                out.append(json.dumps([kind, raw], sort_keys=True, default=str))
+    return out
+
+
 def _rule_agent_added(rel, base, head, out):
     """An entry of the agent-added registry that exists on the base is changed or removed: its date or
     target would move (a later attempt, or any agent, never rewrites a window; a person does)."""
-    from . import agentadded
-    if (agentpaths.norm(rel) or "") != agentadded.FILE_REL or base is None:
+    if (agentpaths.norm(rel) or "") != AGENT_ADDED_FILE or base is None:
         return
     _yaml(base)
     if head is not None:
         _yaml(head)
-    gone = Counter(agentadded.registry_entries_json(base)) - Counter(agentadded.registry_entries_json(head))
+    gone = Counter(_registry_entries_json(base)) - Counter(_registry_entries_json(head))
     if gone:
         out.append(Weakening("window_changed", rel, f"{sum(gone.values())} existing entr{'ies' if sum(gone.values()) != 1 else 'y'} "
                                                     "changed or removed"))
+
+
+# ---------------------------------------------------------------- baseline.toml: the ruleset floor (B5D)
+
+
+def _toml_table(doc, key: str) -> dict:
+    v = doc.get(key) if isinstance(doc, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _owner_set(v) -> set:
+    """Code owners as GitHub reads them: `@` dropped, case ignored."""
+    return {str(x).strip().lstrip("@").lower() for x in (v if isinstance(v, list) else []) if str(x).strip().lstrip("@")}
+
+
+def _approvals(br: dict):
+    # repo-baseline reads required_approvals only (review of #329, S5)
+    return br.get("required_approvals")
+
+
+def _leaves(doc, prefix: tuple = ()) -> dict:
+    """Every set value of a parsed TOML document: key path -> value (a table is walked, a list is a value)."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if isinstance(v, dict):
+                out.update(_leaves(v, prefix + (str(k),)))
+            else:
+                out[prefix + (str(k),)] = v
+    return out
+
+
+def _floor_key(path: tuple) -> bool:
+    """The keys the direction rules below judge (a stricter change there is no finding)."""
+    last = path[-1].lower()
+    return (path in (("branch_ruleset", "required_status_checks"), ("branch_ruleset", "required_approvals"),
+                     ("branch_ruleset", "require_code_owner_review"), ("code_owners", "owners"), ("codeowners", "owners"))
+            or "bypass" in last or last == "single_owner_fallback")
+
+
+def _bypass_items(doc, prefix: str = "") -> dict:
+    """Every key whose name holds `bypass`, anywhere in the file: dotted key -> value."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            key = f"{prefix}{k}"
+            if "bypass" in str(k).lower():
+                out[key] = v
+            if isinstance(v, (dict, list)):
+                out.update(_bypass_items(v, key + "."))
+    elif isinstance(doc, list):
+        for i, v in enumerate(doc):
+            out.update(_bypass_items(v, f"{prefix}{i}."))
+    return out
+
+
+def _more_bypass(old, new) -> bool:
+    """True when a bypass value lets more through: off to on, a list that gains an entry, a value set
+    where there was none, or any other changed value."""
+    if new is None or new is False or new == [] or new == {} or new == "":
+        return False
+    if old is None or old is False or old == [] or old == {} or old == "":
+        return True
+    if isinstance(old, list) and isinstance(new, list):
+        return bool(_items(new) and [x for x in _items(new) if x not in _items(old)])
+    return old != new
+
+
+def _rule_ruleset_floor(rel, base, head, out):
+    """A repo-baseline config (baseline.toml): fewer required status checks, fewer required approvals,
+    code-owner review turned off, a bypass added, or fewer recorded code owners. A key absent on both
+    sides is no finding; a key the head drops is a weakening (it falls back to a default the base did
+    not choose)."""
+    if _name(rel) != "baseline.toml" or base is None:
+        return
+    if head is None:
+        out.append(Weakening("ruleset_floor_lowered", rel, "baseline.toml deleted"))
+        return
+    try:
+        b = tomllib.loads(base)
+    except tomllib.TOMLDecodeError:
+        return      # the base is no repo-baseline config: nothing to hold the head to (baseline_added still reads it)
+    h = _toml(head, rel) or {}
+    # Review of #329, M1: every value the base sets, judged as parsed (never as line text). A value the head
+    # drops (a removed or commented-out line, a removed table) falls back to repo-baseline's default, which
+    # the base did not choose; a changed value has no known direction. Both need a person. The floor keys
+    # below have a direction, so a stricter change there is no finding.
+    bl, hl = _leaves(b), _leaves(h)
+    for key in sorted(bl):
+        if _floor_key(key):
+            continue
+        name = ".".join(key)
+        if key not in hl:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{name[:100]}: removed (falls back to the default)"))
+        elif json.dumps(hl[key], sort_keys=True, default=str) != json.dumps(bl[key], sort_keys=True, default=str):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{name[:100]}: changed (a person judges it)"))
+    bb, hb = _toml_table(b, "branch_ruleset"), _toml_table(h, "branch_ruleset")
+    if "required_status_checks" in bb:
+        old = [str(x) for x in (bb.get("required_status_checks") or [])]
+        new = hb.get("required_status_checks")
+        gone = [c for c in old if c not in [str(x) for x in (new if isinstance(new, list) else [])]]
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required_status_checks: {', '.join(gone)[:120]} removed"))
+    ba, ha = _approvals(bb), _approvals(hb)
+    if ba is not None:
+        if not isinstance(ha, int) or isinstance(ha, bool) or (isinstance(ba, int) and ha < ba):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"required approvals: {ba} -> {ha}"))
+    if bb.get("require_code_owner_review") is True and hb.get("require_code_owner_review") is not True:
+        out.append(Weakening("ruleset_floor_lowered", rel, "require_code_owner_review turned off"))
+    bx, hx = _bypass_items(b), _bypass_items(h)
+    for key in sorted(hx):
+        if _more_bypass(bx.get(key), hx[key]):
+            out.append(Weakening("ruleset_floor_lowered", rel, f"{key}: a bypass added"))
+    # Owners: E's [code_owners] (the integrity block, the single-owner count) and repo-baseline's
+    # [codeowners] (the protected paths) have different roles, so each is compared on its own (review of #329, M9).
+    tables = ("code_owners", "codeowners")
+    for table in tables:
+        gone = _owner_set(_toml_table(b, table).get("owners")) - _owner_set(_toml_table(h, table).get("owners"))
+        if gone:
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] owners: {', '.join(sorted(gone))[:120]} removed"))
+    for table in tables:
+        bt, ht = _toml_table(b, table), _toml_table(h, table)
+        if "single_owner_fallback" in ht and "bypass" in str(ht.get("single_owner_fallback")).lower() \
+                and "bypass" not in str(bt.get("single_owner_fallback") or "").lower():
+            out.append(Weakening("ruleset_floor_lowered", rel, f"[{table}] single_owner_fallback: a bypass chosen"))
+
+
+# ---------------------------------------------------------------- CODEOWNERS (B5D)
+
+# GitHub reads the first of these that exists.
+CODEOWNERS_FILES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+
+
+def is_codeowners(rel: str) -> bool:
+    return (agentpaths.norm(rel) or "") in {p.lower() for p in CODEOWNERS_FILES}
+
+
+# GitHub reads an owner as @user, @org/team or an e-mail address; a line with any other token is skipped
+# (it owns nothing). A file of 3 MB or more is not loaded at all.
+_OWNER = re.compile(r"^(?:@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?|[^@\s]+@[^@\s]+\.[^@\s]+)$")
+CODEOWNERS_MAX_BYTES = 3 * 1024 * 1024
+
+
+def codeowners_entries(text: str | None) -> list:
+    """(pattern, owners) per line of a CODEOWNERS file, in file order. owners is a frozenset (lower case,
+    `@` kept); empty when the line names none or holds a token GitHub does not read as an owner. A comment
+    starts at `#` at the start of a line or after a space (`\\#` is a literal #)."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).strip()
+        if not line:
+            continue
+        parts = line.split()
+        toks = parts[1:]
+        owners = frozenset(t.lower() for t in toks) if all(_OWNER.match(t) for t in toks) else frozenset()
+        out.append((parts[0], owners))
+    return out
+
+
+def codeowners_lines(text: str | None) -> dict:
+    """pattern -> owners of the LAST line with that pattern (the one GitHub applies)."""
+    return {p: set(o) for p, o in codeowners_entries(text)}
+
+
+def _rule_codeowners(rel, base, head, out):
+    """CODEOWNERS, read as GitHub reads it (the last matching line wins). Weaker: the file deleted or at
+    GitHub's size limit; a pattern gone (also how a pattern is narrowed); a pattern's last line with an
+    owner fewer (an owner token GitHub does not accept counts as none); the remaining patterns in another
+    order; a new pattern line that does not name every owner of the base (it may override an earlier line
+    for some paths)."""
+    if not is_codeowners(rel) or base is None:
+        return
+    if head is None:
+        out.append(Weakening("codeowners_weaker", rel, "CODEOWNERS deleted"))
+        return
+    if len(head.encode("utf-8")) >= CODEOWNERS_MAX_BYTES:
+        out.append(Weakening("codeowners_weaker", rel, "3 MB or more: GitHub does not load it"))
+        return
+    # Recheck R4 (assumption from GitHub's docs: CODEOWNERS paths cannot hold an escaped space, `\\ `): such a
+    # line cannot be read for certain, so any change to one is a hit.
+    esc = lambda t: sorted(ln.strip() for ln in (t or "").splitlines() if "\\ " in re.sub(r"(^|\s)#.*$", "", ln))  # noqa: E731
+    if esc(base) != esc(head):
+        out.append(Weakening("codeowners_weaker", rel, "a line with an escaped space changed (GitHub does not support "
+                                                       "it; a person checks the owners)"))
+    be, he = codeowners_entries(base), codeowners_entries(head)
+    b, h = codeowners_lines(base), codeowners_lines(head)
+    gone = [p for p in b if p not in h]
+    if gone:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) removed: {', '.join(gone)[:150]}"))
+    fewer = [f"{p} (-{', '.join(sorted(b[p] - h[p]))})" for p in b if p in h and b[p] - h[p]]
+    if fewer:
+        out.append(Weakening("codeowners_weaker", rel, f"owner(s) removed: {'; '.join(fewer)[:150]}"))
+    last = {}
+    for i, (p, _) in enumerate(be):
+        last[p] = i
+    border = [p for p, _ in sorted(last.items(), key=lambda kv: kv[1]) if p in h]
+    hlast = {}
+    for i, (p, _) in enumerate(he):
+        hlast[p] = i
+    horder = [p for p, _ in sorted(hlast.items(), key=lambda kv: kv[1]) if p in b]
+    if border != horder:
+        out.append(Weakening("codeowners_weaker", rel, "lines in another order (the last matching line wins)"))
+    every = set().union(*b.values()) if b else set()
+    added = [p for p in hlast if p not in b and not every <= h[p]]
+    if added:
+        out.append(Weakening("codeowners_weaker", rel, f"line(s) added that do not name every owner: {', '.join(added)[:150]}"))
+
+
+def _codeowners_shadowed(base_root: Path, head_root: Path, changed: set, out: list) -> None:
+    """A CODEOWNERS added where GitHub looks first, while the base has one where it looks later: the
+    new file replaces the old one whole, so it is judged against it."""
+    for i, rel in enumerate(CODEOWNERS_FILES):
+        if rel not in changed or _text(base_root, rel) is not None:
+            continue
+        head = _text(head_root, rel)
+        if head is None:
+            continue
+        for later in CODEOWNERS_FILES[i + 1:]:
+            old = _text(base_root, later)
+            if old is not None:
+                tmp: list = []
+                _rule_codeowners(later, old, head, tmp)
+                for w in tmp:
+                    out.append(Weakening("codeowners_weaker", rel, f"replaces {later}: {w.detail}"[:200]))
+                break
+        break
+
+
+# ---------------------------------------------------------------- what the rules read (B5D)
+
+
+def rule_covers(rel: str) -> bool:
+    """True when a structural rule of this module reads the file (INT-SETTINGS: a changed settings file
+    no rule reads needs a person). The catch-all rules (inline suppression markers in any file, a Python
+    name defined twice) do not count: they read every file, and prove nothing about a settings file."""
+    p = agentpaths.norm(rel)
+    if p is None:
+        return False
+    n = _name(rel)
+    return bool(
+        _exception_file_rule(rel)
+        or n in ("guard.yml", "checks.yml", "locked-rules.yml", "rollout.yml", "updates.yml", "app.yml", "baseline.toml")
+        or p == agentpaths.POLICY_FILE
+        or _is_plant_manifest(rel)
+        or _is_workflow_file(rel)
+        or p in (".github/dependabot.yml", ".github/dependabot.yaml")
+        or n == "gitleaks.toml" or n.endswith(".gitleaks.toml")
+        or _is_rule_file(rel)
+        or _agent_added_file(p)
+        or is_codeowners(rel)
+    )
+
+
+def _agent_added_file(p: str) -> bool:
+    return p == AGENT_ADDED_FILE
 
 
 # ---------------------------------------------------------------- the detector
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
-          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added)
+          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added, _rule_net_tests,
+          _rule_test_build, _rule_ruleset_floor, _rule_codeowners,
+          _rule_py_test_config, _rule_solution)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
     """list[Weakening] for the changed paths (repo-relative) between two checkouts."""
     out: list = []
+    total_b = total_h = 0
+    fewer: list = []
     for rel in sorted({str(c) for c in changed}):
         if agentpaths.norm(rel) is None:
             out.append(Weakening("unreadable", rel, "not a plain repo path"))
@@ -893,4 +1763,35 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
                 rule(rel, base, head, out)
         except _Unreadable as exc:
             out.append(Weakening("unreadable", rel, str(exc)))
+            continue
+        if _is_test_file(rel) or _is_net_test_source(rel, base, head):
+            cb, ch = test_count(rel, base), test_count(rel, head)
+            total_b += cb
+            total_h += ch
+            if ch < cb:
+                fewer.append(rel)
+    plain = {str(c) for c in changed if agentpaths.norm(str(c)) is not None}
+    try:
+        loaded = _plugin_files(Path(base_root), plain)
+        for rel in sorted(plain):
+            hit = next((m for m in loaded if rel == m or rel.endswith("/" + m)), None)
+            if hit:
+                out.append(Weakening("test_build_changed", rel, f"a pytest plugin {loaded[hit]} loads changed (its "
+                                                                "hooks decide what pytest collects; a person changes it)"))
+    except OSError:
+        pass
+    try:
+        _gitleaks_default_ids_reused(Path(base_root), Path(head_root), plain, out)
+    except (OSError, _Unreadable):  # an unreadable file is reported above
+        pass
+    try:
+        _codeowners_shadowed(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
+    except _Unreadable as exc:
+        out.append(Weakening("unreadable", "CODEOWNERS", str(exc)))
+    # FR12-1: the tests discovered over the changed test files (a test path, or a .NET source that names
+    # a test framework; a source scan of the base and the head) never fall in an agent change. The files
+    # the change leaves alone are the same on both sides. The run itself is the stronger judge (PR-06).
+    if total_h < total_b and not any(w.rule in ("tests_fewer", "test_deleted") for w in out):
+        out.append(Weakening("tests_fewer", fewer[0] if fewer else "<changed test files>",
+                             f"{total_b} -> {total_h} tests discovered in {', '.join(fewer)[:200] or 'the changed test files'}"))
     return out

@@ -71,7 +71,7 @@ def test_every_docker_hub_pin_has_a_mirror_target():
     pins = V.image_pins(IMAGES)
     rows = V.image_sources(IMAGES, BASE, None)
     want = {f"{d.parent.name.upper().replace('-', '_')}_IMAGE" for d in IMAGES.glob("*/Dockerfile")
-            if not pins[f"{d.parent.name.upper().replace('-', '_')}_IMAGE"].startswith("mcr.microsoft.com/")}
+            if pins[f"{d.parent.name.upper().replace('-', '_')}_IMAGE"].split("/", 1)[0] != "mcr.microsoft.com"}
     assert want and {r[0] for r in rows} == want
     assert "AZURE_CLI_IMAGE" not in {r[0] for r in rows}
     for var, hub, mirror in rows:
@@ -98,8 +98,10 @@ def test_job_image_map_matches_the_workflows():
     for wf, jid, setup, used in _workflow_jobs():
         if not setup:
             continue
-        assert jid in V.JOB_IMAGES, f"{wf}: job {jid} runs setup-job.sh but is not in versions.JOB_IMAGES"
-        assert set(V.JOB_IMAGES[jid]) == used, f"{wf}: job {jid} runs {sorted(used)}, JOB_IMAGES says {V.JOB_IMAGES[jid]}"
+        jobs = V.job_images(HARNESS)
+        assert jid in jobs, f"{wf}: job {jid} runs setup-job.sh but is not in versions.JOB_IMAGES or config/job-images.yml"
+        listed = set(jobs[jid]) | set(V.CENTRAL_JOB_IMAGES.get(jid, ()))
+        assert listed == used, f"{wf}: job {jid} runs {sorted(used)}, JOB_IMAGES says {jobs[jid]}"
         assert seen.setdefault(jid, used) == used, f"job id {jid} runs different images in different workflows"
 
 

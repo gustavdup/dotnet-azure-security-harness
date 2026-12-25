@@ -123,7 +123,7 @@ def _with_pr99(config_dir, until=DATE):
 
 
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
+          "PR-07-BASICAUTH", "PR-07-DOCKER", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT",
           "PR-01-JS", "PR-10", "PR-11", "HX-BOTPR"]
 
 
@@ -352,6 +352,7 @@ def test_hx_selfimprove_carries_the_notes(monkeypatch):
 from test_331_A2_scope import _checkov_report as _a2_checkov_report  # noqa: E402
 from test_331_A2_scope import _result, repo  # noqa: E402,F401 - repo is a fixture
 from harnesslib import __main__ as M  # noqa: E402
+from test_fix330_H_analysers import clean_manifest  # noqa: E402
 
 
 def _window(monkeypatch, **sections):
@@ -381,7 +382,8 @@ def test_cli_parse_checkov_window_on_an_untouched_file(repo, tmp_path, monkeypat
 def test_cli_parse_semgrep_window_on_a_full_scan(repo, tmp_path, monkeypatch):
     import argparse
     _window(monkeypatch, rules=[{"check": "PR-05", "rule": "harness-abp-new", "added": "2026-12-23", "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
-    M.cmd_parse_semgrep(argparse.Namespace(report=str(_semgrep_report(tmp_path)), diff_aware=False, baseline=None))
+    M.cmd_parse_semgrep(argparse.Namespace(report=str(_semgrep_report(tmp_path)), diff_aware=False, baseline=None,
+                                           prep=str(clean_manifest(tmp_path))))
     r = _result(tmp_path, "PR-05")
     assert (r.status, r.reason, r.extra.get("WINDOW_FINDINGS")) == ("FAIL", A_REASON, "1")
     assert _sidecar(tmp_path, "PR-05")[0]["via"] == AA.VIA
@@ -404,7 +406,10 @@ def test_cli_est07_passes_the_registry_in_the_harness_repo_only(repo, tmp_path, 
                                  "backlog_blocks_from": "2099-01-01", "owner": "[Dev lead]"}])
     M.cmd_estate(argparse.Namespace(check="EST-07", scope="", aw_state=None, manifest="", alerts_out=None, pages_out=None,
                                     versions_out=None))
-    assert (seen["scan_windows"] is not None) is central and seen["today"]
+    # SI-off PR-4: the core holds (scan-holds.yml) go to every repo; the agent-added registry to the harness repo only.
+    w = seen["scan_windows"]
+    assert (w.agent is not None) is central and seen["today"]
+    assert [h.category for h in w.core.holds] == ["harness-codeql/javascript-typescript"]
 
 
 def test_controller_does_not_send_the_ai_to_fix_window_findings(monkeypatch, tmp_path):

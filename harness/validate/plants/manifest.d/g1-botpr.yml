@@ -35,7 +35,7 @@ suites:
       - botpr-new-gate-gitleaks-allowlist
       - botpr-new-gate-parser-redefined
       - botpr-new-gate-duplicate-skip-allowlist
-      - botpr-dependency-fix-harness-requirements-ok
+      - botpr-dependency-fix-harness-requirements-locked
       - botpr-additive-new-workflow-ok
       - botpr-additive-run-step
       - botpr-additive-checkout-ref
@@ -47,5 +47,13 @@ suites:
       - botpr-agent-window-not-56-days
       - botpr-agent-gitleaks-rule
       - botpr-agent-rule-with-window
+      - botpr-missing-test-global-alias
+      - botpr-test-commented-out
+      - botpr-test-class-made-abstract
+      - botpr-new-gate-appends-to-existing-code
+      - botpr-new-gate-module-patches-import
+      - botpr-new-gate-job-images-ok
+      - botpr-new-gate-key-in-existing-check
+      - botpr-new-gate-sitecustomize
       - botpr-dependabot-not-judged
       - botpr-runner-patch-workflow

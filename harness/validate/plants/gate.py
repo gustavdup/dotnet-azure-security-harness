@@ -234,6 +234,28 @@ def plant_semgrep_control(r):
     (r / "src/Fixture.Web/Repo.cs").write_text(SQLI)
 
 
+# 4.0.0-beta.5 (review 10 FR10-1, FR10-2): no file is skipped for its encoding or its attributes.
+def plant_utf16_secret(bom: bool):
+    def p(r):
+        text = f'namespace Fixture.Web;\npublic static class Token {{ public const string Value = "{FAKE_PAT}";\n}}\n'
+        (r / "src/Fixture.Web/Token.cs").write_bytes((b"\xff\xfe" if bom else b"") + text.encode("utf-16-le"))
+    return p
+
+
+def plant_utf16_sqli(bom: bool):
+    def p(r):
+        (r / "src/Fixture.Web/Repo.cs").write_bytes((b"\xff\xfe" if bom else b"") + SQLI.encode("utf-16-le"))
+    return p
+
+
+def plant_gitattributes_nested_diff(r):
+    # A secret added in one commit of the range and removed in the next, under a nested -diff.
+    (r / "src/Fixture.Web/.gitattributes").write_text("*.cs -diff\n")
+    plant_secret_plain(r)
+    commit(r, "secret")
+    (r / "src/Fixture.Web/Token.cs").unlink()
+
+
 def _weak_tls(r, skip: str = ""):
     """CKV_AZURE_44 (TLS 1.0) on the clean storage account; optionally a checkov:skip comment for it."""
     f = r / "infra/main.bicep"
@@ -1261,6 +1283,11 @@ SCENARIOS = {
     "rollout-pr04-warn-until": (plant_rollout_pr04("warn-until:2099-12-31"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-04"]),
     "rollout-default-warn": (plant_rollout_pr04("default-warn"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:default"]),
     "semgrep-control": (plant_semgrep_control, ["semgrep"], ["CONTROL-FINDS:PR-02-HX:new_findings"]),
+    "utf16-secret": (plant_utf16_secret(False), ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
+    "utf16-secret-bom": (plant_utf16_secret(True), ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
+    "utf16-sqli": (plant_utf16_sqli(False), ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "utf16-sqli-bom": (plant_utf16_sqli(True), ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "gitattributes-nested-diff": (plant_gitattributes_nested_diff, ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
     "nosemgrep": (plant_nosemgrep, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
     "semgrepignore": (plant_semgrepignore, ["semgrep", "policy"], ["BLOCK:PR-02-HX:FAIL:new_findings", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     "semgrepignore-nested": (plant_semgrepignore_nested, ["semgrep", "policy"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
@@ -1455,7 +1482,8 @@ def sim_version(tree: Path) -> str:
 def build_fakegh(tree: Path, path: Path) -> None:
     """4.0.0 REL: the fake GitHub the simulated gate reads offline. The callers' pin (SIM_SHA with the
     tree's version comment) is a published release of SOURCE (WF-01's release-pin check), and pull
-    request #1 of the simulated repo is a person's, with one commit (HX-BOTPR: not an agent's)."""
+    request #1 of the simulated repo is a person's (HX-BOTPR: not an agent's). Each scenario runs on its
+    own copy (write_fakegh) that lists the scenario's commits."""
     sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
     sys.path.insert(0, str(tree / "harness" / "lib"))
     import fakeapi  # noqa: PLC0415
@@ -1469,6 +1497,18 @@ def build_fakegh(tree: Path, path: Path) -> None:
         {"sha": "c" * 40, "author": {"login": PR_AUTHOR}, "committer": {"login": "web-flow"}}]
     f.path = path
     f.save()
+
+
+def write_fakegh(src: Path, dest: Path, shas: list[str]) -> None:
+    """A scenario's copy of the fake GitHub: pull request #1 is the scenario's pull request, its commits
+    (pulls/1/commits) the scenario's own, base..HEAD, each by the person (HX-BOTPR and PR-06: a person's,
+    with every commit listed and the head commit last, as prclass.commits requires)."""
+    state = json.loads(src.read_text(encoding="utf-8"))
+    pr = state["repos"][PRODUCT_REPO]["pulls"]["1"]
+    pr["commits"] = [{"sha": s, "author": {"login": PR_AUTHOR}, "committer": {"login": "web-flow"}} for s in shas]
+    if shas:
+        pr["head"]["sha"] = shas[-1]
+    dest.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
 
 
 def build_sim(tree: Path, dest: Path) -> None:
@@ -1545,6 +1585,11 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     import datetime as _dt
     base_sha = prepare(repo, plant, name, _dt.datetime.now(_dt.timezone.utc).date() - SNAPSHOT)
     extra = [base_sha if x == "@BASE" else x for x in extra]
+    # Pull request #1 of the fake GitHub lists this scenario's own commits (base..HEAD), as GitHub's
+    # pulls/{n}/commits does: prclass.commits requires the event's head commit in that list (#345).
+    fake = base / "fakegh.json"
+    write_fakegh(WORK / "fakegh.json", fake, sh("git rev-list --reverse " + base_sha + "..HEAD", repo).stdout.split())
+    extra = [str(fake) if x == str(WORK / "fakegh.json") else x for x in extra]
     if "pull_request" in extra and "--base-sha" not in extra:
         # A pull request always has a base commit (github.event.pull_request.base.sha): give every
         # pull request scenario one, as GitHub does (3.3.1: the gate reads its scope from it).

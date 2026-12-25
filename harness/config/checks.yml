@@ -87,6 +87,10 @@ workflows:
           title: "Basic-auth publishing on web apps", group: "Infrastructure", tool: "Bicep guard", internal: false,
           protects: "Web apps that accept deployments with a username and password",
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
+      - { id: PR-07-DOCKER, name: "Dockerfiles and compose files", owner: "[Dev lead]", card: iac-finding, job: iac, optional: true,
+          title: "Container files", group: "Infrastructure", tool: "Checkov and compose rules", internal: false,
+          protects: "Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name",
+          turn_on: "Runs when the repo holds a Dockerfile or a docker-compose or compose file (the harness tree is not scanned in the harness repo)" }
       - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, job: policy,
           title: ".NET SDK version", group: "Pipeline and exceptions", tool: "global.json check", internal: false,
           protects: "Building with a .NET SDK that no longer gets security fixes" }
@@ -105,6 +109,9 @@ workflows:
       - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
           title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
           protects: "Broken workflow and caller template files in the harness" }
+      - { id: HX-SHELLCHECK, name: "ShellCheck on the harness's own shell scripts (new findings block)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+          title: "Shell script problems", group: "Code", tool: "ShellCheck", internal: true,
+          protects: "Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts" }
       # 4.0.0.
       - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, job: policy, events: [pull_request],
           title: "Agent pull requests cannot weaken the gate", group: "Pipeline and exceptions", tool: "Harness agent guard", internal: false,

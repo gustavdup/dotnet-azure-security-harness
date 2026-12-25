@@ -1,0 +1,37 @@
+# Add-on fragment (Integrity, 4.0.0-beta.5): check names only the add-on's canonical jobs may carry,
+# and the add-on's pull_request_target workflow in the harness repo. Read by the core's WF-01, the
+# pin check and the add-on's Integrity lock. A fragment adds; it can never remove or loosen a core
+# rule (the ban on checks: write and statuses: write stays the core's).
+version: 1
+reserved_names:
+  - Integrity verdict
+  - Branch integrity verdict
+  - Draft integrity verdict
+  - Integrity files unchanged (base branch)
+  # 4.0.0-beta.5 (review of #330, N1): the integrity verdict names and the lock's.
+  # Commits from before the base step (an agent could base a branch on one) report the two names
+  # above, which nothing requires; only a workflow with the base step reports these.
+  - Integrity verdict (base checked)
+  - Branch integrity verdict (base checked)
+  - Draft integrity verdict (base checked)
+  - Integrity files unchanged (base checked)
+canonical_jobs:
+  - file: gate.yml                     # the harness repo's gate caller
+    where: harness
+    job: integrity-verdict
+    names: [Integrity verdict (base checked), Branch integrity verdict (base checked), Draft integrity verdict (base checked)]
+    exact: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || (startsWith(needs.harness.outputs.verdict, 'draft-') || github.event.pull_request.draft) && 'Draft integrity verdict (base checked)' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}"
+  - file: pr-gate.yml                  # a product repo's gate caller
+    where: product
+    job: integrity-verdict
+    names: [Integrity verdict (base checked), Branch integrity verdict (base checked), Draft integrity verdict (base checked)]
+    exact: "${{ github.event_name != 'pull_request' && 'Integrity checks (pull requests only)' || (startsWith(needs.harness.outputs.verdict, 'draft-') || github.event.pull_request.draft) && 'Draft integrity verdict (base checked)' || github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch integrity verdict (base checked)' || 'Integrity verdict (base checked)' }}"
+  - file: addon-integrity-lock.yml
+    where: harness
+    job: lock
+    names: [Integrity files unchanged (base checked)]
+    exact: Integrity files unchanged (base checked)
+# Harness repo only: pull_request_target is accepted in these files, in the read-only shape
+# (alone, top-level permissions {}, read-only jobs, no secret, no pull request checkout).
+prt_workflows:
+  - addon-integrity-lock.yml

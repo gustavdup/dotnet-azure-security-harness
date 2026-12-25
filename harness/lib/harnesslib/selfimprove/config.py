@@ -40,7 +40,9 @@ LOCKED_SNOOZE_MAX_DAYS = 30
 DISMISS_REVIEW_DAYS = 365
 
 TOP_KEYS = ("version", "enabled", "provider", "code_engine", "start", "roles", "categories", "per_issue", "limits",
-            "go_ahead_by", "handoff_to", "data", "accepted_gaps", "agent_editable_workflows", "missed_secrets")
+            "go_ahead_by", "handoff_to", "data", "accepted_gaps", "agent_editable_workflows", "missed_secrets", "egress")
+# egress (4.0.0-beta.5): package registries the code role's container may reach besides the AI provider.
+EGRESS_KEYS = ("package_mirrors",)
 CENTRAL_ONLY_KEYS = ("agent_editable_workflows",)
 ROLE_KEYS = ("model", "effort", "provider", "engine", "copilot_code_review")
 PER_ISSUE_KEYS = ("max_attempts", "budget_usd", "actions_minutes", "wall_hours", "review_rounds")
@@ -54,7 +56,7 @@ SECRET_FILES = ("**/.env", "**/.env.*", "**/*.pfx", "**/*.p12", "**/*.key", "**/
                 "**/*.publishsettings", "**/secrets.json", "**/id_rsa*", "**/id_ecdsa*", "**/id_ed25519*",
                 "**/.npmrc", "**/.pypirc", "**/.netrc", "**/.git-credentials", "**/*.kdbx")
 LIMIT_KEYS = ("auto_starts_per_day", "auto_starts_per_week", "open_agent_prs", "spend_usd_per_day",
-              "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days")
+              "spend_usd_per_month", "issues_per_run", "reopen_cooldown_days", "plan_max_age_days")
 EDITABLE_WORKFLOW_KINDS = ("code-scanning", "additive")
 MISSED_SECRETS_DEFAULT = {"enabled": True, "issues_per_scan": 5}
 MISSED_SECRETS_MAX_PER_SCAN = 20
@@ -97,6 +99,9 @@ class Settings:
     # The missed-secret detector (a security signal, not a work category): its own switch and its own cap
     # of new issues per scan. A category switched off never silences it; only this or the master switch.
     missed_secrets: dict = field(default_factory=lambda: dict(MISSED_SECRETS_DEFAULT))
+    # Package mirror hosts the code role's agent container may reach (egress.package_mirrors). Each is an
+    # exit: a registry whose push API is reachable with someone else's key (nuget.org) is a way out.
+    egress_mirrors: tuple = ()
 
     # -- roles
     def role(self, role: str) -> RoleSpec:
@@ -255,6 +260,8 @@ def validate(raw: dict, where: str, central: bool, today: date | None = None, al
                 _num(f"{where} limits.{k}", v, 1, 20)
             elif k == "reopen_cooldown_days":
                 _num(f"{where} limits.{k}", v, 0, 365)
+            elif k == "plan_max_age_days":
+                _num(f"{where} limits.{k}", v, 1, 365)     # a go-ahead re-plans an older plan (SI-13)
             elif k.startswith("spend_"):
                 _num(f"{where} limits.{k}", v, 0, 100000, integer=False)
             else:
@@ -288,6 +295,18 @@ def validate(raw: dict, where: str, central: bool, today: date | None = None, al
             raise _err(where, "missed_secrets.enabled must be true or false")
         if "issues_per_scan" in ms:
             _num(f"{where} missed_secrets.issues_per_scan", ms["issues_per_scan"], 1, MISSED_SECRETS_MAX_PER_SCAN)
+    if "egress" in raw:
+        eg = raw["egress"]
+        if not isinstance(eg, dict) or set(eg) - set(EGRESS_KEYS):
+            raise _err(where, "egress: a mapping of package_mirrors")
+        mirrors = eg.get("package_mirrors") or []
+        if not isinstance(mirrors, list):
+            raise _err(where, "egress.package_mirrors: a list of host names")
+        from . import egress as eg_mod
+        try:
+            eg_mod.check_mirrors(mirrors, eg_mod.load()["never"])
+        except eg_mod.EgressError as exc:
+            raise _err(where, str(exc)) from None
     for i, w in enumerate(raw.get("agent_editable_workflows") or []):
         if not isinstance(w, dict) or set(w) != {"kind"} or w["kind"] not in EDITABLE_WORKFLOW_KINDS:
             raise _err(where, f"agent_editable_workflows[{i}]: {{kind: {' | '.join(EDITABLE_WORKFLOW_KINDS)}}} only")
@@ -319,13 +338,14 @@ def load(repo_file: Path | None = None, central_file: Path | None = None, today:
         raise PolicyError("self-improve settings: roles.code.engine cloud-agent needs provider copilot"
                           " (the Copilot cloud agent runs on GitHub with Copilot; claude, claude-subscription and foundry use code_engine runner)")
     return Settings(
-        enabled=bool(m.get("enabled", False)), provider=m.get("provider", "copilot"), code_engine=m.get("code_engine", "runner"),
+        enabled=bool(m.get("enabled", False)), provider=m.get("provider", "claude-subscription"), code_engine=m.get("code_engine", "runner"),
         start=m.get("start", "low-risk"), roles=m.get("roles") or {}, categories=m.get("categories") or {},
         per_issue=m["per_issue"], limits=m["limits"], go_ahead_by=tuple(m.get("go_ahead_by") or ()),
         handoff_to=tuple(m.get("handoff_to") or ()), data=m.get("data") or {},
         accepted_gaps=tuple(m.get("accepted_gaps") or ()),
         agent_editable_workflows=tuple(w["kind"] for w in base.get("agent_editable_workflows") or ()),
-        source=" + ".join(sources), missed_secrets={**MISSED_SECRETS_DEFAULT, **(m.get("missed_secrets") or {})})
+        source=" + ".join(sources), missed_secrets={**MISSED_SECRETS_DEFAULT, **(m.get("missed_secrets") or {})},
+        egress_mirrors=tuple(str(h).strip().lower().rstrip(".") for h in (m.get("egress") or {}).get("package_mirrors") or ()))
 
 
 def repo_settings_file(settings_dir: Path | None = None) -> Path:

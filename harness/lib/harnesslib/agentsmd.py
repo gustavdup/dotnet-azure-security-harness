@@ -123,8 +123,13 @@ def _locked(harness_repo: bool) -> str:
         patterns = None
     if not patterns:
         return _bullets(LOCKED_GENERAL)
-    keep = [p for p in patterns if harness_repo or not str(p).startswith("harness/")]
-    return _bullets(f"`{p}`" for p in keep)
+    keep = [f"`{p}`" for p in patterns if harness_repo or not str(p).startswith("harness/")]
+    if harness_repo:
+        # FIX11-7: the harness repo's own name rule (HX-BOTPR and the agent guard hook lock it too).
+        names = " or ".join(f"`{str(n).rstrip('*').capitalize()}`" for n in getattr(agentpaths, "HARNESS_REPO_LOCKED_NAMES", ()))
+        if names:
+            keep.append(f"every file whose name starts with {names} (any case), in any folder (this repo only)")
+    return _bullets(keep)
 
 
 def _drafts(harness_home: Path) -> str:
@@ -194,6 +199,13 @@ def targets(repo_root) -> list[str]:
     return out
 
 
+def fix_command(repo_root) -> str:
+    """The write command for this repo, with HARNESS_REPO_ROOT (review r13 M4: run from a harness clone's
+    harness/lib, the command otherwise writes the harness clone's own files)."""
+    import shlex
+    return f"HARNESS_REPO_ROOT={shlex.quote(str(Path(repo_root).resolve()))} python -m harnesslib agents-md --write"
+
+
 def stale(harness_home, repo_root) -> list[str]:
     """One plain line per instruction file whose block is missing or differs; [] when all are current."""
     root = Path(repo_root)
@@ -202,7 +214,7 @@ def stale(harness_home, repo_root) -> list[str]:
     for name in targets(root):
         p = root / name
         if not p.is_file():
-            out.append(f"{name}: missing (run python -m harnesslib agents-md --write)")
+            out.append(f"{name}: missing (run {fix_command(root)})")
             continue
         try:
             have = block_of(_read(p))
@@ -256,8 +268,8 @@ def main(a) -> int:
             if problems:
                 for line in problems:
                     print(f"{STALE}: {line}")
-                print("Fix: run python -m harnesslib agents-md --write and merge the change (a person's pull request: "
-                      "the files are agent-locked).")
+                print(f"Fix: from harnesslib's folder (harness/lib of a harness clone at the pinned release), run "
+                      f"{fix_command(root)} and merge the change (a person's pull request: the files are agent-locked).")
                 return 1
             print("agents-md: every block is current")
             return 0

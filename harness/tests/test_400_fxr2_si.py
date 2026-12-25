@@ -136,7 +136,7 @@ def test_sigate2_3_publish_rewrites_a_body_without_headings_and_says_so():
 def test_sigate2_7_white_space_rules_agree():
     assert issues.ai_text(" ## Evidence\nmore") == "Evidence\nmore"
     _t, body = issues.render(_signal(allowed_paths=["harness/lib/x.py"]), _settings(),
-                             issues.IssueText(plan="line\n ```\nnever closed"))
+                             issues.IssueText(plan="line\n\u2028```\nnever closed"))
     assert botpr.plan_paths_from_body(body) == ["harness/lib/x.py"]
 
 
@@ -223,7 +223,8 @@ def test_si4_folder_names_are_read_case_aware():
 @pytest.mark.parametrize("rel,ok", [
     ("harness/lib/harnesslib/__main__.py", False), ("harness/lib/harnesslib/scanners.py", False),
     ("harness/azure/setup.sh", False), ("harness/bin/repo-nightly.sh", False),
-    ("harness/requirements.txt", True), ("harness/requirements-dev.txt", True), ("package-lock.json", True),
+    ("harness/requirements.txt", False), ("harness/requirements-dev.txt", False),   # agent-locked (round 13, I4)
+    ("package-lock.json", True),
     ("fixture-app/src/App/App.csproj", True), ("fixture-app/Directory.Packages.props", True),
     ("harness/tests/test_thing.py", False), ("harness/config/tools.yml", False),
 ])
@@ -790,7 +791,7 @@ def test_si17_the_concurrency_group_lists_exactly_the_routes_that_act():
     (["start"], True, True),
     (["start", "stop", "resume"], True, True),
     (["start", "stop"], True, False),          # an old run re-run after the task stopped
-    (["start"], False, False),
+    (["start"], False, True),                  # the records decide: a label taken off changes nothing (FR12-4)
     ([], True, False),
 ])
 def test_si16_push_requires_a_working_task(records, label, ok):

@@ -149,6 +149,7 @@ def test_the_image_build_ships_this_commits_workflows(tmp_path, path, job, name)
     _w(work, "harness/Dockerfile", "FROM scratch\n")
     _w(work, ".github/workflows/a.yml", "on: push\n")
     _w(work, ".github/workflows/b.yml", "on: push\n")
+    _w(work, "harness/bin/image-tree-check.sh", "exit 0\n")      # SEC10-2's image check, a stand-in here
     log = tmp_path / "ctx.txt"
     _shim(tmp_path / "bin", log)
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "acme/harness", "GITHUB_SHA": SHA,

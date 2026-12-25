@@ -65,6 +65,9 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     sec = [{"file": "src/HarnessSample.Web.Host/Startup/Startup.cs", "line": 105, "test": f"ProductionExposureTests.{n}",
             "message": f"test failed: ProductionExposureTests.{n}"} for n in
            ("production_host_is_up", 'swagger_is_not_mapped_in_production(path: "/swagger")')]
+    # The gate date this test reads (14 days after NOW), not the shipped one, which moves.
+    roll = config_dir / "rollout.yml"
+    roll.write_text(re.sub(r'(PR-07-BASICAUTH: \{ mode: "warn-until:)[0-9-]+', r"\g<1>2026-12-28", roll.read_text()))
     v = _verdict(tmp_path, config_dir, {
         "PR-01": (pr01.status, pr01.reason, 0, 1, 1), "PR-03": ("FAIL", "dependency_review_failed", 0, 1, 1),
         "PR-06": ("ERROR", "no_trx_files", 0, 0, 0), "PR-06-SEC": ("FAIL", "tests_failed", 2, 13, 11),
@@ -150,7 +153,7 @@ def test_pass_verdict(tmp_path, config_dir):
     body = P.render(_verdict(tmp_path, config_dir, {}), _hints(), _ctx())
     top, collapsed = _sections(body)
     assert "PASS: nothing blocks this pull request" in top and "**Blocking**" not in top
-    assert "**All checks** (24 passed of 24)" in top and "<summary>Harness internals" in collapsed
+    assert "**All checks** (26 passed of 26)" in top and "<summary>Harness internals" in collapsed
 
 
 def test_no_verdict_is_not_a_pass():
@@ -246,7 +249,7 @@ def test_finding_text_cannot_mention_people_or_break_the_table(tmp_path, config_
                  {"PR-07": [{"file": "infra/a|b.bicep", "line": 3, "rule": "CKV_X", "message": "ping @octocat <img src=x> | `x`"}]})
     body = P.render(v, _hints(), _ctx())
     line = next(x for x in body.splitlines() if "octocat" in x)
-    assert "@octocat" not in body and "@​octocat" in line
+    assert "@octocat" not in body and "@\u200boctocat" in line
     assert "<img" not in body and "&lt;img src=x&gt;" in line
     assert len(re.split(r"(?<!\\)\|", line.strip())) == 6  # 4 cells, nothing extra
 

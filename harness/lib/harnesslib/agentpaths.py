@@ -32,9 +32,11 @@ LOCKED_PATTERNS = (
     "**/agents.md",
     "**/claude.md",
     "**/.claude/**",
-    # how git reads the tree
-    ".gitattributes",
+    # how git reads the tree: a .gitattributes at any depth (-diff, binary, working-tree-encoding hide
+    # content from a scan, linguist-* from the coverage inventory; 4.0.0-beta.5 FR10-2) and git's own folder
+    "**/.gitattributes",
     ".gitmodules",
+    "**/.git/**",
     # the repo's self-improvement settings and dismissals
     "**/self-improve.yml",
     "**/self-improve-ignores.yml",
@@ -61,9 +63,13 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/botpr.py",
     "harness/lib/harnesslib/agentworkflows.py",
     "harness/config/agent-workflow-actions.yml",
+    "harness/config/coverage-exclusions.yml",
+    "harness/lib/harnesslib/shellscan.py",
     "harness/lib/harnesslib/weaken.py",
     "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",
+    # FR12-3: the pin check (its reusable workflow is under .github/workflows/**, its caller template under templates/caller/**)
+    "harness/lib/harnesslib/pincheck.py",
     "harness/lib/harnesslib/selfimprove/**",
     "harness/lib/harnesslib/aggregate.py",
     "harness/lib/harnesslib/result.py",
@@ -71,7 +77,23 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/gateproof.py",
     "harness/lib/harnesslib/verdict_missing.py",
     "harness/lib/harnesslib/paths.py",
-    "harness/validate/plants/run.py",
+    # 4.0.0-beta.5: the integrity checks (Group 2), their config and the plant corpus the sentinel runs.
+    # Agents cannot add plant rows any more: a person adds the plant row for an agent's new check.
+    "harness/lib/harnesslib/integrity/**",
+    "harness/config/integrity.yml",
+    "harness/lib/harnesslib/prclass.py",
+    "harness/lib/harnesslib/unicodeclass.py",
+    "harness/lib/harnesslib/ghread.py",
+    "harness/lib/harnesslib/__init__.py",
+    "harness/lib/harnesslib/wfregistry.py",
+    "harness/config/workflow-rules.d/**",
+    "harness/config/companion-calls.d/**",
+    "harness/config/egress.yml",
+    "harness/config/agent-seccomp.json",
+    # what the Group 2 venvs install (round 13, I4): a person changes the harness's own pins
+    "harness/requirements*.txt",
+    "harness/validate/sentinel/**",
+    "harness/validate/plants/**",
     "harness/validate/release-suite.sh",
     "**/conftest.py",
     "harness/version",
@@ -91,6 +113,20 @@ LOCKED_PATTERNS = (
     "harness/templates/tests/startupsmoketests/**",
     # the scheduled drills: the planted scenarios and what each must show
     "harness/validate/live/**",
+    # SEC10-2: what goes into the harness image (an ignore line can leave the rule files out) and the
+    # check that compares the built image with the source tree
+    "**/.dockerignore",
+    "**/*.dockerignore",
+    "harness/*dockerfile*",
+    "harness/bin/image-tree-check.sh",
+    "harness/bin/req-check.sh",
+    # SEC10-4: the release's attestation switch and the estate deadlines (a person's change only)
+    "harness/config/release.yml",
+    "**/estate.yml",
+    # SI-off PR-4: EST-07's code and its 56-day hold for a new core CodeQL language (a later date weakens EST-07)
+    "harness/lib/harnesslib/estate.py",
+    "harness/lib/harnesslib/scanholds.py",
+    "harness/config/scan-holds.yml",
 )
 # policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
 # refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).
@@ -167,14 +203,26 @@ def _match(p: str, pattern: str) -> bool:
     return False
 
 
-def locked_by(path: str) -> str:
-    """The pattern that locks this path ('' when none). An unreadable path is locked by '<path>'."""
+# Locked in the harness repo only (SEC10-2): a Dockerfile or Containerfile anywhere, by its file name
+# (Dockerfile, Dockerfile.dev, x.Dockerfile is not one). A product repo's Dockerfile stays open to a
+# dependency fix (a base image pin); in the harness repo every image build file is a person's change.
+HARNESS_REPO_LOCKED_NAMES = ("dockerfile*", "containerfile*")
+
+
+def locked_by(path: str, harness_repo: bool = False) -> str:
+    """The pattern that locks this path ('' when none). An unreadable path is locked by '<path>'.
+    harness_repo: also the harness repo's own locks (HARNESS_REPO_LOCKED_NAMES)."""
     p = norm(path)
     if p is None:
         return "<not a plain repo path>"
     for pat in LOCKED_PATTERNS:
         if _match(p, pat):
             return pat
+    if harness_repo:
+        name = p.rsplit("/", 1)[-1]
+        for pat in HARNESS_REPO_LOCKED_NAMES:
+            if fnmatch.fnmatchcase(name, pat):
+                return f"{pat} (harness repo)"
     return ""
 
 
@@ -297,7 +345,7 @@ def allowed(category: str, path: str, harness_repo: bool = False, go_ahead: bool
     callers can pass the task's facts unchanged. plan_paths: the globs a harness-fix issue's plan
     names (harness-fix allows nothing without them)."""
     p = norm(path)
-    if p is None or is_locked(path):
+    if p is None or locked_by(path, harness_repo=bool(harness_repo)):
         return False
     cat = str(category or "")
     if cat == "dependency-fix":

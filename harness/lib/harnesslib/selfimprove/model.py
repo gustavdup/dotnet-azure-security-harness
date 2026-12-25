@@ -117,6 +117,12 @@ class StopReason(str, Enum):
     READY_REFUSED = "ready_refused"            # GitHub refused to mark the pull request ready, or put it back to draft
     WORKFLOW_NOT_GREEN = "workflow_not_green"  # a workflow the pull request changes has no green run of its own on the head (SEC6-3 B3)
     NO_PLAN = "no_plan"                        # before the start: the issue has no plan (the plan role gave none, or its job failed; SI-8)
+    RECORD_EDITED = "record_edited"            # a harness record comment was edited after the harness wrote it (R2): not trusted
+    RECORD_MISSING = "record_missing"          # the label timeline shows a record the comments no longer hold (deleted; R2)
+    RECORD_UNVERIFIED = "record_unverified"    # GitHub could not confirm whether a record comment was edited: retried, never written
+    WORKING_LABEL_NOT_HARNESS = "working_label_not_harness"   # a person put harness-working on (FR12-4): a go-ahead or /replan retries
+    PR_CLOSED = "pr_closed"                    # the task's pull request was closed without merging: a go-ahead or /replan retries
+    INJECTION_SUSPECTED = "injection_suspected"  # outside content for an AI holds hidden bidi or tag characters or AI-addressing text (beta.5)
 
 
 class WaitReason(str, Enum):
@@ -301,6 +307,8 @@ class Task:
     review_rounds: int = 0
     usage: Usage = field(default_factory=Usage)
     started_at: str = ""        # ISO 8601 UTC
+    wall_from: str = ""         # ISO 8601 UTC: wall time counts from here (the start, or the resume on a
+                                # person-approved new plan, SI-13); "" = started_at
     stop_reason: str = ""       # StopReason value
     wait_reason: str = ""       # WaitReason value
 

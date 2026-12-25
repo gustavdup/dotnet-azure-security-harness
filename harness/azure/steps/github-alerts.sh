@@ -3,7 +3,7 @@
 # harness-github-alerts. The rules on the harness's own rows and W-4 (monitoring changed); rule names
 # alert-<stem>-<suffix>, suffixes from setup-questions.json rules.github (RULES_GITHUB). Harness-owned:
 # every upgrade redeploys it; a rule changed outside setup is drift (lib/drift.sh), refused until
-# --overwrite-drift. Writing alert rules pages the on-call owner once through W-4 (the plan says so).
+# --overwrite-drift. Writing alert rules pages the on-call owner through W-4, once per resource type it writes (the plan says so).
 #
 # W-4 reads AzureActivity. Group V: whether the Activity Log reaches the workspace is the value the
 # estate-logs step records, ACTIVITY_LOG_IN_WORKSPACE, so this step never reads the subscription's
@@ -150,7 +150,9 @@ step_github_alerts_check() {
   have="$(az monitor scheduled-query list $(S) -g "$RG" --query "[].name" -o tsv)" || die "could not list the alert rules in $RG"
   for n in $(github_alerts_names); do
     count=$((count + 1))
-    printf '%s\n' "$have" | grep -qixF "$n" || missing="$missing $n"
+    # A here-string, not printf | grep -q: under pipefail an early grep exit gives printf SIGPIPE (141), a false
+    # "missing" (review r13 I1).
+    grep -qixF -- "$n" <<< "$have" || missing="$missing $n"
   done
   [ -z "$missing" ] || die "github-alerts: rules missing after the deployment:$missing"
   say "   $count harness rules in $RG$( [ "$GA_W4" = yes ] && echo ', W-4 included' || echo ', no W-4 (no Activity Log in the workspace)')"

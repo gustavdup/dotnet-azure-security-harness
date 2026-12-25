@@ -7,7 +7,7 @@
 # no comment. Merging and approving code is always a person; nothing here changes that.
 version: 1
 enabled: false
-provider: copilot               # default for every role: copilot | claude | claude-subscription | foundry
+provider: claude-subscription   # default for every role: claude-subscription | claude | copilot | foundry
 code_engine: runner             # runner | cloud-agent (cloud-agent: provider copilot only)
 start: low-risk                 # when work may start without a person: never | low-risk | always
 roles:                          # model: a provider model id or auto; effort: low | medium | high | xhigh | max
@@ -36,6 +36,7 @@ limits:                         # when one is reached, new issues wait for a per
   spend_usd_per_month: 50
   issues_per_run: 3
   reopen_cooldown_days: 30
+  plan_max_age_days: 14          # a go-ahead on an older plan makes it again first
 go_ahead_by: []                 # logins who may give the go-ahead and raise limits; empty = repo admins
 handoff_to: []                  # who is assigned when a task stops; empty = owners.yml routing
 data:                           # AI calls stay off until the team approves sending this repo's code

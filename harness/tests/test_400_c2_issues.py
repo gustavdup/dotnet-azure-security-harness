@@ -96,10 +96,10 @@ def test_ai_text_is_defused_and_never_touches_harness_sections():
     _h, secs, _tail = issues.split_sections(body)
     assert "Fix attempts: 3" in secs["Limits"] and "99" not in secs["Limits"]
     what = secs["What failed or is missing"]
-    assert "<!--" not in what and "&lt;!--" in what and "@​octocat" in what and "#​5" in what
+    assert "<!--" not in what and "&lt;!--" in what and "@\u200boctocat" in what and "#\u200b5" in what
     assert "create_issue" in what
     assert "Proposal (AI, `plan` role; not yet reviewed by a person)" in secs["Suspected cause and proposed approach"]
-    assert "@​x too big" in secs["Suspected cause and proposed approach"]
+    assert "@\u200bx too big" in secs["Suspected cause and proposed approach"]
     assert body.count("<!-- harness-si:issue") == 1
 
 
@@ -296,7 +296,7 @@ def test_one_issue_per_finding_with_owner_due_date_and_marker(tmp_path):
     assert len(found) == 2
     i = found[("PR-02", issues.finding_key("PR-02", F1))]
     assert i["assignees"] == [{"login": "sec-one"}] and "due 2027-01-05" in i["body"]
-    assert "@octocat" not in i["title"] and "@​" not in i["title"]
+    assert "@octocat" not in i["title"] and "@\u200b" not in i["title"]
     assert "Quoted data from tool output" in i["body"]
     c = issues.sync_findings(g, REPO, verdict([row(findings=[F1, F2])]), owners_file=_owners(tmp_path))
     assert c["opened"] == 0 and c["kept"] == 2 and len(g.repo(REPO)["issues"]) == 2

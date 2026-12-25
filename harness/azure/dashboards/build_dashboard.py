@@ -64,6 +64,8 @@ Check every query:           python3 harness/azure/dashboards/build_dashboard.py
 after an offline syntax check: balanced brackets and strings, known operators after each pipe, no
 macro left; exit 1 on an error. kind 'la' runs with az monitor log-analytics query, kind 'arg' with
 az graph query).
+Check the files are current: python3 harness/azure/dashboards/build_dashboard.py --check (writes nothing)
+(exit 1 when a dashboard JSON file is not what the builder writes, so a stale file is caught).
 """
 from __future__ import annotations
 
@@ -1796,6 +1798,12 @@ REASON_WORDS = {
     "ready_refused": "GitHub refused to mark the pull request ready",
     "workflow_not_green": "a changed workflow has no green run of its own",
     "no_plan": "the issue has no plan yet",
+    "record_edited": "a harness record comment was edited after the harness wrote it",
+    "record_missing": "a harness record comment was deleted",
+    "record_unverified": "whether a harness record comment was edited could not be read yet",
+    "working_label_not_harness": "someone other than the harness put the working label on",
+    "pr_closed": "the task's pull request was closed without merging",
+    "injection_suspected": "outside content for the AI holds hidden characters or AI-addressing text",
 }
 # Each detector (selfimprove/model.py SignalKind; a test keeps them complete) in plain words. missed-secret
 # is reserved for the missed-secret detector (a secret scanning alert the gate's secret scan did not
@@ -1838,7 +1846,7 @@ let nowIssues = snap
 | join kind=inner (newest | project repo, run_id) on repo, run_id
 | summarize arg_max(TimeGenerated, category, stage, mode, alert_title, opened_at) by repo, issue_number
 | where stage !in ("closed", "snoozed", "dismissed")
-| project repo, issue_number, category, issue_state = stage, mode, title = alert_title, opened_at
+| project repo, issue_number, category, issue_state = stage, mode, issue_title = alert_title, opened_at
 | join kind=leftouter why on repo, issue_number
 | join kind=leftouter kinds on repo, issue_number
 | lookup kind=leftouter ReasonWords on code
@@ -1900,7 +1908,7 @@ newest
     table("Issues that need a person, and why", f"""{ISSUE_LETS}
 nowIssues
 | where State in {_NEED}
-| project Repository = repo, Issue = issue_number, Title = title, State, Why, Category = category, Kind, ["Age (days)"] = Age,
+| project Repository = repo, Issue = issue_number, Title = issue_title, State, Why, Category = category, Kind, ["Age (days)"] = Age,
     Since, link_issue = {ISSUE_URL}
 | order by ["Age (days)"] desc""", pos(0, 10, 24, 10),
           "Open issues a person acts on, oldest first. Why: the wait or stop reason of the newest step (the code in "
@@ -1971,7 +1979,7 @@ KindWords
           "opens one). Click Oldest issue for it.", dashboard_time=False, links={"Oldest issue": ISSUE_LINK}),
     table("Open harness issues (oldest first)", f"""{ISSUE_LETS}
 nowIssues
-| project Repository = repo, Issue = issue_number, Title = title, State, Category = category, Kind,
+| project Repository = repo, Issue = issue_number, Title = issue_title, State, Category = category, Kind,
     Mode = iff(mode == "issue-only", "issue only", "agent task"), Opened = todatetime(opened_at), ["Age (days)"] = Age,
     link_issue = {ISSUE_URL}
 | order by ["Age (days)"] desc""", pos(10, 46, 14, 10),
@@ -2271,25 +2279,118 @@ DEFAULTS = [
 ]
 
 OPERATORS = frozenset("""where summarize extend project project-away project-rename order sort top take limit join lookup
-union distinct count mv-expand parse serialize make-series sample getschema as invoke render""".split())
+union distinct count mv-expand parse serialize make-series sample sample-distinct getschema as invoke render""".split())
+
+
+# Kusto words that do not parse as a column name (beta.4 live: `Title = title` failed with SYN0002).
+# The lists follow parse probes against a Log Analytics workspace (review of PR 314, about 250 one-line
+# queries): these fail as a bare reference (`project out = W`, `where W == "a"`, `d.W`, `$left.W`,
+# `n-W`) and parse only quoted, ['W'] or d['W']. Words that always parsed (xtitle, legend, series and
+# the other render properties; source, type, id, stage, state) are not listed.
+# 4.0.0-beta.5: checked against the Kusto parser's keyword table (Kusto.Language SyntaxFacts.cs):
+# every word here is a keyword the parser does not take as an identifier by default. Other keywords of
+# that table (earliest, latest, date, ...) are not added: the parser has further sets that accept some
+# keywords as identifiers in some positions (KustoFacts), not read here, and no probe proved them; the
+# operator and syntax words (where, by, in, has, to, ...) are used bare as syntax, so a word check
+# cannot tell them from a column. The SI-4 alert rule shipped `extend last = ` (SYN0002 at 'last'):
+# the lint reads every alert rule query too now (test_400_alerts_fix.py).
+RESERVED_WORDS = frozenset("title accumulate time first last flags set sample".split())
+# `kind` parses as a bare reference (`where kind == "a"`, `d.kind`) but not as an assigned name
+# (`project kind = ...`, `datatable(kind: string)`); as the parameter of these operators it is fine.
+_KIND_OPERATORS = ("join", "lookup", "union", "make-series", "mv-expand", "parse", "parse-where", "parse-kv")
+
+
+def _scan(q: str):
+    """One pass over the query: (kind, start, end) for each string literal ('s', end None when it is
+    not closed) and // comment ('c'), in order. A quote inside a comment and // inside a string
+    (https://...) are text, so neither is mistaken for the other."""
+    i, n = 0, len(q)
+    while i < n:
+        c = q[i]
+        if c in "\"'":
+            j, verbatim = i + 1, i > 0 and q[i - 1] == "@"
+            while j < n and q[j] != c:
+                j += 1 if verbatim or q[j] != "\\" else 2
+            if j >= n:
+                yield "s", i, None
+                return
+            yield "s", i, j + 1
+            i = j + 1
+        elif q.startswith("//", i):
+            j = q.find("\n", i)
+            j = n if j < 0 else j
+            yield "c", i, j
+            i = j
+        else:
+            i += 1
+
+
+def _kql_code(q: str) -> str:
+    """The query with string literals emptied and // comments removed."""
+    out, last = [], 0
+    for kind, a, b in _scan(q):
+        out.append(q[last:a])
+        if kind == "s":
+            out.append(q[a] * 2)
+        last = len(q) if b is None else b
+    out.append(q[last:])
+    return "".join(out)
+
+
+def _operator_parameter(before: str) -> bool:
+    """The word starts an operator parameter: `join kind=`, `union withsource=s kind=`, `let u = union
+    kind=`, `join hint.strategy=broadcast kind=`, `parse kind=regex flags=`."""
+    seg = re.split(r"[|;]", before)[-1]
+    ops = "|".join(map(re.escape, _KIND_OPERATORS))
+    return bool(re.search(r"(?<![\w-])(%s)(\s+[\w.-]+\s*=\s*[\w.-]+)*\s+$" % ops, seg))
+
+
+def reserved_refs(q: str) -> list[str]:
+    """Reserved words used as an identifier, outside strings and ['quoted'] names and not a function
+    call, e.g. `project Title = title` or `d.title`; `kind` only as an assigned column name; `title` is
+    accepted as an assigned name and `time` as a column type (both parse live)."""
+    s = _kql_code(q)
+    out = []
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\b(?!\s*\()", s):
+        w, before, after = m.group(1), s[:m.start()], s[m.end():]
+        assigned = re.match(r"\s*(=(?![=~])|:)", after)       # not == or =~ (a comparison)
+        if w == "kind":
+            if assigned and not _operator_parameter(before):
+                out.append(w)                              # project kind = ..., datatable(kind: ...)
+            continue                                       # a reference, or join kind=inner: parses
+        if w not in RESERVED_WORDS:
+            continue
+        if w == "sample" and (re.search(r"\|\s*$", before) or after.startswith("-distinct")):
+            continue                                       # the sample and sample-distinct operators
+        if w == "set" and re.search(r"(^|;)\s*$", before):
+            continue                                       # a set statement
+        if w in ("first", "last") and re.search(r"(?<![\w.])nulls\s+$", before):
+            continue                                       # order by x desc nulls last
+        if w == "flags" and assigned and _operator_parameter(before):
+            continue                                       # parse kind=regex flags=i
+        if w == "title" and assigned:
+            continue                                       # project title = "a", datatable(title: string),
+                                                           # render ... with (title="x"): parse live (PR 314 R4)
+        if w == "time" and re.search(r"(?<!:):\s*$", before) and re.match(r"\s*[,)]", after):
+            continue                                       # a column type: datatable(d: time)
+        out.append(w)
+    return out
 
 
 def lint(q: str) -> list[str]:
     """Offline KQL syntax check (no Kusto parser here): strings closed, brackets balanced, a known
-    operator after every pipe, every let ends with ;, no Grafana macro or variable left."""
+    operator after every pipe, every let ends with ;, no Grafana macro or variable left, no reserved
+    word used bare as a column (RESERVED_WORDS)."""
     errs, stack, i, n = [], [], 0, len(q)
     pairs = {")": "(", "]": "[", "}": "{"}
+    skip = {a: b for _, a, b in _scan(q)}       # strings and // comments (a quote in a comment is text)
     while i < n:
         c = q[i]
-        if c in "\"'":
-            j = i + 1
-            verbatim = i > 0 and q[i - 1] == "@"
-            while j < n and q[j] != c:
-                j += 1 if verbatim or q[j] != "\\" else 2
-            if j >= n:
+        if i in skip:
+            if skip[i] is None:
                 errs.append(f"string not closed at {i}")
                 break
-            i = j + 1
+            i = skip[i]
             continue
         if c in "([{":
             stack.append(c)
@@ -2306,8 +2407,10 @@ def lint(q: str) -> list[str]:
     for m in re.finditer(r"(^|;)\s*let\s+(\w+)\s*=", q):
         if ";" not in q[m.end():]:
             errs.append(f"let {m.group(2)} has no ;")
-    if re.search(r"\$[A-Za-z_]", q):
+    if re.search(r"\$(?!left\b|right\b)[A-Za-z_]", q):     # $left/$right of a join are KQL
         errs.append("a Grafana macro or variable is left")
+    for w in sorted(set(reserved_refs(q))):
+        errs.append(f"reserved word {w!r} used as a column: quote it ['{w}'] or rename the column")
     return errs
 
 
@@ -2330,13 +2433,24 @@ def queries(dashes: dict | None = None):
                 yield key, p["title"], kind, q
 
 
+def rendered(layout_kind: str | None = None) -> dict[Path, str]:
+    """{dashboard file: the text this builder writes}."""
+    return {Path(__file__).with_name(DASHBOARDS[key]["file"]): json.dumps(dash, indent=1) + "\n"
+            for key, dash in build_all(layout_kind).items()}
+
+
 def write_all(layout_kind: str | None = None) -> list[Path]:
     out = []
-    for key, dash in build_all(layout_kind).items():
-        f = Path(__file__).with_name(DASHBOARDS[key]["file"])
-        f.write_text(json.dumps(dash, indent=1) + "\n", encoding="utf-8")
+    for f, text in rendered(layout_kind).items():
+        f.write_text(text, encoding="utf-8")
         out.append(f)
     return out
+
+
+def stale(layout_kind: str | None = None) -> list[Path]:
+    """The dashboard files that differ from what the builder writes (missing ones too); writes nothing."""
+    return [f for f, text in rendered(layout_kind).items()
+            if not f.is_file() or f.read_text(encoding="utf-8") != text]
 
 
 if __name__ == "__main__":
@@ -2348,5 +2462,13 @@ if __name__ == "__main__":
             print(json.dumps({"dashboard": key, "panel": title, "kind": kind, "query": q, **({"errors": errs} if errs else {})}))
         sys.exit(1 if bad else 0)
     kind = sys.argv[sys.argv.index("--layout") + 1] if "--layout" in sys.argv else LAYOUT
+    if "--check" in sys.argv:
+        # Read only (review r13 M6): exit 1 when a dashboard file is not what this builder writes.
+        drift = stale(kind)
+        for f in drift:
+            print(f"stale: {f.name} (run python3 harness/azure/dashboards/build_dashboard.py and commit it)")
+        if not drift:
+            print("dashboards: every file is current")
+        sys.exit(1 if drift else 0)
     for f in write_all(kind):
         print(f"wrote {f} ({f.stat().st_size} bytes)")

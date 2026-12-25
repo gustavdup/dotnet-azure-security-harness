@@ -6,7 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "harness" / "bin" / "pin-image.sh"
 REF = "ghcr.io/o/dotnet-azure-security-harness:3.0.0@sha256:" + "a" * 64
-MARKED = ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge", "full-scan", "self-improve")
+MARKED = ("pr-gate", "repo-nightly", "repo-watch", "dependabot-auto-merge", "full-scan", "self-improve", "pin-check",
+          "addon-integrity")   # 4.0.0-beta.5 SM6 (the add-on)
 
 
 def _tree(tmp_path):
@@ -28,7 +29,7 @@ def test_all_five_marked_workflows_are_pinned(tmp_path):
     assert marked == sorted(MARKED)
     r = _run(tmp_path)
     assert r.returncode == 0, r.stderr
-    assert "in all 6 workflow(s)" in r.stdout
+    assert "in all 8 workflow(s)" in r.stdout
     for name in MARKED:
         assert f"  HARNESS_IMAGE: '{REF}' # harness-image\n" in (wf / f"{name}.yml").read_text()
 
@@ -66,7 +67,7 @@ def test_fewer_than_five_marked_workflows_fail(tmp_path):
     wf = _tree(tmp_path)
     (wf / "full-scan.yml").unlink()
     r = _run(tmp_path)
-    assert r.returncode != 0 and "at least 6" in r.stderr
+    assert r.returncode != 0 and "at least 8" in r.stderr
 
 
 def test_ref_without_digest_is_refused(tmp_path):

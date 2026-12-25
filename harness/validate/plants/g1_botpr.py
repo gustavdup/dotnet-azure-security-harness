@@ -154,7 +154,9 @@ def make_fake(tree: Path, state_path: Path, *, author: str, head_ref: str, categ
     n = pr["number"]
     for lbl in pr_labels:
         r["issues"][str(n)]["labels"].append(lbl)
-    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"}}
+    # GitHub's verified signature (web-flow commits are signed): the Dependabot class needs it (#330 M3).
+    r["pulls"][str(n)]["commits"] = [{"sha": "c" * 40, "author": {"login": a}, "committer": {"login": "web-flow"},
+                                      "commit": {"verification": {"verified": True, "reason": "valid"}}}
                                      for a in (commit_authors or [author])]
     f.path = state_path
     f.save()
@@ -197,8 +199,13 @@ def run_botpr(tree: Path, work: Path, *, base_files: dict, edits: dict, author: 
     _f, n, _issue, body = make_fake(tree, work / "gh.json", author=author, head_ref=head_ref, category=category,
                                     go_ahead=go_ahead, commit_authors=commit_authors, body_issue=body_issue,
                                     issue_labels_extra=issue_labels_extra, may_change=may_change, pr_labels=pr_labels)
+    # GitHub's list holds the head commit and the event counts the list (prclass.commits checks both).
+    listed = _f.repo(REPO)["pulls"][str(n)]["commits"]
+    if listed:
+        listed[-1]["sha"] = head
+    _f.save()
     ev = work / "event.json"
-    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body)))
+    ev.write_text(json.dumps(event(n, author, author_type, head_ref, base, head, body, commits=len(listed))))
     results = work / "results"
     with env({"HARNESS_HOME": tree / "harness", "HARNESS_REPO_ROOT": repo, "HARNESS_RESULTS_DIR": results,
               "HARNESS_SI_FAKEGH": work / "gh.json", "GITHUB_REPOSITORY": REPO, "HARNESS_CENTRAL": "1" if central else "0",
@@ -333,7 +340,8 @@ SCENARIOS = {
         "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("[Fact] public void B", '[Fact(Skip = "x")] public void B')}))),
     "botpr-rollout-lowered": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
         ".harness/rollout.yml": "version: 1\ndefault: block\ngates:\n  PR-01: { mode: warn }\n"})),
-    "botpr-plant-removed": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True,
+    # 4.0.0-beta.5: harness/validate/plants/** is agent-locked, so the path rule refuses it first.
+    "botpr-plant-removed": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="harness-fix", go_ahead=True,
                                                            may_change=("harness/validate/plants/*.yml",), edits={
         "harness/validate/plants/manifest.yml": "suites:\n  gate:\n    - a\n"})),
     "botpr-lock-set-shrunk": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate", go_ahead=True, edits={
@@ -383,7 +391,8 @@ SCENARIOS = {
                                                                                 go_ahead=True, edits={
         "harness/config/checks.yml": HX_SCOPE["harness/config/checks.yml"]
         + "skip_allowlist:\n  - { check: PR-01, reason: x, expires: 2099-01-01 }\n"})),
-    "botpr-dependency-fix-harness-requirements-ok": ("OK", dict(base_files=HX_SCOPE, central=True, edits={
+    # Round 13, I4: the harness's own requirements decide what the Group 2 venvs install; agent-locked.
+    "botpr-dependency-fix-harness-requirements-locked": ("BLOCKED:protected_path", dict(base_files=HX_SCOPE, central=True, edits={
         "harness/requirements.txt": "pyyaml==6.0.2\n"})),
     "botpr-additive-new-workflow-ok": ("OK", dict(ADD_KW, edits={ADD_WF: ADDITIVE, REGISTRY: registry(scans=[(ADD_WF, ["ruby"])])})),
     "botpr-additive-run-step": ("BLOCKED:protected_path", dict(ADD_KW, edits={
@@ -410,6 +419,35 @@ SCENARIOS = {
         "harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml": HX_GITLEAKS + '\n[[rules]]\nid = "r2"\nregex = "y"\n'})),
     "botpr-agent-rule-with-window": ("OK", dict(base_files=HX_RULES, central=True, category="new-gate", go_ahead=True, edits={
         HX_RULE_FILE: HX_RULE_TEXT + HX_RULE_NEW, REGISTRY: registry(rules=[("PR-05", "harness-abp-new")])})),
+    # Review of #325 (FR12-1, FR12-2): tests switched off with no skip word, and new-gate changing existing code.
+    "botpr-missing-test-global-alias": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, category="missing-test", edits={
+        "tests/App.Tests/TokenTests.cs": "/* usings */ global using FactAttribute = System.ObsoleteAttribute;\n"
+                                         "public class TokenTests {\n  [Xunit.Fact] public void P() {}\n}\n"})),
+    "botpr-test-commented-out": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, edits=dict(DEP_FIX, **{
+        "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("  [Fact] public void B", "  // [Fact] public void B")}))),
+    "botpr-test-class-made-abstract": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, edits=dict(DEP_FIX, **{
+        "tests/App.Tests/AppTests.cs": DEP_BASE["tests/App.Tests/AppTests.cs"].replace("public class", "public abstract class")}))),
+    "botpr-new-gate-appends-to-existing-code": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                                go_ahead=True, edits={
+        "harness/lib/harnesslib/scanners.py": HX_PARSER + "\n\ndef parse_newscan(text):\n    return []\n"})),
+    "botpr-new-gate-module-patches-import": ("BLOCKED:check_weakened", dict(base_files=HX_SCOPE, central=True, category="new-gate",
+                                                                             go_ahead=True, edits={
+        "harness/lib/harnesslib/hxnew.py": "from . import scanners\nscanners.parse_gitleaks = lambda text: []\n"})),
+    "botpr-new-gate-job-images-ok": ("OK", dict(base_files=dict(HX_BASE, **{"harness/config/job-images.yml": "version: 1\njobs:\n"}),
+                                                central=True, category="new-gate", go_ahead=True, edits={
+        "harness/config/job-images.yml": "version: 1\njobs:\n  newscan: [semgrep]\n",
+        "harness/lib/harnesslib/hxnew.py": "def main(argv=None):\n    return 0\n"})),
+    # Recheck of #325 (M1): an existing entry of an extension point gains no key (requires: central took
+    # PR-04 out of every product repo's verdict).
+    # One line inserted in an entry written over two lines: no existing line changes.
+    "botpr-new-gate-key-in-existing-check": ("BLOCKED:check_weakened", dict(
+        base_files=dict(HX_BASE, **{"harness/config/checks.yml": HX_BASE_CHECKS.replace("owner: a, job: build }", "owner: a,\n          job: build }")}),
+        central=True, category="new-gate", go_ahead=True, edits={
+            "harness/config/checks.yml": HX_BASE_CHECKS.replace("owner: a, job: build }", "owner: a,\n          requires: central,\n          job: build }")})),
+    # Recheck of #325 (M2): Python's site module runs a sitecustomize.py from any folder on its path.
+    "botpr-new-gate-sitecustomize": ("BLOCKED:protected_path", dict(base_files=HX_BASE, central=True, category="new-gate",
+                                                                    go_ahead=True, edits={
+        "harness/lib/sitecustomize.py": "import os\nos.environ.setdefault('X', '1')\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
 }

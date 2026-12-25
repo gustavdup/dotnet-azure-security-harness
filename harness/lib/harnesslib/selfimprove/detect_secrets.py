@@ -54,12 +54,16 @@ GRANT = (f"the harness GitHub App ({APP_ID_VAR}, {APP_KEY_SECRET} in environment
          "repository permission \"Secret scanning alerts: Read\": add it in the App's settings (Permissions "
          "and events), then accept the changed permissions on each installation (Settings > GitHub Apps > "
          "the App > Configure, review request); the job token cannot read secret scanning alerts")
+OFF_SWITCH = ("; to switch this detector off instead, set missed_secrets.enabled: false in "
+              ".harness/self-improve.yml")
 NOTICES = {
     "no_app": (f"no harness GitHub App is set up here (variable {APP_ID_VAR} and secret {APP_KEY_SECRET} in "
                f"environment {ENVIRONMENT}), and the job token cannot read secret scanning alerts: set up the "
-               "App (SETUP-GUIDE 1.15 step 4) with the repository permission \"Secret scanning alerts: Read\""),
+               "App (SETUP-GUIDE 1.15 step 4) with the repository permission \"Secret scanning alerts: Read\""
+               + OFF_SWITCH),
     "no_access": GRANT,
-    "not_enabled": "secret scanning is not enabled on this repo (GitHub answered 404): there are no alerts to compare",
+    "not_enabled": ("secret scanning is not enabled on this repo (GitHub answered 404): there are no alerts to compare"
+                    + OFF_SWITCH),
 }
 ADVICE = ("Rotate the secret first: revoke it where it was issued and replace it, whatever else is decided, "
           "then resolve the alert as revoked. Then a person decides whether Gitleaks needs a rule for this "
