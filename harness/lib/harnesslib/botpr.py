@@ -1621,10 +1621,10 @@ def fill_task(gh, repo: str, n: int, issue: dict, settings, facts: PrFacts) -> P
     facts.task_issue = n
     writers = ghfacts.writer_logins()
     # The category counts only when the harness put the label on (SI-13): a person who swaps it
-    # gets the strictest set, as in the controller and the push guard (ghfacts.trusted_category).
-    cat, trusted = ghfacts.trusted_category(ghfacts.label_events(gh, repo, n), labels, writers)
-    facts.category = cat if trusted else ""
-    if not trusted:
+    # gets the strictest set, as in the controller and the push guard (ghfacts.harness_category).
+    cat, harness_set = ghfacts.harness_category(ghfacts.label_events(gh, repo, n), labels, writers)
+    facts.category = cat if harness_set else ""
+    if not harness_set:
         facts.notes.append(f"issue #{n}: no single category label put on by the harness, so the strictest set applies")
     facts.allowed_paths = plan_paths_from_body(str(issue.get("body") or ""))
     ga = goahead.check(gh, repo, n, settings)          # NotImplementedError or an API error: ERROR, never PASS

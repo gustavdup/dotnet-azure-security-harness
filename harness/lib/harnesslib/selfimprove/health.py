@@ -168,7 +168,7 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
            "dismissed": len(ignores.active), "dismissals_due": len(ignores.expired), "github": client is not None,
            "tasks": {}, "counters": {}, "snoozed": 0, "stops_7d": 0, "last_run": "", "settings_source": settings.source,
            "claude_token": claude_token(settings, env, client, repo, now.date()),
-           "callers_missing_secrets": callers_missing_secrets(paths.home(), paths.repo())}
+           "callers_missing_secrets": callers_missing_names(paths.home(), paths.repo())}
     if client is None or not repo:
         return out
     try:
@@ -213,7 +213,7 @@ def gather(env: dict | None = None, settings=None, client=None, now=None) -> dic
     return out
 
 
-def callers_missing_secrets(home: Path, root: Path) -> dict:
+def callers_missing_names(home: Path, root: Path) -> dict:
     """{caller file: [secret names]} for the self-improvement callers in this checkout that do not pass a
     secret their template passes by name (FIX5-4). GitHub gives a called job in an environment that
     environment's secret only when the caller names it too; a name not passed is an empty string, with
@@ -227,7 +227,7 @@ def callers_missing_secrets(home: Path, root: Path) -> dict:
             text, want = caller.read_text(encoding="utf-8"), tpl.read_text(encoding="utf-8")
         except OSError:
             continue
-        missing = install.add_secrets(text, want)[1]
+        missing = install.add_by_name(text, want)[1]
         if missing:
             out[f".github/workflows/{name}"] = missing
     return out

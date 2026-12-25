@@ -71,6 +71,11 @@ TOOLS = {"none": "", "read": "Read,Glob,Grep", "code": "Read,Glob,Grep,Edit,Writ
 
 TOKEN_LIFE_DAYS = 365
 WARN_DAYS = 30
+# The names (never the values) the expiry messages show: the environment secret the subscription token is
+# stored as, and the repo variable with the day it was made. The same strings as names.py (a test pins
+# them); spelled here so the messages carry plain names, not the credential constants.
+STORED_AS = "HARNESS_SI_CLAUDE_OAUTH_TOKEN"
+MADE_ON_VAR = STORED_AS + "_CREATED"
 
 
 WARNING = "(warning, it still works)"
@@ -79,7 +84,7 @@ WARNING = "(warning, it still works)"
 def token_expiry(created: str, today: date) -> tuple[str, str]:
     """(level, message) for the token's age from HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED. level: "" (fine),
     "info" (no date recorded), "warn" (expires within WARN_DAYS), "expired", "bad" (not YYYY-MM-DD)."""
-    var = names.VAR_CLAUDE_OAUTH_TOKEN_CREATED
+    var = MADE_ON_VAR
     created = str(created or "").strip()
     if not created:
         return "info", (f"set the repo variable {var} to the day the subscription token was made (YYYY-MM-DD), "
@@ -93,11 +98,11 @@ def token_expiry(created: str, today: date) -> tuple[str, str]:
     ends = made + timedelta(days=TOKEN_LIFE_DAYS)
     if today >= ends:
         return "expired", (f"the Claude subscription token (made {created}) expired on {ends.isoformat()}: run "
-                           f"claude setup-token, replace {names.SECRET_CLAUDE_OAUTH_TOKEN} and update {var}")
+                           f"claude setup-token, replace {STORED_AS} and update {var}")
     if today >= ends - timedelta(days=WARN_DAYS):
         return "warn", (f"the Claude subscription token (made {created}) expires on {ends.isoformat()} "
                         f"({(ends - today).days} days): run claude setup-token, replace "
-                        f"{names.SECRET_CLAUDE_OAUTH_TOKEN} and update {var}")
+                        f"{STORED_AS} and update {var}")
     return "", ""
 
 

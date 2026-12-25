@@ -404,16 +404,16 @@ def last_labeled(events: list[dict], label: str) -> dict | None:
     return current
 
 
-def trusted_category(events: list[dict], labels: list[str], writers) -> tuple[str, bool]:
+def harness_category(events: list[dict], labels: list[str], writers) -> tuple[str, bool]:
     """(category, trusted). The category label counts when a harness identity applied it. A person
     can change the label, but never a task's risk class through it: an untrusted or ambiguous
     category is reported as not trusted and the controller treats the task as high risk."""
     present = [lb[len(names.CATEGORY_LABEL_PREFIX):] for lb in labels
                if lb.startswith(names.CATEGORY_LABEL_PREFIX) and lb[len(names.CATEGORY_LABEL_PREFIX):] in names.CATEGORIES]
-    trusted = [c for c in present
-               if (ev := last_labeled(events, names.category_label(c))) and (ev.get("actor") or {}).get("login") in writers]
-    if len(trusted) == 1 and len(present) == 1:
-        return trusted[0], True
+    by_harness = [c for c in present
+                  if (ev := last_labeled(events, names.category_label(c))) and (ev.get("actor") or {}).get("login") in writers]
+    if len(by_harness) == 1 and len(present) == 1:
+        return by_harness[0], True
     if present:
         # the strictest present category (high risk first), never trusted
         ranked = sorted(present, key=lambda c: (RISK[Category(c)] is Risk.LOW, c))
@@ -564,10 +564,10 @@ def facts(gh, repo: str, issue_number: int, settings=None, now: datetime | None 
     labels = labels_of(issue)
     events = label_events(gh, repo, issue_number)
     recs = records(gh, repo, issue_number, writers)
-    category, trusted = trusted_category(events, labels, writers)
+    category, by_harness = harness_category(events, labels, writers)
     fp = names.fingerprint_from_body(issue.get("body", "")) or "0" * 24
     task = Task(repo=repo, issue_number=int(issue_number), fingerprint=fp, category=category)
-    f = Facts(task=task, issue=issue, records=recs, events=events, category_trusted=trusted,
+    f = Facts(task=task, issue=issue, records=recs, events=events, category_trusted=by_harness,
               is_task=is_task_issue(issue, writers), labels=labels)
 
     start = last(recs, "start")

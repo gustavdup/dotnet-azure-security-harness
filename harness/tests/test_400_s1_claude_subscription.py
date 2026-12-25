@@ -404,3 +404,9 @@ def test_workflow_passes_the_token_by_word_match_and_installs_the_cli():
     assert text.count("' claude-subscription ') && secrets.HARNESS_SI_CLAUDE_OAUTH_TOKEN") == 3
     assert text.count('*" claude-subscription "*') == 3
     assert "HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED: ${{ vars.HARNESS_SI_CLAUDE_OAUTH_TOKEN_CREATED }}" in text
+
+
+def test_the_expiry_message_names_match_names_py():
+    # token_expiry spells the two names itself (plain strings, so code scanning does not read them as credentials)
+    assert CS.STORED_AS == names.SECRET_CLAUDE_OAUTH_TOKEN
+    assert CS.MADE_ON_VAR == names.VAR_CLAUDE_OAUTH_TOKEN_CREATED

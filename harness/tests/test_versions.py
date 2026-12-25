@@ -1,5 +1,6 @@
 """Inventory coverage, scanner image pins and HX-VERSIONS (all offline: every lookup is faked)."""
 import shutil
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -159,7 +160,7 @@ class Fake:
         return 404, None
 
     def http_json(self, url):
-        if "pypi.org" in url:
+        if urllib.parse.urlsplit(url).hostname == "pypi.org":
             name = url.split("/pypi/")[1].split("/")[0]
             if name in self.fail:
                 raise OSError("down")
