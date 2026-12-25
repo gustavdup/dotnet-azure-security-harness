@@ -152,6 +152,13 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Fixed
 
+- **PR-06 and PR-06-SEC record their result again on a push**: a run with no base commit (a push to the
+  default branch or a listed branch) recorded ERROR harness_error (`AttributeError: 'set' object has no
+  attribute 'items'`) for both checks whenever tests ran, so every such run's verdict was ERROR. The
+  list of base tests that must still run is now empty on a push, as it was before beta.5. The gate's
+  planted scenarios (T2) now give the pull request event the repository's full name and the head
+  branch, and list each scenario's own commits in the fake GitHub, as GitHub does; HX-BOTPR and PR-06's
+  agent-PR rule fail closed without them.
 - **Alert rules no longer page twice for one row, and a late or skipped run no longer loses one**: W-4
   paged twice after `setup.sh core` (and the escalation then paged the backup) because its query looked
   back 20 minutes on a 15-minute schedule (3.3.0 M29), and the same overlap was only 5 minutes of

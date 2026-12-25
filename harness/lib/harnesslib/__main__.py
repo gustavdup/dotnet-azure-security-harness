@@ -758,7 +758,7 @@ def _removed_tests(kind: str) -> tuple[list[str], list[str], dict[str, bool]]:
     ref = _base()
     raw = _base_app_raw()
     if not ref or raw is None:
-        return [], [], set()
+        return [], [], {}
     base_app = _base_tree_app(ref, raw)
     if base_app is None:
         # Never a quiet skip: the comparison could not be made.

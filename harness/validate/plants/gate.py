@@ -1482,7 +1482,8 @@ def sim_version(tree: Path) -> str:
 def build_fakegh(tree: Path, path: Path) -> None:
     """4.0.0 REL: the fake GitHub the simulated gate reads offline. The callers' pin (SIM_SHA with the
     tree's version comment) is a published release of SOURCE (WF-01's release-pin check), and pull
-    request #1 of the simulated repo is a person's, with one commit (HX-BOTPR: not an agent's)."""
+    request #1 of the simulated repo is a person's (HX-BOTPR: not an agent's). Each scenario runs on its
+    own copy (write_fakegh) that lists the scenario's commits."""
     sys.path.insert(0, str(tree / "harness" / "validate" / "plants" / "fakegh"))
     sys.path.insert(0, str(tree / "harness" / "lib"))
     import fakeapi  # noqa: PLC0415
@@ -1496,6 +1497,18 @@ def build_fakegh(tree: Path, path: Path) -> None:
         {"sha": "c" * 40, "author": {"login": PR_AUTHOR}, "committer": {"login": "web-flow"}}]
     f.path = path
     f.save()
+
+
+def write_fakegh(src: Path, dest: Path, shas: list[str]) -> None:
+    """A scenario's copy of the fake GitHub: pull request #1 is the scenario's pull request, its commits
+    (pulls/1/commits) the scenario's own, base..HEAD, each by the person (HX-BOTPR and PR-06: a person's,
+    with every commit listed and the head commit last, as prclass.commits requires)."""
+    state = json.loads(src.read_text(encoding="utf-8"))
+    pr = state["repos"][PRODUCT_REPO]["pulls"]["1"]
+    pr["commits"] = [{"sha": s, "author": {"login": PR_AUTHOR}, "committer": {"login": "web-flow"}} for s in shas]
+    if shas:
+        pr["head"]["sha"] = shas[-1]
+    dest.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
 
 
 def build_sim(tree: Path, dest: Path) -> None:
@@ -1572,6 +1585,11 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     import datetime as _dt
     base_sha = prepare(repo, plant, name, _dt.datetime.now(_dt.timezone.utc).date() - SNAPSHOT)
     extra = [base_sha if x == "@BASE" else x for x in extra]
+    # Pull request #1 of the fake GitHub lists this scenario's own commits (base..HEAD), as GitHub's
+    # pulls/{n}/commits does: prclass.commits requires the event's head commit in that list (#345).
+    fake = base / "fakegh.json"
+    write_fakegh(WORK / "fakegh.json", fake, sh("git rev-list --reverse " + base_sha + "..HEAD", repo).stdout.split())
+    extra = [str(fake) if x == str(WORK / "fakegh.json") else x for x in extra]
     if "pull_request" in extra and "--base-sha" not in extra:
         # A pull request always has a base commit (github.event.pull_request.base.sha): give every
         # pull request scenario one, as GitHub does (3.3.1: the gate reads its scope from it).
