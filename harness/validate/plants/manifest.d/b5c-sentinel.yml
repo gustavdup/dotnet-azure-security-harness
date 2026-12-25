@@ -36,6 +36,8 @@ suites:
       - sentinel-head-run-timed-out
       - sentinel-scan-key-missing
       - sentinel-scan-head-error
+      - sentinel-base-row-missing
+      - sentinel-base-run-failed
       - sentinel-docs-only-agents-md
       - sentinel-docs-only-guide-html
       - sentinel-sandbox-proc-after-root
