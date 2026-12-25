@@ -207,6 +207,8 @@ def main():
     ap.add_argument("--var", action="append", default=[], help="3.4.0: KEY=value, a repo variable (vars.KEY); unset otherwise")
     ap.add_argument("--pr-title", default="Planted change", help="3.3.1 K1: the pull request title in the event payload")
     ap.add_argument("--pr-body", default="", help="3.3.1 K1: the pull request body in the event payload")
+    ap.add_argument("--head-ref", default="change", help="4.0.0-beta.5: the pull request's head branch in the event payload "
+                    "(gate.py's fake GitHub lists pull request #1 from it)")
     ap.add_argument("--pr-author", default="dev-person", help="4.0.0: the pull request author (a person) in the event payload")
     ap.add_argument("--fakegh", default="", help="4.0.0 REL: a fake GitHub state file (HARNESS_SI_FAKEGH) for the steps "
                                                  "that read GitHub (WF-01's release pins, HX-BOTPR); offline only")
@@ -267,15 +269,18 @@ def main():
             env.pop("GITHUB_ACTIONS", None)
         (rt / "tmp").mkdir()
         # The event payload (GITHUB_EVENT_PATH), as GitHub writes it: on a pull request its title, body,
-        # base and head (3.3.1 K1: WF-01 reads them for skip-CI markers). Never the host's own event file.
+        # base and head (3.3.1 K1: WF-01 reads them for skip-CI markers), and the repository's full name and
+        # the head branch (4.0.0-beta.5: prclass.classify fails closed without them, as HX-BOTPR and PR-06
+        # read the pull request's class). Never the host's own event file.
         env.pop("GITHUB_EVENT_PATH", None)
         if a.event == "pull_request":
             evf = rt / "event.json"
             evf.write_text(json.dumps({"action": "synchronize", "pull_request": {
                 "number": 1, "title": a.pr_title, "body": a.pr_body, "draft": a.pr_draft == "true",
                 "user": {"login": a.pr_author, "type": "Bot" if a.pr_author.endswith("[bot]") else "User"},
-                "base": {"sha": a.base_sha, "ref": a.base_ref}, "head": {"sha": env["GITHUB_SHA"]}},
-                "repository": {"default_branch": a.default_branch}}), encoding="utf-8")
+                "base": {"sha": a.base_sha, "ref": a.base_ref},
+                "head": {"sha": env["GITHUB_SHA"], "ref": a.head_ref, "repo": {"full_name": a.repository}}},
+                "repository": {"full_name": a.repository, "default_branch": a.default_branch}}), encoding="utf-8")
             env["GITHUB_EVENT_PATH"] = str(evf)
         inputs = {"harness-image": "", "settings-dir": ".harness"}
         for kv in a.input:
@@ -290,6 +295,7 @@ def main():
                "vars": dict(kv.partition("=")[::2] for kv in a.var)}
         if a.event == "pull_request":
             ctx["github"]["event.pull_request.base.ref"] = a.base_ref
+            ctx["github"]["event.pull_request.head.ref"] = a.head_ref
         if a.base_sha:
             ctx["github"]["event.pull_request.base.sha"] = a.base_sha
             ctx["github"]["event.pull_request.head.sha"] = env["GITHUB_SHA"]
