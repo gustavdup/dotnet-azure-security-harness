@@ -190,16 +190,20 @@ them with yours.
    it, see what it will write, then write it:
    ```sh
    cd APP
-   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve
-   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve --apply
+   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir .
+   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --apply
    cd .. && T=dotnet-azure-security-harness/harness/templates
    ```
    It writes every caller of `harness/templates/caller/` to `.github/workflows/`, each `uses:` pinned
    as `OWNER/HARNESS/.github/workflows/<name>.yml@<release commit> # vX.Y.Z`: the templates name the
    harness as the placeholder `OWNER/HARNESS`, and the command fills in the harness owner/repo from the
    release's `SOURCE` file, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
-   harness or another organisation's copy needs no edit). `--self-improve` also copies
-   `self-improve.yml` and `self-improve-pr.yml`. For a beta release it also writes `harness_channel: beta` to
+   harness or another organisation's copy needs no edit). That includes `pin-check.yml` (the harness
+   pin check, 1.8). With the Integrity add-on (its files ship in this release's tree) it also adds the
+   `integrity` and `integrity-verdict` jobs to `pr-gate.yml`: the `integrity-verdict` job reports the
+   required check "Integrity verdict (base checked)" ([INTEGRITY.md](INTEGRITY.md)). It leaves out the
+   two self-improvement callers, `self-improve.yml` and `self-improve-pr.yml`: self-improvement is off by
+   default, and 1.15 step 3 adds them with `--self-improve` when the team switches it on. For a beta release it also writes `harness_channel: beta` to
    `.harness/updates.yml` when that file exists (on a first install it does not yet: see step 3). It commits nothing: review and commit the files. It ends with the
    `repo-baseline init` command of 1.3 (allowed actions).
    Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.5`,
@@ -208,17 +212,6 @@ them with yours.
    4.0.0 grants too: `issues: read` in `pr-gate.yml` (HX-BOTPR reads an agent pull request's task
    issue) and `issues: write` in `repo-nightly.yml` (finding issues and the backlog report). A caller
    that asks for less than the harness workflow needs makes GitHub refuse the whole run.
-   With `--self-improve`, `self-improve.yml` and `self-improve-pr.yml` come along with the others:
-   they are skipped (no job runs) until self-improvement is switched on (1.15). In a private
-   repository keeping them costs nothing. In a public repository set the Actions policy below first,
-   or leave `--self-improve` out until self-improvement is wanted.
-   `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
-   public repository GitHub blocks that event by default and its runs show `startup_failure`; the
-   other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a
-   policy whose "restrict events" rule allows `pull_request_target`, with its target set to
-   the workflow `.github/workflows/self-improve-pr.yml` only, never the whole repository (the rule is
-   an allowlist: on the repository it would block every other event, the gate too). Not yet tested
-   live (TO-TEST); see SELF-IMPROVEMENT.md. `self-improve doctor` reports a blocked run.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
    requires exactly one such job, shaped like the template's.
@@ -267,9 +260,9 @@ them with yours.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
-`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and (4.0.0) `self-improve.yml` and
-`self-improve-pr.yml`, each with the
-40-character SHA and `# v4.0.0-beta.5`;
+`codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml` and `pin-check.yml`, each with the
+40-character SHA and `# v4.0.0-beta.5`; `pr-gate.yml` has the `integrity` and `integrity-verdict`
+jobs (Integrity add-on); no `self-improve.yml` or `self-improve-pr.yml` (they come with 1.15);
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -399,8 +392,8 @@ cd APP
 RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline
 ```
 
-1. Set up the owners and reviewers (asks for the dev lead, security owner, approvals and prod
-   reviewers, and checks each user or team has write access):
+1. Set up the owners and reviewers (asks for the dev lead, security owner, approvals, prod
+   reviewers and the code owners, and checks each user or team has write access):
    ```sh
    python3.12 $RB init --repo OWNER/APP
    ```
@@ -436,6 +429,8 @@ RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline
    | `tier` | `free` (no paid GitHub security products) or `ghas` (Code Security and/or Secret Protection bought; see 1.5) | `free` |
    | `plan` | the GitHub plan of the repo owner: `free`, `pro`, `team` or `enterprise`. A repo under a personal account is `free` or `pro` (your account's plan); an org repo is the org's plan. It decides what a private repo can have: rulesets and environments need `pro`, `team` or `enterprise`; required reviewers on environments need `enterprise`. On a public repo all of these work on any plan | `team` |
    | `test_repo` | `true` for a one-person test repo: allows 0 approvals and no code owner review (written as `single_maintainer = true` with a reason; verify then reports `ruleset.branch.floor.approvals` as NOT_CONFIGURED, never PASS), marks the values `# TEST REPO`, and drops the one-person code owner warning. Never for a team repo | `false` |
+   | `code_owners` | list of GitHub user logins (required, at least 1): they own the integrity and settings paths in `.github/CODEOWNERS`. Never a team, a bot or an agent | |
+   | `single_owner_fallback` | with exactly one code owner only: `owner_bypass_review_ruleset` (that owner may bypass the code owner review ruleset, never the required checks; each use is listed) or `second_reviewer:<login>` (a second person named on the integrity paths, no bypass). Refused with two or more code owners | `owner_bypass_review_ruleset` with one code owner |
    | `gate_branches` | "The light check (secrets etc.) runs on every pull request. Which branches also get the full gate?" Comma separated branch names or GitHub globs (`*` within one path segment, `**` across them, `?` one character; no `!` patterns). The default branch always gets the full gate. Written to `[harness_variables] gate_branches`; `plan --apply` sets the repo variable `HARNESS_GATE_BRANCHES`; `verify` shows it | `main` |
 
    With one person as both code owners and `require_code_owner_review = true`, that person cannot
@@ -445,9 +440,14 @@ RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline
    ```sh
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve
    ```
-3. Read the plan. It lists every API call: the default branch ruleset (`~DEFAULT_BRANCH`) with
-   "Final verdict" as the required check, bound to the GitHub Actions app (`integration_id` 15368), and
-   code-owner review; Dependabot alerts and security updates; Actions permissions (read-only
+3. Read the plan. It lists every API call: two rulesets on the default branch (`~DEFAULT_BRANCH`):
+   `baseline-default-branch` with "Final verdict" as the required check, bound to the GitHub Actions
+   app (`integration_id` 15368), and `baseline-code-owner-review` with the approvals and code-owner
+   review. Two more required checks, "Harness pin check / Pin not older than the base" and
+   "Integrity verdict (base checked)" (Integrity add-on), show as a note "Integrity required checks not added yet": they
+   are added only once `pin-check.yml` and the `integrity-verdict` job are on the default branch
+   (after the pull request of 1.9; see 1.8 step 3), because a required check that never reports holds
+   every pull request. Dependabot alerts and security updates; Actions permissions (read-only
    token, SHA pinning, allowed actions including the harness workflows); environments `dev`,
    `prod` and `harness-main`; the tier variables `HARNESS_SECRET_PROTECTION` and
    `HARNESS_CODE_SECURITY` (1.5) and `HARNESS_GATE_BRANCHES` (where the full gate runs); the labels Dependabot puts on its pull requests (every label
@@ -649,17 +649,23 @@ repo-baseline (1.3) does this. To check or do it by hand:
    real gate run, and the organisation required workflow below prevents it. See [What "Final verdict" proves](../README.md#required-check-trust).
 2. Tick "Require branches to be up to date before merging".
 3. After the pull request of 1.9 is merged (not before), also add
-   `Harness pin check / Pin not older than the base`, source **GitHub Actions**. With repo-baseline:
-   run `plan --apply` again; it adds the pin check on its own once `pin-check.yml` is on the default
-   branch. Do not list it in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`: a
+   `Harness pin check / Pin not older than the base` and, with the Integrity add-on (it ships in this
+   release's tree), `Integrity verdict (base checked)`, both with source **GitHub Actions** (without
+   the add-on the plan never adds it; added by hand it never reports and holds every pull request). In a public repository first allow `pull_request_target` for
+   `pin-check.yml` (below). With repo-baseline: run `plan --apply` again; it adds both on its own once
+   `pin-check.yml` and the `integrity-verdict` job of `pr-gate.yml` are on the default branch
+   ([INTEGRITY.md](INTEGRITY.md) explains the Integrity verdict). Do not list either in `branch_ruleset.required_status_checks` of `.harness/baseline.toml`: a
    listed name is required at once, before the caller is there to report it. It is the caller `pin-check.yml` (4.0.0-beta.5): it runs on
    `pull_request_target`, so GitHub takes the caller and its harness pin from the default branch, and
    a pull request cannot move the harness back to an older release, whose gate would then judge it.
    The ruleset matches the check by name and app only, so the pin check and WF-01 refuse any other job
    with that name.
    Required before `pin-check.yml` is on the default branch, the check never reports and holds every
-   pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first
-   (Settings > Actions > Policies, as for `self-improve-pr.yml` in 1.1). An intentional rollback of the
+   pull request. In a public repository allow `pull_request_target` for `pin-check.yml` only first:
+   **Settings > Actions > Policies**, a policy whose "restrict events" rule allows
+   `pull_request_target`, with its target set to the workflow `.github/workflows/pin-check.yml` only,
+   never the whole repository (the rule is an allowlist: on the repository it would block every other
+   event, the gate too). An intentional rollback of the
    harness: open the pull request yourself, add the label `harness-pin-rollback` (repo-baseline creates
    it) and have someone else with write access (a person, not a bot or agent) approve its latest
    commit. An approval does not start the check: a person must then re-run the failed check.
@@ -672,7 +678,8 @@ warn mode. Findings show as annotations on the files. These job results help the
 failed. Do not make them required: "Final verdict" applies the same rules and also fails on missing
 results, skipped tests and ERROR.
 
-**Check:** open any pull request. The merge box lists "Final verdict" as required.
+**Check:** open any pull request. The merge box lists "Final verdict" as required, and after step 3
+also "Harness pin check / Pin not older than the base" and "Integrity verdict (base checked)" (Integrity add-on).
 
 **Recommended for a repo in an organisation: require the gate as a workflow.** An organisation
 ruleset can "Require workflows to pass before merging" and name a workflow file in another repo
@@ -897,8 +904,24 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    With engine `cloud-agent` it also stages the two Copilot files from `harness/templates/copilot/`:
    `copilot-setup-steps.yml` (into .github/workflows) and `harness-self-improve.agent.md` (into
    .github/agents).
-3. **Merge them by pull request** (with the `self-improve.yml` and `self-improve-pr.yml` callers from 1.1, if they are not on the
-   default branch yet). These paths are agent-locked: a person's pull request.
+3. **Merge them by pull request**, with the two self-improvement callers, which the default install
+   (1.1) leaves out. From the harness clone checked out at the release the repo pins (install-callers
+   re-pins every caller to the clone's release and refuses a clone not at a release tag), with the app
+   checkout beside it on the branch of this pull request and clean (install-callers refuses uncommitted
+   changes: commit the staged files first):
+   ```sh
+   python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve
+   python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve --apply
+   ```
+   It adds `self-improve.yml` and `self-improve-pr.yml`; both are skipped (no job runs) until the switch
+   is on (step 8). These paths are agent-locked: a person's pull request.
+   `self-improve-pr.yml` holds the one `pull_request_target` trigger (agent pull requests). In a
+   public repository GitHub blocks that event by default and its runs show `startup_failure`; the
+   other self-improvement routes still run. To allow it: **Settings > Actions > Policies**, add a
+   policy whose "restrict events" rule allows `pull_request_target`, with its target set to
+   the workflow `.github/workflows/self-improve-pr.yml` only, never the whole repository (the rule is
+   an allowlist: on the repository it would block every other event, the gate too). Not yet tested
+   live (TO-TEST); see SELF-IMPROVEMENT.md. `self-improve doctor` reports a blocked run.
 4. **Create the credentials** (only the ones the settings need; the harness never handles them):
    - engine `runner` (default): a **GitHub App** owned by the organisation (or you), with repository
      permissions Contents, Pull requests and Issues: Read and write, Actions, Metadata and Secret
@@ -2350,7 +2373,7 @@ rules are the team's: a plain re-run is refused).
 ## Appendix A. Checklist
 
 Part 1, GitHub
-- [ ] Callers copied and pinned to a release SHA with its `# vX.Y.Z` comment; `.harness/` and `dependabot.yml` copied; `app.yml` set
+- [ ] Callers (with `pin-check.yml`, without the self-improvement callers) copied and pinned to a release SHA with its `# vX.Y.Z` comment; `.harness/` and `dependabot.yml` copied; `app.yml` set
 - [ ] `repo-baseline init` run; `baseline.toml`, `owners.yml` and the CODEOWNERS block committed
 - [ ] Environment `harness-main` created, deployment branch the default branch only
 - [ ] Teams Workflows webhook created by the channel owner
@@ -2362,7 +2385,7 @@ Part 1, GitHub
 - [ ] Tier variables set to match what was bought
 - [ ] Rollout dates set from the real backlog counts
 - [ ] Harness pull request merged, "Final verdict" green on the default branch
-- [ ] "Final verdict" is the only required check
+- [ ] The required checks are "Final verdict", "Harness pin check / Pin not older than the base" and, with the Integrity add-on, "Integrity verdict (base checked)" (the last two added by `plan --apply` after the harness pull request is merged), plus the code scanning rule where Code Security is on; no individual job is required
 - [ ] repo-watch first run done by hand after Teams is connected (1.7); its post read
 - [ ] After the first nightly: GH-ACCESS baseline reviewed and `baseline_recorded_at` committed to `.harness/accepted-access.yml` before the second night
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)
