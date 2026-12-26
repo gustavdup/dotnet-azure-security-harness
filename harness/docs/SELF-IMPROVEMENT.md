@@ -143,17 +143,29 @@ file types, the same way for every language the tool supports. Anything in the f
 nothing in the second is a gap: for example a repo that gains Go source or Terraform files with no
 check that reads them. A test fails if the detector code names a particular language, tool or repo.
 
-**Paths the harness repo never reports as a build or Dependabot gap.** `harness/config/coverage-exclusions.yml`
-lists the harness repo's templates (what a product repo copies), its fixture app and its test fixtures,
-each with why. In the harness repo only (`HARNESS_CENTRAL`, or the detector's harness repo flag), paths
-there are left out of two areas: build scope (a project or solution outside the `app.yml` solution) and
-package ecosystems (a manifest folder with no Dependabot entry, an ecosystem no gate checks). Every
-other area still reads them. The file is read from the harness tree, never from a repo's settings,
+**Paths the harness repo never reports as a gap.** `harness/config/coverage-exclusions.yml`
+lists the harness repo's templates (what a product repo copies), its fixture app, its test fixtures, the
+PR-07 canary and the sentinel scan corpus, each with why. In the harness repo only (`HARNESS_CENTRAL`, or
+the detector's harness repo flag), each path is left out of the areas its entry names (`areas:`,
+4.0.0-beta.6): build scope (a project or solution outside the `app.yml` solution), package ecosystems (a
+manifest folder with no Dependabot entry, an ecosystem no gate checks), infrastructure (a file no
+infrastructure scan reads) and entry points (a controller or application service no test names). An
+entry without `areas:` applies to build scope and ecosystems. Language, files, pipeline and critical
+paths always read them. The file is read from the harness tree, never from a repo's settings,
 and is agent-locked: a self-improvement task cannot add an entry to close its own finding; a person
 changes it in a reviewed pull request. A product repo has no such list: what it leaves out is
 `app.yml` `coverage.exclude`, a scan scope change that HX-BOTPR reports. A job or step that runs only
 in the harness repo (`if: ... env.HARNESS_CENTRAL == '1'`) counts as coverage for the harness repo
 only, never for a product repo that calls the same reusable workflow.
+
+**A gap that is gone closes its issue (4.0.0-beta.6).** The detect step records which detectors ran
+cleanly (`ran` in the signals file: no error, no part without input, every signal valid). When the
+coverage detector is one of them, triage closes, as completed and with a comment, each open coverage task
+issue the harness opened whose gap no coverage signal of that scan names. A signal triage skips (snoozed,
+switched off, over the per-run limit) still counts as reported. Only an issue with the `harness-si`
+label, the harness's marker on its first line and its own tail line naming a coverage identity whose
+fingerprint matches the marker is closed; an issue an engine is working on (`harness-working`) stays
+open. If the gap comes back, the next scan opens a new issue.
 
 Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the push guard apply:
 

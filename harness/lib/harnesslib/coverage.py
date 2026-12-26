@@ -32,7 +32,11 @@ CAPABILITIES_FILE = "tool-capabilities.yml"
 # The harness repo's own paths that are never a build-scope or ecosystem gap (templates a product repo
 # copies, the fixture app, test fixtures). Harness tree only, agent-locked (agentpaths.LOCKED_PATTERNS).
 EXCLUSIONS_FILE = "coverage-exclusions.yml"
-EXCLUDED_AREAS = ("build-scope", "ecosystem")
+# The areas a coverage-exclusions.yml entry may name (`areas:`). An entry without `areas:` applies to
+# DEFAULT_EXCLUDED_AREAS (the 4.0.0-beta.5 meaning). Language, files, pipeline and critical-path are never
+# excluded: a path the harness repo keeps must still be read by a code, pipeline or secrets scan.
+EXCLUDED_AREAS = ("build-scope", "ecosystem", "infrastructure", "entry-point")
+DEFAULT_EXCLUDED_AREAS = ("build-scope", "ecosystem")
 MAX_PATHS = 20
 MAX_FILES = 200_000             # a checkout larger than this is cut off (the detail says so)
 HEAD_BYTES = 4096               # signatures and `#!` lines are read from the start of a file
@@ -158,10 +162,17 @@ def load_capabilities(harness_home: Path) -> Capabilities:
                         container_runners=list(data.get("container_runners") or []))
 
 
-def load_exclusions(harness_home: Path) -> list[str]:
-    """config/coverage-exclusions.yml: the harness repo's path globs (harness_repo:) that are never a
-    build-scope or ecosystem gap. Every entry needs a path and a why; any other key is refused, so the
-    file stays one reviewed list. A missing file excludes nothing (every gap is reported: the safe side)."""
+@dataclass(frozen=True)
+class Exclusion:
+    path: str
+    areas: tuple = DEFAULT_EXCLUDED_AREAS
+
+
+def load_exclusion_entries(harness_home: Path) -> list[Exclusion]:
+    """config/coverage-exclusions.yml: the harness repo's path globs (harness_repo:) and the areas each one
+    is never a gap in. Every entry needs a path and a why, and may name its areas (EXCLUDED_AREAS; default
+    DEFAULT_EXCLUDED_AREAS); any other key is refused, so the file stays one reviewed list. A missing file
+    excludes nothing (every gap is reported: the safe side)."""
     path = Path(harness_home) / "config" / EXCLUSIONS_FILE
     if not path.is_file():
         return []
@@ -173,13 +184,24 @@ def load_exclusions(harness_home: Path) -> list[str]:
         raise PolicyError(f"{path}: harness_repo must be a list")
     out = []
     for i, e in enumerate(entries):
-        if not isinstance(e, dict) or set(e) != {"path", "why"} or not all(isinstance(e[k], str) and e[k].strip() for k in e):
-            raise PolicyError(f"{path}: harness_repo[{i}] must have exactly a non-empty path and why")
+        if not isinstance(e, dict) or not {"path", "why"} <= set(e) or set(e) - {"path", "why", "areas"} or \
+                not all(isinstance(e[k], str) and e[k].strip() for k in ("path", "why")):
+            raise PolicyError(f"{path}: harness_repo[{i}] must have exactly a non-empty path and why (and optional areas)")
         pat = e["path"].strip()
         if pat.startswith("/") or ".." in PurePosixPath(pat).parts or "\\" in pat or pat.strip("*/") == "":
             raise PolicyError(f"{path}: harness_repo[{i}].path {pat!r} must be a repo-relative folder or file glob")
-        out.append(pat)
+        areas = e.get("areas", list(DEFAULT_EXCLUDED_AREAS))
+        if not isinstance(areas, list) or not areas or not all(isinstance(a, str) and a in EXCLUDED_AREAS for a in areas):
+            raise PolicyError(f"{path}: harness_repo[{i}].areas must be a non-empty list of {', '.join(EXCLUDED_AREAS)}")
+        if len(set(areas)) != len(areas):
+            raise PolicyError(f"{path}: harness_repo[{i}].areas has an area listed twice")
+        out.append(Exclusion(pat, tuple(areas)))
     return out
+
+
+def load_exclusions(harness_home: Path) -> list[str]:
+    """Every path glob of coverage-exclusions.yml, whatever its areas (load_exclusion_entries)."""
+    return [e.path for e in load_exclusion_entries(harness_home)]
 
 
 # ---------------------------------------------------------------------------------- path helpers
@@ -920,12 +942,15 @@ def _dependabot_covers(specs: list, folder: str, recursive: bool) -> bool:
 
 
 def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=None, excluded=()) -> Report:
-    """excluded: path globs that are never a build-scope or ecosystem gap (load_exclusions, harness repo only)."""
+    """excluded: the harness repo's exclusions (load_exclusion_entries; a plain glob string applies to
+    DEFAULT_EXCLUDED_AREAS). Each one leaves its paths out of the areas it names only."""
     rep = Report(holdings=h, coverage=c)
-    excluded = tuple(excluded or ())
+    excluded = tuple(x if isinstance(x, Exclusion) else Exclusion(str(x)) for x in (excluded or ()))
 
-    def kept(path: str) -> bool:
-        return not any(glob_match(path, x) for x in excluded)
+    def kept_in(area: str):
+        pats = tuple(x.path for x in excluded if area in x.areas)
+        return lambda path: not any(glob_match(path, p) for p in pats)
+    kept = kept_in("ecosystem")
     gaps = rep.gaps
     min_files = getattr(getattr(app, "coverage", None), "min_files", 3) if app is not None else 3
     code_uses = [u for u in c.uses if u.kind == "code-scanning"]
@@ -981,8 +1006,11 @@ def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=N
                             f"no gate checks {eco} packages for known vulnerabilities"))
     # Infrastructure files: a scan for the type, pointed at the folder they are in.
     infra_uses = [u for u in c.uses if u.kind in ("infrastructure", "code-scanning")]
+    infra_kept = kept_in("infrastructure")
     for ftype in sorted(h.infrastructure) if known else []:
-        paths = sorted(h.infrastructure[ftype])
+        paths = sorted(p for p in h.infrastructure[ftype] if infra_kept(p))
+        if not paths:
+            continue
         rep.items += 1
         open_ = [p for p in paths if not _covered(p, infra_uses, "infrastructure", ftype)]
         if not open_:
@@ -1018,9 +1046,9 @@ def compare(h: Holdings, c: Coverage, caps: Capabilities, repo_root: Path, app=N
         gaps.append(Gap("pipeline", clean_item(ptype), NEEDS["pipeline"], open_[:MAX_PATHS], len(open_), tools, bool(where),
                         where, f"{len(open_)} {ptype} files that no pipeline scan reads"))
     if app is not None:
-        rep.items += _build_scope(gaps, h, repo_root, app, kept)
+        rep.items += _build_scope(gaps, h, repo_root, app, kept_in("build-scope"))
         rep.items += _critical_paths(gaps, h, repo_root, app, caps)
-        rep.items += _entry_points(gaps, h, repo_root, app)
+        rep.items += _entry_points(gaps, h, repo_root, app, kept_in("entry-point"))
     gaps.sort(key=lambda g: (AREAS.index(g.area), g.item, g.needs))
     return rep
 
@@ -1100,8 +1128,9 @@ def _critical_paths(gaps: list, h: Holdings, repo_root: Path, app, caps: Capabil
     return len(paths)
 
 
-def _entry_points(gaps: list, h: Holdings, repo_root: Path, app) -> int:
-    """Controllers and application services no test file names (phase 1: a name reference search)."""
+def _entry_points(gaps: list, h: Holdings, repo_root: Path, app, kept=lambda p: True) -> int:
+    """Controllers and application services no test file names (phase 1: a name reference search).
+    kept(path) False: an excluded source file (coverage-exclusions.yml), never reported here."""
     projects = [p for p in h.files if p.lower().endswith(_PROJECT_EXT)]
     if not projects:
         return 0
@@ -1112,7 +1141,7 @@ def _entry_points(gaps: list, h: Holdings, repo_root: Path, app) -> int:
     test_text = "\n".join(_read(repo_root, p) for p in tests)
     found = {}
     for p in sources:
-        if p in tests:
+        if p in tests or not kept(p):
             continue
         for name in _ENTRY_CLASS.findall(_read(repo_root, p)):
             if not re.search(r"\b" + re.escape(name) + r"\b", test_text):
@@ -1134,7 +1163,7 @@ def inventory(repo_root: Path, harness_home: Path, app=None, *, default_setup=No
     """Both inventories and their comparison. central: the repo is the harness repo itself (its
     coverage-exclusions.yml paths apply, and its central-only workflow steps count)."""
     caps = load_capabilities(harness_home)
-    excluded = load_exclusions(harness_home) if central else []
+    excluded = load_exclusion_entries(harness_home) if central else []
     exclude = getattr(getattr(app, "coverage", None), "exclude", ()) if app is not None else ()
     h = holdings(repo_root, caps, exclude)
     app_env = {}

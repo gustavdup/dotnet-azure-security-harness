@@ -436,12 +436,18 @@ def cmd_triage(a) -> int:
     except ghmod.GitHubError as exc:
         print(f"triage: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    data = triage(step, signals)
+    try:
+        ran = detect.read_ran(Path(a.signals))
+    except (OSError, ValueError, ModelError):
+        ran = set()
+    data = triage(step, signals, ran=ran)
     _write_out(a, data, ("opened", "updated", "skipped_count", "stop_reason"), step.env)
     return EXIT_OK
 
 
-def triage(step: Step, signals: list, ignores=None) -> dict:
+def triage(step: Step, signals: list, ignores=None, ran=None) -> dict:
+    """ran: the detectors the signals file says ran cleanly (detect.read_ran). When the coverage detector is
+    one of them, an open coverage issue whose gap no signal of this scan names is closed (4.0.0-beta.6)."""
     from . import issues, snooze
     today = step.now.date()
     if ignores is None:
@@ -556,8 +562,22 @@ def triage(step: Step, signals: list, ignores=None) -> dict:
                       "retry_roles": retry, "budget_left_usd": left})
         step.row(Stage.ISSUE.value, "ok", "opened" if existing is None else "updated", None, issue_number=int(n),
                  dedup_key=s.fingerprint, category=s.category)
+    closed = 0
+    if not stop_reason and SignalKind.COVERAGE.value in (ran or ()):
+        # Every coverage signal of the scan counts as reported, the skipped ones too (snoozed, switched off,
+        # capped): only a gap the scan no longer finds at all closes its issue.
+        present = {s.identity for s in signals if s.kind == SignalKind.COVERAGE.value}
+        try:
+            for n in issues.close_resolved_coverage(step.reader, step.gh, step.repo, present, today):
+                closed += 1
+                step.row(Stage.ISSUE.value, "ok", "closed_resolved", None, issue_number=n)
+        except config.SwitchedOff:
+            stop_reason = StopReason.SWITCHED_OFF.value
+        except ghmod.GitHubError as exc:
+            step.notes.append(f"resolved coverage issues could not be closed (GitHub {exc.status}); next scan")
     return {"version": 1, "repo": step.repo, "tasks": tasks, "skipped": skipped, "opened": opened, "updated": updated,
-            "skipped_count": len(skipped), "stop_reason": stop_reason, "rows": step.rows, "notes": step.notes}
+            "skipped_count": len(skipped), "stop_reason": stop_reason, "rows": step.rows, "notes": step.notes,
+            "closed": closed}
 
 
 def _dependabot_record(step: Step, n: int, signal) -> None:

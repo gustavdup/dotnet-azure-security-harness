@@ -1029,12 +1029,31 @@ def cmd_parse_checkov(a):
         sup = policy.load_suppressions(S("suppressions.yml"), today)
         # D14: a custom check an agent added warns on files the pull request does not change, until its date.
         windows = {r: d for (_c, r), d in agentadded.load_central(CENTRAL).rule_windows("PR-07", today).items()}
+        harness = _harness_iac_reports(getattr(a, "harness_report", None))
+        changed = _changed_since(base) if ((windows or harness) and base) else None
         o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active,
-                                   windows=windows, changed=_changed_since(base) if (windows and base) else None)
+                                   windows=windows, changed=changed if windows else None)
         # Bicep outside infra_dir (G3): Checkov never saw it. Backlog findings (owner decision 4).
-        return scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
-                                           "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
+        o = scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
+                                        "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
+        if harness:
+            # 4.0.0-beta.6 (#308): the harness's own Bicep, harness repo only; warns first (HARNESS_IAC_UNTIL).
+            o = scanners.with_harness_iac(o, scanners.harness_iac(harness, sup.active, changed, today))
+        return o
     return _with_start("PR-07", run)
+
+
+def _harness_iac_reports(values) -> list[tuple[Path, str]]:
+    """--harness-report REPORT:DIR values (DIR: the folder given to Checkov's -d, empty for -f). Read in the
+    harness repo only (paths.is_central(), never decided by the checkout): a product repo's PR-07 is its
+    infra_dir alone."""
+    if not values or not paths.is_central():
+        return []
+    out = []
+    for v in values:
+        report, _, d = str(v).rpartition(":")
+        out.append((Path(report), d.strip().strip("/")))
+    return out
 
 
 def cmd_checkov_canary(a):
@@ -2135,6 +2154,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
     s.add_argument("--base-ref", default="", help="pull request base commit: read the dated baseline from it (else HARNESS_BASE_REF)")
     s.add_argument("--dir", help="the folder Checkov scanned (-d), for repo-relative finding paths; default app.yml infra_dir")
+    s.add_argument("--harness-report", action="append", default=[],
+                   help="REPORT:DIR, a Checkov report of the harness's own Bicep (DIR given to -d, empty for -f); "
+                        "read in the harness repo only (4.0.0-beta.6)")
     s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
     s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)

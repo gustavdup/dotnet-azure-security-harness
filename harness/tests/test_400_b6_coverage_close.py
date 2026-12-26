@@ -1,0 +1,139 @@
+"""4.0.0-beta.6: a coverage task issue closes itself when the scan no longer reports its gap.
+
+The detect step records which detectors ran cleanly (`ran` in the signals file). When the coverage detector
+is one of them, triage closes each open coverage issue the harness opened (label harness-si, the issue
+marker, the harness's own tail line with a coverage identity whose fingerprint matches the marker) whose
+identity no coverage signal of this scan has, unless an engine is working on it. Synthetic repo only."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from harnesslib import coverage
+from harnesslib.selfimprove import controller, detect, detect_coverage, model, names
+
+HARNESS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HARNESS / "validate" / "plants"))
+
+import si_c1_world as C1  # noqa: E402
+
+
+def _signal(item: str):
+    g = coverage.Gap("language", item, "code-scanning", [f"src/a.{item}"], 4, ["codeql"], True, [],
+                     f"4 {item} files and no code scan that reads {item}")
+    return detect_coverage.to_signal(g, C1.REPO, False, "")
+
+
+def _open(w, *items) -> dict:
+    out = controller.triage(w.step(), [_signal(i) for i in items])
+    return {t["signal"]["identity"]: t["issue_number"] for t in out["tasks"]}
+
+
+def _state(w, n) -> tuple:
+    i = w.r["issues"][str(n)]
+    return i["state"], i.get("state_reason")
+
+
+def test_an_issue_whose_gap_is_gone_is_closed_as_completed():
+    w = C1.World()
+    nums = _open(w, "go", "rust")
+    go, rust = nums["coverage:language:go:code-scanning"], nums["coverage:language:rust:code-scanning"]
+    out = controller.triage(w.step(), [_signal("rust")], ran={"coverage"})
+    assert out["closed"] == 1
+    assert _state(w, go) == ("closed", "completed") and _state(w, rust)[0] == "open"
+    assert any("no longer reports" in c for c in w.comments(go))
+    # The next scan with the gap back opens a new issue (one closed as completed is never reopened).
+    again = controller.triage(w.step(), [_signal("go"), _signal("rust")], ran={"coverage"})
+    assert again["opened"] == 1 and again["closed"] == 0
+
+
+def test_nothing_closes_unless_the_coverage_detector_ran_cleanly():
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    for ran in (None, set(), {"errors", "secrets"}):
+        out = controller.triage(w.step(), [], ran=ran)
+        assert out.get("closed", 0) == 0 and _state(w, go)[0] == "open", ran
+
+
+def test_a_skipped_signal_still_counts_as_reported():
+    import dataclasses
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    s = _signal("go")
+    off = dataclasses.replace(C1.settings(), categories={**C1.settings().categories, s.category: {"enabled": False}})
+    out = controller.triage(w.step(off), [s], ran={"coverage"})
+    assert out["closed"] == 0 and _state(w, go)[0] == "open"
+
+
+def test_a_working_issue_is_left_open():
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    w.label(go, names.LABEL_WORKING, by=C1.HARNESS)
+    assert controller.triage(w.step(), [], ran={"coverage"})["closed"] == 0 and _state(w, go)[0] == "open"
+
+
+def test_only_the_harnesss_own_coverage_issues_close():
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    body = w.r["issues"][str(go)]["body"]
+    # A task issue of another kind, a person's copy of a coverage issue, and one whose tail names another gap.
+    other = w.task_issue("dependency-fix")
+    person = w.as_("dev").request("POST", f"/repos/{C1.REPO}/issues", {"title": "copy", "body": body})["number"]
+    w.as_("dev").request("POST", f"/repos/{C1.REPO}/issues/{person}/labels", {"labels": [names.LABEL_TASK]})
+    forged = w.as_(C1.HARNESS).request("POST", f"/repos/{C1.REPO}/issues", {
+        "title": "t", "body": body.replace("coverage:language:go:code-scanning", "coverage:language:zig:code-scanning")})["number"]
+    w.as_(C1.HARNESS).request("POST", f"/repos/{C1.REPO}/issues/{forged}/labels", {"labels": [names.LABEL_TASK]})
+    # Without the task label the harness does not list it at all.
+    unlabelled = w.as_(C1.HARNESS).request("POST", f"/repos/{C1.REPO}/issues", {"title": "u", "body": body})["number"]
+    out = controller.triage(w.step(), [_signal("rust")], ran={"coverage"})
+    assert _state(w, go) == ("closed", "completed")
+    for n in (other, person, forged, unlabelled):
+        assert _state(w, n)[0] == "open", n
+    assert out["closed"] == 1
+
+
+def test_detect_records_the_detectors_that_ran_cleanly(tmp_path, monkeypatch):
+    import types
+
+    def ok(ctx):
+        return []
+
+    def noted(ctx):
+        ctx.notes.append("part had no input")
+        return []
+
+    def boom(ctx):
+        raise RuntimeError("x")
+
+    def none(ctx):
+        raise detect.NoInput("nothing")
+    mods = {"m_ok": ok, "m_noted": noted, "m_boom": boom, "m_none": none}
+    monkeypatch.setattr(detect, "DETECTORS", {k: k for k in mods})
+    real = detect.importlib.import_module
+    monkeypatch.setattr(detect.importlib, "import_module",
+                        lambda name: types.SimpleNamespace(detect=mods[name.rsplit(".", 1)[-1]]) if name.rsplit(".", 1)[-1] in mods
+                        else real(name))
+    ctx = detect.DetectContext(repo=C1.REPO, repo_root=tmp_path, harness_home=HARNESS, settings=C1.settings())
+    res = detect.run(ctx)
+    assert res.ran == ["m_ok"]
+    f = tmp_path / "s.json"
+    detect.write(f, res)
+    assert json.loads(f.read_text())["ran"] == ["m_ok"]
+    assert detect.read_ran(f) == {"m_ok"} and detect.read(f) == []
+    # A file without the key (an older harness): nothing counts as a clean run.
+    f.write_text(json.dumps({"version": 1, "signals": [], "not_run": []}))
+    assert detect.read_ran(f) == set()
+
+
+def test_cmd_triage_passes_what_ran(tmp_path, monkeypatch):
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    f = tmp_path / "signals.json"
+    f.write_text(json.dumps({"version": 1, "signals": [_signal("rust").to_dict()], "not_run": [], "ran": ["coverage"]}))
+    step = w.step()
+    monkeypatch.setattr(controller.Step, "from_env", classmethod(lambda cls, *a, **k: step))
+    rc = controller.cmd_triage(argparse.Namespace(signals=str(f), out=str(tmp_path / "tasks.json")))
+    assert rc == controller.EXIT_OK and _state(w, go)[0] == "closed"
+    assert json.loads((tmp_path / "tasks.json").read_text())["closed"] == 1
