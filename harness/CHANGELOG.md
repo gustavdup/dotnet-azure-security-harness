@@ -19,9 +19,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   that held the packages-write token, and `env -u` kept the token only from the script itself, not from
   the step. The job "Build the harness image (this repo only)" now has two steps: "Build and check the
   image (no token)" builds the image and runs the check with no token in its environment, and "Push the
-  checked image" holds the token and runs no file of the checkout (a fixed shell that ignores
-  `BASH_ENV` and `ENV`, a fixed `PATH`, the Docker and loader variables unset, and docker by absolute
-  path). Both steps still run on one runner, so this is not a job boundary. Job and check names are
+  checked image" holds the token and runs no file of the checkout (with a fixed shell and `PATH` as
+  defense in depth). Both steps still run on one runner, so this is not a job boundary. Job and check names are
   unchanged. Harness repo only; product repos are not affected.
 - **The harness repo's own PR-07-BASICAUTH warn window runs to 2027-01-21**, as in the settings
   template (review b5 A, PR-07-BASICAUTH): `harness/config/rollout.yml` still said 2026-12-28, so the

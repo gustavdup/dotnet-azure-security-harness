@@ -44,9 +44,8 @@ jobs:
           persist-credentials: false
       # SEC10-2 / beta.6: two steps. The first builds the image from this checkout and runs the image check
       # (a script from the pull request's tree) with no token in its environment. The second holds the
-      # packages-write token and runs no file of the checkout: a fixed shell with BASH_ENV and ENV
-      # cleared, a fixed PATH, the Docker and loader variables unset and docker by absolute path, so nothing the first step leaves in
-      # GITHUB_ENV or GITHUB_PATH reaches it. Both steps still share one runner: this is not a job boundary.
+      # packages-write token and runs no file of the checkout; its fixed shell, PATH and unset variables
+      # are defense in depth only. Both steps share one runner, so this is not a job boundary.
       - name: Build and check the image (no token)
         id: build
         env:
