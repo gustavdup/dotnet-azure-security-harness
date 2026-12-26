@@ -443,8 +443,8 @@
      "cmd": "harness/azure/setup.sh self-improve settings"
     },
     {
-     "label": "Add the two self-improvement callers, which the default install leaves out (on the branch of the staged files)",
-     "cmd": "cd APP\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve --apply\ncd .."
+     "label": "Add the two self-improvement callers, which the default install leaves out (from the harness clone; the app checkout on the branch of the staged files, committed: install-callers needs a clean checkout)",
+     "cmd": "python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve\npython3.12 harness/bin/install-callers --repo-dir ../APP --self-improve --apply"
     },
     {
      "text": "In a public repository allow pull_request_target for .github/workflows/self-improve-pr.yml only (Settings > Actions > Policies), or its runs show startup_failure."

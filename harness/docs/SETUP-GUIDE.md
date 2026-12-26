@@ -904,10 +904,11 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
    `copilot-setup-steps.yml` (into .github/workflows) and `harness-self-improve.agent.md` (into
    .github/agents).
 3. **Merge them by pull request**, with the two self-improvement callers, which the default install
-   (1.1) leaves out. From the app checkout, on the same branch:
+   (1.1) leaves out. From the harness clone, with the app checkout beside it on the branch of this pull
+   request and clean (install-callers refuses uncommitted changes: commit the staged files first):
    ```sh
-   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve
-   python3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve --apply
+   python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve
+   python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve --apply
    ```
    It adds `self-improve.yml` and `self-improve-pr.yml`; both are skipped (no job runs) until the switch
    is on (step 8). These paths are agent-locked: a person's pull request.
