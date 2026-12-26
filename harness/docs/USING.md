@@ -798,8 +798,8 @@ not to the verdict. A person reviews and merges the pull request that adds or ex
 adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
 the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines. Since
 4.0.0-beta.6 it also runs CodeQL `actions` on the workflows and composite actions (HX-COVERAGE found the
-workflows had no pipeline scan). A person added that language, with its own entry (26 Dec 2026, held until
-20 Feb 2027), so the alerts of its first run are not due at once.
+workflows had no pipeline scan). That language has no entry: its first run found no alerts, so its alerts
+count for EST-07 at once.
 
 #### `release.yml`
 
