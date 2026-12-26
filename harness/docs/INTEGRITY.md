@@ -76,8 +76,8 @@ HX-BOTPR and PR-06 use the same rule.
   - any of its commits has an agent as author or committer. A commit that is already on the
     default branch does not count;
   - its branch starts with a reserved agent prefix;
-  - it has 250 commits or more (the most GitHub lists);
-  - its commit list cannot be read.
+  - its commit list cannot be read in full. Past GitHub's 250-commit list, the commits are read
+    through the compare API between the event's base and head commits (up to 5000).
 - **Person.** Every other pull request. A promotion is also a person's pull request, even when it
   carries agent commits. A promotion is a pull request from a branch of this repo whose rules ask
   for a pull request and for `Branch verdict` (for example `feature/v4` into `main`).

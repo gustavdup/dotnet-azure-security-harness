@@ -355,22 +355,30 @@ def changes_of(ctx) -> tuple[list, list]:
 
 def events_of(ctx) -> tuple[list, str]:
     """([(label, text)], error): the title, the body and every commit message of the pull request.
-    error is set (and the messages are missing) when the commit list cannot be read."""
+    error is set (and the messages are missing) when the commit list cannot be read.
+
+    prclass.commits gets the event (beta.6, B4): with its base and head commit it reads a pull request of
+    more than GitHub's 250-commit cap in full through the compare API, and checks the list ends at this
+    run's head. An event without both commits is an error before any read (fail closed)."""
     from .. import prclass
     from ..ghread import ApiError
     pr = ctx.pr
     events = [("the pull request title", str(pr.get("title") or "")), ("the pull request body", str(pr.get("body") or "")),
               ("the branch name", str((pr.get("head") or {}).get("ref") or ""))]
+    event = getattr(ctx, "event", None)
+    epr = (event.get("pull_request") if isinstance(event, dict) else None) or {}
+    pinned = [str(((epr.get(side) if isinstance(epr, dict) else None) or {}).get("sha") or "") for side in ("base", "head")]
+    if not all(re.fullmatch(r"[0-9a-f]{40}", s) for s in pinned):
+        return events, "the commit messages could not be read (the event names no base and head commit)"
     try:
-        listed = prclass.commits(ctx.gh, ctx.repo_name, ctx.number)
+        listed = prclass.commits(ctx.gh, ctx.repo_name, ctx.number, event)
     except ApiError as exc:
         return events, f"the commit messages could not be read ({exc})"
+    if not listed:
+        return events, "the commit messages could not be read (no commit listed; a pull request always has one)"
     for c in listed:
         sha = str(c.get("sha") or "")[:7]
         events.append((f"commit {sha} message", str((c.get("commit") or {}).get("message") or "")))
-    if len(listed) >= prclass.COMMIT_CAP:
-        return events, (f"{len(listed)} commits listed, GitHub's cap: the messages of later commits were not "
-                        "read (squash or split the pull request)")
     return events, ""
 
 
