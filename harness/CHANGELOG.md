@@ -56,8 +56,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   self-improvement jobs call that account from GitHub-hosted runners, which have no private path, so
   `.harness/suppressions.yml` holds it as EX-HARNESS-001 (that one resource, medium, until
   2027-03-27, compensating control: key auth off, OIDC only, Cognitive Services User only, plan only in
-  4.0.0). A new test keeps both at zero: a static check for the syntax the pinned Checkov cannot parse,
-  and, where the pinned image is present, the gate's two scans.
+  4.0.0). A new test checks that the Bicep avoids the syntax the pinned Checkov cannot parse; the gate's
+  own scan runs the real Checkov on every harness pull request.
 
 ### Breaking changes
 

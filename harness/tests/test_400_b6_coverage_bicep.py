@@ -8,8 +8,9 @@ every harness pull request. These tests keep it at zero:
    bridgecrew/checkov 3.4.15) cannot read: a lambda other than filter() (map, reduce, sort, ...), a quoted
    string that ends in a backslash, and comment runs longer than its grammar allows (9 lines right after
    `{` or `[`, 4 between two items). Each such file is a parse error, so Checkov reads none of it.
-2. Docker: the gate's two scans, in test_400_b6_coverage.py (a skipped test in an added test file fails
-   HX-SELFTEST, and CI has no Checkov image).
+2. No Docker test here: HX-SELFTEST fails any skipped test, and the self-test job has no Checkov image.
+   The gate's own PR-07 harness template scan runs the real Checkov on every harness pull request (a
+   finding or parse error in a changed file blocks at once).
 3. The one suppression this needs (CKV_AZURE_134 on the self-improvement Foundry account) names that one
    resource, carries a reason, a compensating control and an expiry, and is not wider than medium.
 """
