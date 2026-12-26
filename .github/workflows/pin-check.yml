@@ -27,7 +27,7 @@ permissions: {}
 env:
   # The harness image, pinned by digest by the release (harness/bin/pin-image.sh). Empty here: this
   # check is for product repos, which call a release; the harness repo calls its workflows locally.
-  HARNESS_IMAGE: '' # harness-image
+  HARNESS_IMAGE: 'ghcr.io/gustavdup/dotnet-azure-security-harness:4.0.0-beta.5@sha256:8bfa8dbbf948dcfee9ff003dcfb8c72647125ec2519a08014a3d30c655b67f8f' # harness-image
   PYTHONSAFEPATH: "1"
   PYTHONNOUSERSITE: "1"
 
