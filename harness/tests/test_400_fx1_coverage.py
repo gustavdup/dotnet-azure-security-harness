@@ -142,7 +142,7 @@ def _step(path: Path, job: str, name_start: str) -> dict:
 
 
 @pytest.mark.parametrize("path,job,name", [(WF / "release.yml", "build", "Build and push under the staging tag"),
-                                           (WF / "gate.yml", "build", "Build and check the image")])
+                                           (WF / "gate.yml", "build", "Build and push")])
 def test_the_image_build_ships_this_commits_workflows(tmp_path, path, job, name):
     work = tmp_path / "work"
     _w(work, "harness/VERSION", "4.0.0\n")
