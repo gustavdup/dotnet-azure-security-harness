@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import harness_version, mdsafe
-from .aggregate import FLIP_NOTICE_DAYS, LIGHT_REASON, JobStatus, Row, Verdict, upcoming_text
+from .aggregate import FLIP_NOTICE_DAYS, LIGHT_REASON, JobStatus, Row, Verdict, mode_change_lines, upcoming_text
 from .result import BASELINE_TEXT, ERROR_TEXT
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "ERROR": "**ERROR**", "NOT_CONFIGURED": "NOT_CONFIGURED",
@@ -72,6 +72,10 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
                   "verdict is never a pass.", ""]
     elif v.overall == "DRAFT" or any(r.outcome == "NOT_RUN" for r in v.rows):
         lines += ["**Draft: quick checks only. Full checks run when marked ready for review.** Checks marked \"not run: draft\" did not run; this verdict is never a pass.", ""]
+    changes = mode_change_lines(asdict(v))
+    if changes:
+        # 4.0.0-beta.6: a rollout mode this pull request loosens, before "Blocks soon" (also on a pass).
+        lines += ["**Rollout changes in this pull request:**", ""] + [f"- {mdsafe.text(t, 500)}" for t in changes] + [""]
     if v.upcoming_blocks:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
                   f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]
