@@ -90,6 +90,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Key container files in the tree
 - **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Vulnerable packages (High, Critical)
 
@@ -101,6 +102,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** NuGet Audit (High, Critical)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### Vulnerable packages (Moderate)
 
@@ -112,6 +114,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** NuGet Audit (Moderate)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### New dependencies review
 
@@ -123,6 +126,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Dependency review
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** New dependencies review (needs GitHub Code Security)
+- **Gate mode:** full gate only
 
 ### Vulnerable npm packages
 
@@ -134,6 +138,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** npm and yarn package audit (High, Critical in runtime packages)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** npm and yarn audit (PR-01-JS)
+- **Gate mode:** full gate only
 - **Turn it on:** Commit the lock file next to package.json (package-lock.json or yarn.lock); the audit reads the lock file
 
 ### Package licences
@@ -146,6 +151,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Licences of NuGet and npm packages (from the build's SBOM)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 - **Turn it on:** Nothing to switch on: it runs once the app restores NuGet or npm packages (a repo with none has no licence to check)
 
 ### Known exploited vulnerabilities
@@ -232,6 +238,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Build and .NET security analysers
 - **Owner:** [Dev lead]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### Code security scan (community rules)
 
@@ -243,6 +250,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Semgrep CE (p/csharp, p/secrets, custom)
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Code security scan (harness rules)
 
@@ -254,6 +262,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### ABP framework rules
 
@@ -265,6 +274,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** ABP guard rules
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Shell script problems
 
@@ -276,6 +286,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** ShellCheck on the harness's own shell scripts (new findings block)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Unit tests
 
@@ -287,6 +298,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** xUnit unit tests (all test projects except the security tests)
 - **Owner:** [Dev lead]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 - **Turn it on:** Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead
 
 ### Security tests
@@ -299,6 +311,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Security tests (the examples and yours)
 - **Owner:** [Security owner]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Security tests (access, tenants, secrets)
+- **Gate mode:** full gate only
 
 ### The app starts
 
@@ -310,6 +323,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** App starts (startup smoke test)
 - **Owner:** [Dev lead]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** App starts (PR-10)
+- **Gate mode:** full gate only
 - **Turn it on:** List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template
 
 ### The app starts (nightly)
@@ -344,6 +358,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Checkov and Bicep checks on infra/
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
 ### Basic-auth publishing on web apps
@@ -356,6 +371,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Basic-auth publishing disabled on web apps (infra/)
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
 ### Container files
@@ -368,6 +384,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Dockerfiles and compose files
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Runs when the repo holds a Dockerfile or a docker-compose or compose file (the harness tree is not scanned in the harness repo)
 
 ### Firewall configuration changes
@@ -413,6 +430,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** .NET SDK currency (global.json)
 - **Owner:** [Dev lead]; response card [`runtime-behind`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Security gate wiring
 
@@ -424,6 +442,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Workflow hygiene
 
@@ -435,6 +454,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Switched-off or ignored scanners
 
@@ -446,6 +466,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Suppression audit (scanner ignore files, NuGet Audit switched off)
 - **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Agent pull requests cannot weaken the gate
 
@@ -457,6 +478,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)
 - **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Repository settings
 
@@ -519,6 +541,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Harness self-test (the harness's own test suites)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Workflow file errors
 
@@ -530,6 +553,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** actionlint on the workflows and the caller templates
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Advisory watch is running
 

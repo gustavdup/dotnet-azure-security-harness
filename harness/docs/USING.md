@@ -1560,6 +1560,21 @@ suppression). Harness only: `key_file_extensions`, `pem_private_key_marker`,
 Harness only. Keys: `workflows` (every check per workflow, with owner, response card, job and title) and
 `skip_allowlist` (checks allowed to report SKIPPED, each with a reason and expiry).
 
+Since 4.0.0-beta.7 a check entry may also carry `mode` (pull request gate: `light` for the quick checks
+that run in the light and the full gate, `full` for the full gate only; left out means `full`; it
+records what the gate runs and changes nothing on its own), `stage` (`core`, the default; the folder
+decides it) and, on a core check, `warn_until` with `added`: a check that `rollout.yml` does not list
+warns until that date and blocks from it. The date is at most 90 days after `added`, a `rollout.yml`
+line wins, and a check the lock table keeps blocking may not have one.
+
+Two add-only fragment folders hold one check per file, named after its id: `harness/config/checks.d/<id>.yml`
+(a core check: the same keys plus `workflow`, the `checks.yml` section it belongs to) and
+`harness/beta/checks.d/<id>.yml` (a beta check: `stage: beta`, `mode: full`, `added`, `issue` and
+`runner`, one of `module`, `semgrep` or `checkov`; no `warn_until`, `job` or `workflow`). A fragment
+never redefines an id that `checks.yml` or another fragment has, and a `stage` that does not match its
+folder is refused. A beta check never feeds a verdict: no gate expects it, and its result in a gate
+artifact is refused (HX-RESULTS). Both are configuration errors with the line to write instead.
+
 #### `agent-workflow-actions.yml`
 
 Harness only, agent-locked. The actions an agent may add to a workflow in the harness repo (additive

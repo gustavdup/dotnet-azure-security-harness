@@ -19,6 +19,21 @@
 #                                                  writes it yet: the aggregator does not expect it, and the generated
 #                                                  tables and the guide leave it out. The coordinator removes the flag
 #                                                  when the workflow step that writes it lands (naming-400 section 9).
+#   mode: light | full                             4.0.0-beta.7, pr-gate: light = one of the quick checks (light and full gate:
+#                                                  the secrets, semgrep and policy jobs), full = full gate only. Left out: full.
+#                                                  A test keeps it in step with the jobs pr-gate.yml runs in a light gate.
+#                                                  PR-04 does not declare it yet: the sentinel's K-requires-central canary
+#                                                  patches its lines as they are; both change together in a later release.
+#   stage: core                                    4.0.0-beta.7: every check here is core (the default). A beta check is its own
+#                                                  file under harness/beta/checks.d/ (never expected by any verdict); the folder
+#                                                  decides the stage, so `stage: beta` here is refused.
+#   warn_until: YYYY-MM-DD, added: YYYY-MM-DD      4.0.0-beta.7, core only: a check rollout.yml does not list warns until the
+#                                                  date, then blocks (a rollout.yml line wins; never for a check the lock table
+#                                                  keeps blocking). Needs added; at most 90 days after it.
+#
+# Fragments (4.0.0-beta.7, add-only): harness/config/checks.d/<id>.yml adds one core check (the keys above plus
+# `workflow: <section>`), harness/beta/checks.d/<id>.yml one beta check (stage: beta, mode: full, added, issue and
+# runner: module, semgrep or checkov; no warn_until, job or workflow). A fragment never redefines an id.
 #
 # Plain names (3.3). Every check has these; check ids and job keys never change (3.4.0 renamed two workflow files:
 # repo-nightly.yml and repo-watch.yml; 4.0.0 renamed the repo watch's check id advisory-watch to repo-watch,
@@ -45,86 +60,86 @@ workflows:
     reusable: true
     azure_read: false
     checks:
-      - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test,
+      - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, mode: full, job: build-test,
           title: "Vulnerable packages (High, Critical)", group: "Dependencies", tool: "NuGet Audit", internal: false,
           protects: "Shipping a NuGet package with a known High or Critical vulnerability" }
-      - { id: PR-01-CA,  name: "Build and .NET security analysers",      owner: "[Dev lead]",       card: code-finding, job: build-test,
+      - { id: PR-01-CA,  name: "Build and .NET security analysers",      owner: "[Dev lead]",       card: code-finding, mode: full, job: build-test,
           title: "Build and .NET security analysers", group: "Code", tool: ".NET analysers", internal: false,
           protects: "Code that does not build, and unsafe code the .NET security analysers find" }
-      - { id: PR-01-MED, name: "NuGet Audit (Moderate)",                 owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test,
+      - { id: PR-01-MED, name: "NuGet Audit (Moderate)",                 owner: "[Dev lead]",       card: vulnerable-dependency, mode: full, job: build-test,
           title: "Vulnerable packages (Moderate)", group: "Dependencies", tool: "NuGet Audit", internal: false,
           protects: "Shipping a NuGet package with a known Moderate vulnerability" }
-      - { id: PR-02,     name: "Semgrep CE (p/csharp, p/secrets, custom)", owner: "[Security owner]", card: code-finding, job: semgrep,
+      - { id: PR-02,     name: "Semgrep CE (p/csharp, p/secrets, custom)", owner: "[Security owner]", card: code-finding, mode: light, job: semgrep,
           title: "Code security scan (community rules)", group: "Code", tool: "Semgrep", internal: false,
           protects: "Injection, unsafe APIs and hard-coded secrets in C# code" }
-      - { id: PR-02-HX,  name: "Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)", owner: "[Security owner]", card: code-finding, job: semgrep,
+      - { id: PR-02-HX,  name: "Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)", owner: "[Security owner]", card: code-finding, mode: light, job: semgrep,
           title: "Code security scan (harness rules)", group: "Code", tool: "Semgrep", internal: false,
           protects: "High-confidence unsafe patterns such as raw SQL built from strings in EF Core" }
-      - { id: PR-03,     name: "Dependency review",                      owner: "[Dev lead]",       card: vulnerable-dependency, requires: code_security, events: [pull_request], job: dependency-review,
+      - { id: PR-03,     name: "Dependency review",                      owner: "[Dev lead]",       card: vulnerable-dependency, requires: code_security, events: [pull_request], mode: full, job: dependency-review,
           title: "New dependencies review", group: "Dependencies", tool: "GitHub dependency review", internal: false,
           protects: "A pull request adding a dependency with a known vulnerability" }
       - { id: PR-04,     name: "Gitleaks (commit range and tree)",       owner: "[Security owner]", card: secret-found, job: secrets,
           title: "Secrets in code", group: "Secrets", tool: "Gitleaks", internal: false,
           protects: "Passwords, keys and tokens committed to the repository" }
-      - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found, job: secrets,
+      - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found, mode: light, job: secrets,
           title: "Private key files", group: "Secrets", tool: "Harness file check", internal: false,
           protects: "Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository" }
-      - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding, job: semgrep,
+      - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding, mode: light, job: semgrep,
           title: "ABP framework rules", group: "Code", tool: "Semgrep", internal: false,
           protects: "ABP application services that anyone can call without an authorization check" }
-      - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure, job: build-test, optional: true,
+      - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure, mode: full, job: build-test, optional: true,
           title: "Unit tests", group: "Tests", tool: "xUnit", internal: false,
           protects: "Merging code that breaks the unit tests",
           turn_on: "Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead" }
-      - { id: PR-06-SEC, name: "Security tests (the examples and yours)", owner: "[Security owner]", card: test-failure, job: security-tests,
+      - { id: PR-06-SEC, name: "Security tests (the examples and yours)", owner: "[Security owner]", card: test-failure, mode: full, job: security-tests,
           title: "Security tests", group: "Tests", tool: "xUnit", internal: false,
           protects: "Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings" }
-      - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding, job: iac, optional: true,
+      - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding, mode: full, job: iac, optional: true,
           title: "Azure infrastructure settings", group: "Infrastructure", tool: "Checkov", internal: false,
           protects: "Insecure Azure settings in the Bicep files, such as open network access or missing encryption",
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
-      - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding, job: iac, optional: true,
+      - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding, mode: full, job: iac, optional: true,
           title: "Basic-auth publishing on web apps", group: "Infrastructure", tool: "Bicep guard", internal: false,
           protects: "Web apps that accept deployments with a username and password",
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
-      - { id: PR-07-DOCKER, name: "Dockerfiles and compose files", owner: "[Dev lead]", card: iac-finding, job: iac, optional: true,
+      - { id: PR-07-DOCKER, name: "Dockerfiles and compose files", owner: "[Dev lead]", card: iac-finding, mode: full, job: iac, optional: true,
           title: "Container files", group: "Infrastructure", tool: "Checkov and compose rules", internal: false,
           protects: "Containers that run as root, privileged or with the host's Docker socket, and images that can change under the same name",
           turn_on: "Runs when the repo holds a Dockerfile or a docker-compose or compose file (the harness tree is not scanned in the harness repo)" }
-      - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, job: policy,
+      - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, mode: light, job: policy,
           title: ".NET SDK version", group: "Pipeline and exceptions", tool: "global.json check", internal: false,
           protects: "Building with a .NET SDK that no longer gets security fixes" }
-      - { id: WF-01,     name: "Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)", owner: "[Dev lead]", card: gate-drift, job: policy,
+      - { id: WF-01,     name: "Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)", owner: "[Dev lead]", card: gate-drift, mode: light, job: policy,
           title: "Security gate wiring", group: "Pipeline and exceptions", tool: "Workflow check", internal: false,
           protects: "A workflow change that weakens or skips the security gate" }
-      - { id: WF-02,     name: "Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)", owner: "[Dev lead]", card: gate-drift, job: policy,
+      - { id: WF-02,     name: "Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)", owner: "[Dev lead]", card: gate-drift, mode: light, job: policy,
           title: "Workflow hygiene", group: "Pipeline and exceptions", tool: "Workflow check", internal: false,
           protects: "Unpinned actions, broad token permissions and other risky workflow settings" }
-      - { id: HX-SUPPRESS, name: "Suppression audit (scanner ignore files, NuGet Audit switched off)", owner: "[Security owner]", card: gate-drift, job: policy,
+      - { id: HX-SUPPRESS, name: "Suppression audit (scanner ignore files, NuGet Audit switched off)", owner: "[Security owner]", card: gate-drift, mode: light, job: policy,
           title: "Switched-off or ignored scanners", group: "Pipeline and exceptions", tool: "Suppression audit", internal: false,
           protects: "Scanner ignore files and NuGet Audit settings that hide findings" }
-      - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+      - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift, requires: central, mode: full, job: selftest,
           title: "Harness self-test", group: "Pipeline and exceptions", tool: "pytest", internal: true,
           protects: "A harness change that breaks the harness's own tests" }
-      - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+      - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, mode: full, job: selftest,
           title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
           protects: "Broken workflow and caller template files in the harness" }
-      - { id: HX-SHELLCHECK, name: "ShellCheck on the harness's own shell scripts (new findings block)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+      - { id: HX-SHELLCHECK, name: "ShellCheck on the harness's own shell scripts (new findings block)", owner: "[Dev lead]", card: gate-drift, requires: central, mode: full, job: selftest,
           title: "Shell script problems", group: "Code", tool: "ShellCheck", internal: true,
           protects: "Unquoted variables, unsafe expansions and other shell bugs in the harness's own scripts" }
       # 4.0.0.
-      - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, job: policy, events: [pull_request],
+      - { id: HX-BOTPR, name: "Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)", owner: "[Security owner]", card: gate-drift, mode: light, job: policy, events: [pull_request],
           title: "Agent pull requests cannot weaken the gate", group: "Pipeline and exceptions", tool: "Harness agent guard", internal: false,
           protects: "A bot or AI agent pull request that edits workflows or settings, or weakens a check, to get its change through" }
-      - { id: PR-01-JS, name: "npm and yarn package audit (High, Critical in runtime packages)", owner: "[Dev lead]", card: vulnerable-dependency, job: js-audit, optional: true,
+      - { id: PR-01-JS, name: "npm and yarn package audit (High, Critical in runtime packages)", owner: "[Dev lead]", card: vulnerable-dependency, mode: full, job: js-audit, optional: true,
           title: "Vulnerable npm packages", group: "Dependencies", tool: "npm audit", internal: false,
           protects: "Shipping an npm or yarn package with a known High or Critical vulnerability",
           turn_on: "Commit the lock file next to package.json (package-lock.json or yarn.lock); the audit reads the lock file" }
-      - { id: PR-10, name: "App starts (startup smoke test)", owner: "[Dev lead]", card: test-failure, job: startup-smoke, optional: true,
+      - { id: PR-10, name: "App starts (startup smoke test)", owner: "[Dev lead]", card: test-failure, mode: full, job: startup-smoke, optional: true,
           title: "The app starts", group: "Tests", tool: "Startup smoke test", internal: false,
           protects: "A dependency update or agent change that builds and passes the tests but stops the app from starting",
           turn_on: "List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template" }
-      - { id: PR-11, name: "Licences of NuGet and npm packages (from the build's SBOM)", owner: "[Dev lead]", card: vulnerable-dependency, job: build-test, optional: true,
+      - { id: PR-11, name: "Licences of NuGet and npm packages (from the build's SBOM)", owner: "[Dev lead]", card: vulnerable-dependency, mode: full, job: build-test, optional: true,
           title: "Package licences", group: "Dependencies", tool: "SBOM licence scan", internal: false,
           protects: "Shipping a package whose licence is denied, copyleft or unknown",
           turn_on: "Nothing to switch on: it runs once the app restores NuGet or npm packages (a repo with none has no licence to check)" }
