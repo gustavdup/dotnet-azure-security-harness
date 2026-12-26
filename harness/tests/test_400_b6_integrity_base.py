@@ -275,3 +275,43 @@ def test_rollout_a_date_written_as_text_compares_as_a_date(tmp_path):
     before = ROLL.replace("PR-02: { mode: block }", "PR-02: { mode: block-new, backlog_blocks_from: 2027-01-10 }")
     assert _roll_hits(tmp_path, before, before.replace("2027-01-10 }", '"2027-01-09" }')) == []
     assert _roll_hits(tmp_path / "l", before, before.replace("2027-01-10 }", '"2027-01-11" }'))
+
+
+def test_rollout_unlisted_modes_equal_the_gates(monkeypatch):
+    """weaken._unlisted reads policy.py as data (the integrity jobs never import policy.py); it must give
+    the mode policy.Rollout.gate gives for every check with no rollout.yml entry."""
+    from harnesslib import agentadded, policy
+    added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
+    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added)
+    ids = set(policy.UNLISTED_4_0) | set(policy.UNLISTED_DATED) | set(added) | {"WF-02", "GH-ACCESS", "PR-02", "PR-04"}
+    for cid in sorted(ids):
+        g = r.gate(cid)
+        want = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}
+        if g.backlog_blocks_from is not None:
+            want["backlog_blocks_from"] = g.backlog_blocks_from
+        got = weaken._unlisted(cid)
+        got = {k: v for k, v in got.items() if v is not None}
+        assert got == want, cid
+
+
+def test_rollout_an_agent_added_check_taken_out(tmp_path, monkeypatch):
+    """A check the agent-added registry holds: unlisted it is block-new with the registry's backlog date."""
+    reg = tmp_path / "cfg"
+    reg.mkdir()
+    (reg / "agent-added.yml").write_text("version: 1\nchecks:\n  - { check: HX-NEW, added: 2026-12-01, "
+                                         "backlog_blocks_from: 2027-04-01 }\nrules:\nscans:\n")
+    from harnesslib import paths
+    monkeypatch.setattr(paths, "central_config", lambda: reg)
+    assert weaken._unlisted("HX-NEW") == {"mode": "block-new", "backlog_blocks_from": date(2027, 4, 1)}
+    before = ROLL + "  HX-NEW: { mode: block-new, backlog_blocks_from: 2027-02-01 }\n"
+    assert _roll_hits(tmp_path / "a", before, _drop(before, "HX-NEW"))
+    before = ROLL + "  HX-NEW: { mode: block-new, backlog_blocks_from: 2027-05-01 }\n"
+    assert _roll_hits(tmp_path / "b", before, _drop(before, "HX-NEW")) == []
+
+
+def test_weaken_never_imports_policy():
+    """The integrity jobs run weaken from the base branch and never load policy.py (test_400_b5a_wiring m5)."""
+    import ast
+    tree = ast.parse((HARNESS / "lib/harnesslib/weaken.py").read_text())
+    names = [a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names]
+    assert "policy" not in names and "agentadded" not in names

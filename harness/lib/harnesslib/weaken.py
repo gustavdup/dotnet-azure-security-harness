@@ -792,13 +792,22 @@ def _looser(base_mode, head_mode) -> bool:
     return h[0] == -1 and b != h
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _as_date(v):
     """A rollout date as policy.to_date reads it (a YAML date, or YYYY-MM-DD text); None when it is not one."""
-    from . import policy
-    try:
-        return policy.to_date(v, "rollout")
-    except policy.PolicyError:
-        return None
+    from datetime import date, datetime
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if isinstance(v, str) and _ISO_DATE.match(v):
+        try:
+            return date.fromisoformat(v)
+        except ValueError:
+            return None
+    return None
 
 
 def _later(b, h) -> bool:
@@ -816,23 +825,44 @@ def _later(b, h) -> bool:
     return hd > bd
 
 
+# policy.Rollout.gate's own defaults for two unlisted checks (code, not a lock table). The integrity
+# jobs never import policy.py, so they are repeated here; a test keeps _unlisted equal to Rollout.gate.
+_UNLISTED_IN_CODE = {"WF-02": "block-new", "GH-ACCESS": "block-new"}
+
+
 def _unlisted(gid: str) -> dict:
-    """The mode the gate uses for a check rollout.yml does not list (policy.Rollout.gate with no entry:
-    WF-02 and GH-ACCESS block-new, UNLISTED_4_0, UNLISTED_DATED's warn-until date, the agent-added
-    registry's block-new with a backlog date, else block), as a gates entry. Read from the running
-    (base) code and the harness's own registry. beta.6: an entry taken out of rollout.yml is compared
-    with this, not with `default` (a check with an unlisted default looser than its line weakened
-    unseen)."""
-    from . import agentadded, policy
+    """The mode the gate uses for a check rollout.yml does not list, as a gates entry (beta.6): as
+    policy.Rollout.gate with no entry, in its order: WF-02 and GH-ACCESS block-new, UNLISTED_4_0,
+    UNLISTED_DATED's warn-until date, the agent-added registry's block-new with a backlog date, else block.
+    Read as data from the running (base) code's policy.py and the harness's own registry. An entry taken
+    out of rollout.yml is compared with this, not with `default` (always block)."""
+    from . import paths
     try:
-        added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
-    except Exception as exc:  # noqa: BLE001 - an unreadable registry: the unlisted mode is unknown
-        raise _Unreadable(f"the agent-added registry cannot be read ({type(exc).__name__})") from None
-    g = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added).gate(str(gid))
-    out = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}
-    if g.backlog_blocks_from is not None:
-        out["backlog_blocks_from"] = g.backlog_blocks_from
-    return out
+        consts = policy_constants(Path(__file__).resolve().with_name("policy.py").read_text(encoding="utf-8"))
+        registry = strict_load((paths.central_config() / "agent-added.yml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, _Unreadable) as exc:
+        raise _Unreadable(f"the unlisted modes cannot be read ({exc})") from None
+    gid = str(gid)
+    if gid in _UNLISTED_IN_CODE:
+        return {"mode": _UNLISTED_IN_CODE[gid]}
+    u4 = consts.get("UNLISTED_4_0")
+    if isinstance(u4, dict) and isinstance(u4.get(gid), tuple) and u4[gid]:
+        return {"mode": str(u4[gid][0])}
+    ud = consts.get("UNLISTED_DATED")
+    if isinstance(ud, dict) and gid in ud:
+        d = ud[gid]
+        return {"mode": f"warn-until:{d.isoformat()}" if hasattr(d, "isoformat") else "warn"}   # unknown: loosest
+    if ud == _NOT_A_DATE:
+        return {"mode": "warn"}
+    locked = consts.get("LOCKED")
+    if not (isinstance(locked, frozenset) and gid in locked):
+        found = None
+        for e in (registry.get("checks") if isinstance(registry, dict) else None) or []:
+            if isinstance(e, dict) and str(e.get("check") or "") == gid:
+                found = e
+        if found is not None:
+            return {"mode": "block-new", "backlog_blocks_from": found.get("backlog_blocks_from")}
+    return {"mode": "block"}
 
 
 def _rule_rollout(rel, base, head, out):
