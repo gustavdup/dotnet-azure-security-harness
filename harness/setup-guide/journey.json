@@ -85,7 +85,7 @@
     },
     {
      "label": "Read the release notes (the image digest, then the version's breaking changes and upgrade steps from the CHANGELOG)",
-     "cmd": "gh release view v4.0.0-beta.4 -R OWNER/dotnet-azure-security-harness"
+     "cmd": "gh release view v4.0.0-beta.5 -R OWNER/dotnet-azure-security-harness"
     }
    ],
    "success": "The release exists, its notes name the image digest and carry the breaking changes and upgrade steps, and the mirror run is green.",
@@ -110,7 +110,7 @@
    "do": [
     {
      "label": "Clone the release and the app side by side",
-     "cmd": "git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness\ngit clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup\nSHA=$(git -C dotnet-azure-security-harness rev-parse HEAD)         # the release commit to pin"
+     "cmd": "git -c advice.detachedHead=false clone --branch v4.0.0-beta.5 https://github.com/OWNER/dotnet-azure-security-harness\ngit clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup\nSHA=$(git -C dotnet-azure-security-harness rev-parse HEAD)         # the release commit to pin"
     },
     {
      "label": "Copy the caller workflows and pin them with install-callers (dry run first; the harness owner/repo comes from the release or the clone's origin remote)",
@@ -127,7 +127,7 @@
      "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
     }
    ],
-   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml, self-improve.yml and self-improve-pr.yml, each pinned to the SHA with # v4.0.0-beta.4; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
+   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml, self-improve.yml and self-improve-pr.yml, each pinned to the SHA with # v4.0.0-beta.5; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
    "if_fails": "Default branch not `main`: `repo-baseline init` (1.3) rewrites the callers' `branches:` lines, or see the table in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). No infra folder: `infra_dir: none`. No unit test project: PR-06 shows NOT_CONFIGURED.",
    "see": [
     "#setup-11-copy-the-callers-and-settings-in",

@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.5 (unreleased)
+## 4.0.0-beta.5 (25 Dec 2026)
 
 ### Added
 
