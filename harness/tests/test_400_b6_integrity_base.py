@@ -167,6 +167,14 @@ def test_b7_the_current_policy_has_the_entry():
     POLICY.replace(_dated_block(POLICY), ""),                                                 # the table removed
     POLICY.replace(_dated_block(POLICY), "UNLISTED_DATED = dict(MORE)\n"),                    # not a dict literal
     POLICY + '\nUNLISTED_DATED = {"PR-07-DOCKER": (date(2099, 1, 1), "later")}\n',            # set again below
+    POLICY.replace(DOCKER_LINE, '"PR-07-DOCKER": (other.date(2027, 2, 18), '),               # not the bare name
+    POLICY + '\ndate = None\n',                                                              # date rebound
+    POLICY.replace("from datetime import date, datetime", "from datetime import datetime\nfrom other import date"),
+    POLICY + '\nUNLISTED_DATED["PR-07-DOCKER"] = (date(2099, 1, 1), "x")\n',                  # changed after
+    POLICY + '\nUNLISTED_DATED.update({"PR-99": (date(2027, 1, 1), "x")})\n',
+    POLICY + '\nUNLISTED_DATED |= {}\n',
+    POLICY + '\ndel UNLISTED_DATED["PR-07-DOCKER"]\n',
+    POLICY + '\ndef f():\n    global UNLISTED_DATED\n    UNLISTED_DATED = {}\n',
 ])
 def test_b7_a_later_date_new_entry_or_removal_is_a_weakening(tmp_path, after):
     assert after != POLICY
@@ -182,6 +190,17 @@ def test_b7_a_later_date_new_entry_or_removal_is_a_weakening(tmp_path, after):
 def test_b7_an_earlier_date_or_a_note_is_not(tmp_path, after):
     assert after != POLICY
     assert _policy_hits(tmp_path, after) == []
+
+
+@pytest.mark.parametrize("extra", ['LOCKED.discard("WF-01")', 'LOCKED -= {"WF-01"}', 'MAX_WARN_DAYS += 1',
+                                   'MAX_LIFE_DAYS["x"] = 999'])
+def test_b7_any_lock_table_changed_after_its_literal_is_seen(tmp_path, extra):
+    assert _policy_hits(tmp_path, POLICY + "\n" + extra + "\n")
+
+
+def test_b7_reading_a_table_is_not_a_change():
+    assert weaken.policy_constants(POLICY + "\nX = UNLISTED_DATED.get('a'), sorted(LOCKED), UNLISTED_DATED['PR-07-DOCKER']\n") \
+        == weaken.policy_constants(POLICY)
 
 
 def test_b7_a_table_the_base_lacks_is_a_weakening_when_it_has_entries(tmp_path):

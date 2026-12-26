@@ -307,6 +307,7 @@ def policy_constants(text: str | None) -> dict:
     except SyntaxError as exc:
         raise _Unreadable(f"policy.py does not parse ({exc.msg})") from None
     out = {}
+    plain_date = _date_is_datetimes(tree)
     for node in tree.body:
         targets = []
         if isinstance(node, ast.Assign):
@@ -315,19 +316,67 @@ def policy_constants(text: str | None) -> dict:
             targets, value = [node.target], node.value
         for t in targets:
             if isinstance(t, ast.Name) and t.id in LOCK_DATED:
-                out[t.id] = _dated(value)
+                out[t.id] = _dated(value) if plain_date else _NOT_A_DATE
             elif isinstance(t, ast.Name) and t.id in LOCK_NAMES:
                 out[t.id] = _literal(value)
+    for name in _changed_after(tree):
+        if name in out:
+            out[name] = _NOT_A_DATE if name in LOCK_DATED else ("<changed after its literal>",)
     return out
 
 
+_MUTATORS = frozenset({"add", "update", "discard", "remove", "pop", "popitem", "clear", "setdefault", "append",
+                       "extend", "insert", "difference_update", "intersection_update", "symmetric_difference_update",
+                       "__setitem__", "__delitem__", "__ior__", "__iand__", "__isub__", "__ixor__"})
+
+
+def _changed_after(tree) -> set:
+    """Lock-table names the module changes anywhere other than their plain assignment (beta.6): an item
+    set or deleted, an augmented assignment, a mutating method call, or a `global` statement. Such a
+    table is not the literal policy_constants reads, so it compares as changed."""
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Subscript, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                and isinstance(node.value, ast.Name) and node.value.id in LOCK_NAMES:
+            out.add(node.value.id)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id in LOCK_NAMES:
+            out.add(node.target.id)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _MUTATORS \
+                and isinstance(node.func.value, ast.Name) and node.func.value.id in LOCK_NAMES:
+            out.add(node.func.value.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            out.update(n for n in node.names if n in LOCK_NAMES)
+    return out
+
+
+def _date_is_datetimes(tree) -> bool:
+    """True when the module's only top-level binding of the name `date` is `from datetime import date`
+    (so date(Y, M, D) in a dated table is the standard date)."""
+    imported, other = False, False
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and any((a.asname or a.name) == "date" for a in node.names):
+            if node.module == "datetime" and node.level == 0 and any(a.name == "date" and (a.asname or a.name) == "date"
+                                                                    for a in node.names):
+                imported = True
+            else:
+                other = True
+        elif isinstance(node, ast.Import) and any((a.asname or a.name.split(".")[0]) == "date" for a in node.names):
+            other = True
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == "date":
+            other = True
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.For, ast.With, ast.Try, ast.If)):
+            if any(isinstance(n, ast.Name) and n.id == "date" and isinstance(n.ctx, ast.Store) for n in ast.walk(node)):
+                other = True
+    return imported and not other
+
+
 def _fixed_date(node):
-    """A date(Y, M, D) or datetime.date(Y, M, D) call with three whole numbers, as a date; else None."""
+    """A date(Y, M, D) call (the bare name, as policy.py imports it) with three whole numbers, as a date;
+    else None."""
     from datetime import date
     if not (isinstance(node, ast.Call) and not node.keywords and len(node.args) == 3):
         return None
-    f = node.func
-    if not ((isinstance(f, ast.Name) and f.id == "date") or (isinstance(f, ast.Attribute) and f.attr == "date")):
+    if not (isinstance(node.func, ast.Name) and node.func.id == "date"):
         return None
     if not all(isinstance(a, ast.Constant) and type(a.value) is int for a in node.args):
         return None
@@ -767,9 +816,6 @@ def _later(b, h) -> bool:
     return hd > bd
 
 
-_UNLISTED_CACHE: dict = {}
-
-
 def _unlisted(gid: str) -> dict:
     """The mode the gate uses for a check rollout.yml does not list (policy.Rollout.gate with no entry:
     WF-02 and GH-ACCESS block-new, UNLISTED_4_0, UNLISTED_DATED's warn-until date, the agent-added
@@ -777,8 +823,6 @@ def _unlisted(gid: str) -> dict:
     (base) code and the harness's own registry. beta.6: an entry taken out of rollout.yml is compared
     with this, not with `default` (a check with an unlisted default looser than its line weakened
     unseen)."""
-    if gid in _UNLISTED_CACHE:
-        return _UNLISTED_CACHE[gid]
     from . import agentadded, policy
     try:
         added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
@@ -788,7 +832,6 @@ def _unlisted(gid: str) -> dict:
     out = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}
     if g.backlog_blocks_from is not None:
         out["backlog_blocks_from"] = g.backlog_blocks_from
-    _UNLISTED_CACHE[gid] = out
     return out
 
 
