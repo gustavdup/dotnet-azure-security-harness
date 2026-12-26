@@ -2106,11 +2106,12 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    judged with the old mode until it merges. If your `rollout.yml` does not list the template's
    `warn-until` lines for PR-01-JS, PR-11 and PR-10 yet, add them in a rollout-only pull request before
    or after the pin bump, not in the same one.
-3. After the bump, re-run `harness/bin/install-hooks.sh --target .` from the beta.6 tree and commit
-   `.githooks/gitleaks.toml`. Then, in Security > Secret scanning, close each of the 16
-   `google_api_key` alerts on that file as "Used in tests". They are upstream Gitleaks test values, not
-   keys, and the next nightly EST-07 lists them in one notice. Before the repo runs beta.6 they fail
-   EST-07 open or closed; a repo that cannot wait adds one `secret-scanning:<n>` suppression per alert.
+3. After the bump, from the root of the harness clone at the new tag, re-run
+   `harness/bin/install-hooks.sh --target ../APP` and commit `.githooks/gitleaks.toml`. Then, in
+   Security > Secret scanning, close each of the 16 `google_api_key` alerts on that file as "Used in
+   tests". They are upstream Gitleaks test values, not keys, and the next nightly EST-07 lists them in
+   one notice. Before the repo runs beta.6 they fail EST-07 open or closed; a repo that cannot wait
+   closes them and adds one `secret-scanning:<n>` suppression per alert.
 
 ### Beta releases (opt in)
 
