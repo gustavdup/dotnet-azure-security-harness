@@ -10,6 +10,49 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.6 (unreleased)
+
+### Fixed
+
+- **The harness repo's gate builds and checks its image in a step without the packages token**
+  (review b5 A-S4): `gate.yml` ran the pull request's `harness/bin/image-tree-check.sh` inside the step
+  that held the packages-write token, and `env -u` kept the token only from the script itself, not from
+  the step. The job "Build the harness image (this repo only)" now has two steps: "Build and check the
+  image (no token)" builds the image and runs the check with no token in its environment, and "Push the
+  checked image" holds the token and runs no file of the checkout (with a fixed shell and `PATH` as
+  defense in depth). Both steps still run on one runner, so this is not a job boundary. Job and check names are
+  unchanged. Harness repo only; product repos are not affected.
+- **Integrity: long pull requests are read in full** for the hidden-character and phrase checks (250
+  commits or more).
+- **Integrity: a dated warn entry made weaker counts as weakening**: moving it later, removing it, or
+  changing it after its definition. Removing a rollout entry is compared with the real default for
+  checks the file does not list.
+- **The pin check's Dependabot hint** says to open your own pull request from the default branch (with
+  `install-callers --version X --apply`) and close the Dependabot one, instead of pushing onto
+  Dependabot's branch. Upgrade step 13 of beta.5 below says the same.
+- **Self-improvement off**: the nightly health check no longer counts a plain `github-actions[bot]` pull
+  request as self-improvement activity; `status` and `doctor` print "credentials: not needed while
+  off"; the default install no longer adds the self-improvement callers; the setup guide is updated for
+  beta.5.
+- **Release notes of 4.0.0-beta.5 corrected** (review b5 C): the beta.5 "Fixed" and "Breaking changes"
+  entries say what was wrong and what the fix does, without the inputs that showed each weakness, and
+  the limits still open in this release are stated at effect level here and in USING. The upgrade list from beta.4 (here
+  and in USING section 11) puts the public-repo `pull_request_target` policy and `unicode-report` before
+  the first `repo-baseline plan --apply`, which makes the pin check and the Integrity verdict required at
+  once (old steps 15 and 18 are merged into the new step 15, so the list has 18 steps); step 7 gives the
+  dashboard revisions this release ships (GitHub dashboards 8 to 12, Azure and Entra dashboard "this
+  release 7") and names PR-07-DOCKER as the second new check name; the Copilot cloud agent engine is
+  set up with `roles.code.provider: copilot` and a top-level `provider` that is not Copilot.
+
+### Breaking changes
+
+- None so far. A pull request that adds one lists it here.
+
+### Upgrading from 4.0.0-beta.5
+
+1. No step so far: bump the pin with `install-callers --version 4.0.0-beta.6 --apply` (USING section
+   11). A pull request that needs an upgrade step adds it here.
+
 ## 4.0.0-beta.5 (25 Dec 2026)
 
 ### Added
@@ -70,7 +113,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `[code_owners]` of `baseline.toml`, and writes a generated block at the end of `.github/CODEOWNERS` for
   the settings folder, `baseline.toml`, `.github/workflows/` and CODEOWNERS itself. Lines outside the
   block are never changed. `repo-baseline code-owners` does the same in a repo set up before (upgrade
-  step 14), and `repo-baseline owners-block` writes or checks the block in the harness repo.
+  step 15), and `repo-baseline owners-block` writes or checks the block in the harness repo.
 - **Two default-branch rulesets**: `repo-baseline plan` keeps the required checks in
   `baseline-default-branch`, which never has a bypass, and puts the approvals, code-owner review and
   last-push approval in a new ruleset `baseline-code-owner-review` (a bypass covers a whole ruleset, so
@@ -100,7 +143,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **Self-improvement stops a task for a person** (stop record `injection_suspected`) when outside
   content it would give an AI holds hidden characters or AI-addressing text.
 - **`python -m harnesslib.integrity unicode-report --tree DIR`** lists what INT-UNICODE would flag in a
-  whole tree (upgrade step 17).
+  whole tree (upgrade step 14).
 - **INT-SETTINGS** (ready pull requests) compares the repo's harness settings, CODEOWNERS and
   `baseline.toml` with the base. An agent pull request that makes any of them weaker is blocked, and so
   is any settings change by Dependabot. A person's gets a notice, and code-owner review applies.
@@ -194,10 +237,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `render ... with (title="x")`) and `time` as a column type (`datatable(d: time)`), each parsed live
   (review of PR 314, R4). `nulls last`, `where kind =~` and `let u = union kind=` were already accepted.
 - **A pull request can no longer pin the harness back to an older release** (FR12-3). The gate of a
-  pull request runs from the pull request's own caller, so a pull request that changed only the
-  `uses:` line of `pr-gate.yml` back to an older release (for example `# v4.0.0-beta.4`) was judged by
-  that release's whole gate, WF-01 included: every hole fixed since was open again for it (a GitHub
-  token in `logo.svg` passed beta.4's PR-04). Two parts:
+  pull request runs from the pull request's own caller, so a pull request that moved the
+  harness pin of `pr-gate.yml` back to an older release was judged by that release's whole gate, WF-01
+  included, so the fixes made since did not apply to it. Two parts:
   - **The pin check** (new caller `pin-check.yml`, reusable workflow `pin-check.yml`): it runs on
     `pull_request_target` only (it refuses any other event), so GitHub takes its caller and pin from the
     default branch, which the pull request cannot change. It judges the pull request's merge commit (what
@@ -228,9 +270,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
     block and the agent guard hooks list it).
 - **Harness repo only: its own empty Semgrep and Checkov baselines now expire 15 Mar 2027** (owner decision; was Jan 2027). Both baseline files are empty; only the two `expires` dates in `harness/config/rollout.yml` changed.
 - **An agent's pull request may not switch unit tests off, in any form** (FR12-1, review of #325): an
-  agent pull request that starts with no person (missing-test, dependency-fix) could add one file with
-  `global using FactAttribute = System.ObsoleteAttribute;` (every `[Fact]` of the project stopped being a
-  test), wrap a test in `#if`, comment it out or make its class abstract, and HX-BOTPR and PR-06 passed.
+  agent pull request that starts with no person (missing-test, dependency-fix) could stop existing unit
+  tests from being discovered or run without deleting them, and HX-BOTPR and PR-06 did not notice.
   **The run is now the judge:** on an agent's pull request PR-06 applies PR-06-SEC's rule to the unit
   tests. Every unit test (`Class.Method`) of the base commit must still be in the source and must have
   run, or PR-06 fails `tests_fewer` naming the tests (a person's unit test may still come and go). The
@@ -253,10 +294,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   static or generic, is one fewer). It is compared per file and over the changed test files only, and
   the message names the files. SELF-IMPROVEMENT.md, USING.md, CHECKS.md, the code and plan prompts and
   the AGENTS.md block say so.
-- **new-gate never changes an existing harness code file** (FR12-2, review of #325): one line inserted
-  inside an existing function (an early return in `parse_gitleaks`) passed "may only add", and no rule
-  over added code can prove an existing check keeps its behaviour (an alias, an unbound method or a
-  module imported under another name reaches any object). A new-gate task now adds new files (a new
+- **new-gate never changes an existing harness code file** (FR12-2, review of #325): the "may only add"
+  rule could accept a change that altered what an existing check does, and no rule over added code can
+  prove that an existing check keeps its behaviour. A new-gate task now adds new files (a new
   module, run as `python -m harnesslib.<module>`; a person wires it into a workflow) and entries in
   the declared extension points, judged add-only on the parsed data: `harness/config/checks.yml`, the
   new `harness/config/job-images.yml` (the scanner images of a new job, read by `versions.job_images`;
@@ -268,9 +308,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   person who merges are the backstop. repo-config changes to an existing code file keep the add-only
   code rule: a Python syntax tree compare, and shell functions at the end only.
 - **new-gate adds new entries only, and new Python only where nothing runs it by itself** (recheck of
-  #325). One line `requires: central,` (or `events: [push],`) inserted in PR-04's existing checks.yml
-  entry passed HX-BOTPR, and the registry then no longer expected PR-04 in a product repo, so the
-  aggregator passed a PR-04 FAIL. An extension point file is now compared on the parsed data with a
+  #325). A new-gate change to an existing entry of an extension point file passed HX-BOTPR, so an
+  existing check could be made optional and its failure would no longer count. An extension point file
+  is now compared on the parsed data with a
   fixed list of the sections that hold entries (checks.yml `workflows.*.checks`, job-images.yml `jobs`,
   agent-added.yml, the tool-capabilities.yml language, ecosystem, infrastructure, pipeline and tool
   tables, the fix-hints.yml sections, a rule file's `rules`): an existing entry stays exactly as it is
@@ -278,9 +318,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   new entry has an id no entry of the file has (case ignored), nor a fix hint for a check the file
   already has one for. Any other existing harness file (not a doc or a test) is not changed by
   new-gate. HX-BOTPR's weakening rules report any change to `requires`, `events` or `job` of an
-  existing check as `registry_check_optional`. A new `harness/lib/sitecustomize.py` ran in every
-  `python -m harnesslib` (the site module imports it from PYTHONPATH): in every category an agent may
-  not add or change `sitecustomize.py`, `usercustomize.py`, a `*.pth` file, an `__init__.py` outside a
+  existing check as `registry_check_optional`. Python start-up files were not protected: in every
+  category an agent may not add or change `sitecustomize.py`, `usercustomize.py`, a `*.pth` file, an
+  `__init__.py` outside a
   test folder, compiled or native modules (`__pycache__`, `.pyc`, `.so`, `.pyd`) or a `conftest.py`
   outside a test folder (`protected_path`). A new-gate Python file goes only in
   `harness/lib/harnesslib/` or the Checkov custom-checks folder, and a new module may not name or
@@ -291,8 +331,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   sentinel (INT-SENTINEL, from this release) is the backstop, as SELF-IMPROVEMENT.md says. A file with a `#!`
   first line counts as code (`harness/bin/install-callers` is Python with no extension).
 - **PR-06 matches an agent's base unit tests as `Class.Method`** (recheck of #325). It matched the
-  method name only, so a class that left the run passed whenever another class had a method of the same
-  name. The class now comes from the TRX `TestMethod className`; a test declared in a class that is
+  method name only, so a base test that no longer ran could still count as run. The class now comes from
+  the TRX `TestMethod className`; a test declared in a class that is
   abstract on the base counts when a derived class ran it. A base test inside an `#if` block is not
   one that must run (the gate builds Release, so a `#if DEBUG` test never ran on the base either, and
   every agent pull request failed); the failure detail says what to do when a test does not run on the
@@ -300,36 +340,32 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   (`RunSettingsFilePath`, `RunSettings`, `VSTest*`, `TestingPlatform*`) added to a project, props or
   targets file, and any change to a `Directory.Build.rsp` (`test_build_changed`).
 - **`req-check.sh` and HX-BOTPR read requirements files as pip does** (FR12-9): pip joins a line ending
-  in a backslash with the next one before it reads options, so `--hash=sha256:... \` followed by
-  `  x -r evil.txt` hid an include from `req-check.sh`. Both now join continuation lines first (then drop
+  in a backslash with the next one before it reads options, and `req-check.sh` did not, so it could miss
+  an option that pip applies. Both now join continuation lines first (then drop
   comments, in pip's order), and `req-check.sh` also refuses any option after a requirement other than
   `--hash=sha256:<64 hex>`.
 
 - **A file whose name Gitleaks dir mode skips is scanned for secrets** (review of #320, N1): Gitleaks
-  dir mode does not read a file whose name holds `.zip`, `.gz`, `.tar`, `.bz2`, `.xz`, `.zst`, `.br`,
-  `.lz4`, `.sz`, `.s2`, `.7z`, `.rar` or `.zz` anywhere (any case: also `Directory.Build.targets`,
-  `App.Browser.cs`, `a.gz.txt`), or ends in `.lz` or `.mz`, whatever it holds; every scan-prep copy kept
-  the file's name. A UTF-16 text file with a token named `deploy/settings.gz` that a pull request added
-  passed PR-04 (git, dir and encoded scans all found nothing). The copy of such a file now gets a name
-  dir mode reads (`deploy/settings_gz.txt`, mapped back to the file's own path; every other copy keeps
-  its path), and a plain text tree file with such a name gets a copy too. Git mode reads every name (it
-  reads patches), so a plain text secret is found when a commit adds it. The copy of a file whose name
-  is not plain ASCII is renamed too (Gitleaks lower-cases `İ` to `i`, so `settings.zİp` is an archive
-  name to it), a UTF-16 text file with such a name already in the tree gets a copy, and a very long or
-  clashing copy name is shortened instead of failing scan-prep. **Product teams**: files the dir scan
-  never read before (a text file named like an archive, `Directory.Build.targets`, `App.Browser.cs`,
-  the stored members of an uncompressed `.tar` or `.zip`) are read from this release, so an old secret
-  in one blocks the first pull request after the upgrade; the upgrade pre-check (step 1) lists them.
+  dir mode does not read a file whose name looks like an archive name to it, whatever the file holds,
+  and every scan-prep copy kept the file's name, so some text files were scanned by none of the git,
+  dir and encoded runs. The copy of such a file now gets a name dir mode reads (mapped back to the
+  file's own path; every other copy keeps its path), and a plain text tree file with such a name gets a
+  copy too. Git mode reads every name (it reads patches), so a plain text secret is found when a commit
+  adds it. The copy of a file whose name is not plain ASCII is renamed too, a UTF-16 text file with such
+  a name already in the tree gets a copy, and a very long or clashing copy name is shortened instead of
+  failing scan-prep. **Product teams**: files the dir scan never read before (text files with names the
+  dir scan skipped, some of them ordinary .NET file names, and the stored members of an uncompressed
+  `.tar` or `.zip`) are read from this release, so an old secret in one blocks the first pull request
+  after the upgrade; the upgrade pre-check (step 1) lists them.
 - **The strict YAML reader fails closed without a crash** (review of #320, M1): `!!map` on a scalar or
   a list, nesting past the recursion limit and an integer over Python's digit limit are "not valid
   YAML" in the guard and the loaders, `rollout.yml` and the other settings files and `release.yml`
   included (before: a ValueError, TypeError or RecursionError, which stopped
   the guard with a crash, still a refusal). Android `dex`/`dey` files are in the sniff list (M2). A
   changed Python file saved with a UTF-8 byte order mark is no longer refused as not parsing (M3).
-- **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): anyone with
-  write access can edit the harness bot's record comments on a task issue (the author stays the bot)
-  and so add `wall=reset` to a resume, forge a re-plan's old plan hash, or turn a usage or other bot
-  comment into a start or re-plan that cleared a limit stop and zeroed the spend. A record comment
+- **An edited harness record comment is not trusted** (R2; SELF-IMPROVEMENT.md section 7): a harness record
+  comment changed after the harness wrote it was still read as the harness's record, so it could lift a
+  limit stop or reset the counted spend and wall time. A record comment
   edited after the harness wrote it now never lowers a limit or lifts a stop: an edited start, resume,
   re-plan, ready, plan or Dependabot record resets and unlocks nothing, an edited stop stays a stop, and
   the task stops with the new reason `record_edited` (the stop links each edited comment, the push job
@@ -341,7 +377,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   automatic start in the global counters, and an edited outcome record does not count. A re-plan
   because a started task's plan section was emptied (`no_plan`) never resets the wall time, and the
   wall reset compares the new plan with the last `plan` record's hash. The Harness health dashboard
-  knows the new reason (the dashboard redeploy of upgrade step 6 carries it).
+  knows the new reason (the dashboard redeploy of upgrade step 7 carries it).
 - **A deleted harness record comment is found from the label timeline** (R2): when the harness put
   `harness-needs-human` on and no stop record is there for it, or put `harness-working` on more often
   than there are start and resume records, the task stops with the new reason `record_missing` (no
@@ -351,16 +387,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   too. The harness writes each stop, start and resume record before its label, so a failed write
   between them is not read as a deleted record. The push job refuses a `harness-working` label that
   someone other than the harness put on, and says so once on the issue. SELF-IMPROVEMENT.md now notes
-  that `github-actions[bot]` counts as a harness identity, which a write collaborator's own branch
-  workflow can also write as.
+  that `github-actions[bot]` counts as a harness identity, and what follows from that.
 - **The self-improve permissions test follows every pull request read**: it now walks the calls of each
   self-improve command across the harness modules it calls into (and the detectors), and reads the
   `bin/si-*.sh` scripts a job runs, so a job that reads `/pulls` with its job token without
   `pull-requests: read` fails the test. Every job holds the permission today.
-- **HX-BOTPR refuses an agent YAML change it cannot read strictly** (review 11 SEC11-1): a
-  self-referencing anchor (`_n: &x {self: *x}`) made the strict reader fail with an error other than
-  "written twice", and the YAML guard then reported no problem, so one added line could write a key
-  twice (turn the advisory watch's KEV feed off, make a component look not internet-facing). Any
+- **HX-BOTPR refuses an agent YAML change it cannot read strictly** (review 11 SEC11-1): when the strict
+  reader failed with an error other than "written twice", the YAML guard reported no problem, so the
+  rule against a key written twice did not hold for that file. Any
   YAML error in an agent-changed file (not a test file) is now a `check_weakened` problem, and an
   add-only change to a base the strict reader cannot read is refused. The advisory watch's config and
   manifest loaders, `fix-hints.yml`, `checks.yml`, `agent-added.yml`, `agent-actions.yml`, the code
@@ -369,22 +403,21 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   stops the advisory watch with a configuration error (before, the last copy silently won); remove the
   repeated key. An agent change to a YAML file that the safe YAML reader cannot read (a custom tag
   such as `!Ref`, a template with `{{ }}` that is not YAML) is refused. A changed Python file the guard
-  cannot parse is `unreadable` (before: compared as empty, so it passed the repeated-definition rule).
-- **A plain text file that starts like a binary is scanned for secrets** (review 11 SEC11-2): Gitleaks
-  dir mode skips a file whose first bytes look like a binary signature (`MZ`, `%PDF`, `%!PS`, `PK`,
-  `BZh`, `CWS`, `FWS`, `{\rtf`, a control byte, `ustar` at byte 257), so a secret in an `.env` whose
-  first line is `MZ_BUILD=1` was not found in the tree. scan-prep now writes such a file to the
+  cannot parse is `unreadable` (before, the repeated-definition rule did not judge it).
+- **Text files that dir mode skipped by their content are scanned for secrets** (review 11 SEC11-2):
+  Gitleaks dir mode skips some files by their first bytes, so a secret in such a text file was not found
+  in the tree. scan-prep now writes such a file to the
   encoded folder too (with the 64 KiB blank first line); a secret both scans find counts once. The
   README says which scan covers what: git mode finds a text secret when a commit adds it, dir mode
   and the copies one already in the tree.
-- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so UTF-16 text padded with CJK or control characters, or with NULs on both byte positions, in a `.pem`, `.log`, `.tt` or unnamed file, and a binary file added then deleted in the pull request, no longer pass PR-04. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes hold a binary signature (`MZ` at the start, `ustar` at byte 257, up to byte 32769), and a copy of a file whose name dir mode skips gets a name it reads; a file-name finding (a `.pfx`) counts once across the scans and copies.
+- **A binary with NUL bytes is scanned without them** (recheck of review 10 FR10-1): scan-prep writes a copy without its NUL bytes of every tree file and range blob left as binary, as the pre-commit hook does, so text that the encoding check did not recognise as text, and a binary file added then deleted in the pull request, are scanned by PR-04 too. Real binaries give no finding. Over 16 MiB only the printable runs are scanned; a binary whose printable text alone is over 16 MiB is ERROR. Copies in the encoded folder start with a blank line of 64 KiB, so Gitleaks no longer skips a copy whose own bytes look like a binary signature, and a copy of a file whose name dir mode skips gets a name it reads; a file-name finding (a `.pfx`) counts once across the scans and copies.
 - **The harness repo's comment job no longer runs pull request code** (SEC10-5): it holds
   `pull-requests: write`, so in the harness repo it now runs the harness of the pull request's base
   commit (copied to `$RUNNER_TEMP`), never the pull request's tree or the image the gate built from
   it, and posts nothing for a pull request into a branch other than the default branch. Every other
   job a harness repo pull request reaches with a write token was checked: none runs harness code
-  from the pull request (the gate's image build runs only the agent-locked image check, without the
-  token).
+  from the pull request (the gate's image build runs only the agent-locked image check; in beta.5 it
+  still ran in the step that holds the packages token, and beta.6 moves it to a step without it).
 - **Requirements files say versions, not sources** (SEC10-6): an agent change to a pip requirements
   file may hold only `name==version` and `--hash=sha256:` lines (no index, find-links, trusted host,
   include, editable, URL or path line); an unchanged version keeps its hashes; only `new-gate` and
@@ -408,9 +441,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   by the settings loader (`policy.load_yaml`, which reads the settings folder) and by the release
   config reader (`harness/config/release.yml`); a second `<<:` merge key in one mapping counts too; add-only changes (`new-gate`, `repo-config`) are
   judged on the parsed YAML. `harness/config/release.yml` and every `estate.yml` are agent-locked.
-- **A file saved as UTF-16 or UTF-32 is scanned** (review 10 FR10-1): Gitleaks (PR-04) and Semgrep
-  (PR-02, PR-02-HX, PR-05) read bytes, so a secret or an injection sink in such a file passed as clean,
-  and git mode read the blob as binary. A new step, `python -m harnesslib scan-prep`, runs first in the
+- **Files in other text encodings are scanned** (review 10 FR10-1): Gitleaks (PR-04) and Semgrep
+  (PR-02, PR-02-HX, PR-05) read bytes, so some text files were not scanned as text. A new step, `python -m harnesslib scan-prep`, runs first in the
   gate's secrets and Semgrep jobs, the Full security scan and `validate/run-local.sh`: it rewrites
   every UTF-16 or UTF-32 file as UTF-8 in the scanner's throwaway checkout, and writes a UTF-8 copy of
   every such blob the commits in the range add or change, which Gitleaks scans in a third run
@@ -418,34 +450,33 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   file when a text or source file the pull request changes holds NUL bytes and is no text encoding
   (`file_not_scannable`: save it as UTF-8). The local pre-commit hook also scans staged files git
   shows as binary, with their NUL bytes removed.
-- **No `.gitattributes` hides content from the scans** (FR10-2): a nested `.gitattributes` with
-  `-diff` or `binary` gave Gitleaks git mode no patch to read, and `working-tree-encoding` made the
-  checkout write a UTF-8 file as UTF-16. scan-prep writes `.git/info/attributes` with every content
+- **No `.gitattributes` hides content from the scans** (FR10-2): content attributes in a committed
+  `.gitattributes` could keep a file's content from Gitleaks git mode or change the bytes the checkout
+  wrote. scan-prep writes `.git/info/attributes` with every content
   attribute unset (git reads it before any committed `.gitattributes`) and writes those files again,
-  the way the job already removes `.gitleaksignore`. Files marked `-diff` or `binary` are now read by
-  git mode. The Full security scan now also removes `.gitleaksignore` files before it scans.
+  the way the job already removes `.gitleaksignore`. Git mode now reads every file whatever its
+  attributes say. The Full security scan now also removes `.gitleaksignore` files before it scans.
 - **Every `.gitattributes`, at any depth, is agent-locked** (FR10-2, FR10-6): `**/.gitattributes`
   and `**/.git/**` in the agent-locked list, the agent hook and the Claude Code deny rules;
   `repo-baseline verify` probes a nested one in CODEOWNERS. The coverage inventory reads only the root
   `.gitattributes` (a nested `linguist-generated` never shrank it; a test now holds that).
 - **scan-prep reads what the review of the first version found it missed** (review of #307): a UTF-16
-  or UTF-32 file with a byte order mark is read whatever its name, with bad sequences replaced (a
-  `.tt`, `.cake` or extensionless file with an odd trailing byte or a lone surrogate passed); BOM-less
-  UTF-16 or UTF-32 is found by where its NULs sit, with letters that are not ASCII, in a text or
-  source file, and in any other file when most of its letters are ASCII (a PDF that reads as CJK
-  stays binary); a
-  history blob is checked for NUL bytes as a whole, not in its first 8000 bytes only; a file a merge
-  commit itself adds is in the range, and since Gitleaks git mode reads no patch for a merge commit,
-  a plain text file only a merge commit has (an evil merge) is scanned from a copy; a file whose name is not a text or source extension keeps its
-  bytes in the checkout (PR-04-KEYS reads them) and is scanned through its UTF-8 copy.
+  or UTF-32 file with a byte order mark is read whatever its name, with bad sequences replaced (some
+  such files were not read before); BOM-less UTF-16 or UTF-32 is found by where its NULs sit, with
+  letters that are not ASCII, in a text or source file, and in any other file when most of its letters
+  are ASCII (a PDF that reads as CJK stays binary); a history blob is checked for NUL bytes as a whole;
+  a file a merge commit itself adds is in the range, and since Gitleaks git mode reads no patch for a
+  merge commit, a plain text file that only a merge commit adds is scanned from a copy; a file whose
+  name is not a text or source extension keeps its bytes in the checkout (PR-04-KEYS reads them) and is
+  scanned through its UTF-8 copy.
 - **A file name cannot write a workflow command into the log** (review of #307): scan-prep and the
   Full security scan print file names with line breaks and `%` escaped.
 - **The pre-commit hook reads file names exactly** (`git diff -z`), so a staged file whose name has a
   quote, a tab or a backslash is scanned too, and its message says when the secret is in a file git
   shows as binary.
 - **The `file_not_scannable` message and fix hint** say to give a binary file a name that is not a
-  text or source extension, not only to save it as UTF-8. The README notes the one encoding scan-prep
-  cannot detect (EBCDIC and other code pages without ASCII letters).
+  text or source extension, not only to save it as UTF-8. The README notes a known limit of scan-prep's
+  encoding detection.
 - **Two Issues panels failed to parse** on the Harness health dashboard: "Issues that need a person, and
   why" and "Open harness issues (oldest first)" read the column `title`, a Kusto reserved word. The
   column is now `issue_title`, and the offline dashboard check (`build_dashboard.lint`, run on every panel
@@ -480,11 +511,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `test_versions.py` compared the files with a fixed job count, which made a repo-config fix such as
   a new Dependabot entry impossible for an agent. They now check that `dependabot.yml` and `updates.yml` agree.
 - **No file is skipped by the secret scan for its name** (review of #316). `[extend] useDefault = true`
-  brought Gitleaks' default path allowlist (24 patterns) into every PR-04 scan: a plain secret passed in
-  `a.svg`, `a.pdf`, `a.bin`, `a.exe`, `a.docx`, fonts, `src/node_modules/appsettings.json`,
-  `wwwroot/js/bootstrapper.js`, `package-lock.json`, `yarn.lock`, any path holding `gitleaks.toml` and
-  more (19 of 21 names tried), and the NUL-free copies of png, font, pdf and exe files were written, then
-  skipped. The harness config now extends `PR-04-gitleaks/default/gitleaks.toml`, a vendored copy of
+  brought Gitleaks' default path allowlist into every PR-04 scan, so secrets in the files it lists were
+  not reported, and the NUL-free copies of such files were written, then skipped. The harness config now
+  extends `PR-04-gitleaks/default/gitleaks.toml`, a vendored copy of
   Gitleaks v8.30.1's default config (source and sha256 in its header, a test rebuilds the upstream bytes)
   whose path allowlist keeps only `.git`, in the gate's git, dir and encoded scans, the Full security
   scan, the self-improvement secret-alert match, `run-local.sh` and the local hook. False positives
@@ -497,10 +526,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `package.json` or `package-lock.json`). Both config files are agent-locked; HX-BOTPR also flags a
   changed or removed `extend.path` and a Gitleaks rule changed under the same id.
 - **A label change never moves a stopped task on** (FR12-4; SELF-IMPROVEMENT.md "Re-planning" and
-  section 7): someone with Triage access could take `harness-needs-human` off, put `harness-working` on and
-  reopen the draft task pull request; the judge then read the task as working from its labels and took it
-  through the AI review (spend past the limit) to ready, done and reviewers requested, although the stop
-  in effect was a limit or `record_edited`. A task's state now comes from the harness's records: a stop in
+  section 7): the judge read a task's state from its labels, so a label change could take a stopped task
+  (a limit or `record_edited` stop included) on through the AI review, past the spend limit, to ready
+  and done. A task's state now comes from the harness's records: a stop in
   effect is needs-human whatever the labels say, and work is going on when the newest start, resume, stop
   or re-plan record is a start or resume. Every step that moves a task on (the judge, apply-review,
   marking ready, done, the push, the code role, the cloud-agent hand-off and its run approval) first asks
@@ -516,14 +544,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   stops a working or done task with the new reason `pr_closed`, so a go-ahead or `/replan` starts it again
   (before, it held its slot with no way forward). `si-approve-runs` gets `issues: read` for the stop
   check's reads in a private repo. The Harness health dashboard knows both new reasons.
-- **A start comment deleted after a stranded-run recovery is found** (FR12-5): the recovery writes a stop
-  and a resume while `harness-working` stays on, so the label timeline showed one record more than its
-  labels and deleting the start comment went unseen; the next decide wrote a fresh start and every limit
-  counted from zero. A resume, attempt, review, ready, confirm or done record with no start before it now
+- **A start comment deleted after a stranded-run recovery is found** (FR12-5): after a recovery the label
+  timeline check did not notice a deleted start record, and the next decide then wrote a fresh start, so
+  every limit counted from zero. A resume, attempt, review, ready, confirm or done record with no start
+  before it now
   stops the task as `record_missing`, and the counts stay.
 - **One reply a day to a refused `/replan`, however busy the issue** (FR12-10): the check read only the
-  first 100 comments of the last day, so after 100 other comments the harness answered the same person
-  again. It now reads every page (up to 3,000 comments a day; more than that, it stays quiet).
+  first page of the last day's comments, so on a busy issue the same person could get more than one
+  reply. It now reads every page (up to 3,000 comments a day; more than that, it stays quiet).
 - **Advisory watch: no false critical KEV page for .NET Framework**: the `dotnet-runtime` KEV pattern
   matched a .NET Framework entry that lists other products (CVE-2020-1147 paged as critical on a
   reseed). A KEV product pattern is now tried on each product the entry lists, so a stack manifest copied
@@ -579,13 +607,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   ERROR.
 - **`install-callers` now writes the release template's `verdict` job** in every gate caller (it gained
   `shell: bash` in beta.5). A pin-only bump (Dependabot) keeps the old job, so WF-01 and the pin check
-  fail it. Their message now names the fix: run `install-callers --version X --apply` on the bump's
-  branch and push, before it merges (review r13 C1, upgrade step 13).
+  fail it. Their message now names the fix: run `install-callers --version X --apply` and push, before
+  the bump merges (review r13 C1, upgrade step 13; beta.6 changes this hint to a person's own pull
+  request, never a push onto Dependabot's branch).
 - **Shell code no longer pipes a list into `grep -q` under `pipefail`**, which could report a present
   item as missing (exit 141). This affected `setup.sh github-alerts` ("rules missing after the
   deployment"), `status`, `core-reader` and the VPN country check (review r13 I1).
-- **`req-check.sh` refuses every file that is not plain ASCII**, and a file it cannot read. Before, a
-  file with many non-ASCII bytes passed, for the same `pipefail` reason (review r13 I1).
+- **`req-check.sh` refuses every file that is not plain ASCII**, and a file it cannot read. Before, the
+  same `pipefail` problem could let such a file pass (review r13 I1).
 - **`agents-md --check` gives its fix command with `HARNESS_REPO_ROOT`** (review r13 M4).
 - **`setup.sh --help` lists `self-improve identity`** (review r13 M5).
 - **`build_dashboard.py --check` is a read-only staleness check** (exit 1 on drift); before, it rewrote
@@ -595,8 +624,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **The hidden-character set is part of the core.** Without the add-on, self-improvement refuses to
   send any text to a model, so the injection stop never fails open.
 - **The default AI provider for self-improvement is now `claude-subscription`** (was `copilot`, which
-  beta.5 refuses for the AI roles). An explicit `provider: copilot` still works for engine
-  `cloud-agent`, which still needs it.
+  beta.5 refuses for the AI roles). Engine `cloud-agent` still needs Copilot for the code role only:
+  `roles.code.provider: copilot`, with the top-level `provider` left out or set to another provider. A
+  top-level `provider: copilot` is refused, because the text roles take it.
 - **The harness's requirements files are locked**: `harness/requirements.txt` and
   `harness/requirements-dev.txt` are Integrity lock paths, agent-locked and in the generated CODEOWNERS
   block. The Integrity lock, light, sentinel and pin check installs take hash-pinned wheels only
@@ -630,8 +660,8 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   someone else with write access. A
   product repo adds the caller `pin-check.yml` (`install-callers` does) and makes its check required
   (upgrade step 15). In a public repo GitHub blocks `pull_request_target` by default: allow it for
-  `pin-check.yml` only (Settings > Actions > Policies), or the required check never starts and no pull
-  request can merge.
+  `pin-check.yml` only (Settings > Actions > Policies) before that step (upgrade step 14), or the
+  required check never starts and no pull request can merge.
 - **`estate.yml` `github_alerts`: `code_scanning` and `secret_scanning` are refused** (FIX10-5). Neither
   key was ever read: EST-07 reads code scanning alerts when `HARNESS_CODE_SECURITY` is true and secret
   scanning alerts when `HARNESS_SECRET_PROTECTION` is true. Delete both lines from `.harness/estate.yml`
@@ -641,16 +671,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   ERROR `scan_prep_missing`, and a text or source file that holds NUL bytes but is no text encoding
   is ERROR `file_not_scannable` (in the pull request's own commits; anywhere on a push to the default
   branch and in the Full security scan). The reusable workflows run the step; nothing to change in a
-  caller. Files marked `-diff` or `binary` in any `.gitattributes` are now read by Gitleaks git mode,
-  so a secret they hid now fails PR-04.
+  caller. Gitleaks git mode now reads files whatever their `.gitattributes` say, so an old secret it
+  did not see before now fails PR-04.
 - **A settings file with a key written twice no longer loads** (SEC10-4): the settings loader now
   refuses a repeated key in one mapping (before, the last copy silently won). The check that reads
   the file reports ERROR until the repeated key is removed.
-- **PR-04 reads every file name** (review of #316): images, fonts, office files, `.bin`, `.exe`, lock
-  files, library-style `.js` names and any committed `node_modules`, `bower_components` or vendor
-  folder are scanned now, in the tree on every pull request, not only in its commits. A secret there
-  now fails PR-04; a third-party file in a committed `node_modules` can give a finding of its own (two
-  seen in 503 packages: key pins in a `.d.ts` comment, a key fingerprint in a README).
+- **PR-04 reads every file name** (review of #316): the files Gitleaks' default path allowlist skipped,
+  committed dependency folders included, are scanned now, in the tree on every pull request, not only
+  in its commits. A secret there now fails PR-04, and a third-party file in a committed dependency
+  folder can give a finding of its own (upgrade step 10).
 - **The local hook needs Gitleaks 8.25 or later** (was 8.19): its rules use `[[allowlists]]` and the
   vendored default rules ask for 8.25. An older Gitleaks prints the loud "not checked" warning and lets
   the commit through, as before for a version the hook cannot drive.
@@ -660,8 +689,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   policy `never`). A plan a person wrote is still retried as it is.
 - **The Copilot CLI provider is refused for the AI roles**: it needs `api.github.com`, which the agent
   container never reaches. Use `claude`, `claude-subscription` (the new central default) or `foundry` (upgrade
-  step 12). The Copilot cloud agent engine is not affected by this, but it still needs `provider:
-  copilot`: a repo that used it on the old default sets that now.
+  step 12). The Copilot cloud agent engine is not the Copilot CLI, but it still needs Copilot for the
+  code role: a repo that uses it sets `roles.code.provider: copilot` and keeps the top-level `provider`
+  off Copilot (the text roles take the top-level provider).
 - **Self-improvement code tasks cannot add packages without a mirror**: a code task that adds a NuGet or
   npm package fails to restore unless a person lists a package mirror. An AI patch that changes
   `.gitattributes` or `.gitmodules` is refused; a person makes that change.
@@ -671,7 +701,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   `repo-baseline code-owners`; `--rebuild` starts again from the template on purpose.
 - **Hidden characters in code block from the bump on**: with the Integrity add-on, a zero-width or
   direction character that a pull request adds to code or an agent-read file, outside RTL text or
-  emoji, fails INT-UNICODE (upgrade step 17).
+  emoji, fails INT-UNICODE (upgrade step 14).
 - **Self-improvement tasks cannot add plant rows or plant scripts**: `harness/validate/plants/**` is
   agent-locked and under the Integrity lock. A person adds the plant row for an agent's new check.
 - **Dependabot pull requests that touch `.github/workflows/` are no longer auto-merged**: a person
@@ -766,15 +796,14 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    then `t=$(mktemp -d); ~/.venvs/harness/bin/python -m harnesslib scan-prep --dir ../../../APP --scope-all
    --copies-out "$t/copies" --attributes-out "$t/attrs" --manifest "$t/prep.json"` (it changes nothing in
    APP; no output means nothing to do). A line "is utf-16-le: scanned as UTF-8" (or another UTF-16 or UTF-32 form) names a file that
-   PR-04 now reads on every pull request, whether the pull request touches it or not (an SSMS script, a
-   PowerShell `>` output): an old secret in it blocks every pull request from the bump on, and secrets
+   PR-04 now reads on every pull request, whether the pull request touches it or not: an old secret in it blocks every pull request from the bump on, and secrets
    have no exception route. Look in each one for a password, key or connection string; rotate and remove
    it, or save the file as UTF-8. A line "file not scannable" names a file with a text or source name
    that holds NUL bytes and no text: the bump pull request can be green, but the first push run on the
    default branch is ERROR for PR-02, PR-02-HX and PR-05 until it is fixed (step 4). A line "was skipped by the Gitleaks dir scan before 4.0.0-beta.5" names
-   a file PR-04 reads for the first time: a text file whose name the dir scan skipped
-   (`Directory.Build.targets`, `App.Browser.cs`, text saved as `.gz` or `.zip`), a text file that starts like a
-   binary (`MZ_BUILD=1`), or an archive whose stored (uncompressed) `.tar` or `.zip` members are now read.
+   a file PR-04 reads for the first time: a text file whose name the dir scan skipped (some ordinary .NET
+   file names among them), a text file that starts like a binary, or an archive whose stored
+   (uncompressed) `.tar` or `.zip` members are now read.
    An old secret in one blocks the first pull request after the bump: check it the same way.
 2. Delete `code_scanning: auto` and `secret_scanning: auto` under `github_alerts` in
    `.harness/estate.yml` (beta.4 never read them, so deleting them first changes nothing). From beta.5
@@ -800,7 +829,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 7. Redeploy the harness's Azure part from a clone of the release: `setup.sh plan upgrade`, then
    `setup.sh upgrade`. It redeploys the harness alert rules (`github-alerts`, revision 3 to 4: every
    event rule is now stateful, so one row pages once), `notify` (revision 3 to 4) and the GitHub
-   dashboards (revision 8 to 11: it fixes the two Issues tables that list titles, which keep failing
+   dashboards (revision 8 to 12: it fixes the two Issues tables that list titles, which keep failing
    without it, and adds the new check names to the check names table). `setup.sh github-dashboards` alone is
    no longer enough. An estate still on the 3.x core (`HARNESS_AZURE_SCHEMA` 3) runs `setup.sh core`
    first, or `setup.sh upgrade`, which redeploys core because its revision rose. `setup.sh upgrade`
@@ -809,10 +838,11 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    with `setup.sh estate-alerts --rule NAME[,NAME]` (revision 4 to 5; a bare `setup.sh estate-alerts` is
    refused and lists the names; `--rule` replaces that rule, a portal edit to it included), and run
    `setup.sh estate-vpn` again where the VPN kit is installed (revision 5 to 6). Until then those rules
-   can page twice for one row. The Azure and Entra dashboard needs nothing: `setup.sh status` shows its
-   revision as 5, "this release 6", but the shipped copy only gained the HX-SHELLCHECK name, which no
-   product repo's rows use, and `setup.sh estate-dashboard --replace` would throw away the team's own
-   edits to it.
+   can page twice for one row. The Azure and Entra dashboard can stay as it is: `setup.sh status` shows
+   its revision as 5, "this release 7", but the shipped copy only gained two check names, HX-SHELLCHECK
+   (harness repo only) and PR-07-DOCKER. Without the redeploy a PR-07-DOCKER row shows its check id in
+   place of its title, nothing more, and `setup.sh estate-dashboard --replace` would throw away the
+   team's own edits to it.
 8. Every plan written before this release counts as made for another harness version, so the next
    go-ahead on a task that has not finished makes its plan again. For a task the detector opened
    before this release, run the workflow once by hand (`task: scan`) before that go-ahead: the scan
@@ -834,12 +864,15 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    whose name and description are matched as free text. Safe on beta.4.
 12. With self-improvement on, check the provider before the bump. The central default is now
    `claude-subscription` (it was `copilot`).
-   - A role with `provider: copilot` in `.harness/self-improve.yml`: set `provider: claude-subscription`,
-     `claude` or `foundry`. From beta.5 the AI roles run in a container that never reaches GitHub, and
+   - A role with `provider: copilot` in `.harness/self-improve.yml` (other than the code role of the
+     cloud agent engine, next bullet): set `provider: claude-subscription`, `claude` or `foundry`. From beta.5 the AI roles run in a container that never reaches GitHub, and
      the Copilot CLI needs `api.github.com`, so the switch stops with exit 3 on `copilot`.
    - The Copilot cloud agent engine (`code_engine: cloud-agent`) is not the Copilot CLI and still needs
-     `provider: copilot`. A repo that used it with no `provider` of its own (the old default) must now
-     set `provider: copilot`. It also needs two code owners (step 14).
+     Copilot, for the code role only: set `roles.code.provider: copilot`, and leave the top-level
+     `provider` out (`claude-subscription`) or set it to `claude` or `foundry`. The text roles take the
+     top-level provider, so a top-level `provider: copilot` stops the switch with exit 3, and with no
+     Copilot provider for the code role the settings do not load. This holds also for a repo that used
+     the engine with no `provider` of its own (the old default). It also needs two code owners (step 15).
    - No `provider` and engine `runner`: the AI roles now use `claude-subscription`; set up its
      credential (SELF-IMPROVEMENT.md) or name another provider.
    Safe on beta.4.
@@ -852,17 +885,30 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    part included: run `install-callers` again, never edit them). `install-callers --apply` also writes
    the release's `verdict` job (it gained `shell: bash`); do not edit it. A Dependabot pin bump from
    beta.4 moves only the pin, so it fails WF-01 (`verdict differs from the template job`) and the pin
-   check until a person runs `install-callers --version 4.0.0-beta.5 --apply` on the bump pull
-   request's branch and pushes; only then merge it. A gate caller with a workflow-level `env` or
+   check. Never push onto the Dependabot branch: a person makes a new branch from the default branch,
+   runs `install-callers --version 4.0.0-beta.5 --apply` there, opens their own pull request and closes
+   the Dependabot one. A gate caller with a workflow-level `env` or
    `defaults` fails WF-01 and the pin check: take them out. The gate job must keep the id `harness`:
    `install-callers` refuses another id and says what to rename.
    Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
    it from beta.5 on): `gh label create harness-pin-rollback --repo OWNER/APP --color b60205`. Do not run
-   `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 14's
-   ruleset change before the code owners are recorded. From the bump until step 14's plan is applied,
-   the nightly GH-BASELINE FAILs `code_owners.recorded` and `codeowners.integrity_block`, so do step 14
-   right after this pull request merges.
-14. Code owners. Needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
+   `repo-baseline plan --apply` for it yet: on a beta.4 `baseline.toml` it would also apply step 15's
+   ruleset change before the code owners are recorded. From the bump until step 15's plan is applied,
+   the nightly GH-BASELINE FAILs `code_owners.recorded` and `codeowners.integrity_block`, so do steps 14
+   and 15 right after this pull request merges.
+14. Before the first `repo-baseline plan --apply` after the bump (step 15). That apply makes the pin
+   check required at once, and with the Integrity add-on the Integrity verdict too, so these come first:
+   - In a public repo, allow `pull_request_target` for `pin-check.yml` only (Settings > Actions >
+     Policies), as for `self-improve-pr.yml`. GitHub blocks it by default, and a required pin check that
+     never starts holds every pull request.
+   - With the Integrity add-on: from `harness/lib` of a harness clone at the new tag, run
+     `~/.venvs/harness/bin/python -m harnesslib.integrity unicode-report --tree ../../../APP` (read only;
+     it lists what INT-UNICODE would flag in the whole tree). Fix each line it lists as blocking (no label
+     accepts INT-UNICODE; a line you cannot fix, such as one in a vendored library, needs the break glass
+     of INTEGRITY.md, so plan it first): from the bump on, a zero-width or direction character that a
+     pull request adds to code outside RTL text or emoji blocks.
+15. Code owners and the required checks, after the pull request of step 13 is merged and step 14 is
+   done. Code owners are needed when `.harness/baseline.toml` has no `[code_owners]` table, or GH-BASELINE
    fails `code_owners.recorded` or `codeowners.integrity_block`. In APP, the product repo's clone on a
    new branch, with `RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline`
    (the harness clone at the new tag), run `python3.12 $RB code-owners --owners LOGIN[,LOGIN] --repo
@@ -870,39 +916,28 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    an agent. With one owner, `--fallback` is `owner_bypass_review_ruleset` (the default: that owner may
    bypass the review through a pull request, and GH-BASELINE lists each use) or a second reviewer's
    login. It adds only `[code_owners]` to `baseline.toml` and a generated block at the end of
-   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request. Then, in APP on the default branch, run
+   `.github/CODEOWNERS`; every other line stays. Merge that change by a person's pull request. Then, also
+   when no code owners change was needed, in APP on the default branch, run
    `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve` (a dry run that
    reads the repo) and apply the printed ruleset changes with the same command, `--apply` in place of
    `--resolve`: the approvals, code-owner review and
    last-push approval move from `baseline-default-branch` into the new `baseline-code-owner-review`.
    With one owner and the bypass fallback the plan lists that move as weaker, and `plan --apply` needs
-   `--allow-weaker`. `repo-baseline init` no longer rebuilds an existing `baseline.toml`; `--rebuild`
-   starts again from the template.
-15. After the pull request of step 13 is merged and step 14 is done, make the pin check required: run
-   the `plan` of step 14 again, then with `--apply`. It adds "Harness pin check / Pin not older than the base" on its own once the
-   default branch's `pin-check.yml` calls the harness pin check; do not list it in
-   `.harness/baseline.toml`. Not before: until that file is there the check never reports, and a
-   required check would hold every pull request. A ruleset that already requires the short name
-   "Pin not older than the base" never gets it reported: replace it with the full name. In a public repo first allow
-   `pull_request_target` for `pin-check.yml` only (Settings > Actions > Policies), as for
-   `self-improve-pr.yml`. A private harness repo: the caller passes `HARNESS_RELEASE_TOKEN` as the gate
-   caller does.
+   `--allow-weaker`. The same apply adds "Harness pin check / Pin not older than the base" and, with
+   the Integrity add-on, "Integrity verdict (base checked)" to the required checks of
+   `baseline-default-branch`, each only once the default branch's caller has it (`pin-check.yml`, the
+   `integrity-verdict` job of `pr-gate.yml`): a required check that never reports would hold every pull
+   request. If one was not there yet, run the plan and the apply again once it is. Do not list either
+   check in `.harness/baseline.toml`. A ruleset that already requires the short name "Pin not older
+   than the base" never gets it reported: replace it with the full name. A private harness repo: the
+   pin check caller passes `HARNESS_RELEASE_TOKEN` as the gate caller does. `repo-baseline init` no
+   longer rebuilds an existing `baseline.toml`; `--rebuild` starts again from the template.
 16. By hand, with self-improvement on: open the self-improvement App's settings and remove the
    Workflows and Administration permissions if it has them. Then run `harness/azure/setup.sh
    self-improve identity` (read only; for an App on a personal account, first set
    `HARNESS_SI_APP_KEY_FILE` to your local copy of the App's key). It fails when the App has either permission, is a code owner or is a ruleset bypass actor, and when a
    `copilot*` login is a code owner.
-17. With the Integrity add-on, before you make the Integrity verdict required: from `harness/lib` of a
-   harness clone at the new tag, run `~/.venvs/harness/bin/python -m harnesslib.integrity unicode-report
-   --tree ../../../APP` (read only; it lists what INT-UNICODE would flag in the whole tree). Fix each
-   line it lists as blocking (no label accepts INT-UNICODE; a line you cannot fix, such as one in a
-   vendored library, needs the break glass of INTEGRITY.md, so plan it first): from the bump on, a zero-width or direction character that a
-   pull request adds to code outside RTL text or emoji blocks.
-18. With the Integrity add-on, after the pull request of step 13 is merged and step 14 is done: run the
-   `plan` of step 14 again, then with `--apply`. It adds "Integrity verdict (base checked)" to the required checks of `baseline-default-branch` once
-   the caller with the `integrity-verdict` job is on the default branch, and only then: a required check
-   that never reports would hold every pull request. Without the add-on there is nothing to do.
-19. With `HARNESS_CODE_SECURITY` set to `true` and JavaScript or TypeScript in the repo (an ASP.NET Zero
+17. With `HARNESS_CODE_SECURITY` set to `true` and JavaScript or TypeScript in the repo (an ASP.NET Zero
    MVC app has many files under `wwwroot`): from the bump on, CodeQL analyses them too, under the
    category `harness-codeql/javascript-typescript`. Expect a first backlog in the Security tab. EST-07
    holds those alerts until 2027-02-22 and then counts them with the normal deadlines, so a repo that
@@ -910,7 +945,7 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    the code scanning rule. Alerts of a repo's own `/language:javascript-typescript` analysis keep their
    normal deadlines. An old `/language:javascript-typescript` analysis that no longer uploads shows as
    stale in the Security tab and can be deleted there.
-20. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
+18. Optional, self-improvement: `HARNESS_AGENT_RUNNER` (repo variable) pins the runner of the AI jobs:
    `ubuntu-latest` (the default, nothing to set) or `ubuntu-26.04`. A code task that adds a NuGet or npm
    package fails to restore unless a person lists a package mirror under `egress.package_mirrors` in
    `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
