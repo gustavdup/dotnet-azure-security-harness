@@ -371,6 +371,10 @@ For each changed file in that list:
 | person | WARN: code-owner review applies | PASS, with a notice |
 | Dependabot | FAIL: Dependabot never changes settings (any change to these files) | FAIL |
 
+A person's loosened rollout mode is a WARN here, and since 4.0.0-beta.6 the gate itself does not let
+it count for the same pull request: "Final verdict" decides each failing check with the base mode too,
+unless the pull request changes only `rollout.yml` ([README, rollout dates](../README.md#rollout-dates)).
+
 Two weakening rules are new in beta.5:
 - `ruleset_floor_lowered` (`baseline.toml`) compares the parsed values, never the line text. It fires on any of these:
   - a value the base sets is gone. A removed or commented-out line, or a removed table, falls back to repo-baseline's default;

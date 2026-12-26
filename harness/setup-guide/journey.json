@@ -102,7 +102,7 @@
    "title": "Copy the callers and settings into the product repo",
    "who": "any developer, reviewed by the dev lead",
    "time": "45 minutes",
-   "why": "Eight short caller workflows run the harness (the last two, self-improve.yml and self-improve-pr.yml, stay skipped until self-improvement is switched on); the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
+   "why": "Seven short caller workflows run the harness (the two self-improvement callers come later, only if the team switches self-improvement on, 1.13); the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
    "needs": [
     "1.1 done",
     "A clone of the product repo on a new branch"
@@ -114,7 +114,7 @@
     },
     {
      "label": "Copy the caller workflows and pin them with install-callers (dry run first; the harness owner/repo comes from the release or the clone's origin remote)",
-     "cmd": "cd APP\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --self-improve --apply\ncd .. && T=dotnet-azure-security-harness/harness/templates"
+     "cmd": "cd APP\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir .\npython3.12 ../dotnet-azure-security-harness/harness/bin/install-callers --repo-dir . --apply\ncd .. && T=dotnet-azure-security-harness/harness/templates"
     },
     {
      "label": "Copy the settings folder and the Dependabot file",
@@ -127,7 +127,7 @@
      "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
     }
    ],
-   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml, self-improve.yml and self-improve-pr.yml, each pinned to the SHA with # v4.0.0-beta.5; pr-gate.yml grants issues: read and repo-nightly.yml issues: write.",
+   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml, full-scan.yml and pin-check.yml, each pinned to the SHA with # v4.0.0-beta.5 (no self-improve.yml or self-improve-pr.yml: they come with 1.13); pr-gate.yml has the integrity and integrity-verdict jobs (Integrity add-on), grants issues: read, and repo-nightly.yml grants issues: write.",
    "if_fails": "Default branch not `main`: `repo-baseline init` (1.3) rewrites the callers' `branches:` lines, or see the table in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). No infra folder: `infra_dir: none`. No unit test project: PR-06 shows NOT_CONFIGURED.",
    "see": [
     "#setup-11-copy-the-callers-and-settings-in",
@@ -141,7 +141,7 @@
    "title": "Owners, reviewers, gate branches and the local hook (repo-baseline init)",
    "who": "repo admin",
    "time": "20 minutes",
-   "why": "repo-baseline writes who owns what (CODEOWNERS, owners.yml), the review rules, which branches get the full gate, and the local secret hook, then plans every repo setting the gate needs.",
+   "why": "repo-baseline writes who owns what (CODEOWNERS, owners.yml, the code owners of the integrity and settings paths), the review rules, which branches get the full gate, and the local secret hook, then plans every repo setting the gate needs.",
    "needs": [
     "1.2 done",
     "gh signed in as a repo admin, run from the app checkout"
@@ -159,7 +159,7 @@
      "text": "Commit the files init wrote (.harness/baseline.toml, owners.yml, the CODEOWNERS block, .githooks/, the Directory.Build.targets import). Do not apply yet: the apply comes after the setup pull request merges (1.8)."
     }
    ],
-   "success": "The plan lists the default branch ruleset with \"Final verdict\" required, Dependabot alerts and security updates, Actions permissions, the dev, prod and harness-main environments, and HARNESS_GATE_BRANCHES.",
+   "success": "init asked for the code owners (GitHub user logins, at least one; with one, a fallback). The plan lists two default branch rulesets, baseline-default-branch with \"Final verdict\" required and baseline-code-owner-review with the approvals and code owner review, and a note that \"Harness pin check / Pin not older than the base\" and, with the Integrity add-on, \"Integrity verdict (base checked)\" are not added yet (they come with the apply in 1.8); then Dependabot alerts and security updates, Actions permissions, the dev, prod and harness-main environments, and HARNESS_GATE_BRANCHES.",
    "if_fails": "init warns that one person is both code owners: fine for a test repo only. A user or team without write access is refused: give it write access first.",
    "see": [
     "#setup-13-repo-settings-with-repo-baseline",
@@ -285,14 +285,17 @@
   {
    "id": "gh-rules",
    "number": "1.8",
-   "title": "Apply the repo rules: \"Final verdict\" becomes required",
+   "title": "Apply the repo rules: the required checks",
    "who": "repo admin",
    "time": "10 minutes",
-   "why": "From now on nothing merges into the default branch without a passing \"Final verdict\" from GitHub Actions. Applied before the merge, the setup pull request could not merge.",
+   "why": "From now on nothing merges into the default branch without a passing \"Final verdict\", \"Harness pin check / Pin not older than the base\" and, with the Integrity add-on, \"Integrity verdict (base checked)\" from GitHub Actions. Applied before the merge, the setup pull request could not merge: the last two are added only once pin-check.yml and the integrity-verdict job are on the default branch.",
    "needs": [
     "1.7 merged"
    ],
    "do": [
+    {
+     "text": "Public repository only, before the apply: GitHub blocks pull_request_target there by default, so the pin check would never start. Settings > Actions > Policies: a policy whose restrict events rule allows pull_request_target, with its target the workflow .github/workflows/pin-check.yml only, never the whole repository."
+    },
     {
      "label": "Apply (type the repo name when asked)",
      "cmd": "RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline\npython3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply"
@@ -302,8 +305,8 @@
      "cmd": "RB=../dotnet-azure-security-harness/harness/github/repo-baseline/repo-baseline\npython3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP"
     }
    ],
-   "success": "Every verify row says PASS (or SKIPPED with a reason). Any pull request's merge box lists \"Final verdict\" as required.",
-   "if_fails": "A verify row says ERROR \"could not read\": run verify as a repo admin. The required check must be exactly Final verdict with source GitHub Actions ([Setup guide: Make \"Final verdict\" the required check](#setup-18-make-final-verdict-the-required-check)).",
+   "success": "Every verify row says PASS (or SKIPPED with a reason). Any pull request's merge box lists \"Final verdict\", \"Harness pin check / Pin not older than the base\" and (Integrity add-on) \"Integrity verdict (base checked)\" as required.",
+   "if_fails": "A verify row says ERROR \"could not read\": run verify as a repo admin. The required checks must be exactly Final verdict, Harness pin check / Pin not older than the base and, with the Integrity add-on, Integrity verdict (base checked), each with source GitHub Actions; the last two are missing when pin-check.yml or the integrity-verdict job is not on the default branch yet ([Setup guide: Make \"Final verdict\" the required check](#setup-18-make-final-verdict-the-required-check)).",
    "see": [
     "#setup-18-make-final-verdict-the-required-check",
     "#setup-13-repo-settings-with-repo-baseline",
@@ -399,7 +402,7 @@
    "do": [
     {
      "label": "Write the agent instructions into AGENTS.md (commit them in a pull request)",
-     "cmd": "cd dotnet-azure-security-harness/harness/lib\nHARNESS_REPO_ROOT=../../../APP python3 -m harnesslib agents-md --write"
+     "cmd": "cd dotnet-azure-security-harness/harness/lib\nHARNESS_REPO_ROOT=../../../APP ~/.venvs/harness/bin/python -m harnesslib agents-md --write   # the Python of 0.4"
     },
     {
      "label": "Copy the startup smoke test project",
@@ -412,7 +415,7 @@
      "text": "In `.harness/rollout.yml`, plan to move PR-01-JS and PR-11 to `block-new` before 2027-01-21. A check the team does not want can be switched off with `enabled: false` and a note."
     }
    ],
-   "success": "The next pull request's report lists PR-01-JS, PR-10 and PR-11 (PASS, a warning, or not configured with the reason); python3 -m harnesslib agents-md --check says every block is current.",
+   "success": "The next pull request's report lists PR-01-JS, PR-10 and PR-11 (PASS, a warning, or not configured with the reason); ~/.venvs/harness/bin/python -m harnesslib agents-md --check (the Python of 0.4) says every block is current.",
    "if_fails": "PR-10 `smoke_template_changed`: copy HarnessStartupSmoke.cs again unchanged. PR-01-JS `lock_file_missing`: commit the lock file. A gate run refused by GitHub after the upgrade: the caller lacks issues: read.",
    "see": [
     "#setup-114-the-400-checks-npm-audit-the-app-starts-licences",
@@ -440,7 +443,14 @@
      "cmd": "harness/azure/setup.sh self-improve settings"
     },
     {
-     "text": "Merge the staged files by a person's pull request. Put the non-secret values in `.harness/baseline.toml` `[harness_variables] self_improve`, run repo-baseline `plan --apply` (labels, variables and the environment harness-self-improve, default branch only, made even when an older baseline.toml does not list it), give BASELINE_TOKEN Secrets: read, and run `agents-md --write`."
+     "label": "Add the two self-improvement callers, which the default install leaves out (from the harness clone checked out at the release the repo pins: install-callers re-pins every caller to that release; the app checkout on the branch of the staged files, committed: install-callers needs a clean checkout)",
+     "cmd": "python3.12 harness/bin/install-callers --repo-dir ../APP --self-improve\npython3.12 harness/bin/install-callers --repo-dir ../APP --self-improve --apply"
+    },
+    {
+     "text": "In a public repository allow pull_request_target for .github/workflows/self-improve-pr.yml only (Settings > Actions > Policies), or its runs show startup_failure."
+    },
+    {
+     "text": "Merge the staged files and the two callers by a person's pull request. Put the non-secret values in `.harness/baseline.toml` `[harness_variables] self_improve`, run repo-baseline `plan --apply` (labels, variables and the environment harness-self-improve, default branch only, made even when an older baseline.toml does not list it), give BASELINE_TOKEN Secrets: read, and run `agents-md --write`."
     },
     {
      "text": "Then create the credentials the settings need (the GitHub App for engine runner, its private key from the App's settings, Credentials > Key pairs > New key; the agent token for cloud-agent, the provider's key or sign-in) and put every secret in the environment harness-self-improve only. Never make that environment in Settings by hand: a new one there has no branch limit."

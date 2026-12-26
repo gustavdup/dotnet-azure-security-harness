@@ -299,6 +299,11 @@ class Rollout:
     # 4.0.0 beta.4 (D14): check id -> backlog date of every check a self-improvement agent added
     # (agentadded.py, harness/config/agent-added.yml). Unlisted, such a check is block-new until that date.
     agent_added: dict = field(default_factory=dict)
+    # 4.0.0-beta.6: only on the base side of a pull request (parse_base_rollout). unread: check id -> why its
+    # entry did not parse; unreadable: why the whole file could not be read. Either way the check is
+    # judged block there (fail closed).
+    unread: dict = field(default_factory=dict)
+    unreadable: str = ""
 
     def switched_off(self) -> dict[str, Gate]:
         """check id -> its gate, for every check rollout.yml switches off (enabled: false)."""
@@ -494,6 +499,46 @@ def load_rollout(path: Path, now: datetime | None = None, agent_added=None) -> R
                 agent_added={e.check: e.backlog_blocks_from for e in agent_added.of("checks")})
     r.validate(r.today(now))
     return r
+
+
+def parse_base_rollout(raw, agent_added: dict | None = None) -> Rollout:
+    """4.0.0-beta.6: the base commit's rollout.yml (a mapping, already read) as a Rollout, for judging a pull
+    request with the base modes too. Parsed, never validated: a base value the newer lock table would refuse
+    still counts, so an upgrade is not stopped by it (the head is validated). agent_added: check id -> backlog
+    date, the same registry the head uses, so both sides resolve unlisted checks with the same code. An entry
+    that does not parse is recorded in `unread`; a file that is not a mapping, or `gates` that is not one, sets
+    `unreadable`."""
+    r = Rollout(0.0, {}, Gate("default", "block"), agent_added=dict(agent_added or {}))
+    if not isinstance(raw, dict):
+        r.unreadable = "rollout.yml: top level must be a mapping"
+        return r
+    gates_raw = raw.get("gates") or {}
+    if not isinstance(gates_raw, dict):
+        r.unreadable = "rollout.yml: 'gates' must be a mapping"
+        return r
+    for cid, g in gates_raw.items():
+        try:
+            r.gates[str(cid)] = parse_mode(str(cid), g)
+        except (PolicyError, TypeError, ValueError) as exc:
+            r.unread[str(cid)] = str(exc) or type(exc).__name__
+    return r
+
+
+def looser(base: Gate, head: Gate, today: date) -> bool:
+    """True when the head gate lets some FAIL through (warn) that the base gate blocks, today or on any later
+    date (4.0.0-beta.6, for the notice; the verdict itself compares outcomes). Decided by outcomes, not by a
+    rank of mode names: block-new and warn-until are not ordered. Off (enabled: false) on the head is looser
+    than any mode; off on the base is never looser."""
+    if base.kind == "off":
+        return False
+    if head.kind == "off":
+        return True
+    days = {today} | {d for d in (base.flip_date(), head.flip_date()) if d is not None and d >= today}
+    for d in days:
+        for new, backlog in ((1, 0), (0, 1), (0, 0)):
+            if base.decide("FAIL", new, backlog, d) == "block" and head.decide("FAIL", new, backlog, d) == "warn":
+                return True
+    return False
 
 
 # --------------------------------------------------------------------------- suppressions

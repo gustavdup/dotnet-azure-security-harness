@@ -496,6 +496,14 @@ def _upcoming_text(u: dict) -> str:
         return str(u.get("check_id", ""))
 
 
+def _mode_change_lines(verdict: dict) -> list[str]:
+    from .aggregate import mode_change_lines
+    try:
+        return mode_change_lines(verdict)
+    except (AttributeError, KeyError, TypeError):
+        return []
+
+
 def _docs(ctx: Context, verdict: dict | None, server: str, repo: str) -> None:
     """Doc links at the harness release that ran (doclinks.harness_url), not the product repo."""
     v = verdict or {}
@@ -565,6 +573,10 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                                        LIGHT_HEAD if light else "")[2]
         head = esc(draft_msg.split(". ", 1)[0], 120)
     lines += [f"### Security harness: {head}", ""]
+    # 4.0.0-beta.6: a rollout mode this pull request loosens, named first (also on a pass).
+    lines += [f"**Rollout change:** {esc(t, 500)}" for t in _mode_change_lines(verdict)]
+    if lines[-1].startswith("**Rollout change:**"):
+        lines.append("")
     if overall != "DRAFT" and ctx.recent_runs is not None and ctx.recent_runs >= NUDGE_RUNS:
         lines += [NUDGE_TEXT.format(n=int(ctx.recent_runs)), ""]
     if overall == "DRAFT" or not_run:
