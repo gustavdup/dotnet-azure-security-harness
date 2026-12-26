@@ -40,7 +40,7 @@ The harness has three places where things run.
 | Where | What runs there | Who owns it |
 | --- | --- | --- |
 | The **harness repo** (this repo) | The reusable workflows, the harness code (the Python package `harnesslib`, shipped as a container image pinned by digest), the Azure templates and `setup.sh`, the templates a product repo copies, the docs. It also runs the three estate jobs once for every repo | [Security owner] and [Dev lead] (CODEOWNERS) |
-| Each **product repo** | Eight short caller workflows (pinned to a harness release; the last two, `self-improve.yml` and `self-improve-pr.yml`, do nothing until self-improvement is switched on), the settings folder `.harness/`, its own security tests | The product team |
+| Each **product repo** | Seven short caller workflows (pinned to a harness release; two more, `self-improve.yml` and `self-improve-pr.yml`, only when the team switches self-improvement on), the settings folder `.harness/`, its own security tests | The product team |
 | **Azure** (optional) | The results table `HarnessResults_CL`, the alert rules, the action groups that page, the four dashboards, the Azure and Entra starter kit | The Azure admin; the Azure and Entra part is the team's after install |
 
 How data moves:
@@ -641,7 +641,8 @@ Inputs: `settings-dir` (the settings folder, default `.harness`), `draft-quick-c
 caller template: drafts run the light gate), `selftest` (harness repo only: the harness's own tests and
 actionlint), `harness-image` (set by the release; never edit). Secrets: `TEAMS_WEBHOOK_URL`, and
 `HARNESS_RELEASE_TOKEN` only for a private harness repo (below). Its caller
-job "Final verdict" is the only required check. Since 4.0.0 the caller grants `issues: read` (HX-BOTPR
+job "Final verdict" is a required check, beside "Harness pin check / Pin not older than the base" and,
+with the Integrity add-on, "Integrity verdict (base checked)". Since 4.0.0 the caller grants `issues: read` (HX-BOTPR
 reads an agent pull request's task issue; without the grant GitHub refuses the whole run), and the
 gate has the jobs "npm and yarn audit (PR-01-JS)" and "App starts (PR-10)", PR-11 in the build job
 (with the SBOM artefact), HX-BOTPR in the policy job and the unit test results kept as the artefact
@@ -1675,8 +1676,8 @@ has run green for a few weeks.
 
 ## 10. How the harness is installed
 
-- **What lives where.** The harness repo holds everything that runs; a product repo holds eight callers
-  (the last two, `self-improve.yml` and `self-improve-pr.yml`, skipped until self-improvement is on), `.harness/` and its own
+- **What lives where.** The harness repo holds everything that runs; a product repo holds seven callers
+  (two more, `self-improve.yml` and `self-improve-pr.yml`, only when the team switches self-improvement on), `.harness/` and its own
   security tests ([README, central harness](../README.md#central-harness)).
 - **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
   `ghcr.io/<owner>/dotnet-azure-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
