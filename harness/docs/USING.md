@@ -132,6 +132,19 @@ The lock table limits these: secrets, injection rules, gate wiring, the agent gu
 self-improvement health check (HX-SELFIMPROVE) and the estate checks always `block`. The table and
 every rule: [README, rollout dates](../README.md#rollout-dates).
 
+**A pull request cannot loosen a mode for itself** (4.0.0-beta.6, for a product repo with its settings
+in `.harness/`; the harness repo itself is not covered, see the README). A failing check is decided with
+the base commit's mode and with the pull request's mode, and it blocks if either blocks. A pull
+request that moves a date later, sets `warn` or `block-new`, or removes an entry, together with any
+other change, is therefore judged with the old mode; the new one counts from the next pull request
+after it merges. A stricter mode applies at once. A pull request that changes only
+`.harness/rollout.yml` is judged with its own modes, because it changes no code. So put a relaxation
+(or a renewed date) in a pull request of its own. The comment's first lines name every loosening, for
+example "This pull request loosens PR-06 (block -> warn-until:2027-03-01). The change counts from the
+next pull request after this one merges. This run judged PR-06 with the base mode.", and for a
+rollout-only pull request "... It adds no finding, so this run used the new modes. A code owner must
+review it."
+
 **The 4.0.0 checks start in warn mode.** The shipped `rollout.yml` sets PR-01-JS (npm audit), PR-10
 (the app starts) and PR-11 (licences) to `warn-until:2027-01-21`. Before that date, change PR-01-JS
 and PR-11 to `block-new` (new findings block; build-only packages and unknown licences keep warning):
@@ -154,7 +167,9 @@ gates:
 running in this repo" (status NOT_RUN, reason `switched_off`, with the owner and note), never as a
 pass. The switch is read from the base commit: a pull request that switches a check off is still
 judged by that check, in the mode the base commit gave it (a check that warned there still only
-warns; `block` when the base cannot be read), and the switch counts from the next pull request.
+warns; `block` when the base cannot be read), and the switch counts from the next pull request. This
+holds even when the pull request changes only `rollout.yml` (4.0.0-beta.6: the rollout-only exception
+for modes does not apply to `enabled: false`).
 
 What can never be switched off (a configuration error that lists every problem at once): the secrets
 checks (PR-04, PR-04-KEYS), the workflow hardening checks (WF-01, WF-02, HX-SUPPRESS, HX-BOTPR), the
