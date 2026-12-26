@@ -220,13 +220,22 @@ def to_signal(gap: coverage.Gap, repo: str, is_harness_repo: bool, harness_repo:
 def _app_of(repo_root: Path):
     """The repo's app.yml, or None when it does not resolve (a repo with no .NET solution, or a
     broken file the gate reports itself): the inventory then runs without the app scope keys."""
+    return _app_and_problem(repo_root)[0]
+
+
+def _app_and_problem(repo_root: Path):
+    """(app or None, why the app areas were not compared: '' when they were, or when they do not apply).
+    No app.yml and no solution: the app areas do not apply. An app.yml, or a solution, that does not load:
+    build scope, critical paths and entry points were skipped, so the run is partial (4.0.0-beta.6)."""
     from .. import app as app_mod
     from ..policy import PolicyError
     found = [d for d in (repo_root / ".harness", repo_root / "harness" / "config") if (d / "app.yml").is_file()]
     try:
-        return app_mod.load(repo_root, config_dir=(found or [repo_root / ".harness"])[0])
-    except PolicyError:
-        return None
+        return app_mod.load(repo_root, config_dir=(found or [repo_root / ".harness"])[0]), ""
+    except PolicyError as exc:
+        if found or any(repo_root.glob("*.sln")) or any(repo_root.glob("*.slnx")):
+            return None, f"app.yml did not load, so build scope, critical paths and entry points were not compared: {str(exc)[:200]}"
+        return None, ""
 
 
 def default_setup_languages(gh, repo: str):
@@ -245,7 +254,11 @@ def default_setup_languages(gh, repo: str):
 def detect(ctx) -> list:
     """detect.DetectContext -> list[model.Signal] of kind coverage."""
     repo_root = Path(ctx.repo_root)
-    app = _app_of(repo_root)
+    app, app_problem = _app_and_problem(repo_root)
+    if app_problem:
+        # A partial run: its signals still go out, but the detector is not "ran cleanly", so triage closes
+        # no coverage issue on it (a gap of a skipped area would read as gone).
+        ctx.notes.append(app_problem)
     rep = coverage.inventory(repo_root, Path(ctx.harness_home), app,
                              default_setup=default_setup_languages(ctx.gh, ctx.repo),
                              harness_repo=ctx.repo if ctx.is_harness_repo else ctx.harness_repo,
@@ -254,6 +267,8 @@ def detect(ctx) -> list:
         # What the called workflows run is not known: no signal rather than a partial list (the
         # detect step lists this detector as failed; HX-COVERAGE reports ERROR inventory_incomplete).
         raise IncompleteInventory("; ".join(rep.coverage.incomplete)[:300])
+    if rep.holdings is not None and rep.holdings.truncated:
+        ctx.notes.append(f"the checkout has {coverage.MAX_FILES} files or more; the inventory was cut off there")
     kinds = tuple(getattr(ctx.settings, "agent_editable_workflows", ()) or ())
     updates = updates_file(repo_root, ctx.is_harness_repo)
     return [to_signal(g, ctx.repo, ctx.is_harness_repo, ctx.harness_repo, repo_root, kinds, updates) for g in rep.gaps]

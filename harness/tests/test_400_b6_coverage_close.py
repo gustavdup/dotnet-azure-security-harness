@@ -19,6 +19,9 @@ sys.path.insert(0, str(HARNESS / "validate" / "plants"))
 
 import si_c1_world as C1  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_400_d1_coverage import hx  # noqa: E402,F401  (the harness-tree fixture)
+
 
 def _signal(item: str):
     g = coverage.Gap("language", item, "code-scanning", [f"src/a.{item}"], 4, ["codeql"], True, [],
@@ -137,3 +140,54 @@ def test_cmd_triage_passes_what_ran(tmp_path, monkeypatch):
     rc = controller.cmd_triage(argparse.Namespace(signals=str(f), out=str(tmp_path / "tasks.json")))
     assert rc == controller.EXIT_OK and _state(w, go)[0] == "closed"
     assert json.loads((tmp_path / "tasks.json").read_text())["closed"] == 1
+
+
+# ---------------------------------------------------------------- review B1: a partial coverage run closes nothing
+
+
+def _coverage_run(tmp_path, hx_home, app_yml: str | None):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_400_d1_coverage import HX, product
+    repo = product(tmp_path)
+    if app_yml is not None:
+        (repo / ".harness").mkdir(exist_ok=True)
+        (repo / ".harness" / "app.yml").write_text(app_yml)
+    ctx = detect.DetectContext(repo=C1.REPO, repo_root=repo, harness_home=hx_home, settings=C1.settings(),
+                               harness_repo=HX)
+    return detect.run(ctx, ["coverage"])
+
+
+def test_a_good_app_yml_run_is_clean(tmp_path, hx):
+    res = _coverage_run(tmp_path, hx, "version: 1\nsolution: App.sln\n")
+    assert res.ran == ["coverage"] and res.no_input == []
+
+
+def test_an_app_yml_that_does_not_load_makes_the_run_partial(tmp_path, hx):
+    res = _coverage_run(tmp_path, hx, "version: 1\nsolution: App.sln\nnot_a_key: 1\n")
+    assert res.ran == [] and any("app.yml did not load" in x for x in res.no_input)
+    # A partial run closes nothing, even when the gap of a skipped area is missing from its signals.
+    w = C1.World()
+    n = _open(w, "go")["coverage:language:go:code-scanning"]
+    out = controller.triage(w.step(), list(res.signals), ran=set(res.ran))
+    assert out.get("closed", 0) == 0 and _state(w, n)[0] == "open"
+
+
+def test_a_missing_solution_named_by_app_yml_makes_the_run_partial(tmp_path, hx):
+    res = _coverage_run(tmp_path, hx, "version: 1\nsolution: Gone.sln\n")
+    assert res.ran == [] and any("app.yml did not load" in x for x in res.no_input)
+
+
+def test_the_file_cut_off_makes_the_run_partial(tmp_path, hx, monkeypatch):
+    monkeypatch.setattr(coverage, "MAX_FILES", 3)
+    res = _coverage_run(tmp_path, hx, "version: 1\nsolution: App.sln\n")
+    assert res.ran == [] and any("cut off" in x for x in res.no_input)
+
+
+def test_an_invalid_signal_keeps_the_detector_out_of_ran(tmp_path, monkeypatch):
+    import types
+    bad = types.SimpleNamespace(detect=lambda ctx: ["not a signal"])
+    monkeypatch.setattr(detect, "DETECTORS", {"m_bad": "m_bad"})
+    real = detect.importlib.import_module
+    monkeypatch.setattr(detect.importlib, "import_module", lambda name: bad if name.endswith("m_bad") else real(name))
+    res = detect.run(detect.DetectContext(repo=C1.REPO, repo_root=tmp_path, harness_home=HARNESS, settings=C1.settings()))
+    assert res.ran == [] and res.failed

@@ -339,6 +339,7 @@ class Holdings:
     infrastructure: dict = field(default_factory=dict)   # file type -> [paths]
     pipelines: dict = field(default_factory=dict)        # file type -> [paths]
     skipped: int = 0                                     # vendored or generated paths left out
+    truncated: bool = False                              # the checkout had MAX_FILES files or more: cut off
 
 
 def _interpreter(head: str) -> str:
@@ -360,7 +361,7 @@ def holdings(repo_root: Path, caps: Capabilities, exclude=()) -> Holdings:
     skips = list(caps.skip_paths) + list(exclude or ()) + _gitattributes_skips(repo_root)
     if not from_git:
         skips += list(caps.build_output)
-    h = Holdings()
+    h = Holdings(truncated=len(files) >= MAX_FILES)
     by_ext, by_name, by_interp = {}, {}, {}
     for lang, e in caps.languages.items():
         for x in e["extensions"] or []:
