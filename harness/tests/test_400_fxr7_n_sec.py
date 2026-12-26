@@ -456,7 +456,7 @@ def test_parse_refuses_an_added_in_the_future():
 
 def test_moving_added_forward_is_a_configuration_error(tmp_path, config_dir):
     shipped = (HARNESS / "config" / AA.FILE_NAME).read_text()
-    (e,) = AA.parse(yaml.safe_load(shipped)).entries
+    e = AA.parse(yaml.safe_load(shipped)).entries[0]          # the first entry (beta.6 added a second scans entry)
     new_added = max(e.added, TODAY) + timedelta(days=1)       # forward, as far as parse allows (tomorrow)
     moved = shipped.replace(f"added: {e.added}", f"added: {new_added}").replace(
         f"backlog_blocks_from: {e.backlog_blocks_from}", f"backlog_blocks_from: {new_added + timedelta(days=56)}")

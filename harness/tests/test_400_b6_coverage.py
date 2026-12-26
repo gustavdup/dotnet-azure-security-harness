@@ -146,3 +146,46 @@ def test_the_shipped_list_excludes_the_canary_and_the_sentinel_corpus_only():
         assert not any(cov.glob_match(kept, p) for p in infra), kept
     # The existing entries keep their meaning.
     assert "harness/templates/**" in _shipped("build-scope") and "harness/templates/**" not in infra
+
+
+# ------------------------------------------------------------------ 3. CodeQL actions (#310)
+
+EXTRA = ".github/workflows/code-scan-extra.yml"
+ACTIONS_ADDED, ACTIONS_UNTIL = date(2026, 12, 26), date(2027, 2, 20)
+
+
+def test_code_scan_extra_scans_the_workflows_with_codeql_actions():
+    wf = yaml.safe_load((ROOT / EXTRA).read_text())
+    assert wf["jobs"]["scan"]["strategy"]["matrix"]["language"] == ["python", "actions"]
+    assert {lang for _w, lang in agentadded.scans_of((ROOT / EXTRA).read_text(), EXTRA)} == {"python", "actions"}
+
+
+def test_the_actions_alerts_are_held_56_days_by_their_own_registry_entry():
+    reg = agentadded.load_central(HARNESS / "config")
+    scans = {e.languages: e for e in reg.of("scans")}
+    a = scans[("actions",)]
+    assert (a.workflow, a.added, a.backlog_blocks_from, a.owner) == (EXTRA, ACTIONS_ADDED, ACTIONS_UNTIL, "")
+    assert a.backlog_blocks_from == a.added + agentadded.timedelta(days=agentadded.BACKLOG_DAYS) and not a.stretched
+    # The python entry an agent wrote is unchanged.
+    p = scans[("python",)]
+    assert (p.added, p.backlog_blocks_from, p.issue) == (date(2026, 12, 23), date(2027, 2, 17), 270)
+    # At run time, with this checkout's workflows: no other workflow scans actions, the job keeps the shape the
+    # guard allows, so nothing is suspended and an actions alert of this workflow is held until the date.
+    held = agentadded.unshared_scans(reg, ROOT)
+    assert held.suspended == []
+    key, cat = f"{EXTRA}:scan", f"{EXTRA}:scan/language:actions"
+    assert held.scan_until(key, cat, date(2026, 12, 27)) == ACTIONS_UNTIL
+    assert held.scan_until(key, cat, ACTIONS_UNTIL) is None
+    # Another workflow's actions alert, or a language the entries do not list, is never held.
+    assert held.scan_until(".github/workflows/other.yml:scan", ".github/workflows/other.yml:scan/language:actions",
+                           date(2026, 12, 27)) is None
+    assert held.scan_until(key, f"{EXTRA}:scan/language:go", date(2026, 12, 27)) is None
+
+
+def test_scan_holds_yml_is_not_the_mechanism_for_this_workflow():
+    """scan-holds.yml holds only the harness's own category (harness-codeql/<language>), and a category input in
+    code-scan-extra.yml would suspend its registry entries (SEC9-4): the registry entry is the only hold."""
+    from harnesslib import scanholds
+    cats = {h.category for h in scanholds.load_central(HARNESS / "config").holds}
+    assert not any(c.endswith("/actions") for c in cats)
+    assert "category" not in (ROOT / EXTRA).read_text().split("jobs:", 1)[1]

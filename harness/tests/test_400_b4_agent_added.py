@@ -283,11 +283,12 @@ def test_est07_other_alerts_keep_their_deadlines():
 
 def test_shipped_registry_code_scan_extra_blocks_from_2027_02_17():
     w = AA.load_central(HARNESS / "config")
-    (e,) = w.entries
+    e, actions = w.entries        # beta.6: a person added CodeQL actions with its own entry (test_400_b6_coverage)
     wf = (HARNESS.parent / ".github/workflows/code-scan-extra.yml").read_text()
     langs = {lang for _w, lang in AA.scans_of(wf, ".github/workflows/code-scan-extra.yml")}
-    assert (e.kind, e.workflow, set(e.languages), e.added, e.backlog_blocks_from, e.issue) == (
-        "scans", ".github/workflows/code-scan-extra.yml", langs, ADDED, DATE, 270)
+    assert (e.kind, e.workflow, e.languages, e.added, e.backlog_blocks_from, e.issue) == (
+        "scans", ".github/workflows/code-scan-extra.yml", ("python",), ADDED, DATE, 270)
+    assert set(e.languages) | set(actions.languages) == langs and actions.workflow == e.workflow
     assert w.of("checks") == [] and w.of("rules") == []
     assert "agent-added.yml" in wf
 
