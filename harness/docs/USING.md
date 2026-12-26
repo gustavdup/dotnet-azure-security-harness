@@ -2098,6 +2098,20 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    `.harness/self-improve.yml`. An AI patch that changes `.gitattributes` or `.gitmodules` is refused: a
    person makes that change.
 
+**Upgrading from 4.0.0-beta.5 to 4.0.0-beta.6**, for a product repo on the beta channel:
+
+1. Bump the pin with `install-callers --version 4.0.0-beta.6 --apply`, as above.
+2. Put a relaxation of a rollout mode, or a renewed date, in a pull request that changes only
+   `.harness/rollout.yml`. A loosening mixed with other changes (the upgrade pull request included) is
+   judged with the old mode until it merges. If your `rollout.yml` does not list the template's
+   `warn-until` lines for PR-01-JS, PR-11 and PR-10 yet, add them in a rollout-only pull request before
+   or after the pin bump, not in the same one.
+3. After the bump, re-run `harness/bin/install-hooks.sh --target .` from the beta.6 tree and commit
+   `.githooks/gitleaks.toml`. Then, in Security > Secret scanning, close each of the 16
+   `google_api_key` alerts on that file as "Used in tests". They are upstream Gitleaks test values, not
+   keys, and the next nightly EST-07 lists them in one notice. Before the repo runs beta.6 they fail
+   EST-07 open or closed; a repo that cannot wait adds one `secret-scanning:<n>` suppression per alert.
+
 ### Beta releases (opt in)
 
 A harness beta is a pre-release `vX.Y.Z-beta.N`. Betas never reach a repo on the stable channel
