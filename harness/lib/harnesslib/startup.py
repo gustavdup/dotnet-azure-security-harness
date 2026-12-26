@@ -206,7 +206,7 @@ def child_env(environ: dict, host, build: bool = False) -> dict:
 
 def _tail(text: str) -> str:
     text = " ".join(str(text or "").split())
-    return result.redact(text[-LOG_TAIL:])
+    return result.redact(text)[-LOG_TAIL:]     # masked before it is cut: a token cut at the start is not shown
 
 
 def classify(text: str, allow_marker: bool = True) -> str:

@@ -459,8 +459,40 @@ _KEYWORD_VALUE = re.compile(
     r"(?i)\b(pass(?:word|phrase|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|security[_-]?key|"
     r"signing[_-]?key|client[_-]?secret|connection[_-]?string|sig|key)(\s*[:=]\s*|\s+(?:is|was|of)\s+)(\"[^\"]*\"|'[^']*'|[^\s;,]+)")
 _QUOTED = re.compile(r"(\"|')([^\s\"']{6,})\1")
-_LONG_TOKEN = re.compile(r"(?<![\w/.-])[A-Za-z0-9+/_=-]{16,}(?![\w/.-])")
+# A sentence's full stop after a token is not part of a longer name (Expected <token>.).
+_LONG_TOKEN = re.compile(r"(?<![\w/.-])[A-Za-z0-9+/_=-]{16,}(?![\w/-]|\.[\w/-])")
 REDACTED = "[redacted]"
+
+# beta.6: provider token shapes, masked whole before anything else, wherever they stand: after "_", "=" or
+# a quote, before a full stop, with "_", ".", "-" or "~" inside (a signed token, the stateless GitHub
+# installation token ghs_<app id>_<signed token>, an Entra ID client secret), with no upper length cap.
+# The same shapes as the self-improvement secrets rules (selfimprove/sanitize.py, integrity-locked, kept
+# separate so this module does not import locked code). Each starts only where it can start, so the pass
+# stays linear on large input.
+_URL64 = "[A-Za-z0-9_-]"
+_B64 = "[A-Za-z0-9+/]"
+_AAD = "[A-Za-z0-9_~.-]"
+_NOT_AFTER_ALNUM = "(?<![A-Za-z0-9])"
+_TOKEN_SHAPES = tuple(re.compile(rx) for rx in (
+    # Ends on a letter, digit or "_", so a full stop or dash after it stays.
+    _NOT_AFTER_ALNUM + r"gh[pousr]_(?=[0-9A-Za-z_.-]{36})(?:[0-9A-Za-z_]++|[.-]++(?=[0-9A-Za-z_]))++",
+    _NOT_AFTER_ALNUM + r"github_pat_[0-9A-Za-z_]{50,}+",
+    # A signed token (header.payload.signature), with any prefix in its run of token characters.
+    "(?<!" + _URL64 + ")(?=" + _URL64 + "*?eyJ" + _URL64 + "{10})" + _URL64 + "++\\.eyJ" + _URL64 + "{10,}+\\." + _URL64 + "{10,}+",
+    _NOT_AFTER_ALNUM + r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![0-9A-Za-z])",
+    _NOT_AFTER_ALNUM + r"sk-ant-[A-Za-z0-9_-]{20,}+",
+    "(?<!" + _URL64 + ")(?=(?>" + _URL64 + "*?sk-)" + _URL64 + "{20,}?T3BlbkFJ" + _URL64 + "{20})" + _URL64 + "++",
+    _NOT_AFTER_ALNUM + r"xox[abposr]-[A-Za-z0-9-]{10,}+",
+    _NOT_AFTER_ALNUM + r"AIza[0-9A-Za-z_-]{35,}+",
+    _NOT_AFTER_ALNUM + r"npm_[A-Za-z0-9]{36,}+",
+    _NOT_AFTER_ALNUM + r"oy2[a-z0-9]{43}(?![A-Za-z0-9])",
+    # An Entra ID client secret (a digit, then Q~, then 31 to 34 characters): its whole run, so a name
+    # joined by "_" before it or a full stop after it goes too.
+    "(?<!" + _AAD + ")(?=(?>" + _AAD + "*?[0-9]Q~)" + _AAD + "{31})" + _AAD + "++",
+    "(?<![A-Za-z0-9+/])" + _B64 + "{76}(?:\\+AS" + "t|AC" + "Db|AP" + "IM)" + _B64 + "{5}[AQgw]==(?![A-Za-z0-9+/=])",
+    "(?<![A-Za-z0-9+/])" + _B64 + "{33}\\+A(?:S" + "b|E" + "h|R" + "m)" + _B64 + "{5}[AEIMQUYcgkosw048]=(?![A-Za-z0-9+/=])",
+    "(?<!" + _URL64 + ")" + _URL64 + "{44}Az" + "Fu" + _URL64 + "{5}[AQgw]==(?![A-Za-z0-9_=-])",
+))
 
 
 _CODE_NAME = re.compile(r"^[A-Za-z_.]+$")
@@ -480,9 +512,12 @@ def _secretish(token: str, quoted: bool = True) -> bool:
 
 
 def redact(text: str) -> str:
-    """Mask values that may be secrets in free text: anything after a password, secret, key or
-    token word; quoted values with letters and digits (or 20+ characters); long opaque tokens."""
+    """Mask values that may be secrets in free text: provider token shapes, whole; anything after a
+    password, secret, key or token word; quoted values with letters and digits (or 20+ characters);
+    long opaque tokens."""
     text = str(text or "")
+    for rx in _TOKEN_SHAPES:
+        text = rx.sub(REDACTED, text)
     text = _KEYWORD_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
     text = _QUOTED.sub(lambda m: f"{m.group(1)}{REDACTED}{m.group(1)}" if _secretish(m.group(2)) else m.group(0), text)
     return _LONG_TOKEN.sub(lambda m: REDACTED if _secretish(m.group(0), quoted=False) and not m.group(0).startswith("GHSA-")
@@ -507,8 +542,8 @@ def clean_finding(f: dict) -> dict:
             "message": one_line(f.get("message") or "")[:300]}
     for k in EXTRA_KEYS:
         if f.get(k) not in (None, ""):
-            v = one_line(f[k])[:300]
-            item[k] = redact(v) if k == "assertion" else v
+            # Masked before it is cut, so a token cut at the limit is not left half shown.
+            item[k] = redact(one_line(f[k]))[:300] if k == "assertion" else one_line(f[k])[:300]
     return item
 
 
