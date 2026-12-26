@@ -65,7 +65,7 @@ repo-baseline tool. The harness code runs from a versioned container image pinne
 | `examples/security-tests/` | Example security tests (login required, tenants kept apart, no template secrets, nothing exposed in production), written for the sample app the harness was first tested on. Models for your own tests, not for copying |
 
 **Installing in a product repo:** clone the harness at a release tag (for example
-`git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness`), copy the callers
+`git -c advice.detachedHead=false clone --branch v4.0.0-beta.5 https://github.com/OWNER/dotnet-azure-security-harness`), copy the callers
 with `harness/bin/install-callers` and the settings templates, and run `repo-baseline init` from that
 release tree: [harness/README.md, section 11](harness/README.md#central-harness)
 and [harness/docs/SETUP-GUIDE.md](harness/docs/SETUP-GUIDE.md), part 1.

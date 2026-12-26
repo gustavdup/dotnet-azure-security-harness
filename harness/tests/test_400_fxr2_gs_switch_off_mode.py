@@ -44,12 +44,17 @@ def test_base_rollout_is_read_from_the_base_commit(repo):  # noqa: F811
     r = M._base_rollout(base)
     assert r is not None and r.gate("PR-09").kind == "warn"
     assert M._base_rollout("") is None                      # a push
-    assert M._base_rollout("1" * 40) is None                # an unreadable base: block
+    assert M._base_rollout("1" * 40).unreadable              # an unreadable base: block (4.0.0-beta.6)
 
 
-def test_base_rollout_with_a_value_that_does_not_parse_is_none(repo):  # noqa: F811
+def test_base_rollout_with_a_value_that_does_not_parse_blocks_that_check(repo, tmp_path, config_dir):  # noqa: F811
+    # 4.0.0-beta.6: the entry is recorded as unread (judged block), not the whole base dropped.
     base = repo.commit({".harness/rollout.yml": rollout_text({"PR-09": {"mode": "sometimes"}})})
-    assert M._base_rollout(base) is None
+    r = M._base_rollout(base)
+    assert r is not None and "PR-09" in r.unread
+    _fail_pr09(tmp_path, config_dir)
+    v = _verdict(tmp_path, config_dir, base_switched_off=set(), base_rollout=r)
+    assert next(x for x in v.rows if x.check_id == "PR-09").outcome == "BLOCK"
 
 
 def test_cmd_aggregate_passes_the_base_rollout(repo, monkeypatch, tmp_path):  # noqa: F811

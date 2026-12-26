@@ -290,11 +290,20 @@ of every check that did not pass (for example each failed security test under PR
 | BASELINE | A first run recorded what exists today and compared nothing (GH-ACCESS `baseline_recorded`, a new advisory feed's `baseline_absorbed`). Shown as "baseline recorded"; no Teams post, the nightly or watch stays green (verdict exit 5), never a pass. Any FAIL or ERROR of the same run is shown instead, and any other check reporting BASELINE blocks. A lost state is never a baseline: it is ERROR. | Review what was recorded (the row's detail and the run archive), then for GH-ACCESS commit `baseline_recorded_at` as the detail says. |
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
-The pull request's own copy of `harness/config/` and `.github/` decides how it is checked. So a
-pull request could, in principle, loosen a gate (for example push a rollout date into the
-future) and pass its own verdict. The backstop is the ruleset's **required code-owner review**
-(applied by repo-baseline): any change to those paths needs the owners' approval. Reviewers:
-read harness changes as carefully as code changes.
+The pull request's own copy of `harness/config/` and `.github/` decides how it is checked, except
+for what the gate reads from the base commit. In a product repo whose settings folder (`.harness/`)
+is in the repo, that is the scan scope, the dated baselines, the clock, the `enabled: false`
+switches and (4.0.0-beta.6) the rollout modes. There, a pull request that loosens a mode in
+`.harness/rollout.yml` (a later date, `warn`, `block-new`, an entry removed) and changes anything
+else is still judged with the base commit's mode, so it cannot pass its own verdict that way. Only
+a pull request that changes `rollout.yml` alone is judged with its new modes (it changes no code,
+so it adds no finding), and the comment says so at the top ([rollout dates](#rollout-dates)).
+This does not cover the harness repo itself or a team's copy of it: their modes are the running
+harness's own `harness/config/rollout.yml`, which the pull request builds, so a change there is
+judged with the pull request's own file. The backstop for that, and for the rest of those paths,
+is the ruleset's **required code-owner review** (applied by repo-baseline) and, where installed,
+the Integrity add-on: any change to them needs the owners' approval. Reviewers: read harness
+changes as carefully as code changes.
 
 Rules the verdict always applies:
 
@@ -545,6 +554,25 @@ HX-BOTPR), the build (PR-01, PR-01-CA), any check in the first two rows of the l
 harness's own HX-* checks: such a line is a configuration error. The switch counts from the base
 commit, so a pull request cannot switch a check off for itself.
 
+**A pull request cannot loosen a mode for itself** (4.0.0-beta.6; a product repo with its settings
+folder in the repo). On a pull request each failing
+check is decided twice, with the base commit's `rollout.yml` and with the pull request's, both
+resolved by the running harness (the same defaults for an unlisted check, the same agent-added
+dates); it blocks if either blocks. So a later `warn-until` or `backlog_blocks_from` date, `warn`,
+`block-new` instead of `block`, or an entry removed counts from the next pull request after the
+change merges. A stricter mode applies at once. The exception is a pull request that changes only
+the settings folder's `rollout.yml`: it changes no code, so it cannot add a finding, and its own
+modes judge it (this is how a date that has passed is renewed while the default branch is red).
+Split a relaxation from code changes for that reason. `enabled: false` gets no such exception (see
+above). A base `rollout.yml` that cannot be read, or a base entry that does not parse, is judged
+`block`; a base value the newer lock table would refuse still counts (only the pull request's own
+file is checked against the table). Every loosening is named at the top of the pull request comment
+and the report ("This pull request loosens PR-06 (block -> warn-until:2027-03-01) ..."), also when
+the check passes, and the policy job prints a "This pull request changes what the gate checks" warning.
+The harness repo and a team's copy of it are not covered: there the modes come from the running
+harness's `harness/config/rollout.yml`, which the pull request itself builds, so base and head are
+the same file (the clock and `enabled: false` have the same limit there).
+
 A value the table does not allow is a **configuration error** (3.3.0): the verdict is
 CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.
 Refused: any mode other than `block` on an always-blocks check; `warn` or `warn-until` on a
@@ -655,7 +683,8 @@ WF-01 (gate integrity) has no baseline.
 scan scope from the pull request's base commit, so a pull request cannot narrow the scan that
 judges it: `app.yml` `root`, `solution`, `infra_dir`, `test_globs`, `security_test_projects`,
 `require_unit_tests` and `projects_not_built`, the dated Checkov baseline and the `rollout.yml`
-time zone offset (and the workflows baseline, as before). A change to them applies from the next
+time zone offset (and the workflows baseline, as before). The rollout modes count from the base
+commit too when the pull request loosens them (4.0.0-beta.6, [rollout dates](#rollout-dates)). A change to them applies from the next
 pull request after it merges, and the policy job shows a warning naming each changed key. Renaming
 or moving the solution, the infra folder or a test project therefore takes more than one pull
 request, in an order that keeps the default branch green between merges (3.4.0 F-09): (1) add the
@@ -1432,7 +1461,7 @@ compares the pinned release with the latest release. A harness pin older than th
 of the same harness workflow (release order) fails WF-01 (`wf-harness-downgrade`, 4.0.0-beta.5).
 Because a pull request's gate runs from its own caller, an older release's gate would not know that
 rule: the pin check (`pin-check.yml`, below) refuses the downgrade from the base branch. Every dashboard row carries the harness
-version and source, for example `4.0.0-beta.4 (OWNER/dotnet-azure-security-harness)`; anything else (for
+version and source, for example `4.0.0-beta.5 (OWNER/dotnet-azure-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1626,20 +1655,20 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3.12 -P -m harnesslib.ghc
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v4.0.0-beta.4, the harness at `OWNER/dotnet-azure-security-harness` and the product
+The examples use release v4.0.0-beta.5, the harness at `OWNER/dotnet-azure-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v4.0.0-beta.4 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v4.0.0-beta.4 https://github.com/OWNER/dotnet-azure-security-harness
+   gh release view v4.0.0-beta.5 -R OWNER/dotnet-azure-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v4.0.0-beta.5 https://github.com/OWNER/dotnet-azure-security-harness
    git -C dotnet-azure-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace the placeholder `OWNER/HARNESS` with the harness repo's owner/repo (your clone's `origin`
    remote; `install-callers` in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in)
    does it), `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v4.0.0-beta.4`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v4.0.0-beta.5`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
@@ -1875,7 +1904,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.4 --repo OWNER/dotnet-azure-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v4.0.0-beta.5 --repo OWNER/dotnet-azure-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1894,7 +1923,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.4@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-azure-security-harness:4.0.0-beta.5@sha256:<digest> \
   --repo OWNER/dotnet-azure-security-harness \
   --signer-workflow OWNER/dotnet-azure-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners
