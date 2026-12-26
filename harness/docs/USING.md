@@ -1796,8 +1796,12 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
    job: it moves the callers' SHA and `# vX.Y.Z` comment. It is an ordinary pull request, gated by the
    repo's own "Final verdict". Check the release first (`harnesslib.releasecheck verify`, [README,
    Verifying a harness release](../README.md#verifying-a-harness-release)), then merge.
-3. **Settings changes** the CHANGELOG lists (a new key, a new caller line, a renamed caller) go into the
-   same pull request. Re-run `install-hooks.sh` so the hook's rules follow the gate.
+3. **Settings changes** the CHANGELOG lists (a new key, a new caller line, a renamed caller) never go
+   onto the Dependabot pull request's branch: one commit that is not Dependabot's makes it an agent's
+   pull request, which the integrity checks never pass. When the release needs them, a person makes a
+   new branch from the default branch, runs `install-callers --version X --apply` there (it moves the
+   pin too), adds the settings changes, opens their own pull request and closes the Dependabot one.
+   Re-run `install-hooks.sh` so the hook's rules follow the gate.
 4. **Azure** (Contributor on the resource group; Owner when the release changed core or notify): from a
    clone of the harness at the new tag, with the install's `harness/azure/setup.env` copied in (mode
    600; [keep this file](#keep-setup-env)), run `harness/azure/setup.sh plan upgrade`,
