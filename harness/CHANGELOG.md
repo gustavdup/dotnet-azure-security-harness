@@ -43,6 +43,21 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   dashboard revisions this release ships (GitHub dashboards 8 to 12, Azure and Entra dashboard "this
   release 7") and names PR-07-DOCKER as the second new check name; the Copilot cloud agent engine is
   set up with `roles.code.provider: copilot` and a top-level `provider` that is not Copilot.
+- **The harness's own Bicep is at zero under PR-07** (harness repo only; follow-up to #308). The
+  pinned Checkov (3.4.15) could not parse four templates, so no Checkov check read them: `github/alerts.bicep`
+  (comment runs longer than its parser allows), `estate/vpn.bicep` and `estate/alerts.bicep` (`map()`
+  lambdas; the deployed-rules output also had an argument starting on a new line with `(`) and
+  `estate/vpn-function.bicep` (a string that ends in a backslash, now written `'\u{5C}'`). The
+  rewrites deploy the same thing: `github/alerts.bicep` and `estate/vpn-function.bicep` compile to the
+  same ARM JSON byte for byte, and the two `map()` calls became `for` variables that give the same
+  arrays. The steps github-alerts, estate-alerts and estate-vpn get a new revision; redeploying the
+  estate steps is optional (same result), and `upgrade` redeploys the GitHub part as always.
+  CKV_AZURE_134 (public network access on the optional self-improvement Foundry account) stays: the
+  self-improvement jobs call that account from GitHub-hosted runners, which have no private path, so
+  `.harness/suppressions.yml` holds it as EX-HARNESS-001 (that one resource, medium, until
+  2027-03-27, compensating control: key auth off, OIDC only, Cognitive Services User only, plan only in
+  4.0.0). A new test keeps both at zero: a static check for the syntax the pinned Checkov cannot parse,
+  and, where the pinned image is present, the gate's two scans.
 
 ### Breaking changes
 
