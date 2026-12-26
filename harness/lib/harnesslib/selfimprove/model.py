@@ -367,7 +367,9 @@ SIGNALS_FILE_SCHEMA = {
     "properties": {"version": {"type": "integer", "enum": [1]}, "signals": {"type": "array", "items": {"type": "object"}},
                    "not_run": {"type": "array", "items": {"type": "string", "maxLength": 300}},
                    # a detector, or a part of one, that had nothing to read (SI-6); optional
-                   "no_input": {"type": "array", "items": {"type": "string", "maxLength": 300}}},
+                   "no_input": {"type": "array", "items": {"type": "string", "maxLength": 300}},
+                   # the detectors that ran cleanly (4.0.0-beta.6): what triage may close a resolved issue on; optional
+                   "ran": {"type": "array", "items": {"type": "string", "maxLength": 60}}},
 }
 # The output schema each text role must meet (None: markdown text, sanitised before use).
 ROLE_OUTPUT_SCHEMA = {Role.CREATE_ISSUE: None, Role.REVIEW_ISSUE: REVIEW_ISSUE_SCHEMA, Role.PLAN: None,

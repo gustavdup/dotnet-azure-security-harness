@@ -1096,6 +1096,52 @@ def _read_role_outputs(a) -> tuple:
 # ------------------------------------------------------------------ one issue per nightly finding (row 16)
 
 
+# ------------------------------------------------------------------ resolved coverage gaps (4.0.0-beta.6)
+
+_TAIL_SIGNAL = re.compile(r"^Signal `(coverage:[a-z0-9:._-]+)`, fingerprint `([0-9a-f]{24})`")
+
+
+def coverage_identity(issue: dict, repo: str) -> str:
+    """The coverage identity of a task issue the harness opened ('' when it is not one): open, authored by
+    the harness, labelled harness-si, the marker on its first line, and the harness-written tail line
+    (after the fixed sections) naming a coverage identity whose fingerprint, for one of the categories, is
+    the marker's. A person's copy, an edited tail or any other task issue gives ''."""
+    if issue.get("pull_request") or issue.get("state") != "open" or not is_harness_author(issue.get("user")):
+        return ""
+    if names.LABEL_TASK not in _labels(issue):
+        return ""
+    body = issue.get("body") or ""
+    fp = names.fingerprint_from_body(body)
+    if not fp:
+        return ""
+    for line in _lines(split_sections(body)[2]):
+        m = _TAIL_SIGNAL.match(line.strip())
+        if m and m.group(2) == fp:
+            from .model import fingerprint
+            if any(fingerprint(c.value, repo, m.group(1)) == fp for c in Category):
+                return m.group(1)
+    return ""
+
+
+def close_resolved_coverage(reader, gh, repo: str, present: set, today: date) -> list[int]:
+    """Close, as completed, each open coverage task issue whose identity is not in `present` (the identities
+    of every coverage signal of a scan whose coverage detector ran cleanly). An issue an engine is working on
+    (harness-working) stays open. Returns the closed issue numbers. The caller decides that the detector ran
+    cleanly; nothing here reads the scan."""
+    closed = []
+    for i in reader.paginate(f"/repos/{repo}/issues", {"state": "open", "labels": names.LABEL_TASK}):
+        ident = coverage_identity(i, repo)
+        if not ident or ident in present or names.LABEL_WORKING in _labels(i):
+            continue
+        n = int(i["number"])
+        gh.request("POST", f"/repos/{repo}/issues/{n}/comments",
+                   {"body": f"The coverage scan of {today.isoformat()} no longer reports `{ident}`: closed as resolved. "
+                            "If the gap comes back, the harness opens a new issue."})
+        gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"state": "closed", "state_reason": "completed"})
+        closed.append(n)
+    return closed
+
+
 def finding_key(check_id: str, f: dict | None) -> str:
     """Stable per finding: the scanner's fingerprint when it gives one, else check, rule, test,
     package, advisory and file. Never the line (code moves) or the message (it may hold numbers)."""
