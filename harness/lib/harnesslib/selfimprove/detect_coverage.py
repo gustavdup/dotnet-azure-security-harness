@@ -223,17 +223,35 @@ def _app_of(repo_root: Path):
     return _app_and_problem(repo_root)[0]
 
 
+def _settings_dir(repo_root: Path) -> Path:
+    """The repo's settings folder, as updates_file reads it: HARNESS_SETTINGS_DIR (repo-relative), else .harness."""
+    sd = str(os.environ.get("HARNESS_SETTINGS_DIR") or "").strip().strip("/")
+    if not sd or Path(sd).is_absolute() or ".." in Path(sd).parts or "\\" in sd:
+        sd = ".harness"
+    return repo_root / sd
+
+
+def _has_solution(repo_root: Path) -> bool:
+    """A .sln or .slnx anywhere in the tracked files (ASP.NET Zero keeps it in a subfolder)."""
+    from .. import coverage
+    files, _from_git = coverage._files(repo_root)  # noqa: SLF001 - same package
+    return any(f.lower().endswith((".sln", ".slnx")) for f in files)
+
+
 def _app_and_problem(repo_root: Path):
     """(app or None, why the app areas were not compared: '' when they were, or when they do not apply).
-    No app.yml and no solution: the app areas do not apply. An app.yml, or a solution, that does not load:
-    build scope, critical paths and entry points were skipped, so the run is partial (4.0.0-beta.6)."""
+    No app.yml and no solution anywhere: the app areas do not apply. An app.yml that does not load, or a
+    solution with no app.yml that loads: build scope, critical paths and entry points were skipped, so the
+    run is partial (4.0.0-beta.6) and closes no issue."""
     from .. import app as app_mod
     from ..policy import PolicyError
-    found = [d for d in (repo_root / ".harness", repo_root / "harness" / "config") if (d / "app.yml").is_file()]
+    own = _settings_dir(repo_root)
+    dirs = list(dict.fromkeys([own, repo_root / ".harness", repo_root / "harness" / "config"]))
+    found = [d for d in dirs if (d / "app.yml").is_file()]
     try:
-        return app_mod.load(repo_root, config_dir=(found or [repo_root / ".harness"])[0]), ""
+        return app_mod.load(repo_root, config_dir=(found or [own])[0]), ""
     except PolicyError as exc:
-        if found or any(repo_root.glob("*.sln")) or any(repo_root.glob("*.slnx")):
+        if found or _has_solution(repo_root):
             return None, f"app.yml did not load, so build scope, critical paths and entry points were not compared: {str(exc)[:200]}"
         return None, ""
 

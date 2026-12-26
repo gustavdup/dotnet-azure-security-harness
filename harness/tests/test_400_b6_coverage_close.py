@@ -242,3 +242,51 @@ def test_at_most_ten_issues_close_per_run():
     assert first["closed"] == issues.MAX_CLOSE_PER_RUN == 10
     second = controller.triage(w.step(), [], ran={"coverage"})
     assert second["closed"] == 2 and all(_state(w, n)[0] == "closed" for n in nums.values())
+
+
+# ---------------------------------------------------------------- recheck R1: solution in a subfolder, settings dir
+
+
+def _run_repo(repo, hx_home):
+    from test_400_d1_coverage import HX
+    ctx = detect.DetectContext(repo=C1.REPO, repo_root=repo, harness_home=hx_home, settings=C1.settings(),
+                               harness_repo=HX)
+    return detect.run(ctx, ["coverage"])
+
+
+def _sub_solution_repo(tmp_path):
+    """The usual ASP.NET Zero layout: the solution under aspnet-core/, no app.yml at all."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_400_d1_coverage import product
+    repo = product(tmp_path)
+    (repo / "aspnet-core").mkdir()
+    (repo / "App.sln").rename(repo / "aspnet-core" / "App.sln")
+    return repo
+
+
+def test_a_solution_in_a_subfolder_with_no_app_yml_makes_the_run_partial(tmp_path, hx):
+    res = _run_repo(_sub_solution_repo(tmp_path), hx)
+    assert res.ran == [] and any("app.yml did not load" in x for x in res.no_input)
+    # So an app-area issue (here: entry points) is not closed by that run.
+    w = C1.World()
+    n = _open(w, "go")["coverage:language:go:code-scanning"]
+    out = controller.triage(w.step(), list(res.signals), ran=set(res.ran))
+    assert out.get("closed", 0) == 0 and _state(w, n)[0] == "open"
+
+
+def test_no_solution_and_no_app_yml_stays_clean(tmp_path, hx):
+    repo = _sub_solution_repo(tmp_path)
+    (repo / "aspnet-core" / "App.sln").unlink()
+    res = _run_repo(repo, hx)
+    assert res.ran == ["coverage"]
+
+
+def test_the_settings_dir_is_read_from_harness_settings_dir(tmp_path, hx, monkeypatch):
+    repo = _sub_solution_repo(tmp_path)
+    monkeypatch.setenv("HARNESS_SETTINGS_DIR", "config/harness")
+    (repo / "config" / "harness").mkdir(parents=True)
+    (repo / "config" / "harness" / "app.yml").write_text("version: 1\nsolution: aspnet-core/App.sln\nnot_a_key: 1\n")
+    res = _run_repo(repo, hx)
+    assert res.ran == [] and any("app.yml did not load" in x for x in res.no_input)
+    (repo / "config" / "harness" / "app.yml").write_text("version: 1\nsolution: aspnet-core/App.sln\n")
+    assert _run_repo(repo, hx).ran == ["coverage"]
