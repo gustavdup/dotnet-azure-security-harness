@@ -441,6 +441,9 @@ allowlist keeps only `.git`, in git, dir and encoded scans, the Full security sc
 the local hook. A committed `node_modules`, library or lock file is scanned like any other file; a
 false positive measured on real files is allowlisted in the harness config by rule and line shape,
 never by path.
+The vendored file writes upstream's 16 test values in the `gcp-api-key` allowlist as TOML strings with
+the first letter escaped (4.0.0-beta.6): TOML reads the same allowlist, and GitHub secret scanning no
+longer reports them as Google API keys in the harness repo or in the hook's `.githooks/gitleaks.toml`.
 Every `.gitattributes`, at any depth, is agent-locked, and the coverage inventory reads only the root
 one.
 
