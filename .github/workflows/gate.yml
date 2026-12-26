@@ -42,10 +42,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and push
-        id: push
+      # SEC10-2 / beta.6: two steps. The first builds the image from this checkout and runs the image check
+      # (a script from the pull request's tree) with no token in its environment. The second holds the
+      # packages-write token and runs no file of the checkout: a fixed shell with BASH_ENV and ENV
+      # cleared, a fixed PATH, the Docker and loader variables unset and docker by absolute path, so nothing the first step leaves in
+      # GITHUB_ENV or GITHUB_PATH reaches it. Both steps still share one runner: this is not a job boundary.
+      - name: Build and check the image (no token)
+        id: build
         env:
-          GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -58,23 +62,33 @@ jobs:
           docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             -t "$image:ci-$SHA" "$ctx"
           rm -rf "$ctx"
-          # SEC10-2: the image holds exactly the tracked harness tree, SOURCE and the workflows; an
-          # ignore file that leaves anything out (an emptied rule folder) fails here, before the push and
-          # before the login. The check is agent-locked and runs no harness code; no token in its env.
+          # The image holds exactly the tracked harness tree, SOURCE and the workflows; an ignore file that
+          # leaves anything out (an emptied rule folder) fails here, before the push step and its login.
+          # The check is agent-locked and runs no harness code.
           chk=$(mktemp -d); cid=$(docker create "$image:ci-$SHA"); docker cp "$cid:/harness" "$chk/harness" >/dev/null; docker rm "$cid" >/dev/null
-          env -u GH_TOKEN bash harness/bin/image-tree-check.sh "$chk/harness" "$GITHUB_WORKSPACE"
+          bash harness/bin/image-tree-check.sh "$chk/harness" "$GITHUB_WORKSPACE"
           rm -rf "$chk"
+      - name: Push the checked image
+        id: push
+        shell: /usr/bin/env -u BASH_ENV -u ENV /usr/bin/bash --noprofile --norc -eo pipefail {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PATH=/usr/bin:/bin
+          unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY LD_PRELOAD LD_LIBRARY_PATH
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
           # A throwaway Docker config, removed when the step ends (3.3.0 fix M4).
           DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG; trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          echo "$GH_TOKEN" | /usr/bin/docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           # ghcr.io sometimes answers a push with "unknown blob": try 3 times (10 s, then 30 s apart). Only
           # the ci-<commit> tag is pushed here.
           for wait in 10 30 0; do
-            docker push -q "$image:ci-$SHA" && break
+            /usr/bin/docker push -q "$image:ci-$SHA" && break
             [ "$wait" = 0 ] && { echo "::error::docker push failed 3 times"; exit 1; }
             echo "::warning::docker push failed; trying again in $wait s"; sleep "$wait"
           done
-          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
+          ref=$(/usr/bin/docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
           [[ "${ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the pushed image"; exit 1; }
           echo "ref=$image:ci-$SHA@${ref#*@}" >> "$GITHUB_OUTPUT"
           echo "Harness image for this run: \`$image:ci-$SHA@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"

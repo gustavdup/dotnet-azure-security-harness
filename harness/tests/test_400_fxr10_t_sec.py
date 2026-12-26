@@ -205,7 +205,18 @@ def test_no_pull_request_job_with_a_write_token_runs_pull_request_code():
     assert {n: _write_perms(j) for n, j in gate.items() if "steps" in j and _write_perms(j)} == {"build": ["packages"]}
     build_runs = "\n".join(str(s.get("run", "")) for s in gate["build"]["steps"])
     assert "python" not in build_runs and "harnesslib" not in build_runs and "setup-job" not in build_runs
-    assert "env -u GH_TOKEN bash harness/bin/image-tree-check.sh" in build_runs
+    # beta.6 (review b5 A-S4): the image check runs in a step with no token; the token step runs no checkout file.
+    steps = gate["build"]["steps"]
+    check = next(s for s in steps if s.get("id") == "build")
+    push = next(s for s in steps if s.get("id") == "push")
+    assert "bash harness/bin/image-tree-check.sh" in check["run"]
+    assert "GH_TOKEN" not in yaml.safe_dump(check) and "github.token" not in yaml.safe_dump(check)
+    assert [s for s in steps if "github.token" in yaml.safe_dump(s) or "GH_TOKEN" in yaml.safe_dump(s)] == [push]
+    assert "harness/" not in push["run"] and "bash " not in push["run"] and "image-tree-check" not in push["run"]
+    assert push["shell"].startswith("/usr/bin/env -u BASH_ENV -u ENV /usr/bin/bash --noprofile --norc")
+    assert push["run"].lstrip().startswith("PATH=/usr/bin:/bin\n") and "unset DOCKER_HOST" in push["run"]
+    assert not re.findall(r"(?<![/\w:])docker (?:login|push|inspect|build|run|cp|create)", push["run"])  # absolute path only
+    assert push["run"].count("/usr/bin/docker ") == 3
     assert agentpaths.is_locked("harness/bin/image-tree-check.sh")
     assert "HARNESS_RELEASE_TOKEN" not in yaml.safe_dump(gate["harness"].get("secrets") or {})
     # Dependabot auto-merge (pull_request): every job that runs harness code checks out the base commit.
@@ -453,8 +464,13 @@ def test_release_and_gate_run_the_image_check_before_anything_uses_the_image():
     rel = next(s for s in _wf("release.yml")["jobs"]["build"]["steps"] if str(s.get("name", "")).startswith("Check the pushed image"))
     run = rel["run"]
     assert run.index('docker cp "$cid:/harness"') < run.index("bash harness/bin/image-tree-check.sh") < run.index("--require-hashes")
-    gate = next(s for s in _wf("gate.yml")["jobs"]["build"]["steps"] if s.get("id") == "push")["run"]
-    assert gate.index("docker build") < gate.index("image-tree-check.sh") < gate.index("docker login") < gate.index("docker push")
+    steps = _wf("gate.yml")["jobs"]["build"]["steps"]
+    ids = [s.get("id") for s in steps]
+    assert ids.index("build") < ids.index("push")
+    build, push = steps[ids.index("build")]["run"], steps[ids.index("push")]["run"]
+    assert build.index("docker build") < build.index("image-tree-check.sh")
+    assert "docker login" not in build and "docker push" not in build
+    assert push.index("docker login") < push.index("docker push") and "docker build" not in push
 
 
 # ================================================================ SEC10-1: approve-runs judges the approved commit
