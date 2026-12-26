@@ -153,7 +153,10 @@ infrastructure scan reads) and entry points (a controller or application service
 entry without `areas:` applies to build scope and ecosystems. Language, files, pipeline and critical
 paths always read them. The file is read from the harness tree, never from a repo's settings,
 and is agent-locked: a self-improvement task cannot add an entry to close its own finding; a person
-changes it in a reviewed pull request. A product repo has no such list: what it leaves out is
+changes it in a reviewed pull request. Nor can a task add, under a listed path, a file the entry hides:
+a project, solution or package manifest under any entry, an infrastructure file under an entry with
+`infrastructure`, or a .cs, .vb or .fs source under an entry with `entry-point` (HX-BOTPR
+`protected_path`). A product repo has no such list: what it leaves out is
 `app.yml` `coverage.exclude`, a scan scope change that HX-BOTPR reports. A job or step that runs only
 in the harness repo (`if: ... env.HARNESS_CENTRAL == '1'`) counts as coverage for the harness repo
 only, never for a product repo that calls the same reusable workflow.

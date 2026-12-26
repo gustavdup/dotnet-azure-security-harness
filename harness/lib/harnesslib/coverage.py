@@ -386,18 +386,37 @@ def holdings(repo_root: Path, caps: Capabilities, exclude=()) -> Holdings:
         for eco, e in caps.ecosystems.items():
             if _name_match(name, e["manifests"]) or any(glob_match(path, g) for g in e["paths"] or []):
                 h.ecosystems.setdefault(eco, {}).setdefault(_dir_of(path), []).append(path)
-        for kind, table in (("infrastructure", caps.infrastructure), ("pipelines", caps.pipelines)):
-            for ftype, e in table.items():
-                if kind == "infrastructure":
-                    hit = ext in [str(x).lower() for x in e["extensions"] or []] or _name_match(name, e["filenames"])
-                else:
-                    hit = any(glob_match(path, g) for g in e["paths"] or [])
-                if hit and e["contains"]:
-                    head = _head(repo_root, path)
-                    hit = all(re.search(rx, head) for rx in e["contains"])
-                if hit:
-                    getattr(h, kind).setdefault(ftype, []).append(path)
+        for ftype in infrastructure_types(path, lambda: _head(repo_root, path), caps):
+            h.infrastructure.setdefault(ftype, []).append(path)
+        for ftype, e in caps.pipelines.items():
+            hit = any(glob_match(path, g) for g in e["paths"] or [])
+            if hit and e["contains"]:
+                head = _head(repo_root, path)
+                hit = all(re.search(rx, head) for rx in e["contains"])
+            if hit:
+                h.pipelines.setdefault(ftype, []).append(path)
     return h
+
+
+def infrastructure_types(path: str, head, caps: Capabilities) -> list[str]:
+    """The infrastructure file types (capabilities.yml) a path is: by extension or file name, then by the
+    `contains` signatures on its first HEAD_BYTES. head: the text, or a callable that reads it (only when a
+    signature needs it). Also used by the bot pull request guard (botpr.excluded_manifest_problem)."""
+    p = PurePosixPath(path)
+    name, ext = p.name, p.suffix.lower()
+    out, text = [], None
+    for ftype, e in caps.infrastructure.items():
+        hit = ext in [str(x).lower() for x in e["extensions"] or []] or _name_match(name, e["filenames"])
+        if hit and e["contains"]:
+            if text is None:
+                text = (head() if callable(head) else str(head or ""))[:HEAD_BYTES]
+            hit = all(re.search(rx, text) for rx in e["contains"])
+        if hit:
+            out.append(ftype)
+    return out
+
+
+ENTRY_SOURCE_EXT = (".cs", ".vb", ".fs")   # the sources the entry-point area reads
 
 
 # --------------------------------------------------------------------------- inventory 2: coverage
@@ -1137,7 +1156,7 @@ def _entry_points(gaps: list, h: Holdings, repo_root: Path, app, kept=lambda p: 
         return 0
     test_dirs = [_dir_of(p) for p in projects if _TEST_SDK.search(_read(repo_root, p))]
     code_dirs = sorted((_dir_of(p) for p in projects if _dir_of(p) not in test_dirs), key=len, reverse=True)
-    sources = [p for p in h.files if PurePosixPath(p).suffix.lower() in (".cs", ".vb", ".fs")]
+    sources = [p for p in h.files if PurePosixPath(p).suffix.lower() in ENTRY_SOURCE_EXT]
     tests = [p for p in sources if any(_under(p, d) for d in test_dirs)]
     test_text = "\n".join(_read(repo_root, p) for p in tests)
     found = {}

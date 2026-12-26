@@ -388,3 +388,36 @@ def test_the_harness_repo_has_no_bicep_workflow_or_entry_point_gap():
     app = appcfg.load(ROOT)
     rep = cov.inventory(ROOT, HARNESS, app, harness_repo="", central=True)
     assert [g.identity for g in rep.gaps if g.area in ("infrastructure", "pipeline", "entry-point")] == []
+
+
+# ------------------------------------------------------------------ review S4: the bot guard knows the areas
+
+
+CANARY = "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
+CORPUS = "harness/validate/sentinel/scan-corpus"
+
+
+def test_an_agent_cannot_add_infrastructure_or_entry_point_sources_where_coverage_does_not_look():
+    from harnesslib import botpr
+    f = lambda rel, head="x", base=None, harness=True: botpr.excluded_manifest_problem(rel, base, head, harness, HARNESS)
+    # The canary is excluded from the infrastructure area: a Bicep file added there is refused.
+    assert "infrastructure file" in f(CANARY, "resource s 'x' = {}\n")
+    # The scan corpus is excluded from the entry-point area: a C# (or VB, F#) source added there is refused.
+    for ext in (".cs", ".vb", ".fs"):
+        assert "entry-point area" in f(f"{CORPUS}/Api/NewController{ext}", "class NewController {}")
+    # What the entry's areas leave read stays allowed: a non-source file in the corpus, a Bicep file there
+    # (infrastructure still reads the corpus), an edit of an existing file, a product repo, a path outside.
+    assert f(f"{CORPUS}/notes.txt") == ""
+    assert f(f"{CORPUS}/main.bicep", "resource s 'x' = {}\n") == ""
+    assert f(f"{CORPUS}/Api/Old.cs", "class Old { int x; }", base="class Old {}") == ""
+    assert f(f"{CORPUS}/Api/New.cs", harness=False) == ""
+    assert f("harness/azure/new.bicep", "resource s 'x' = {}\n") == ""
+    # Manifests stay refused under any entry.
+    assert "manifest" in f(f"{CORPUS}/New/New.csproj", "<Project />")
+
+
+def test_the_guard_and_the_inventory_agree_on_what_is_infrastructure():
+    caps = cov.load_capabilities(HARNESS)
+    text = (ROOT / CANARY).read_text()
+    assert cov.infrastructure_types(CANARY, text, caps) == cov.infrastructure_types(CANARY, lambda: text, caps) != []
+    assert cov.infrastructure_types("a/readme.md", "x", caps) == []
