@@ -230,7 +230,7 @@ def _only_rollout_change(base_ref: str) -> bool:
         roll_rel = _rollout_rel()
     except policy.PolicyError:
         return False
-    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0 or roll_rel is None:
         return False
     changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]
@@ -1298,7 +1298,7 @@ def _rollout_rel() -> str | None:
 def _changed_since(base_ref: str) -> set:
     """The repo-relative files the pull request changes (base commit to HEAD). A diff that cannot be read
     is every file: nothing is treated as untouched (D14 windows then never apply to a pull request)."""
-    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0:
         raise policy.PolicyError(f"the pull request's changed files could not be read from {base_ref[:12]}")
     return {f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f}
@@ -1310,7 +1310,7 @@ def _only_baseline_change(base_ref: str) -> bool:
     only its baselines: key (3.3.1 F-04, owner default). Such a pull request
     changes no code, Bicep or workflow, so every finding it shows was on the base commit already: the
     first baseline may land through a green gate. Anything else, or anything unreadable: False."""
-    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0:
         return False
     changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]

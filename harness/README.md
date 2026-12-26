@@ -291,15 +291,19 @@ of every check that did not pass (for example each failed security test under PR
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
 The pull request's own copy of `harness/config/` and `.github/` decides how it is checked, except
-for what the gate reads from the base commit: the scan scope, the dated baselines, the clock, the
-`enabled: false` switches and (4.0.0-beta.6) the rollout modes. A pull request that loosens a mode
-in `rollout.yml` (a later date, `warn`, `block-new`, an entry removed) and changes anything else is
-still judged with the base commit's mode, so it cannot pass its own verdict that way. Only a pull
-request that changes `rollout.yml` alone is judged with its new modes (it changes no code, so it
-adds no finding), and the comment says so at the top ([rollout dates](#rollout-dates)). The
-backstop for the rest of those paths is the ruleset's **required code-owner review** (applied by
-repo-baseline): any change to them needs the owners' approval. Reviewers: read harness changes as
-carefully as code changes.
+for what the gate reads from the base commit. In a product repo whose settings folder (`.harness/`)
+is in the repo, that is the scan scope, the dated baselines, the clock, the `enabled: false`
+switches and (4.0.0-beta.6) the rollout modes. There, a pull request that loosens a mode in
+`.harness/rollout.yml` (a later date, `warn`, `block-new`, an entry removed) and changes anything
+else is still judged with the base commit's mode, so it cannot pass its own verdict that way. Only
+a pull request that changes `rollout.yml` alone is judged with its new modes (it changes no code,
+so it adds no finding), and the comment says so at the top ([rollout dates](#rollout-dates)).
+This does not cover the harness repo itself or a team's copy of it: their modes are the running
+harness's own `harness/config/rollout.yml`, which the pull request builds, so a change there is
+judged with the pull request's own file. The backstop for that, and for the rest of those paths,
+is the ruleset's **required code-owner review** (applied by repo-baseline) and, where installed,
+the Integrity add-on: any change to them needs the owners' approval. Reviewers: read harness
+changes as carefully as code changes.
 
 Rules the verdict always applies:
 
@@ -550,7 +554,8 @@ HX-BOTPR), the build (PR-01, PR-01-CA), any check in the first two rows of the l
 harness's own HX-* checks: such a line is a configuration error. The switch counts from the base
 commit, so a pull request cannot switch a check off for itself.
 
-**A pull request cannot loosen a mode for itself** (4.0.0-beta.6). On a pull request each failing
+**A pull request cannot loosen a mode for itself** (4.0.0-beta.6; a product repo with its settings
+folder in the repo). On a pull request each failing
 check is decided twice, with the base commit's `rollout.yml` and with the pull request's, both
 resolved by the running harness (the same defaults for an unlisted check, the same agent-added
 dates); it blocks if either blocks. So a later `warn-until` or `backlog_blocks_from` date, `warn`,
@@ -561,9 +566,12 @@ modes judge it (this is how a date that has passed is renewed while the default 
 Split a relaxation from code changes for that reason. `enabled: false` gets no such exception (see
 above). A base `rollout.yml` that cannot be read, or a base entry that does not parse, is judged
 `block`; a base value the newer lock table would refuse still counts (only the pull request's own
-file is checked against the table). Every mode change is named at the top of the pull request comment
+file is checked against the table). Every loosening is named at the top of the pull request comment
 and the report ("This pull request loosens PR-06 (block -> warn-until:2027-03-01) ..."), also when
 the check passes, and the policy job prints a "This pull request changes what the gate checks" warning.
+The harness repo and a team's copy of it are not covered: there the modes come from the running
+harness's `harness/config/rollout.yml`, which the pull request itself builds, so base and head are
+the same file (the clock and `enabled: false` have the same limit there).
 
 A value the table does not allow is a **configuration error** (3.3.0): the verdict is
 CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.

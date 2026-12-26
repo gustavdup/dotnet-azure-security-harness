@@ -248,6 +248,10 @@ def test_13_unreadable_base_fails_closed_unless_rollout_only(tmp_path, config_di
     assert _row(v, "PR-06").outcome == "WARN"
     text = " ".join(A.mode_change_lines(asdict(v)))
     assert "changes only rollout.yml, so this run used its modes" in text and "judged every failing check as block" not in text
+    # A check whose unlisted default is looser than block (PR-07-DOCKER: warn-until its date) still blocks: the
+    # unreadable base is judged block, not read as an empty file.
+    _fail(tmp_path, "PR-07-DOCKER", new=1)
+    assert _row(_v(tmp_path, config_dir, base_rollout=bad), "PR-07-DOCKER").outcome == "BLOCK"
 
     # One base entry that does not parse: only that check blocks.
     base = _base(config_dir, {"PR-06": {"mode": "sometimes"}})
@@ -258,6 +262,11 @@ def test_13_unreadable_base_fails_closed_unless_rollout_only(tmp_path, config_di
     R.finish(tmp_path / "res", "PR-01-CA", "FAIL", "found", 0, 1, new_findings=1)
     v = _v(tmp_path, config_dir, base_rollout=base)
     assert _row(v, "PR-06").outcome == "BLOCK" and _row(v, "PR-01-CA").outcome == "WARN"
+    # An unparsable entry for a check whose unlisted default is looser (PR-01-JS: block-new) is judged block,
+    # not dropped to that default.
+    base = _base(config_dir, {"PR-01-JS": {"mode": "sometimes"}})
+    _fail(tmp_path, "PR-01-JS", backlog=1)
+    assert _row(_v(tmp_path, config_dir, base_rollout=base), "PR-01-JS").outcome == "BLOCK"
 
 
 # --------------------------------------------------------------------------- 14 to 16
@@ -359,13 +368,42 @@ def test_17b_notice_text_is_escaped_and_old_verdicts_render():
 # --------------------------------------------------------------------------- 18: the command line
 
 
-@pytest.mark.parametrize("layout", [".harness", "harness/config"])
-def test_18_only_rollout_change_in_both_layouts(repo, monkeypatch, layout):  # noqa: F811
+@pytest.mark.parametrize("layout", [".harness", "config/harness"])
+def test_18_only_rollout_change_follows_the_settings_folder(repo, monkeypatch, layout):  # noqa: F811
+    # A product repo with its settings in the repo, wherever the caller's settings-dir points.
     monkeypatch.setattr(M, "SETTINGS", repo.root / layout)
     base = repo.commit({f"{layout}/rollout.yml": rollout_text({"PR-06": {"mode": "block"}}), f"{layout}/app.yml": "version: 1\n"})
     repo.commit({f"{layout}/rollout.yml": rollout_text({"PR-06": WARN_UNTIL})})
     assert M._only_rollout_change(base) is True
     repo.commit({f"{layout}/app.yml": "version: 1\n# x\n"})
+    assert M._only_rollout_change(base) is False
+
+
+def test_18d_harness_repo_layout_is_not_covered(repo, monkeypatch):  # noqa: F811
+    """Known limit (not fixed here): the harness repo (and a team's copy of it) runs with settings-dir .harness
+    and no .harness/rollout.yml, so its modes are the running harness's own harness/config/rollout.yml. The
+    "base" side is that same file from the harness the pull request built: base and head are always equal, no
+    mode change is seen, and no rollout-only exemption applies. Code-owner review and the Integrity add-on are
+    the controls there."""
+    cfg = repo.root / "harness" / "config"
+    monkeypatch.setattr(M, "CENTRAL", cfg)
+    base = repo.commit({".harness/app.yml": "version: 1\n", "harness/config/rollout.yml": rollout_text({"PR-06": {"mode": "block"}})})
+    repo.commit({"harness/config/rollout.yml": rollout_text({"PR-06": WARN_UNTIL})})
+    b = M._base_rollout(base)
+    assert b is not None and b.gate("PR-06").kind == "warn-until"      # read from the running harness, not the base
+    assert M._only_rollout_change(base) is False
+
+
+def test_18e_a_hidden_submodule_change_defeats_the_exemption(repo):  # noqa: F811
+    """A submodule whose .gitmodules entry says ignore = all is still a changed file (--ignore-submodules=none)."""
+    base = repo.commit({".harness/rollout.yml": rollout_text({"PR-06": {"mode": "block"}}),
+                        ".gitmodules": '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n'})
+    (repo.root / "lib").mkdir()                                       # an uninitialised submodule: an empty folder
+    _git(repo.root, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},lib")
+    base = repo.commit({})
+    _git(repo.root, "update-index", "--cacheinfo", f"160000,{'b' * 40},lib")
+    repo.commit({".harness/rollout.yml": rollout_text({"PR-06": WARN_UNTIL})})
+    assert "lib" in _git(repo.root, "diff", "--name-only", "--ignore-submodules=none", base, "HEAD").split()
     assert M._only_rollout_change(base) is False
 
 

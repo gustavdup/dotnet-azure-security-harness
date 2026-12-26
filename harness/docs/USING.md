@@ -132,7 +132,8 @@ The lock table limits these: secrets, injection rules, gate wiring, the agent gu
 self-improvement health check (HX-SELFIMPROVE) and the estate checks always `block`. The table and
 every rule: [README, rollout dates](../README.md#rollout-dates).
 
-**A pull request cannot loosen a mode for itself** (4.0.0-beta.6). A failing check is decided with
+**A pull request cannot loosen a mode for itself** (4.0.0-beta.6, for a product repo with its settings
+in `.harness/`; the harness repo itself is not covered, see the README). A failing check is decided with
 the base commit's mode and with the pull request's mode, and it blocks if either blocks. A pull
 request that moves a date later, sets `warn` or `block-new`, or removes an entry, together with any
 other change, is therefore judged with the old mode; the new one counts from the next pull request
