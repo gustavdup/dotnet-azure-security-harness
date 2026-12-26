@@ -43,6 +43,43 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   dashboard revisions this release ships (GitHub dashboards 8 to 12, Azure and Entra dashboard "this
   release 7") and names PR-07-DOCKER as the second new check name; the Copilot cloud agent engine is
   set up with `roles.code.provider: copilot` and a top-level `provider` that is not Copilot.
+- **A pull request can no longer loosen a rollout mode for itself** (product repos with their settings
+  folder in the repo): on a pull request, every failing check is decided with the base commit's
+  `rollout.yml` and with the pull request's, both resolved by the running harness, and it blocks if
+  either blocks. A loosening (a later date, `warn`, `block-new` instead of `block`, an entry removed)
+  counts from the next pull request after it merges; a stricter mode applies at once. A pull request that
+  changes only `.harness/rollout.yml` is judged with its own modes. A base `rollout.yml` that cannot be
+  read, or a base entry that does not parse, is judged `block`. The PR comment, the run report and the
+  policy job name every mode a pull request loosens; `verdict.json` has `mode_changes` and
+  `base_rollout_error`. The base side resolves an agent-added check as `block-new` with its registry
+  date, as the head does. The harness repo and team copies of it are not covered: there the modes come
+  from the harness's own `harness/config/rollout.yml`, and code-owner review and the Integrity add-on
+  are the controls.
+- **The vendored Gitleaks defaults no longer hold literal Google API keys**: upstream's 16 test values in
+  `PR-04-gitleaks/default/gitleaks.toml` (and, through `install-hooks.sh`, each product repo's
+  `.githooks/gitleaks.toml`) opened a secret scanning alert each, and EST-07 then failed. They are now
+  TOML strings with the first letter escaped: the same allowlist, no literal key. EST-07 does not count a
+  `google_api_key` alert resolved as false positive or used in tests whose first location is one of
+  those two files and whose value is one of the 16 upstream test values; one notice names them.
+- **HX-COVERAGE #310**: `code-scan-extra.yml` runs CodeQL `actions` on the harness repo's workflows and
+  composite actions. Its first run found no alerts, so its alerts count for EST-07 at once.
+- **HX-COVERAGE #308** (harness repo only): PR-07 also runs Checkov on `harness/azure` and the
+  PR-07-BASICAUTH snippet. Until 2027-02-20 a finding, or a file Checkov cannot parse, in a file the pull
+  request does not change warns, and the gate lists the date under "Blocks soon"; one in a file the pull
+  request adds or changes blocks; a missing or unknown report is PR-07 ERROR. Open now: CKV_AZURE_134 in
+  `selfimprove/foundry.bicep` and 4 files with newer Bicep syntax.
+- **Coverage exclusions name their areas** (harness repo only, `harness/config/coverage-exclusions.yml`:
+  build-scope, ecosystem, infrastructure, entry-point; default the first two). HX-BOTPR refuses an
+  agent's new infrastructure file or source file under an entry that hides it.
+- **Self-improvement, coverage tasks close themselves**: when the coverage detector ran cleanly, triage
+  closes each open coverage task issue the harness opened whose gap the scan no longer reports (not while
+  `harness-working`; at most 10 per run; self-improvement on only). A run whose `app.yml` or solution
+  does not load, or that hits the file cut-off, closes nothing.
+
+### Added
+
+- A test fails when any tracked file, or any file `install-hooks.sh` writes, holds a Google, GitHub,
+  AWS, Slack or Stripe key format or a private key block.
 
 ### Breaking changes
 
@@ -50,8 +87,31 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 
 ### Upgrading from 4.0.0-beta.5
 
-1. No step so far: bump the pin with `install-callers --version 4.0.0-beta.6 --apply` (USING section
-   11). A pull request that needs an upgrade step adds it here.
+1. Bump the pin with `install-callers --version 4.0.0-beta.6 --apply` (USING section 11).
+2. Put a relaxation of a rollout mode, or a renewed date, in a pull request that changes only
+   `.harness/rollout.yml`. A loosening mixed with other changes (the upgrade pull request included) is
+   judged with the old mode until it merges. If your `rollout.yml` does not list the template's
+   `warn-until` lines for PR-01-JS, PR-11 and PR-10 yet, add them in a rollout-only pull request before
+   or after the pin bump, not in the same one.
+3. After the bump, from the root of the harness clone at the new tag, re-run
+   `harness/bin/install-hooks.sh --target ../APP` and commit `.githooks/gitleaks.toml`. Then, in
+   Security > Secret scanning, close each of the 16 `google_api_key` alerts on that file as "Used in
+   tests". They are upstream Gitleaks test values, not keys, and the next nightly EST-07 lists them in
+   one notice. Before the repo runs beta.6 they fail EST-07 open or closed; a repo that cannot wait
+   closes them and adds one `secret-scanning:<n>` suppression per alert.
+
+### Upgrading from 4.0.0-beta.5: the harness repo itself
+
+For the repo that holds the harness (and a team's own copy of it). Each step is by hand, by a person
+with admin rights.
+
+1. Once this release is on the default branch, close each of the 16 `google_api_key` secret scanning
+   alerts on `harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml` as "Used in tests"
+   (Security > Secret scanning). Until then the nightly EST-07 fails on them, open or closed.
+2. Before 2027-02-20, clear what PR-07 reports in the harness's own Bicep: fix CKV_AZURE_134 in
+   `harness/azure/selfimprove/foundry.bicep` or add a PR-07 suppression for it, and change the 4 files
+   Checkov cannot parse so that it reads them (a parse error has no suppression). From that date they
+   block every pull request in the harness repo.
 
 ## 4.0.0-beta.5 (25 Dec 2026)
 
@@ -712,8 +772,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **The gate caller's shape is fixed**: a workflow-level `env` or `defaults` in `pr-gate.yml` fails WF-01
   and the pin check, the `verdict` step names `shell: bash`, the gate job's id must be `harness`, and an
   edited `verdict` job fails the pin check. `install-callers` writes the new `verdict` job; a
-  Dependabot pin bump does not, so it fails until a person runs `install-callers` on its branch. `install-callers` refuses a caller whose gate job has another
-  id and says what to rename (upgrade step 13).
+  Dependabot pin bump does not, so it fails: a person runs `install-callers` on a new branch from the
+  default branch, opens their own pull request and closes the Dependabot one. `install-callers` refuses
+  a caller whose gate job has another id and says what to rename (upgrade step 13).
 
 ### Since beta.4
 
