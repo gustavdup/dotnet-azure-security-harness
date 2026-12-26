@@ -630,7 +630,7 @@ def _enum(v) -> str:
 # out; this lets such a closing pass without 16 suppressions. It applies only when all of these hold: the
 # alert is resolved as false positive or used in tests, its type is google_api_key, GitHub's first location
 # is one of the two paths the harness wrote, and the value's sha256 is one of the 16 below (the values are
-# not stored). Each one is named in the notes and as a notice on every run in the look-back window.
+# not stored). One notice names them on every run in the look-back window.
 HARNESS_SHIPPED_KEY_PATHS = (".githooks/gitleaks.toml", "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml")
 HARNESS_SHIPPED_KEY_RESOLUTIONS = ("false_positive", "used_in_tests")
 HARNESS_SHIPPED_KEY_SHA256 = frozenset({
@@ -655,8 +655,8 @@ HARNESS_SHIPPED_NOTE = "harness-shipped test key:"
 
 
 def harness_shipped_key(a: dict) -> str | None:
-    """The note for a resolved secret scanning alert on one of the upstream Gitleaks test values a harness
-    release wrote (see HARNESS_SHIPPED_KEY_SHA256), else None. Never returns or logs the value."""
+    """The path of a resolved secret scanning alert on one of the upstream Gitleaks test values a harness
+    release wrote there (see HARNESS_SHIPPED_KEY_SHA256), else None. Never returns or logs the value."""
     loc = a.get("first_location_detected")
     path = loc.get("path") if isinstance(loc, dict) else None
     secret = a.get("secret")
@@ -665,9 +665,16 @@ def harness_shipped_key(a: dict) -> str | None:
             or not isinstance(secret, str)
             or hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest() not in HARNESS_SHIPPED_KEY_SHA256):
         return None
-    return (f"{HARNESS_SHIPPED_NOTE} secret scanning #{a.get('number')} google_api_key on {path}, closed as "
-            f"{a.get('resolution')} by {_login(a.get('resolved_by'))}: an upstream Gitleaks test value that harness "
-            "4.0.0-beta.5 wrote there, not a secret; not counted")
+    return path
+
+
+def harness_shipped_note(excused: list[tuple]) -> str:
+    """One notice for the excused alerts: [(number, path, resolution, who)]."""
+    nums = ", ".join(f"#{n}" for n, *_ in excused[:20]) + (f" (+{len(excused) - 20} more)" if len(excused) > 20 else "")
+    paths = ", ".join(sorted({p for _, p, _, _ in excused}))
+    how = ", ".join(sorted({f"{r} by {w}" for _, _, r, w in excused}))
+    return (f"{HARNESS_SHIPPED_NOTE} secret scanning {nums} (google_api_key on {paths}; closed as {how}) not counted: "
+            "upstream Gitleaks test values that harness 4.0.0-beta.5 wrote there, not secrets")
 
 
 def recent_closed(gh_get, gh_pages, path: str, states: tuple, at_keys: tuple, cutoff: datetime) -> tuple[int, list | None]:
@@ -980,6 +987,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             if gone is None:
                 infra.append(f"resolved secret scanning alerts: HTTP {code}")
             else:
+                excused: list[tuple] = []
                 for a in gone:
                     # Revoked is the fix the harness asks for (rotate the secret); every other resolution
                     # (false positive, used in tests, won't fix, pattern edited) needs a suppression.
@@ -987,11 +995,13 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                         continue
                     shipped = harness_shipped_key(a)
                     if shipped:
-                        notes.append(shipped)
+                        excused.append((a.get("number"), shipped, _enum(a.get("resolution")), _login(a.get("resolved_by"))))
                         continue
                     kind = re.sub(r"[^A-Za-z0-9 _.-]", "", str(a.get("secret_type") or "?"))[:60]
                     closed_problem("secret scanning", a.get("number"), kind, _closed_at(a, ("resolved_at",)),
                                    _login(a.get("resolved_by")), _enum(a.get("resolution")))
+                if excused:
+                    notes.append(harness_shipped_note(excused))
     if summary:
         summary["closed_without_suppression"] = len(closed)
         summary["closed_lookback_days"] = lookback

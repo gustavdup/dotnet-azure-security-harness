@@ -189,8 +189,9 @@ def test_closing_the_harness_shipped_alerts_passes_est07_and_names_each_one():
                 for i, k in enumerate(keys)]
     o = _est07(resolved)
     assert o.status == "PASS", o.detail
-    assert len(o.notice) == 16 and all(n.startswith(E.HARNESS_SHIPPED_NOTE) for n in o.notice)
-    assert "secret scanning #1 google_api_key on .githooks/gitleaks.toml, closed as used_in_tests by owner1" in o.notice[0]
+    assert len(o.notice) == 1 and o.notice[0].startswith(E.HARNESS_SHIPPED_NOTE) and o.notice[0] in o.detail
+    assert "secret scanning " + ", ".join(f"#{n}" for n in range(1, 17)) + " (google_api_key on .githooks/gitleaks.toml, " \
+        + G.DEFAULTS.relative_to(ROOT).as_posix() + "; closed as false_positive by owner1, used_in_tests by owner1)" in o.notice[0]
     assert not any(k in o.detail or any(k in n for n in o.notice) for k in keys)
 
 
@@ -209,6 +210,10 @@ def test_anything_else_closed_still_fails_est07():
         o = _est07([a])
         assert (o.status, o.reason) == ("FAIL", "alert_dismissed_without_suppression"), why
         assert not o.notice, why
+    # One excused next to one that is not: the other still fails, the notice names only the excused one.
+    o = _est07([_sec(7, k), cases["another path"]])
+    assert o.status == "FAIL" and "secret scanning #2 google_api_key closed" in o.detail
+    assert o.notice == [n for n in o.notice if "#7 " in n] and len(o.notice) == 1
 
 
 def test_an_open_harness_shipped_alert_still_fails_est07():
