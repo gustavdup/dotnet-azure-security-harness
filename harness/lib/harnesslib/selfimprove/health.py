@@ -381,6 +381,13 @@ def off_notes(s: dict) -> list:
     return out
 
 
+def quiet_off(s: dict) -> bool:
+    """Switched off, known to be off, and not enabled in the settings (C7): nothing runs, so the
+    credentials are not needed and the token date is no reminder. status shows one line, doctor
+    keeps the names in its notes."""
+    return s.get("switch") != "on" and not s.get("enabled") and s.get("switch_reason") != "switch_unreadable"
+
+
 def text(s: dict) -> str:
     """The status in plain lines (status, doctor, and setup.sh self-improve status)."""
     lines = [f"Self-improvement for {s['repo'] or '(no repo)'}: {s['switch'].upper()} ({s['switch_reason']})",
@@ -391,12 +398,15 @@ def text(s: dict) -> str:
         hon = "unknown" if h == "unknown" else ", ".join(f"{k} {'yes' if v else 'NOT honoured'}" for k, v in h.items())
         lines.append(f"  role {role}: {r['provider']} model {r['model']} effort {r['effort']}"
                      + (f" engine {r['engine']}" if r["engine"] else "") + f" ({hon})")
-    if s.get("credentials_checked", True) is False and s["credentials"]:
+    quiet = quiet_off(s)
+    if quiet:
+        lines.append("  credentials: not needed while off")
+    elif s.get("credentials_checked", True) is False and s["credentials"]:
         lines.append(f"  credentials ({', '.join(s['credentials'])}): {NOT_HERE}")
     else:
         lines.append("  credentials: " + (", ".join(f"{k} {'set' if v else 'MISSING'}" for k, v in s["credentials"].items()) or "none needed"))
     tok = s.get("claude_token") or {}
-    if tok:
+    if tok and not quiet:
         lines.append("  Claude subscription token: " + (tok["message"] if tok.get("level") else
                                                         f"made {tok['created']}, more than 30 days left"))
     lim, c = s["limits"], s.get("counters") or {}
@@ -460,7 +470,10 @@ def problems(s: dict, settings, env: dict, live: bool = False) -> list:
             out.append(f"role {role.value}: provider {spec.provider} is not available in this harness")
             continue
         try:
-            out += [f"role {role.value}: {x}" for x in p.doctor(spec, env, live=live) if f": {x}" not in " ".join(out)]
+            found = p.doctor(spec, env, live=live)
+            if quiet_off(s):     # C7: no token date reminder while off and not enabled
+                found = [x for x in found if names.VAR_CLAUDE_OAUTH_TOKEN_CREATED not in x]
+            out += [f"role {role.value}: {x}" for x in found if f": {x}" not in " ".join(out)]
         except NotImplementedError:
             out.append(f"role {role.value}: provider {spec.provider} adapter is not built yet")
         h = s["roles"][role.value]["honoured"]
@@ -654,16 +667,22 @@ def _agents_all(agents) -> set:
     return {x.lower() for x in (*ghfacts.KNOWN_AGENT_LOGINS, *(agents or ()))}
 
 
-def harness_pr(client, repo: str, pr: dict, item: dict, writers, agents=None, exempt_people: bool = True) -> bool:
+def harness_pr(client, repo: str, pr: dict, item: dict, writers, agents=None, exempt_people: bool = True,
+               authors=None) -> bool:
     """A pull request tied to the harness's self-improvement work: the agent pull request mark
     (ghfacts.pr_issue_number), a harness-si/ branch, the harness-si label, a harness writer as author,
     or a body that names a harness task issue (a cloud agent session started before the switch went
     off, before its body carries the mark). A team's own Copilot or bot pull request is not one, nor a
     person's own pull request that fixes a task issue by hand ("Fixes #12", B5b): opened by a login
     that is no writer or agent, with no commit showing a writer, an agent, a bot or no login
-    (exempt_people; misuse() never exempts: a merge by a harness identity is misuse whoever wrote it)."""
+    (exempt_people; misuse() never exempts: a merge by a harness identity is misuse whoever wrote it).
+    authors: the logins whose authorship alone ties a pull request to the harness (default: writers).
+    activity_while_off leaves out github-actions[bot] (C1): any workflow's job token opens pull requests
+    as that login, and every pull request the harness opens also has a harness-si/ branch, the mark and
+    the label."""
     login = str((item.get("user") or pr.get("user") or {}).get("login", ""))
-    if (ghfacts.pr_issue_number(pr) is not None or login in writers
+    authors = writers if authors is None else authors
+    if (ghfacts.pr_issue_number(pr) is not None or login in authors
             or str((pr.get("head") or {}).get("ref", "")).startswith(names.BRANCH_PREFIX)
             or names.LABEL_TASK in ghfacts.labels_of(item) or names.LABEL_TASK in ghfacts.labels_of(pr)):
         return True
@@ -715,6 +734,9 @@ def activity_while_off(client, repo: str, env: dict, since, agents: set | None =
     to, or a self-improvement label put on by a harness or agent identity. A person's own labels
     (a snooze, a go-ahead) are not harness activity."""
     writers = ghfacts.writer_logins(env)
+    # A team's own workflow opens pull requests as github-actions[bot] too (C1): only a login that is the
+    # harness's alone (the App, in HARNESS_SI_WRITER_LOGINS) counts by authorship.
+    job_token_free = writers - frozenset(ghfacts.DEFAULT_WRITERS)
     agents = _agent_logins(client, repo) if agents is None else agents
     out = []
     for item in client.paginate(f"/repos/{repo}/issues", {"state": "all", "since": ghfacts.iso(since)}, max_pages=2):
@@ -722,7 +744,7 @@ def activity_while_off(client, repo: str, env: dict, since, agents: set | None =
         created = ghfacts.parse_time(item.get("created_at"))
         if "pull_request" in item:
             pr = client.request("GET", f"/repos/{repo}/pulls/{n}") or {}
-            if harness_pr(client, repo, pr, item, writers, agents):
+            if harness_pr(client, repo, pr, item, writers, agents, authors=job_token_free):
                 if created and created >= since:
                     out.append((f"pull request #{n}", f"agent pull request #{n} opened at {ghfacts.iso(created)}"))
                 else:
