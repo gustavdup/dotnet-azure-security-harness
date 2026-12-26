@@ -278,7 +278,7 @@ reasons:
   "HX-COVERAGE:harness_workflows_unreadable": "The harness workflows this repo calls cannot be read. Pin a harness release whose image ships workflows/ (4.0.0 or later), or give the nightly a reader token (BASELINE_TOKEN or ESTATE_READER_TOKEN) with Contents: read on the harness repo."
   # HX-SELFIMPROVE (4.0.0, groups C1 and FX1).
   "HX-SELFIMPROVE:merge_by_harness": "A harness or agent identity merged a pull request. Check the ruleset and who holds the tokens; switch self-improvement off until explained."
-  "HX-SELFIMPROVE:activity_while_off": "Self-improvement work happened while it was switched off (see the findings). Check for a second workflow, a token in use elsewhere, or an agent acting on its own; close or revert what it did."
+  "HX-SELFIMPROVE:activity_while_off": "Self-improvement work happened while it was switched off (see the findings). Check for a second workflow, a token in use elsewhere, or an agent acting on its own; close or revert what it did. A pull request by github-actions[bot] counts only with a harness sign (a harness-si/ branch, the harness mark on a harness-si/ or copilot/ branch, the harness-si label, or a body naming a task issue)."
   "HX-SELFIMPROVE:credentials_missing": "Add the named secrets or variables to the harness-self-improve environment, or switch self-improvement off."
   "HX-SELFIMPROVE:agent_instructions_stale": "From harness/lib of a harness clone at the pinned release, run HARNESS_REPO_ROOT=<this repo's clone> python -m harnesslib agents-md --write and merge the change by a person's pull request."
   "HX-SELFIMPROVE:self_improve_off": "Self-improvement is off; the nightly still watches for activity while off. Nothing to do unless you want it on."
