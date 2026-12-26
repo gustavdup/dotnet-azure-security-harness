@@ -41,7 +41,8 @@ def _ctx(tmp_path, base: dict, head: dict, cls="agent", title="Fix the build", b
         trees[name] = root
     changed = sorted(p for p in set(base) | set(head) if base.get(p) != head.get(p))
     event = {"repository": {"full_name": "acme/app"},
-             "pull_request": {"number": 7, "title": title, "body": body, "head": {"sha": "a" * 40}}}
+             "pull_request": {"number": 7, "title": title, "body": body, "head": {"sha": "1234567" + "0" * 33},
+                              "base": {"sha": "b" * 40}}}     # a real event names both (beta.6, B4)
     commits = [{"sha": "1234567" + "0" * 33, "commit": {"message": m}} for m in (commits or ["Fix the build"])]
     return Context(repo=tmp_path, base_tree=trees["base"], head_tree=trees["head"], changed=changed, event=event,
                    cls=cls, config=CFG, gh=gh if gh is not None else FakeGH(commits))
