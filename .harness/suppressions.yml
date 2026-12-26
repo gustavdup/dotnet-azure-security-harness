@@ -15,3 +15,19 @@ suppressions:
     approved_by: "[Security owner]"
     created: 2026-12-15
     expires: 2027-06-13
+
+  # The harness's own Bicep (PR-07 harness template scan, 4.0.0-beta.6): the optional self-improvement
+  # Foundry account keeps public network access, because the self-improvement jobs call it from
+  # GitHub-hosted runners (HARNESS_AGENT_RUNNER empty: ubuntu-latest), which have no private path and no
+  # fixed addresses to allow. CKV_AZURE_134 passes only with publicNetworkAccess Disabled, and the
+  # template has no private endpoint, so Disabled would leave no runner able to reach it. Revisit when
+  # the template gains a private endpoint option for self-hosted or VNet-injected runners.
+  - id: EX-HARNESS-001
+    check: PR-07
+    finding: CKV_AZURE_134:Microsoft.CognitiveServices/accounts.account
+    severity: medium
+    reason: Self-improvement provider foundry calls the account from GitHub-hosted runners, which reach only a public endpoint.
+    compensating_control: "Plan only in 4.0.0 (what-if, never deployed); disableLocalAuth true, so no key exists and every call needs an Entra token; the workflow identity holds only Cognitive Services User on the account (OIDC, no stored secret)."
+    owner: "[Dev lead]"
+    created: 2026-12-27
+    expires: 2027-03-27
