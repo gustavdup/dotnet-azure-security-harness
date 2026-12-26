@@ -1,36 +1,31 @@
 """4.0.0-beta.6 follow-up to #308: the harness's own Bicep stays at zero under PR-07.
 
 PR-07 reads Checkov reports of harness/azure and the PR-07-BASICAUTH snippet in the harness repo. From
-scanners.HARNESS_IAC_UNTIL every finding there, and every file the pinned Checkov cannot parse, blocks
+harnesslib.scanners.HARNESS_IAC_UNTIL every finding there, and every file the pinned Checkov cannot parse, blocks
 every harness pull request. These tests keep it at zero:
 
 1. Static (always runs): the Bicep avoids the syntax the pinned Checkov's Bicep parser (pycep 0.5.1, in
    bridgecrew/checkov 3.4.15) cannot read: a lambda other than filter() (map, reduce, sort, ...), a quoted
    string that ends in a backslash, and comment runs longer than its grammar allows (9 lines right after
    `{` or `[`, 4 between two items). Each such file is a parse error, so Checkov reads none of it.
-2. Docker (skipped unless the pinned Checkov image is already here; never pulls): the two scans the
-   pr-gate iac job runs, read by scanners.harness_iac with this repo's suppressions.yml. No parse error,
-   no finding outside an active PR-07 suppression.
+2. Docker: the gate's two scans, in test_400_b6_coverage.py (a skipped test in an added test file fails
+   HX-SELFTEST, and CI has no Checkov image).
 3. The one suppression this needs (CKV_AZURE_134 on the self-improvement Foundry account) names that one
    resource, carries a reason, a compensating control and an expiry, and is not wider than medium.
 """
 from __future__ import annotations
 
-import json
 import re
-import shutil
-import subprocess
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from harnesslib import policy, scanners
+from harnesslib import policy
 
 HARNESS = Path(__file__).resolve().parents[1]
 ROOT = HARNESS.parent
 SNIPPET = "harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep"
-CUSTOM = "/harness/github/pr-gate/PR-07-checkov/custom-checks"
 
 
 def _harness_bicep() -> list[Path]:
@@ -139,53 +134,6 @@ def test_the_static_check_finds_each_known_gap(tmp_path, text, found):
         assert got == []
     else:
         assert len(got) == 1 and found in got[0]
-
-
-# ------------------------------------------------------------------ 2. Docker: the gate's two scans
-
-
-def _checkov_image() -> str:
-    line = (HARNESS / "images" / "checkov" / "Dockerfile").read_text().splitlines()[0]
-    m = re.fullmatch(r"FROM\s+(\S+@sha256:[0-9a-f]{64})\s*", line)
-    assert m, line
-    return m.group(1)
-
-
-def _docker_ok() -> bool:
-    """Docker runs and the pinned Checkov image is already here: no pull."""
-    if not shutil.which("docker"):
-        return False
-    try:
-        if subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode != 0:
-            return False
-        return subprocess.run(["docker", "image", "inspect", _checkov_image()], capture_output=True,
-                              timeout=60).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def _checkov(target: list[str], out: Path) -> Path:
-    # As the pr-gate iac step: offline, read-only checkout, the custom checks, soft fail, JSON.
-    p = subprocess.run(["docker", "run", "--rm", "--pull", "never", "--network", "none", "-v", f"{ROOT}:/repo:ro",
-                        "-v", f"{HARNESS}:/harness:ro", "-w", "/repo", _checkov_image(), *target, "--framework",
-                        "bicep", "--external-checks-dir", CUSTOM, "--compact", "--soft-fail", "-o", "json"],
-                       capture_output=True, text=True, timeout=900)
-    assert p.returncode == 0, p.stderr[-400:]
-    out.write_text(p.stdout)
-    return out
-
-
-@pytest.mark.skipif(not _docker_ok(), reason="no Docker (the pinned Checkov image)")
-def test_the_gate_scans_of_the_harness_bicep_find_nothing(tmp_path):
-    azure = _checkov(["-d", "harness/azure"], tmp_path / "harness-azure.json")
-    snippet = _checkov(["-f", SNIPPET], tmp_path / "harness-snippet.json")
-    runs = json.loads(azure.read_text())
-    runs = runs if isinstance(runs, list) else [runs]
-    assert [r.get("results", {}).get("parsing_errors") for r in runs if r.get("results", {}).get("parsing_errors")] == []
-    sup = policy.load_suppressions(ROOT / ".harness" / "suppressions.yml", date.today())
-    h = scanners.harness_iac([(azure, "harness/azure"), (snippet, "")], sup.active, None, date.today())
-    assert (h.error, h.new, h.window) == ("", [], [])
-    assert h.suppressed == ["CKV_AZURE_134 (EX-HARNESS-001)"]
 
 
 # ------------------------------------------------------------------ 3. the one suppression

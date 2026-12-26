@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -23,7 +25,7 @@ import yaml
 from harnesslib import agentadded
 from harnesslib import app as appcfg
 from harnesslib import coverage as cov
-from harnesslib import scanners
+from harnesslib import policy, scanners
 from harnesslib.policy import PolicyError
 
 HARNESS = Path(__file__).resolve().parents[1]
@@ -212,6 +214,7 @@ def _azure(tmp_path: Path, failed=True, parse=True, skipped=False) -> Path:
 
 
 SNIPPET = "harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep"
+CUSTOM = "/harness/github/pr-gate/PR-07-checkov/custom-checks"
 
 
 def _snippet(tmp_path: Path) -> Path:
@@ -421,3 +424,52 @@ def test_the_guard_and_the_inventory_agree_on_what_is_infrastructure():
     text = (ROOT / CANARY).read_text()
     assert cov.infrastructure_types(CANARY, text, caps) == cov.infrastructure_types(CANARY, lambda: text, caps) != []
     assert cov.infrastructure_types("a/readme.md", "x", caps) == []
+
+
+# ------------------------------------------------------------------ 4b. the gate's two scans of the harness Bicep stay at zero
+# (Docker, skipped unless the pinned Checkov image is already here; never pulls). The static half is
+# test_400_b6_coverage_bicep.py.
+
+
+def _checkov_image() -> str:
+    line = (HARNESS / "images" / "checkov" / "Dockerfile").read_text().splitlines()[0]
+    m = re.fullmatch(r"FROM\s+(\S+@sha256:[0-9a-f]{64})\s*", line)
+    assert m, line
+    return m.group(1)
+
+
+def _docker_ok() -> bool:
+    """Docker runs and the pinned Checkov image is already here: no pull."""
+    if not shutil.which("docker"):
+        return False
+    try:
+        if subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode != 0:
+            return False
+        return subprocess.run(["docker", "image", "inspect", _checkov_image()], capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _checkov(target: list[str], out: Path) -> Path:
+    # As the pr-gate iac step: offline, read-only checkout, the custom checks, soft fail, JSON.
+    p = subprocess.run(["docker", "run", "--rm", "--pull", "never", "--network", "none", "-v", f"{ROOT}:/repo:ro",
+                        "-v", f"{HARNESS}:/harness:ro", "-w", "/repo", _checkov_image(), *target, "--framework",
+                        "bicep", "--external-checks-dir", CUSTOM, "--compact", "--soft-fail", "-o", "json"],
+                       capture_output=True, text=True, timeout=900)
+    assert p.returncode == 0, p.stderr[-400:]
+    out.write_text(p.stdout)
+    return out
+
+
+@pytest.mark.skipif(not _docker_ok(), reason="no Docker (the pinned Checkov image)")
+def test_the_gate_scans_of_the_harness_bicep_find_nothing(tmp_path):
+    azure = _checkov(["-d", "harness/azure"], tmp_path / "harness-azure.json")
+    snippet = _checkov(["-f", SNIPPET], tmp_path / "harness-snippet.json")
+    runs = json.loads(azure.read_text())
+    runs = runs if isinstance(runs, list) else [runs]
+    assert [r.get("results", {}).get("parsing_errors") for r in runs if r.get("results", {}).get("parsing_errors")] == []
+    sup = policy.load_suppressions(ROOT / ".harness" / "suppressions.yml", date.today())
+    h = scanners.harness_iac([(azure, "harness/azure"), (snippet, "")], sup.active, None, date.today())
+    assert (h.error, h.new, h.window) == ("", [], [])
+    assert h.suppressed == ["CKV_AZURE_134 (EX-HARNESS-001)"]
