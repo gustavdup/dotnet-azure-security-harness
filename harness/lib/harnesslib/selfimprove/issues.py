@@ -1123,23 +1123,36 @@ def coverage_identity(issue: dict, repo: str) -> str:
     return ""
 
 
-def close_resolved_coverage(reader, gh, repo: str, present: set, today: date) -> list[int]:
+MAX_CLOSE_PER_RUN = 10   # resolved coverage issues closed per triage run; the rest close on the next scan
+
+
+def close_resolved_coverage(reader, gh, repo: str, present: set, today: date, limit: int = MAX_CLOSE_PER_RUN):
     """Close, as completed, each open coverage task issue whose identity is not in `present` (the identities
     of every coverage signal of a scan whose coverage detector ran cleanly). An issue an engine is working on
-    (harness-working) stays open. Returns the closed issue numbers. The caller decides that the detector ran
-    cleanly; nothing here reads the scan."""
-    closed = []
+    (harness-working) stays open. At most `limit` per run. Yields each closed issue number as it closes, so
+    the caller records the ones closed before an error. The caller decides that the detector ran cleanly;
+    nothing here reads the scan.
+
+    Close first, then comment: a failed close leaves the issue open with no comment (the next scan tries
+    again); a failed comment after the close leaves it closed and is not retried (the close is what counts)."""
+    from .gh import GitHubError
+    done = 0
     for i in reader.paginate(f"/repos/{repo}/issues", {"state": "open", "labels": names.LABEL_TASK}):
+        if done >= limit:
+            return
         ident = coverage_identity(i, repo)
         if not ident or ident in present or names.LABEL_WORKING in _labels(i):
             continue
         n = int(i["number"])
-        gh.request("POST", f"/repos/{repo}/issues/{n}/comments",
-                   {"body": f"The coverage scan of {today.isoformat()} no longer reports `{ident}`: closed as resolved. "
-                            "If the gap comes back, the harness opens a new issue."})
         gh.request("PATCH", f"/repos/{repo}/issues/{n}", {"state": "closed", "state_reason": "completed"})
-        closed.append(n)
-    return closed
+        done += 1
+        try:
+            gh.request("POST", f"/repos/{repo}/issues/{n}/comments",
+                       {"body": f"The coverage scan of {today.isoformat()} no longer reports `{ident}`: closed as "
+                                "resolved. If the gap comes back, the harness opens a new issue."})
+        except GitHubError:
+            pass
+        yield n
 
 
 def finding_key(check_id: str, f: dict | None) -> str:

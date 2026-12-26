@@ -41,6 +41,8 @@ from . import policy as P
 from .result import BASELINE_ALLOWED, FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 from .result import notices as result_notices
 
+HARNESS_TEMPLATE_VIA = "harness-template"   # scanners.HARNESS_IAC_VIA (kept here so aggregate does not import scanners)
+
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
 # pass (it must not satisfy the required check). Its own exit code, never 0.
@@ -351,9 +353,10 @@ def aggregate(
             row.findings = all_found[:MAX_REPORT_FINDINGS]
             # PR-02 findings of a locked rule that moves into PR-02-HX on a date, and findings of an
             # agent-added rule in its window (via agent-added, D14). Display only.
-            pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from") and x.get("via") != agentadded.VIA]
+            pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from")
+                               and x.get("via") not in (agentadded.VIA, HARNESS_TEMPLATE_VIA)]
             pending_window += [{**x, "check_id": c.id} for x in all_found if isinstance(x, dict) and x.get("blocks_from")
-                               and x.get("via") == agentadded.VIA]
+                               and x.get("via") in (agentadded.VIA, HARNESS_TEMPLATE_VIA)]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
@@ -502,17 +505,25 @@ def window_announcements(pending: list[dict], today: date) -> list[dict]:
     added, in code that was already there, which warn until the rule's date. Announced on every run, not
     only in the last 14 days, as for the locked rules."""
     by: dict[tuple, int] = {}
+    templates: dict[tuple, int] = {}
     for x in pending:
         try:
             d = P.to_date(x.get("blocks_from"), "blocks_from")
         except P.PolicyError:
             continue
-        if d > today:
+        if d > today and x.get("via") == HARNESS_TEMPLATE_VIA:
+            # The harness's own Bicep under PR-07 (harness repo, 4.0.0-beta.6): one line per check and date.
+            k = (d.isoformat(), str(x.get("check_id") or ""))
+            templates[k] = templates.get(k, 0) + 1
+        elif d > today:
             k = (d.isoformat(), str(x.get("check_id") or ""), str(x.get("rule") or "?"))
             by[k] = by.get(k, 0) + 1
     return [{"kind": "agent-rule", "check_id": cid, "name": f"agent-added rule {rule}", "rule": rule, "date": d,
              "days_left": (date.fromisoformat(d) - today).days, "findings": n, "what": "existing findings", "owner": "[Dev lead]"}
-            for (d, cid, rule), n in sorted(by.items())]
+            for (d, cid, rule), n in sorted(by.items())] + [
+        {"kind": "harness-template", "check_id": cid, "name": "the harness's own Bicep", "date": d,
+         "days_left": (date.fromisoformat(d) - today).days, "findings": n, "what": "existing findings",
+         "owner": "[Security owner]"} for (d, cid), n in sorted(templates.items())]
 
 
 def upcoming_text(u: dict) -> str:
@@ -528,6 +539,10 @@ def upcoming_text(u: dict) -> str:
         n = u.get("findings") or 0
         return (f"{when} the new rule {u.get('rule')} of {u['check_id']} (added by a self-improvement task) starts to "
                 f"block its {n} existing finding{'s' if n != 1 else ''} in this run (they warn until then)")
+    if u.get("kind") == "harness-template":
+        n = u.get("findings") or 0
+        return (f"{when} {u['check_id']} starts to block its {n} existing finding{'s' if n != 1 else ''} in the "
+                f"harness's own Bicep (Checkov findings and files it cannot parse; they warn until then)")
     if u["kind"] == "baseline":
         return (f"{when} the {u['name']} expires: HX-POLICY then blocks every pull request until it is renewed "
                 f"or the backlog it covers is fixed")

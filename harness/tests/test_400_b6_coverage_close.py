@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from harnesslib import coverage
-from harnesslib.selfimprove import controller, detect, detect_coverage, model, names
+from harnesslib.selfimprove import controller, detect, detect_coverage, issues, model, names
 
 HARNESS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS / "validate" / "plants"))
@@ -191,3 +191,54 @@ def test_an_invalid_signal_keeps_the_detector_out_of_ran(tmp_path, monkeypatch):
     monkeypatch.setattr(detect.importlib, "import_module", lambda name: bad if name.endswith("m_bad") else real(name))
     res = detect.run(detect.DetectContext(repo=C1.REPO, repo_root=tmp_path, harness_home=HARNESS, settings=C1.settings()))
     assert res.ran == [] and res.failed
+
+
+# ---------------------------------------------------------------- review NITs: order of close and comment, cap
+
+
+class _Failing:
+    """step.gh with one kind of call failing (GitHub 502)."""
+    def __init__(self, gh, method, suffix):
+        self.gh, self.method, self.suffix = gh, method, suffix
+
+    def request(self, method, path, body=None, *a, **kw):
+        from harnesslib.selfimprove.gh import GitHubError
+        if method == self.method and path.endswith(self.suffix):
+            raise GitHubError(502, "bad gateway", path)
+        return self.gh.request(method, path, body, *a, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self.gh, name)
+
+
+def test_a_failed_close_posts_no_comment_and_leaves_the_issue_open():
+    w = C1.World()
+    go = _open(w, "go")["coverage:language:go:code-scanning"]
+    step = w.step()
+    step.gh = _Failing(step.gh, "PATCH", f"/issues/{go}")
+    out = controller.triage(step, [], ran={"coverage"})
+    assert out["closed"] == 0 and _state(w, go)[0] == "open"
+    assert not any("no longer reports" in c for c in w.comments(go))
+    assert any("could not be closed" in x for x in out["notes"])
+
+
+def test_a_failed_comment_after_the_close_still_counts_the_close():
+    w = C1.World()
+    nums = _open(w, "go", "rust")
+    step = w.step()
+    step.gh = _Failing(step.gh, "POST", "/comments")
+    out = controller.triage(step, [], ran={"coverage"})
+    assert out["closed"] == 2 and all(_state(w, n) == ("closed", "completed") for n in nums.values())
+
+
+def test_at_most_ten_issues_close_per_run():
+    w = C1.World()
+    items = [f"lang{i:02d}" for i in range(12)]
+    nums = {}
+    for k in range(0, 12, 3):           # opened over several runs (triage caps new issues per run)
+        nums.update(_open(w, *items[: k + 3]))
+    assert len(nums) == 12
+    first = controller.triage(w.step(), [], ran={"coverage"})
+    assert first["closed"] == issues.MAX_CLOSE_PER_RUN == 10
+    second = controller.triage(w.step(), [], ran={"coverage"})
+    assert second["closed"] == 2 and all(_state(w, n)[0] == "closed" for n in nums.values())

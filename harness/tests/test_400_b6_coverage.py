@@ -7,7 +7,8 @@
 3. code-scan-extra.yml scans the workflows with CodeQL `actions`. Its first run found no alerts, so it has
    no hold: its alerts count for EST-07 at once (the python entry of agent-added.yml is unchanged).
 4. PR-07 in the harness repo also reads Checkov reports of the harness's own Bicep (harness/azure and
-   the basic-auth snippet): findings and files Checkov cannot parse warn until a fixed date.
+   the basic-auth snippet): findings and files Checkov cannot parse warn until a fixed date, unless the
+   pull request adds or changes the file (then they block at once).
 """
 from __future__ import annotations
 
@@ -229,7 +230,8 @@ def test_before_the_date_findings_and_unparsed_files_warn(tmp_path):
     assert h.error == "" and h.new == []
     assert sorted(f["file"] for f in h.found) == ["harness/azure/estate/vpn.bicep", "harness/azure/selfimprove/foundry.bicep"]
     assert len(h.window) == 2 and all(UNTIL.isoformat() in f["message"] for f in h.found)
-    assert not any("blocks_from" in f for f in h.found)    # not announced as a locked or agent-added rule
+    # Dated for "Blocks soon" with their own via (not a PR-02-HX locked rule, not an agent-added rule).
+    assert all(f["blocks_from"] == UNTIL.isoformat() and f["via"] == scanners.HARNESS_IAC_VIA for f in h.found)
     o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
     assert (o.status, o.reason, o.new_findings, o.backlog_findings, o.window_findings) == (
         "FAIL", scanners.HARNESS_IAC_WINDOW_REASON, 0, 0, 2)
@@ -237,10 +239,35 @@ def test_before_the_date_findings_and_unparsed_files_warn(tmp_path):
 
 def test_a_finding_in_a_file_the_pull_request_changes_is_new(tmp_path):
     h = _scan(tmp_path, changed={"harness/azure/selfimprove/foundry.bicep", "harness/azure/estate/vpn.bicep"})
-    assert len(h.new) == 1 and "CKV_AZURE_134" in h.new[0]
-    assert len(h.window) == 1     # a file Checkov cannot parse never blocks an edit before the date
+    assert len(h.new) == 2 and h.window == []
+    assert any("CKV_AZURE_134" in x for x in h.new) and any(scanners.HARNESS_IAC_PARSE in x for x in h.new)
     o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
-    assert (o.status, o.reason, o.new_findings, o.window_findings) == ("FAIL", "new_findings", 1, 1)
+    assert (o.status, o.reason, o.new_findings, o.window_findings) == ("FAIL", "new_findings", 2, 0)
+
+
+def test_a_file_checkov_cannot_parse_blocks_when_the_pull_request_changes_it(tmp_path):
+    """Review S2: an added or edited harness Bicep file Checkov cannot read blocks like a finding in it; an
+    unchanged one warns until the date."""
+    h = _scan(tmp_path, failed=False, changed={"harness/azure/estate/vpn.bicep"})
+    assert h.new == [f"{scanners.HARNESS_IAC_PARSE} harness/azure/estate/vpn.bicep"] and h.window == []
+    h = _scan(tmp_path, failed=False, changed={"harness/azure/core/other.bicep"})
+    assert h.new == [] and len(h.window) == 1
+
+
+def test_a_summary_only_parse_error_blocks_when_a_file_under_the_folder_changes(tmp_path):
+    rep = _report(tmp_path, "s.json", {"passed": 0, "failed": 0, "parsing_errors": 1, "resource_count": 0})
+    run = lambda changed: scanners.harness_iac([(rep, "harness/azure")], [], changed, BEFORE)
+    assert len(run(None).window) == 1
+    assert len(run({"harness/azure/x/new.bicep"}).new) == 1
+    assert len(run({"harness/lib/x.py"}).window) == 1
+
+
+@pytest.mark.parametrize("data", [[], {}, [1, "x"], {"check_type": "bicep"}, "text"])
+def test_a_report_of_an_unknown_shape_is_an_error_not_clean(tmp_path, data):
+    h = scanners.harness_iac([(_report(tmp_path, "u.json", data), "")], [], None, BEFORE)
+    assert "not a Checkov report" in h.error
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
+    assert (o.status, o.reason) == ("ERROR", "harness_iac_report_unreadable")
 
 
 def test_from_the_date_everything_counts_as_new(tmp_path):
@@ -287,7 +314,7 @@ def test_merging_never_softens_pr07(tmp_path):
 @pytest.mark.parametrize("today, changed, outcome", [
     (BEFORE, None, "WARN"),                                                   # no file changed: warns
     (BEFORE, {"harness/github/pr-gate/PR-07-checkov/README.md"}, "WARN"),    # an unrelated change: warns
-    (BEFORE, {"harness/azure/estate/vpn.bicep"}, "WARN"),                     # an unparsable file edited: warns
+    (BEFORE, {"harness/azure/estate/vpn.bicep"}, "BLOCK"),                    # an unparsable file edited: blocks
     (BEFORE, {"harness/azure/selfimprove/foundry.bicep"}, "BLOCK"),          # the file with the finding edited
     (UNTIL, None, "BLOCK"),                                                   # from the date
 ])
@@ -300,8 +327,30 @@ def test_the_verdict_warns_before_the_date_unless_the_change_touches_the_finding
     o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), _scan(tmp_path, today=today, changed=changed))
     R.start(tmp_path / "res", "PR-07")
     R.finish(tmp_path / "res", "PR-07", **o.finish_kwargs())
-    v = _verdict(tmp_path, config_dir, datetime(today.year, today.month, today.day, 10, tzinfo=timezone.utc))
+    now = datetime(today.year, today.month, today.day, 10, tzinfo=timezone.utc)
+    v = _verdict(tmp_path, config_dir, now)
     assert next(r for r in v.rows if r.check_id == "PR-07").outcome == outcome
+    from harnesslib import aggregate as A
+    R.write_findings(tmp_path / "fd", "PR-07", o.findings)
+    v = A.aggregate(tmp_path / "res", config_dir, "pr-gate", "pull_request", {}, now=now,
+                    repo_root=config_dir.parent.parent, findings_dir=tmp_path / "fd")
+    # Review S3: the date is in "Blocks soon" while findings wait for it; never as PR-02-HX.
+    soon = [u for u in v.upcoming_blocks if u.get("kind") == "harness-template"]
+    waiting = (today < UNTIL) and len(o.findings) > o.new_findings
+    assert [(u["check_id"], u["date"]) for u in soon] == ([("PR-07", UNTIL.isoformat())] if waiting else [])
+    assert not any(u["check_id"] == "PR-02-HX" for u in v.upcoming_blocks)
+
+
+def test_the_blocks_soon_line_for_the_harness_templates():
+    from harnesslib import aggregate as A
+    assert A.HARNESS_TEMPLATE_VIA == scanners.HARNESS_IAC_VIA
+    pending = [{"check_id": "PR-07", "blocks_from": "2027-02-20", "via": scanners.HARNESS_IAC_VIA, "rule": r}
+               for r in ("CKV_AZURE_134", scanners.HARNESS_IAC_PARSE, scanners.HARNESS_IAC_PARSE)]
+    (u,) = A.window_announcements(pending, BEFORE)
+    assert (u["kind"], u["date"], u["findings"]) == ("harness-template", "2027-02-20", 3)
+    text = A.upcoming_text(u)
+    assert "PR-07 starts to block its 3 existing findings in the harness's own Bicep" in text and "2027-02-20" in text
+    assert A.locked_announcements([], BEFORE) == []
 
 
 def _steps(wf: str, job: str) -> list:

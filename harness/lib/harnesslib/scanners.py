@@ -1494,12 +1494,14 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
 # 4.0.0-beta.6 (HX-COVERAGE #308): in the harness repo PR-07 also reads Checkov reports of the harness's own
 # Bicep (harness/azure and the PR-07-BASICAUTH snippet), which app.yml infra_dir (the fixture app) never
 # covered. New scan, so it warns first: until HARNESS_IAC_UNTIL (8 weeks from 26 Dec 2026, rollout.yml
-# conventions) a finding in a file the pull request does not change, and every file Checkov cannot parse,
-# is a window finding (WINDOW_FINDINGS: warns, whatever PR-07's mode). A finding in a file the pull
-# request changes is new at once. From the date every one counts as new.
+# conventions) a finding, or a file Checkov cannot parse, in a file the pull request does not change is a
+# window finding (WINDOW_FINDINGS: warns, whatever PR-07's mode). A finding or a parse error in a file the
+# pull request adds or changes is new at once (blocks). From the date every one counts as new. A parse
+# error has no suppression: the file is fixed (or Checkov updated), never excepted.
 HARNESS_IAC_UNTIL = date(2027, 2, 20)
 HARNESS_IAC_PARSE = "checkov_parse_error"
 HARNESS_IAC_WINDOW_REASON = "harness_template_window"   # PR-07 FAIL with only these window findings: decided WARN
+HARNESS_IAC_VIA = "harness-template"   # the `via` of a window finding (aggregate: "Blocks soon" lists the date)
 
 
 @dataclass
@@ -1530,10 +1532,12 @@ def harness_iac(reports: list, suppressions: list, changed: set | None, today: d
     before = today < until
     tag = f"(harness template scan, warns until {until.isoformat()})"
 
-    def add(key: str, f: dict, path: str, may_wait: bool):
-        if before and (may_wait or path not in changed_n):
+    def add(key: str, f: dict, path: str, is_changed: bool | None = None):
+        if is_changed is None:
+            is_changed = path in changed_n
+        if before and not is_changed:
             out.window.append(key)
-            f = {**f, "message": f"{tag} {f['message']}"}
+            f = {**f, "message": f"{tag} {f['message']}", "blocks_from": until.isoformat(), "via": HARNESS_IAC_VIA}
         else:
             out.new.append(key)
         out.found.append(f)
@@ -1545,17 +1549,22 @@ def harness_iac(reports: list, suppressions: list, changed: set | None, today: d
             out.error = f"{Path(report).name} unreadable: {str(exc)[:120]}"
             return out
         runs = data if isinstance(data, list) else [data]
-        seen = 0
+        seen, understood = 0, 0
         for run in runs:
-            if not isinstance(run, dict):
+            if not isinstance(run, dict) or not ("results" in run or "resource_count" in run):
                 continue
-            if "results" not in run and "resource_count" in run:
+            understood += 1
+            if "results" not in run:
                 # Summary-only output: Checkov read the input and no check applies to any resource in it.
                 seen += int(run.get("resource_count") or 0) + int(run.get("parsing_errors") or 0)
                 if int(run.get("parsing_errors") or 0):
+                    # No file names: blocks when the pull request changes a file under the folder (for a -f
+                    # run, any Bicep file).
+                    touched = (any(c == scan_dir or c.startswith(scan_dir + "/") for c in changed_n) if scan_dir
+                               else any(c.endswith(".bicep") for c in changed_n))
                     add(f"{HARNESS_IAC_PARSE} {scan_dir or report}", {"file": scan_dir or None, "line": None,
                         "rule": HARNESS_IAC_PARSE, "message": f"Checkov could not parse {run.get('parsing_errors')} "
-                        f"files under {scan_dir or 'the file given'}"}, scan_dir, True)
+                        f"files under {scan_dir or 'the file given'}"}, scan_dir, touched)
                 continue
             summary = run.get("summary") or {}
             res = run.get("results") or {}
@@ -1563,7 +1572,7 @@ def harness_iac(reports: list, suppressions: list, changed: set | None, today: d
             for pe in res.get("parsing_errors") or []:
                 rel = _container_rel(pe, scan_dir)
                 add(f"{HARNESS_IAC_PARSE} {rel}", {"file": rel, "line": None, "rule": HARNESS_IAC_PARSE,
-                    "message": f"Checkov 3.4 cannot parse {rel} (newer Bicep syntax), so no Checkov check reads it"}, rel, True)
+                    "message": f"Checkov 3.4 cannot parse {rel} (newer Bicep syntax), so no Checkov check reads it"}, rel)
             for kind in ("failed_checks", "skipped_checks"):
                 for c in res.get(kind) or []:
                     cid, resource = str(c.get("check_id")), str(c.get("resource", ""))
@@ -1580,7 +1589,10 @@ def harness_iac(reports: list, suppressions: list, changed: set | None, today: d
                         key = f"{cid} skipped without a suppression {rel}:{line or 0}"
                         msg = (f"{cid}: checkov:skip in the code is not an exception; add a PR-07 entry to "
                                f"suppressions.yml or fix it ({resource})")
-                    add(key, {"file": rel, "line": line, "rule": cid, "message": msg}, rel, False)
+                    add(key, {"file": rel, "line": line, "rule": cid, "message": msg}, rel)
+        if not understood:
+            out.error = f"{Path(report).name}: not a Checkov report this harness knows (no results, no summary)"
+            return out
         if scan_dir and not seen:
             out.error = f"{Path(report).name}: Checkov read nothing under {scan_dir}"
             return out

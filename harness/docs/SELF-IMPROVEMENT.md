@@ -159,9 +159,12 @@ in the harness repo (`if: ... env.HARNESS_CENTRAL == '1'`) counts as coverage fo
 only, never for a product repo that calls the same reusable workflow.
 
 **A gap that is gone closes its issue (4.0.0-beta.6).** The detect step records which detectors ran
-cleanly (`ran` in the signals file: no error, no part without input, every signal valid). When the
-coverage detector is one of them, triage closes, as completed and with a comment, each open coverage task
-issue the harness opened whose gap no coverage signal of that scan names. A signal triage skips (snoozed,
+cleanly (`ran` in the signals file: no error, no part without input, every signal valid). A coverage run
+is partial, so not clean, when `app.yml` (or the solution) exists but does not load, or when the checkout
+has 200,000 files or more (the inventory is cut off there). When the coverage detector ran cleanly,
+triage closes, as completed, each open coverage task issue the harness opened whose gap no coverage
+signal of that scan names, then comments why (a failed close leaves the issue open for the next scan),
+at most 10 per run. This happens on the weekly scan route only, and only with self-improvement on. A signal triage skips (snoozed,
 switched off, over the per-run limit) still counts as reported. Only an issue with the `harness-si`
 label, the harness's marker on its first line and its own tail line naming a coverage identity whose
 fingerprint matches the marker is closed; an issue an engine is working on (`harness-working`) stays
