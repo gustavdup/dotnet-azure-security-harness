@@ -464,7 +464,10 @@ the next run. What was in flight stays as it was, and nothing moves it while off
    review, or close it. Stop a cloud agent session that is still running in the agent's own page (the
    switch cannot stop it). A person's own pull request that fixes a task issue is not activity while
    off (opened by a person, not a bot or agent account); a commit pushed to a leftover agent pull
-   request is reported, whoever it names.
+   request is reported, whoever it names. A pull request opened by `github-actions[bot]` (any
+   workflow's job token, such as the team's own version bump) counts only with a harness sign: a
+   `harness-si/` branch, the harness mark, the `harness-si` label or a body naming a task issue. The
+   harness App's login counts on its own.
 6. **Name every account an agent uses.** List in `HARNESS_AGENT_LOGINS` every machine user, and the
    owner of every token, that an agent works with. An agent using a person's token looks like that
    person, and that person's pull requests can then be taken for their own.
