@@ -189,3 +189,151 @@ def test_scan_holds_yml_is_not_the_mechanism_for_this_workflow():
     cats = {h.category for h in scanholds.load_central(HARNESS / "config").holds}
     assert not any(c.endswith("/actions") for c in cats)
     assert "category" not in (ROOT / EXTRA).read_text().split("jobs:", 1)[1]
+
+
+# ------------------------------------------------------------------ 4. the harness's own Bicep under PR-07 (#308)
+
+UNTIL = scanners.HARNESS_IAC_UNTIL
+BEFORE = date(2026, 12, 27)
+
+
+def _report(tmp_path: Path, name: str, data) -> Path:
+    p = tmp_path / name
+    p.write_text(json.dumps(data))
+    return p
+
+
+def _azure(tmp_path: Path, failed=True, parse=True, skipped=False) -> Path:
+    res = {"passed_checks": [{"check_id": "CKV_AZURE_131", "file_path": "/notify/notify.bicep", "resource": "p"}],
+           "failed_checks": [], "skipped_checks": [],
+           "parsing_errors": ["/repo/harness/azure/estate/vpn.bicep"] if parse else []}
+    if failed:
+        res["failed_checks"].append({"check_id": "CKV_AZURE_134", "check_name": "public network access",
+                                     "file_path": "/selfimprove/foundry.bicep", "resource": "accounts.account",
+                                     "file_line_range": [12, 30]})
+    if skipped:
+        res["skipped_checks"].append({"check_id": "CKV_AZURE_1", "file_path": "/core/results.bicep", "resource": "r",
+                                      "file_line_range": [3, 4]})
+    return _report(tmp_path, "azure.json", {"check_type": "bicep", "results": res,
+                                            "summary": {"passed": 1, "failed": int(failed), "parsing_errors": int(parse),
+                                                        "resource_count": 9}})
+
+
+SNIPPET = "harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep"
+
+
+def _snippet(tmp_path: Path) -> Path:
+    # Checkov's summary-only output: the file was read, no check applies to its resources.
+    return _report(tmp_path, "snippet.json", {"passed": 0, "failed": 0, "skipped": 0, "parsing_errors": 0,
+                                              "resource_count": 0, "checkov_version": "3.4.15"})
+
+
+def _scan(tmp_path, today=BEFORE, changed=None, suppressions=(), **kw):
+    return scanners.harness_iac([(_azure(tmp_path, **kw), "harness/azure"), (_snippet(tmp_path), "")],
+                                suppressions=list(suppressions), changed=changed, today=today)
+
+
+def test_before_the_date_findings_and_unparsed_files_warn(tmp_path):
+    h = _scan(tmp_path)
+    assert h.error == "" and h.new == []
+    assert sorted(f["file"] for f in h.found) == ["harness/azure/estate/vpn.bicep", "harness/azure/selfimprove/foundry.bicep"]
+    assert len(h.window) == 2 and all(UNTIL.isoformat() in f["message"] for f in h.found)
+    assert not any("blocks_from" in f for f in h.found)    # not announced as a locked or agent-added rule
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
+    assert (o.status, o.reason, o.new_findings, o.backlog_findings, o.window_findings) == ("FAIL", scanners.WINDOW_REASON, 0, 0, 2)
+
+
+def test_a_finding_in_a_file_the_pull_request_changes_is_new(tmp_path):
+    h = _scan(tmp_path, changed={"harness/azure/selfimprove/foundry.bicep", "harness/azure/estate/vpn.bicep"})
+    assert len(h.new) == 1 and "CKV_AZURE_134" in h.new[0]
+    assert len(h.window) == 1     # a file Checkov cannot parse never blocks an edit before the date
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
+    assert (o.status, o.reason, o.new_findings, o.window_findings) == ("FAIL", "new_findings", 1, 1)
+
+
+def test_from_the_date_everything_counts_as_new(tmp_path):
+    h = _scan(tmp_path, today=UNTIL)
+    assert len(h.new) == 2 and h.window == []
+
+
+def test_a_pr07_suppression_covers_a_harness_template_finding(tmp_path):
+    from harnesslib.policy import Suppression
+    s = Suppression(id="S-1", check="PR-07", finding="CKV_AZURE_134", reason="x", owner="o", approved_by="a",
+                    expires=date(2027, 6, 1))
+    h = _scan(tmp_path, suppressions=[s], parse=False)
+    assert h.new == [] and h.window == [] and h.suppressed
+
+
+def test_a_checkov_skip_comment_is_a_finding(tmp_path):
+    h = _scan(tmp_path, failed=False, parse=False, skipped=True, changed={"harness/azure/core/results.bicep"})
+    assert len(h.new) == 1 and "skipped without a suppression" in h.new[0]
+
+
+def test_a_missing_report_or_an_empty_folder_run_is_an_error(tmp_path):
+    h = scanners.harness_iac([(tmp_path / "none.json", "harness/azure")], suppressions=[], changed=None, today=BEFORE)
+    assert "unreadable" in h.error
+    empty = _report(tmp_path, "e.json", {"passed": 0, "failed": 0, "skipped": 0, "parsing_errors": 0, "resource_count": 0})
+    h = scanners.harness_iac([(empty, "harness/azure")], suppressions=[], changed=None, today=BEFORE)
+    assert "nothing" in h.error
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
+    assert o.status == "ERROR" and o.reason == "harness_iac_report_unreadable"
+
+
+def test_merging_never_softens_pr07(tmp_path):
+    h = _scan(tmp_path)
+    err = scanners.with_harness_iac(scanners.Outcome("ERROR", "checkov_parsing_errors", detail="x"), h)
+    assert err.status == "ERROR" and err.reason == "checkov_parsing_errors"
+    # A FAIL with no counts (blocks under block-new) must not turn into a window-only warning.
+    bare = scanners.with_harness_iac(scanners.Outcome("FAIL", "restore_failed", 0, 1), h)
+    assert bare.new_findings >= 1 and bare.window_findings == 2
+    new = scanners.with_harness_iac(scanners.Outcome("FAIL", "new_findings", 0, 1, new_findings=3, findings=[{"file": "a"}]), h)
+    assert (new.new_findings, new.window_findings, len(new.findings)) == (3, 2, 3)
+    clean = scanners.harness_iac([(_snippet(tmp_path), "")], suppressions=[], changed=None, today=BEFORE)
+    assert scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), clean).status == "PASS"
+
+
+def test_a_window_only_pr07_warns_in_the_verdict(tmp_path):
+    from harnesslib import aggregate, result as R
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), _scan(tmp_path))
+    res = tmp_path / "results"
+    R.start(res, "PR-07")
+    R.finish(res, "PR-07", **o.finish_kwargs())
+    r = R.read(R.path_for(res, "PR-07"))
+    assert aggregate.window_count(r) == 2 and r.new_findings == 0 and r.backlog_findings == 0
+
+
+def _steps(wf: str, job: str) -> list:
+    return yaml.safe_load((ROOT / ".github/workflows" / wf).read_text())["jobs"][job]["steps"]
+
+
+@pytest.mark.parametrize("wf", ["pr-gate.yml", "full-scan.yml"])
+def test_the_iac_job_scans_the_harness_bicep_in_the_harness_repo_only(wf):
+    steps = _steps(wf, "iac")
+    scan = [s for s in steps if "harness/azure" in str(s.get("run", "")) and "docker run" in str(s.get("run", ""))]
+    assert len(scan) == 1, wf
+    s = scan[0]
+    assert "env.HARNESS_CENTRAL == '1'" in s["if"]
+    run = s["run"]
+    assert '-d harness/azure' in run and f"-f {SNIPPET}" in run and run.count("--network none") == 2
+    assert "--framework bicep" in run and "$CHECKOV_IMAGE" in run
+    # Both reports are always passed: parse-checkov reads them in the harness repo only, and there a missing
+    # report (the scan step failed) is a PR-07 ERROR, never a silent skip.
+    record = next(x for x in steps if x.get("name") == "Record PR-07")
+    assert '--harness-report "$RUNNER_TEMP/checkov/harness-azure.json:harness/azure"' in record["run"]
+    assert '--harness-report "$RUNNER_TEMP/checkov/harness-snippet.json:"' in record["run"]
+
+
+def test_parse_checkov_reads_the_harness_reports_only_in_the_harness_repo(tmp_path, monkeypatch):
+    from harnesslib import __main__ as M
+    monkeypatch.setattr(M.paths, "is_central", lambda: False)
+    assert M._harness_iac_reports([f"{tmp_path}/a.json:harness/azure"]) == []
+    monkeypatch.setattr(M.paths, "is_central", lambda: True)
+    assert M._harness_iac_reports([f"{tmp_path}/a.json:harness/azure", f"{tmp_path}/b.json:"]) == [
+        (Path(f"{tmp_path}/a.json"), "harness/azure"), (Path(f"{tmp_path}/b.json"), "")]
+    assert M._harness_iac_reports(None) == [] and M._harness_iac_reports([]) == []
+
+
+def test_the_harness_repo_has_no_bicep_workflow_or_entry_point_gap():
+    app = appcfg.load(ROOT)
+    rep = cov.inventory(ROOT, HARNESS, app, harness_repo="", central=True)
+    assert [g.identity for g in rep.gaps if g.area in ("infrastructure", "pipeline", "entry-point")] == []
