@@ -19,6 +19,12 @@ Rules (harness/README.md#reading-the-results):
   table refuses the switch for the secrets, workflow hardening and build checks (policy.py). With
   `base_switched_off` given (the base commit's switches), a pull request cannot switch off a check
   for itself: the switch counts from the next pull request after it merges.
+- 4.0.0-beta.6: with `base_rollout` given (a pull request), each FAIL is decided with the base commit's gate
+  and with the pull request's gate, both resolved by this code (same unlisted defaults, same agent-added
+  registry); the verdict blocks if either blocks. So a pull request cannot loosen a mode for itself, and a
+  tightening applies at once. `rollout_only` (the pull request changes only the settings rollout.yml, so it
+  adds no finding) uses the pull request's modes. A base that cannot be read is judged block. Every mode
+  change is listed in `Verdict.mode_changes` and named at the top of the comment and the report.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
@@ -32,7 +38,7 @@ keeps that job's rows: there is one policy, not two. The verdict never reads job
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -106,6 +112,11 @@ class Verdict:
     # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
     # comment, the report and an annotation warn before a date turns every pull request red.
     upcoming_blocks: list[dict] = field(default_factory=list)
+    # 4.0.0-beta.6: rollout modes this pull request changes ({check_id, base, head, applied: base | head | both,
+    # loosens, rollout_only}), and why the base commit's rollout.yml could not be read ('' when it could).
+    mode_changes: list[dict] = field(default_factory=list)
+    base_rollout_error: str = ""
+    rollout_only: bool = False   # the pull request changes only the settings rollout.yml (its own modes judged it)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
     commit: str = ""
@@ -148,6 +159,76 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
         # date: a warning, whatever the check's mode (even a locked one). A FAIL with no counts blocks.
         return "WARN", r.reason
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
+
+
+def base_gate(base: P.Rollout, check_id: str) -> P.Gate:
+    """The base side's gate for one check: block when the base file or this entry could not be read."""
+    if base.unreadable:
+        return P.Gate(check_id, "block", note=f"the base commit's rollout.yml could not be read: {base.unreadable}")
+    if check_id in base.unread:
+        return P.Gate(check_id, "block", note=f"its entry on the base commit does not parse: {base.unread[check_id]}")
+    return base.gate(check_id)
+
+
+def rollout_change(check_id: str, base: P.Gate, head: P.Gate, today: date, rollout_only: bool) -> dict | None:
+    """One mode change a pull request makes (None: the same outcomes on both sides; an owner or note change
+    is not a change). applied: base (the head is looser: the base decides), head (a tightening, or a
+    rollout-only pull request), both (neither is stricter in every case: each FAIL takes the stricter
+    outcome). Switching a check off is never exempt (GATE-7)."""
+    if base.kind == "off":
+        return None
+    loosens, tightens = P.looser(base, head, today), P.looser(head, base, today)
+    if not loosens and not tightens:
+        return None
+    if head.kind == "off":
+        applied = "base"
+    elif rollout_only or not loosens:
+        applied = "head"
+    else:
+        applied = "both" if tightens else "base"
+    b = base.mode_text + (" (its entry does not parse)" if base.note.startswith("its entry on the base commit") else "")
+    return {"check_id": check_id, "base": b, "head": head.mode_text, "applied": applied, "loosens": loosens,
+            "rollout_only": bool(rollout_only)}
+
+
+def mode_change_detail(m: dict) -> str:
+    """The row detail that names a mode change."""
+    what = f"this pull request changes rollout.yml {m['check_id']}: {m['base']} -> {m['head']}"
+    if m["applied"] == "base":
+        return f"{what}; judged here with the base commit's mode (the change counts from the next pull request after it merges)"
+    if m["applied"] == "both":
+        return f"{what}; judged here with both modes, the stricter result counts"
+    if m.get("loosens"):
+        return f"{what}; only rollout.yml changes, so its own mode applied"
+    return f"{what}; a stricter mode applies at once"
+
+
+def mode_change_lines(verdict: dict) -> list[str]:
+    """Plain lines for the top of the comment and the report: every loosening this pull request makes, and a
+    base rollout.yml that could not be read. A tightening is not named (it applies at once). Reads a
+    verdict.json mapping defensively (an older verdict has no mode_changes)."""
+    out = []
+    err = str((verdict or {}).get("base_rollout_error") or "")
+    changes = [m for m in (verdict or {}).get("mode_changes") or [] if isinstance(m, dict) and m.get("loosens")]
+    only = bool((verdict or {}).get("rollout_only")) or any(m.get("rollout_only") for m in changes)
+    if err:
+        out.append(f"The base commit's rollout.yml could not be read ({err}). "
+                   + ("This pull request changes only rollout.yml, so this run used its modes. A code owner must review it."
+                      if only else "This run judged every failing check as block."))
+    for m in changes[:10]:
+        cid, change = str(m.get("check_id") or "?"), f"{m.get('base', '?')} -> {m.get('head', '?')}"
+        if m.get("applied") == "head":
+            out.append(f"This pull request changes only rollout.yml and loosens {cid} ({change}). It adds no finding, so "
+                       "this run used the new modes. A code owner must review it.")
+        elif m.get("applied") == "both":
+            out.append(f"This pull request loosens {cid} ({change}). The change counts from the next pull request after "
+                       f"this one merges. This run judged {cid} with both modes and kept the stricter result.")
+        else:
+            out.append(f"This pull request loosens {cid} ({change}). The change counts from the next pull request after "
+                       f"this one merges. This run judged {cid} with the base mode.")
+    if len(changes) > 10:
+        out.append(f"And {len(changes) - 10} more loosened checks (verdict.json mode_changes).")
+    return out
 
 
 def window_count(r: Result | None) -> int:
@@ -227,12 +308,14 @@ def aggregate(
     base_switched_off: set[str] | None = None,
     base_rollout: "P.Rollout | None" = None,
     base_agent_added: str | None = None,
+    rollout_only: bool = False,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only.
     base_switched_off: on a pull request, the checks the base commit's rollout.yml switches off (None:
     not known, a push: this run's own rollout.yml decides). base_rollout: the base commit's modes; a check
-    this pull request switches off is judged with its base mode (block when the base cannot be read)."""
+    this pull request switches off is judged with its base mode (block when the base cannot be read), and every
+    FAIL is decided with the base mode too (the stricter outcome counts) unless rollout_only (4.0.0-beta.6)."""
     now = now or datetime.now(timezone.utc)
     central_dir = central_dir or _central_for(config_dir)
 
@@ -307,6 +390,13 @@ def aggregate(
         any_r = next(iter(results.values()))
         v.run_id, v.commit = any_r.run_id, any_r.commit
 
+    if base_rollout is not None:
+        # R2: the same agent-added registry on both sides, whatever the caller passed; only rollout.yml differs.
+        base_rollout = replace(base_rollout, agent_added=dict(rollout.agent_added))
+        v.rollout_only = bool(rollout_only)
+        if base_rollout.unreadable:
+            v.base_rollout_error = base_rollout.unreadable[:300]
+    shown_gates: dict[str, P.Gate] = {}
     pending_locked: list[dict] = []
     pending_window: list[dict] = []
     switched_off = rollout.switched_off()
@@ -319,15 +409,36 @@ def aggregate(
                 # Switched off by this pull request itself: it still runs here, so the change that
                 # switches a check off is checked by it, with the mode the base commit gave it (a check
                 # that warned there still warns: GATE-7). The switch counts once it is on the base.
-                base_gate = base_rollout.gate(c.id) if base_rollout is not None else None
-                gate = base_gate if base_gate is not None and base_gate.kind != "off" else P.Gate(c.id, "block")
+                b_gate = base_gate(base_rollout, c.id) if base_rollout is not None else None
+                gate = b_gate if b_gate is not None and b_gate.kind != "off" else P.Gate(c.id, "block")
                 self_off = (f"enabled: false in this pull request counts from the next one after it merges; checked here "
                             f"with the base commit's mode ({gate.mode_text})")
+                change = rollout_change(c.id, gate, switched_off[c.id], today, False)
+                if change:
+                    v.mode_changes.append(change)
             else:
                 v.rows.append(switched_off_row(c, switched_off[c.id]))
                 v.not_configured.append(f"{c.id} ({c.name})")
                 continue
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
+        change, judged = None, ""
+        if base_rollout is not None and not self_off:
+            # 4.0.0-beta.6 (R1): decide with the base gate too; the stricter outcome counts. Base off and head on:
+            # the head applies at once (R4).
+            b_gate = base_gate(base_rollout, c.id)
+            if b_gate.kind != "off":
+                if not base_rollout.unreadable:
+                    change = rollout_change(c.id, b_gate, gate, today, rollout_only)
+                    if change:
+                        v.mode_changes.append(change)
+                if not rollout_only:
+                    b_outcome, _ = _classify(r, c, b_gate, today, registry.skip_allowlist)
+                    if b_outcome == "BLOCK" and outcome != "BLOCK":
+                        outcome, gate = "BLOCK", b_gate
+                        judged = b_gate.note if base_rollout.unreadable or c.id in base_rollout.unread else ""
+                    elif change and change["applied"] != "head" and not (outcome == "BLOCK" and b_outcome != "BLOCK"):
+                        gate = b_gate
+                    shown_gates[c.id] = gate
         if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
             # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
             outcome, reason = "NOT_RUN", LIGHT_REASON if light else DRAFT_REASON
@@ -345,6 +456,8 @@ def aggregate(
         )
         if self_off:
             row.detail = f"{self_off}; {row.detail}".rstrip("; ")
+        elif change or judged:
+            row.detail = f"{mode_change_detail(change) if change else judged + '; judged block here'}; {row.detail}".rstrip("; ")
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
         if outcome != "PASS" and r is not None:
             all_found = findings_for(c.id)
@@ -369,7 +482,9 @@ def aggregate(
                           severity=c.severity, turn_on=c.turn_on))
         v.not_configured.append(f"{c.id} ({c.name})")
 
-    v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
+    # The gate that decided each row, so "blocks soon" counts from the date that judged this run.
+    shown = replace(rollout, gates={**rollout.gates, **shown_gates}) if shown_gates else rollout
+    v.upcoming_blocks = upcoming_blocks(v.rows, shown, registry, P.load_yaml(f("rollout.yml")), today, workflow)
     v.upcoming_blocks += locked_announcements(pending_locked, today)
     v.upcoming_blocks += window_announcements(pending_window, today)
 
