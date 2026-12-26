@@ -6,12 +6,15 @@
 # detector's harness repo flag). A product repo has no entry here: what it leaves out of the
 # inventory is app.yml `coverage.exclude`, a reviewed scan scope change (HX-BOTPR scope_narrowed).
 #
-# Each entry is a path glob (as app.yml coverage.exclude: `**` any depth, `*` one segment) and why it
-# is not a gap. The list applies to two areas only:
-#   build-scope  a project or solution outside the app.yml solution
-#   ecosystem    a manifest folder with no Dependabot entry, and an ecosystem no gate checks
-# Language, infrastructure, pipeline and every other area still see these paths. When every manifest
-# of an ecosystem is under these paths, the ecosystem leaves the report altogether (also "no gate checks
+# Each entry is a path glob (as app.yml coverage.exclude: `**` any depth, `*` one segment), why it
+# is not a gap, and optionally the areas it applies to (`areas:`, 4.0.0-beta.6). Without `areas:` an
+# entry applies to build-scope and ecosystem only. The areas an entry may name:
+#   build-scope     a project or solution outside the app.yml solution
+#   ecosystem       a manifest folder with no Dependabot entry, and an ecosystem no gate checks
+#   infrastructure  an infrastructure file (Bicep, ARM, ...) no infrastructure scan reads
+#   entry-point     a controller or application service no test project names
+# Language, files, pipeline and critical-path always see these paths. When every manifest of an
+# ecosystem is under these paths, the ecosystem leaves the report altogether (also "no gate checks
 # it"): that is intended for the fixture app.
 #
 # Agent-locked (harness/lib/harnesslib/agentpaths.py, the agent hooks and CODEOWNERS): a
@@ -33,3 +36,9 @@ harness_repo:
     why: "Test inputs of one pr-gate check's own tests. They are never built, restored or shipped."
   - path: "harness/github/advisory-watch/tests/fixtures/**"
     why: "Test inputs of the advisory watch's tests. They are never built, restored or shipped."
+  - path: "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
+    why: "The PR-07 canary: it must fail every harness custom Checkov check, and the gate scans it first on every run to prove the custom checks load. It is test input, never deployed."
+    areas: [infrastructure]
+  - path: "harness/validate/sentinel/scan-corpus/**"
+    why: "The sentinel's scan corpus: planted code the scanners must flag. It is never built, so no test project names its classes."
+    areas: [entry-point]

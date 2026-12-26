@@ -471,26 +471,36 @@ def pytest_implicit_problem(rel: str, base_t: str | None, head_t: str | None) ->
 
 
 def excluded_manifest_problem(rel: str, base_t, head_t, harness_repo: bool, home=None) -> str:
-    """Why an agent may not add this file ('' when it may): in the harness repo, a project, solution or
-    package manifest added under a coverage-exclusions.yml path. HX-COVERAGE leaves those paths out of
-    its build-scope and ecosystem areas, so moving a project or manifest there would hide its gap."""
+    """Why an agent may not add this file ('' when it may): in the harness repo, a file added under a
+    coverage-exclusions.yml path where HX-COVERAGE does not look for it, so adding it there would hide its gap:
+    a project, solution or package manifest under any entry (build scope, ecosystems); an infrastructure file
+    (capabilities.yml signatures) under an entry with the infrastructure area; a .cs, .vb or .fs source under
+    an entry with the entry-point area (4.0.0-beta.6)."""
     if not harness_repo or base_t is not None or head_t is None:
         return ""
     from . import coverage, paths
     home = Path(home) if home else paths.home()
     p = agentpaths.norm(rel) or ""
-    excluded = coverage.load_exclusions(home)
-    if not any(coverage.glob_match(p, x) for x in excluded):
+    entries = [e for e in coverage.load_exclusion_entries(home) if coverage.glob_match(p, e.path)]
+    if not entries:
         return ""
     name = p.rsplit("/", 1)[-1].lower()
     caps = coverage.load_capabilities(home)
     manifest = name.endswith(coverage._PROJECT_EXT + coverage._SOLUTION_EXT) or any(  # noqa: SLF001 - same package
         coverage._name_match(name, e["manifests"]) or any(coverage.glob_match(p, g) for g in e["paths"] or [])  # noqa: SLF001
         for e in caps.ecosystems.values())
-    if not manifest:
-        return ""
-    return (f"{rel}: a project or package manifest added under a coverage-exclusions.yml path, where HX-COVERAGE "
-            "does not look (a person adds it)")
+    if manifest:
+        return (f"{rel}: a project or package manifest added under a coverage-exclusions.yml path, where HX-COVERAGE "
+                "does not look (a person adds it)")
+    areas = {a for e in entries for a in e.areas}
+    text = head_t.decode("utf-8", "replace") if isinstance(head_t, bytes) else str(head_t)
+    if "infrastructure" in areas and coverage.infrastructure_types(p, text, caps):
+        return (f"{rel}: an infrastructure file added under a coverage-exclusions.yml path that HX-COVERAGE leaves "
+                "out of its infrastructure area (a person adds it)")
+    if "entry-point" in areas and PurePosixPath(p).suffix.lower() in coverage.ENTRY_SOURCE_EXT:
+        return (f"{rel}: a source file added under a coverage-exclusions.yml path that HX-COVERAGE leaves out of "
+                "its entry-point area (a person adds it)")
+    return ""
 
 
 # SEC10-6: a pip requirements file says where code comes from, not only which version. What an agent may

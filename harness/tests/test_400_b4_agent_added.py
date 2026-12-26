@@ -286,8 +286,10 @@ def test_shipped_registry_code_scan_extra_blocks_from_2027_02_17():
     (e,) = w.entries
     wf = (HARNESS.parent / ".github/workflows/code-scan-extra.yml").read_text()
     langs = {lang for _w, lang in AA.scans_of(wf, ".github/workflows/code-scan-extra.yml")}
+    # beta.6 added CodeQL actions to the same job without a hold (its first run found nothing): the entry
+    # holds the agent's python only.
     assert (e.kind, e.workflow, set(e.languages), e.added, e.backlog_blocks_from, e.issue) == (
-        "scans", ".github/workflows/code-scan-extra.yml", langs, ADDED, DATE, 270)
+        "scans", ".github/workflows/code-scan-extra.yml", langs - {"actions"}, ADDED, DATE, 270)
     assert w.of("checks") == [] and w.of("rules") == []
     assert "agent-added.yml" in wf
 
