@@ -796,7 +796,10 @@ listed scanning action can read. Triggers: `pull_request`, `push` (the default b
 (`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
 not to the verdict. A person reviews and merges the pull request that adds or extends it. Each job it
 adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
-the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines.
+the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines. Since
+4.0.0-beta.6 it also runs CodeQL `actions` on the workflows and composite actions (HX-COVERAGE found the
+workflows had no pipeline scan). A person added that language, with its own entry (26 Dec 2026, held until
+20 Feb 2027), so the alerts of its first run are not due at once.
 
 #### `release.yml`
 
@@ -1552,9 +1555,10 @@ those the base commit's workflows already pin). A person adds an action by a rev
 #### `coverage-exclusions.yml`
 
 Harness only, agent-locked (4.0.0-beta.5). Paths of the harness repo that HX-COVERAGE never reports as
-a build-scope or ecosystem gap: its templates, fixture app and test fixtures. Keys: `version` and
-`harness_repo` (each: `path`, a glob; `why`). Read from the harness tree, and only when the repo is the
-harness repo; every other area still reads these paths. A product repo tunes its own inventory with
+a gap: its templates, fixture app and test fixtures, the PR-07 canary and the sentinel scan corpus. Keys:
+`version` and `harness_repo` (each: `path`, a glob; `why`; `areas`, optional since 4.0.0-beta.6: any of
+`build-scope`, `ecosystem`, `infrastructure`, `entry-point`, default the first two). Read from the harness
+tree, and only when the repo is the harness repo; every other area still reads these paths. A product repo tunes its own inventory with
 `app.yml` `coverage` `exclude` instead. A person changes the list by a reviewed pull request
 (SELF-IMPROVEMENT.md, "What finds the work").
 
