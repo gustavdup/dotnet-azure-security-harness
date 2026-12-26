@@ -25,6 +25,18 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **The harness repo's own PR-07-BASICAUTH warn window runs to 2027-01-21**, as in the settings
   template (review b5 A, PR-07-BASICAUTH): `harness/config/rollout.yml` still said 2026-12-28, so the
   harness repo's gate would have blocked on this check from 28 Dec. Harness repo only.
+- **Integrity: long pull requests are read in full** for the hidden-character and phrase checks (250
+  commits or more).
+- **Integrity: a dated warn entry made weaker counts as weakening**: moving it later, removing it, or
+  changing it after its definition. Removing a rollout entry is compared with the real default for
+  checks the file does not list.
+- **The pin check's Dependabot hint** says to open your own pull request from the default branch (with
+  `install-callers --version X --apply`) and close the Dependabot one, instead of pushing onto
+  Dependabot's branch. Upgrade step 13 of beta.5 below says the same.
+- **Self-improvement off**: the nightly health check no longer counts a plain `github-actions[bot]` pull
+  request as self-improvement activity; `status` and `doctor` print "credentials: not needed while
+  off"; the default install no longer adds the self-improvement callers; the setup guide is updated for
+  beta.5.
 - **Release notes of 4.0.0-beta.5 corrected** (review b5 C): the "Fixed" entries say what was wrong and
   what the fix does, without the inputs that showed each weakness. The upgrade list from beta.4 (here
   and in USING section 11) puts the public-repo `pull_request_target` policy and `unicode-report` before
@@ -591,8 +603,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   ERROR.
 - **`install-callers` now writes the release template's `verdict` job** in every gate caller (it gained
   `shell: bash` in beta.5). A pin-only bump (Dependabot) keeps the old job, so WF-01 and the pin check
-  fail it. Their message now names the fix: run `install-callers --version X --apply` on the bump's
-  branch and push, before it merges (review r13 C1, upgrade step 13).
+  fail it. Their message now names the fix: run `install-callers --version X --apply` and push, before
+  the bump merges (review r13 C1, upgrade step 13; beta.6 changes this hint to a person's own pull
+  request, never a push onto Dependabot's branch).
 - **Shell code no longer pipes a list into `grep -q` under `pipefail`**, which could report a present
   item as missing (exit 141). This affected `setup.sh github-alerts` ("rules missing after the
   deployment"), `status`, `core-reader` and the VPN country check (review r13 I1).
@@ -870,8 +883,9 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
    part included: run `install-callers` again, never edit them). `install-callers --apply` also writes
    the release's `verdict` job (it gained `shell: bash`); do not edit it. A Dependabot pin bump from
    beta.4 moves only the pin, so it fails WF-01 (`verdict differs from the template job`) and the pin
-   check until a person runs `install-callers --version 4.0.0-beta.5 --apply` on the bump pull
-   request's branch and pushes; only then merge it. A gate caller with a workflow-level `env` or
+   check. Never push onto the Dependabot branch: a person makes a new branch from the default branch,
+   runs `install-callers --version 4.0.0-beta.5 --apply` there, opens their own pull request and closes
+   the Dependabot one. A gate caller with a workflow-level `env` or
    `defaults` fails WF-01 and the pin check: take them out. The gate job must keep the id `harness`:
    `install-callers` refuses another id and says what to rename.
    Before that pull request merges, create the label `harness-pin-rollback` by hand (GH-BASELINE requires
