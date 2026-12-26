@@ -88,13 +88,21 @@ def test_this_version_is_a_beta_with_its_changelog_heading():
     assert R.VERSION.match(VERSION) and R.is_beta(VERSION) and V.is_beta(VERSION)
     text = (ROOT / "harness" / "CHANGELOG.md").read_text()
     heads = [line for line in text.splitlines() if line.startswith("## ")]
-    # The next beta's entry may sit above, marked "(unreleased)", until the release bumps VERSION (FXR3).
-    if heads[0].endswith(" (unreleased)") and not heads[0].startswith(f"## {VERSION} ("):
+    # The next betas' entries may sit above, marked "(unreleased)", newest first, until the release bumps
+    # VERSION (FXR3). The one right above VERSION's entry carries its upgrade list from VERSION; a later one
+    # (beta.6 above an unreleased beta.5) gets its own at its release.
+    above = VERSION
+    unreleased = []
+    while heads[0].endswith(" (unreleased)") and not heads[0].startswith(f"## {VERSION} ("):
         nxt = heads[0][3:].split(" ")[0]
         assert R.is_beta(nxt) and V.parse_harness_version(nxt) > V.parse_harness_version(VERSION), heads[0]
-        upcoming = R.release_notes(text, nxt, REPO)
-        assert "### Breaking changes" in upcoming and f"### Upgrading from {VERSION}" in upcoming
+        unreleased.append(nxt)
         heads = heads[1:]
+    for newer, older in zip(unreleased, unreleased[1:]):
+        assert V.parse_harness_version(newer) > V.parse_harness_version(older), (newer, older)
+    if unreleased:
+        upcoming = R.release_notes(text, unreleased[-1], REPO)
+        assert "### Breaking changes" in upcoming and f"### Upgrading from {above}" in upcoming
     assert heads[0].startswith(f"## {VERSION} (")
     notes = R.release_notes(text, VERSION, REPO)
     assert "### Breaking changes" in notes and "### Upgrading from" in notes
