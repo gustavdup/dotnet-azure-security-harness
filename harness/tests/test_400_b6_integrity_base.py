@@ -411,3 +411,36 @@ def test_b4_an_empty_commit_list_is_an_error(monkeypatch):
     monkeypatch.setattr(prclass, "commits", lambda gh, repo, n, event=None: [])
     _events, error = pinject.events_of(_ctx(None, ev))
     assert "no commit listed" in error
+
+
+def test_every_shipped_lock_table_reads_as_its_literal():
+    """An edit that makes a table of the shipped policy.py anything but its one literal turns this red
+    (weaken would then read it as changed, and _unlisted would refuse to guess)."""
+    consts = weaken.policy_constants(POLICY)
+    assert set(consts) == set(weaken.LOCK_NAMES)
+    for name, v in consts.items():
+        assert not isinstance(v, tuple) and v != weaken._NOT_A_DATE, name
+        if isinstance(v, dict):
+            assert weaken._NOT_A_DATE not in v.values(), name
+
+
+@pytest.mark.parametrize("extra", ['f(UNLISTED_4_0)', 'f(LOCKED)', 'UNLISTED_DATED["PR-07-DOCKER"] = (FAR, "x")'])
+def test_unlisted_refuses_a_running_table_that_is_not_its_literal(tmp_path, monkeypatch, extra):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "policy.py").write_text(POLICY + "\n" + extra + "\n")
+    monkeypatch.setattr(weaken, "__file__", str(lib / "weaken.py"))
+    with pytest.raises(weaken._Unreadable):
+        weaken._unlisted("PR-02")
+
+
+@pytest.mark.parametrize("extra", ['X = sys.modules', 'X = f.__globals__', 'import builtins as b',
+                                   'X = __builtins__', 'X = frame.f_globals'])
+def test_b7r_names_reached_indirectly_poison_the_count(extra):
+    assert weaken.policy_constants(POLICY + "\n" + extra + "\n")["LOCKED"] != weaken.policy_constants(POLICY)["LOCKED"]
+
+
+def test_b7r_a_policy_nested_too_deeply_is_unreadable():
+    deep = POLICY + "\nX = " + "(" * 5000 + "1" + ")" * 5000 + "\n"
+    with pytest.raises(weaken._Unreadable):
+        weaken.policy_constants(deep)

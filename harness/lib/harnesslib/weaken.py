@@ -306,8 +306,13 @@ def policy_constants(text: str | None) -> dict:
         tree = ast.parse(text)
     except SyntaxError as exc:
         raise _Unreadable(f"policy.py does not parse ({exc.msg})") from None
+    except (RecursionError, MemoryError, ValueError) as exc:
+        raise _Unreadable(f"policy.py cannot be read ({type(exc).__name__})") from None
     out = {}
-    facts = _Bindings(tree)
+    try:
+        facts = _Bindings(tree)
+    except RecursionError:
+        raise _Unreadable("policy.py cannot be read (nested too deeply)") from None
     plain_date = facts.date_is_datetimes()
     for node in tree.body:
         targets = []
@@ -328,12 +333,11 @@ def policy_constants(text: str | None) -> dict:
 
 _CHANGED = "<not only its literal>"
 # Builtins that copy or read what they are given (never keep or change it).
-_READERS = frozenset({"sorted", "len", "set", "frozenset", "list", "tuple", "dict", "any", "all", "min", "max",
-                      "str", "repr", "bool", "enumerate", "iter", "next", "reversed", "isinstance"})
-_READ_METHODS = frozenset({"get", "items", "keys", "values", "copy", "union", "intersection", "difference",
-                           "symmetric_difference", "issubset", "issuperset", "isdisjoint", "count", "index"})
+_READERS = frozenset({"sorted", "len", "set", "frozenset"})
+_READ_METHODS = frozenset({"get", "items", "keys", "values"})
 # Anything that can reach a module name without naming it: then no binding count holds.
-_REACHERS = frozenset({"globals", "vars", "locals", "exec", "eval", "setattr", "delattr", "__import__", "compile"})
+_REACHERS = frozenset({"globals", "vars", "locals", "exec", "eval", "setattr", "delattr", "__import__", "compile",
+                       "builtins", "__builtins__", "importlib", "sys"})
 
 
 class _Bindings:
@@ -402,7 +406,8 @@ class _Bindings:
                 self.poisoned = True
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for a in node.names:
-                if a.name == "*":
+                if a.name == "*" or a.name.split(".")[0] in _REACHERS or (
+                        isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _REACHERS):
                     self.poisoned = True
                 else:
                     self._bind(a.asname or a.name.split(".")[0], local, declared)
@@ -412,7 +417,8 @@ class _Bindings:
             self._bind(node.name, local, declared)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             self._bind(node.rest, local, declared)
-        elif isinstance(node, ast.Attribute) and node.attr in ("__dict__", "modules"):
+        elif isinstance(node, ast.Attribute) and node.attr in ("__dict__", "modules", "__globals__", "f_globals",
+                                                               "__builtins__"):
             self.poisoned = True
         for child in ast.iter_child_nodes(node):
             self._visit(child, local, declared)
@@ -923,22 +929,23 @@ def _unlisted(gid: str) -> dict:
     except yaml.YAMLError as exc:
         raise _Unreadable(f"the agent-added registry does not parse ({type(exc).__name__}): the unlisted modes "
                           "cannot be read") from None
+    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED"):
+        v = consts.get(name)
+        if not isinstance(v, (dict, frozenset)) or (isinstance(v, dict) and _NOT_A_DATE in v.values()):
+            # The running code's own table is not its literal: the unlisted modes are unknown (fail closed).
+            raise _Unreadable(f"the running policy.py's {name} is not a literal table: the unlisted modes cannot be read")
     gid = str(gid)
     if gid in _UNLISTED_IN_CODE:
         return {"mode": _UNLISTED_IN_CODE[gid]}
     u4 = consts.get("UNLISTED_4_0")
-    if not isinstance(u4, dict):
-        return {"mode": "warn"}                       # not a literal table: the loosest, as for UNLISTED_DATED
     if isinstance(u4.get(gid), tuple) and u4[gid]:
         return {"mode": str(u4[gid][0])}
     ud = consts.get("UNLISTED_DATED")
     if isinstance(ud, dict) and gid in ud:
         d = ud[gid]
-        return {"mode": f"warn-until:{d.isoformat()}" if hasattr(d, "isoformat") else "warn"}   # unknown: loosest
-    if ud == _NOT_A_DATE:
-        return {"mode": "warn"}
+        return {"mode": f"warn-until:{d.isoformat()}"}
     locked = consts.get("LOCKED")
-    if not (isinstance(locked, frozenset) and gid in locked):
+    if gid not in locked:
         found = None
         for e in (registry.get("checks") if isinstance(registry, dict) else None) or []:
             if isinstance(e, dict) and str(e.get("check") or "") == gid:
