@@ -1499,6 +1499,7 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
 # request changes is new at once. From the date every one counts as new.
 HARNESS_IAC_UNTIL = date(2027, 2, 20)
 HARNESS_IAC_PARSE = "checkov_parse_error"
+HARNESS_IAC_WINDOW_REASON = "harness_template_window"   # PR-07 FAIL with only these window findings: decided WARN
 
 
 @dataclass
@@ -1604,7 +1605,7 @@ def with_harness_iac(o: Outcome, h: HarnessIac) -> Outcome:
     text = "harness templates: " + _short(h.new + [f"(warns until {HARNESS_IAC_UNTIL.isoformat()}) {x}" for x in h.window])
     detail = text + (f"; {o.detail}" if o.detail else "") + note
     if o.status == "PASS":
-        return Outcome("FAIL", "new_findings" if h.new else WINDOW_REASON, 0, 1, new_findings=len(h.new),
+        return Outcome("FAIL", "new_findings" if h.new else HARNESS_IAC_WINDOW_REASON, 0, 1, new_findings=len(h.new),
                        detail=detail, findings=list(h.found), window_findings=len(h.window), notice=list(o.notice))
     new = o.new_findings
     if o.status == "FAIL" and not o.new_findings and not o.backlog_findings and not o.window_findings:

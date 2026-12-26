@@ -240,7 +240,8 @@ def test_before_the_date_findings_and_unparsed_files_warn(tmp_path):
     assert len(h.window) == 2 and all(UNTIL.isoformat() in f["message"] for f in h.found)
     assert not any("blocks_from" in f for f in h.found)    # not announced as a locked or agent-added rule
     o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), h)
-    assert (o.status, o.reason, o.new_findings, o.backlog_findings, o.window_findings) == ("FAIL", scanners.WINDOW_REASON, 0, 0, 2)
+    assert (o.status, o.reason, o.new_findings, o.backlog_findings, o.window_findings) == (
+        "FAIL", scanners.HARNESS_IAC_WINDOW_REASON, 0, 0, 2)
 
 
 def test_a_finding_in_a_file_the_pull_request_changes_is_new(tmp_path):
@@ -292,14 +293,24 @@ def test_merging_never_softens_pr07(tmp_path):
     assert scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), clean).status == "PASS"
 
 
-def test_a_window_only_pr07_warns_in_the_verdict(tmp_path):
-    from harnesslib import aggregate, result as R
-    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), _scan(tmp_path))
-    res = tmp_path / "results"
-    R.start(res, "PR-07")
-    R.finish(res, "PR-07", **o.finish_kwargs())
-    r = R.read(R.path_for(res, "PR-07"))
-    assert aggregate.window_count(r) == 2 and r.new_findings == 0 and r.backlog_findings == 0
+@pytest.mark.parametrize("today, changed, outcome", [
+    (BEFORE, None, "WARN"),                                                   # no file changed: warns
+    (BEFORE, {"harness/github/pr-gate/PR-07-checkov/README.md"}, "WARN"),    # an unrelated change: warns
+    (BEFORE, {"harness/azure/estate/vpn.bicep"}, "WARN"),                     # an unparsable file edited: warns
+    (BEFORE, {"harness/azure/selfimprove/foundry.bicep"}, "BLOCK"),          # the file with the finding edited
+    (UNTIL, None, "BLOCK"),                                                   # from the date
+])
+def test_the_verdict_warns_before_the_date_unless_the_change_touches_the_finding(tmp_path, config_dir, today, changed, outcome):
+    import sys
+    from datetime import datetime, timezone
+    from harnesslib import result as R
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_400_b4_agent_added import _verdict
+    o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), _scan(tmp_path, today=today, changed=changed))
+    R.start(tmp_path / "res", "PR-07")
+    R.finish(tmp_path / "res", "PR-07", **o.finish_kwargs())
+    v = _verdict(tmp_path, config_dir, datetime(today.year, today.month, today.day, 10, tzinfo=timezone.utc))
+    assert next(r for r in v.rows if r.check_id == "PR-07").outcome == outcome
 
 
 def _steps(wf: str, job: str) -> list:
