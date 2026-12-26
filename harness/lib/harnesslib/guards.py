@@ -37,6 +37,16 @@ class Problem(str):
         return o
 
 
+# beta.6 (B3): what to do when a caller's verdict job differs from the release template. A Dependabot
+# pull request stays Dependabot's only while every commit on its branch is Dependabot's (prclass); one
+# more commit makes it an agent's pull request, which the integrity checks never pass. So the fix goes
+# into a person's own pull request, which replaces the Dependabot one.
+DEPENDABOT_FIX_HINT = ("On a Dependabot pull request, never push onto its branch (one commit that is not Dependabot's "
+                       "makes it an agent's pull request, which cannot pass): a person makes a new branch from the default "
+                       "branch, runs install-callers --version X --apply there, opens their own pull request with that "
+                       "output, and closes the Dependabot one. On any other pull request, run it on that pull request's branch")
+
+
 def _P(rule: str, file: str | None, text: str) -> Problem:
     return Problem(rule, file, text)
 
@@ -349,9 +359,9 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
             if have != want:
                 diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
                 out.append(_P("wf-verdict-template", path, f"{path}:{jname}: verdict differs from the template job "
-                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job: run "
-                              "install-callers --version X --apply (X: the release this caller pins) on this pull request's "
-                              "branch and push (a Dependabot pin bump moves only the pin, so fix it there before it merges)"))
+                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job "
+                              "with install-callers --version X --apply (X: the release this caller pins; a Dependabot pin "
+                              f"bump moves only the pin). {DEPENDABOT_FIX_HINT}"))
     return out
 
 

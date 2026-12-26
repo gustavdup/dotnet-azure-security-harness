@@ -321,9 +321,26 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov/checkov.json"
           python -m harnesslib.fullscan raw --kind checkov --report "$RUNNER_TEMP/checkov/checkov.json" --out harness-out/raw/checkov.json
+      - name: Checkov on the harness's own Bicep (PR-07, harness repo only; new in beta.6, warns first)
+        # harness/azure and the PR-07-BASICAUTH snippet: app.yml infra_dir (the fixture app) does not hold them
+        # (HX-COVERAGE #308). Two runs, so each report's paths are relative to what it was given; the canary
+        # step above already proved the custom checks load. parse-checkov reads both reports in the harness
+        # repo only: findings warn until scanners.HARNESS_IAC_UNTIL, a finding in a file the change touches is
+        # new at once, and a missing report is a PR-07 ERROR.
+        if: always() && env.HARNESS_CENTRAL == '1' && steps.scope.outputs.dir != 'none'
+        env:
+          CUSTOM: /harness/github/pr-gate/PR-07-checkov/custom-checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/checkov"
+          docker run --rm --network none -v "$PWD":/repo:ro -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d harness/azure --framework bicep \
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov/harness-azure.json"
+          docker run --rm --network none -v "$PWD":/repo:ro -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep --framework bicep \
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov/harness-snippet.json"
       - name: Record PR-07
         if: always() && steps.scope.outputs.dir != 'none'
-        run: python -m harnesslib.fullscan cmd parse-checkov --report "$RUNNER_TEMP/checkov/checkov.json" --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
+        run: |
+          python -m harnesslib.fullscan cmd parse-checkov --report "$RUNNER_TEMP/checkov/checkov.json" --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR" \
+          --harness-report "$RUNNER_TEMP/checkov/harness-azure.json:harness/azure" --harness-report "$RUNNER_TEMP/checkov/harness-snippet.json:"
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib.fullscan cmd bicep-guard

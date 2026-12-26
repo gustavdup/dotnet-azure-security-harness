@@ -79,7 +79,7 @@ def test_a_pin_only_bump_fails_wf01_and_the_pin_check_with_the_fix():
     o = _wf01({P: head})
     # the whole of WF-01, unfiltered: the verdict job is the one problem
     assert o.status == "FAIL" and [f["rule"] for f in o.findings] == ["wf-verdict-template"], o.findings
-    assert "in: steps" in o.detail and FIX in o.detail and "this pull request's branch" in o.detail, o.detail
+    assert "in: steps" in o.detail and FIX in o.detail and "their own pull request" in o.detail and "never push onto its branch" in o.detail, o.detail
     out = [str(p) for p in pincheck.gate_caller_problems({P: head}, {P: base}, SRC, _get({OLD: _tpl_old(), NEW: _tpl_new()}))]
     assert len(out) == 1 and "differs from the release template" in out[0] and FIX in out[0], out
 

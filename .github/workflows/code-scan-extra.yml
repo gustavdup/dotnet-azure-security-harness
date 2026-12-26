@@ -3,7 +3,9 @@
 # harness Python with build-mode none, so nothing from the repository runs. Results go to the
 # Security tab, not to the verdict. Like codeql.yml, it runs only when the repo variable
 # HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought).
-# Block-new (D14): its entry in harness/config/agent-added.yml holds its open alerts out of EST-07 until 2027-02-17.
+# Block-new (D14): its entry in harness/config/agent-added.yml holds its open python alerts out of EST-07 until 2027-02-17.
+# Since 4.0.0-beta.6 it also scans the workflows and composite actions (CodeQL actions, HX-COVERAGE #310). Its
+# first run found no alerts, so it has no hold: its alerts count for EST-07 at once, as for any other scan.
 name: Extra code scan
 
 on:
@@ -28,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python]
+        language: [python, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
