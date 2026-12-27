@@ -299,7 +299,7 @@ def test_a_failed_move_is_undone(home, monkeypatch):
     assert (home / "beta" / "checks.d" / "B-MADE-UP.yml").is_file()
 
 
-@pytest.mark.parametrize("name", ["Bad\x1b[2K.cs", "Bad`x`.cs", "@someone.cs", "Bad\t.cs", "Bad‮.cs"])
+@pytest.mark.parametrize("name", ["Bad\x1b[2K.cs", "Bad`x`.cs", "@someone.cs", "Bad\t.cs", "Bad\u202e.cs"])
 def test_a_name_that_is_not_plain_is_refused(home, name):
     beta(home, "B-MADE-UP", "module")
     (home / "beta" / "plants" / "B-MADE-UP" / "attack" / name).write_text("x\n")

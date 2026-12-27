@@ -32,6 +32,8 @@ CHECKS = "harness/config/checks.yml"
 TOOLS = "harness/config/tool-capabilities.yml"
 HINTS = "harness/config/fix-hints.yml"
 CHECKOV = "harness/github/pr-gate/PR-07-checkov/custom-checks/"
+# Since 4.0.0-beta.7 (review of #376, S1) a new check file starts in the beta folder; the shape rule is the same.
+BETA_CHECKOV = "harness/beta/rules/checkov/B-KV-PURGE/"
 
 
 def facts(**kw):
@@ -361,7 +363,7 @@ def _good_check() -> str:
 def test_s1_checkov_check_of_the_right_shape_is_still_a_core_addition(tmp_path):
     """The shape rule passes it; since 4.0.0-beta.7 (PR D) a new custom check is a beta check, so it is refused."""
     rel = CHECKOV + "KeyVaultPurge.py"
-    assert B.new_module_problems(rel, _good_check()) == []
+    assert B.new_module_problems(BETA_CHECKOV + "KeyVaultPurge.py", _good_check()) == []
     v = judge(tmp_path, {}, {rel: _good_check()})
     assert v.reason == "outside_category" and "new custom check HX_AZURE_2" in details(v), v
 
@@ -376,14 +378,14 @@ def test_s1_checkov_check_of_the_right_shape_is_still_a_core_addition(tmp_path):
 def test_s1_checkov_alias_and_other_import_time_code_refused(tmp_path, extra):
     """poc_checkov_alias.py: Checkov imports every file in the folder; an alias emptied its ARM registry."""
     rel = CHECKOV + "KeyVaultPurge.py"
-    assert B.new_module_problems(rel, _good_check() + extra)
+    assert B.new_module_problems(BETA_CHECKOV + "KeyVaultPurge.py", _good_check() + extra)
     v = judge(tmp_path, {}, {rel: _good_check() + extra})
     assert not v.ok, v
 
 
 def test_s1_checkov_init_runs_at_import_so_it_is_one_super_call():
     text = _good_check().replace("        super().__init__(", "        open('/tmp/x', 'w')\n        super().__init__(", 1)
-    assert any("__init__" in x for x in B.new_module_problems(CHECKOV + "K.py", text))
+    assert any("__init__" in x for x in B.new_module_problems(BETA_CHECKOV + "K.py", text))
 
 
 def test_s2_install_callers_is_code(tmp_path):
