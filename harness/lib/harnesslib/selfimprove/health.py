@@ -852,6 +852,20 @@ def agent_added_notes(today=None) -> list:
         return [f"agent-added.yml could not be read: {str(exc)[:200]}"]
 
 
+def beta_notes(today=None) -> list:
+    """4.0.0-beta.7 (the beta group): one line per beta check this repo runs, its age, its new findings in
+    30 days, "ready for a graduation decision" from 56 days and "no result in 30 days" (harnesslib.betareport).
+    Nothing when there is no beta check (plan J7), switched on or off. Never a FAIL."""
+    from .. import betareport
+    from .. import policy as P
+    try:
+        today = today or P.today_local(P.load_rollout(paths.setting("rollout.yml")).offset_hours)
+        return betareport.nightly(betareport.lines(today, betareport.default_api(),
+                                                   os.environ.get("GITHUB_REPOSITORY", "").strip()))
+    except Exception as exc:  # noqa: BLE001 - shown, never a crash of the health check
+        return [f"the beta checks could not be listed: {str(exc)[:200]}"]
+
+
 OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
 
 
@@ -936,7 +950,7 @@ def cmd_health(a) -> int:
     notes += off_notes(s)
     # FIX7-1: also the result's NOTICE, which the report shows on every run, also on PASS (a PASS row's
     # detail is shown nowhere): the 14-day warning and every stretched date reach a person.
-    aa = agent_added_notes()
+    aa = agent_added_notes() + beta_notes()
     notes += aa
     notice = {"notice": result.notice_value(aa)} if aa else {}
     result.write_findings(findings_dir, CHECK_ID, [

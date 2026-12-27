@@ -1201,6 +1201,10 @@ def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | N
     change's own failure). Failing unit tests that are all quarantined as flaky count as a flake. A FAIL
     the gate decides as a warning (warned) is not failing: a gate that passed with warnings is green (L47-1)."""
     conclusion = str(run.get("conclusion") or "")
+    # The beta job only warns (4.0.0-beta.7): its conclusion never counts, by its name (ghfacts.BETA_JOB).
+    if ghfacts.only_beta_red(conclusion, jobs):
+        conclusion = "success"
+    jobs = ghfacts.without_beta(jobs)
     if results:
         g = results.get(GUARD_CHECK)
         if g is not None and g.status == "FAIL":
@@ -1317,7 +1321,9 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if any(r.kind == "done" and r.fields.get("sha") == sha for r in f.records):
         out["why"] = "already done for this commit"
         return
-    jobs = [] if results else list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
+    # The jobs also when results exist and the run is not green: a run red only from the beta job is green.
+    jobs = [] if results and run.get("conclusion") == "success" else \
+        list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
     v = classify(run, results, jobs, findings_dir)
     confirmed_red = any(r.kind == "confirm" and r.fields.get("sha") == sha for r in f.records)
     # Ready means the harness marked this very commit ready (its record), never just the draft flag: a

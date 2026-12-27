@@ -294,6 +294,16 @@ def gather(ctx) -> dict | None:
         raise _NotDependabot()
     if str(head.get("sha") or "") != head_sha:
         return None      # Dependabot moved its pull request since this run: the newer run decides
+    # 4.0.0-beta.7: a run red only because of the beta job (it only warns) is a green run here: no re-run, no
+    # task, no issue. si-route.sh sees only the run's conclusion, so the job names are read here, by name.
+    from .ghfacts import only_beta_red
+    if wr.get("conclusion") == "failure" and isinstance(wr.get("id"), int):
+        try:
+            jobs = list(ctx.gh.paginate(f"/repos/{ctx.repo}/actions/runs/{int(wr['id'])}/jobs", key="jobs"))
+        except GitHubError:
+            jobs = []
+        if only_beta_red("failure", jobs):
+            return None
     from .. import versions
     eco_m = _ECO.match(ref)
     default = str(((ctx.event or {}).get("repository") or {}).get("default_branch") or "")

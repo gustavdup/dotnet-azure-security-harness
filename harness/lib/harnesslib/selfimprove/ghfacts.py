@@ -66,6 +66,11 @@ from .model import Category, RISK, Risk, Task, TaskState, Usage
 DEFAULT_WRITERS = ("github-actions[bot]",)
 WRITERS_ENV = names.VAR_WRITER_LOGINS            # extra harness bot logins (the harness App), comma separated
 GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templates/caller/pr-gate.yml); gate.yml in the harness repo
+# 4.0.0-beta.7: the gate caller's `beta` job ("Beta checks", calling beta.yml's "Beta checks (beta)"), as the
+# Actions API names it. It only warns and feeds no verdict, so self-improvement never reads its conclusion: a red
+# or timed-out beta job never makes a gate run look failed (the judge, the Dependabot route).
+BETA_JOB = "Beta checks / Beta checks (beta)"
+RED_JOB_CONCLUSIONS = ("failure", "timed_out", "cancelled")
 MARK_PREFIX = "<!-- harness-si:c1 "
 KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot",
          "plan", "replan", "scope")
@@ -507,6 +512,23 @@ def find_pr(gh, repo: str, issue_number: int, issue: dict | None = None, writers
 
 def is_gate_run(run: dict) -> bool:
     return os.path.basename(str(run.get("path", "")).split("@", 1)[0]) in GATE_WORKFLOW_FILES
+
+
+def is_beta_job(job) -> bool:
+    return isinstance(job, dict) and str(job.get("name") or "") == BETA_JOB
+
+
+def without_beta(jobs) -> list:
+    """The run's jobs less the beta job (by its exact name)."""
+    return [j for j in jobs or [] if not is_beta_job(j)]
+
+
+def only_beta_red(conclusion: str, jobs) -> bool:
+    """True when a failed gate run failed only because of the beta job: the run's conclusion is failure, the
+    beta job is red, and no other job is."""
+    jobs = list(jobs or [])
+    red = [j for j in jobs if isinstance(j, dict) and j.get("conclusion") in RED_JOB_CONCLUSIONS]
+    return conclusion == "failure" and bool(red) and all(is_beta_job(j) for j in red)
 
 
 def branch_runs(gh, repo: str, branch: str) -> list[dict]:
