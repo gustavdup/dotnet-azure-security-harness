@@ -21,6 +21,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -34,6 +35,8 @@ MAX_MEMBER_BYTES = 2_000_000
 MAX_PAGES = 5                 # artifact listing pages of 100
 MAX_DOWNLOADS = 100           # artifacts read per report (newest first)
 MAX_FINDINGS = 1000           # betarun.MAX_FINDINGS: a check reports at most this many per run
+READ_BUDGET_S = 120           # the whole artifact read; what is left unread then counts as not downloaded
+QUIET_GRACE_DAYS = 7          # a check this new with no run yet reads "no result yet" and is not due
 NIGHTLY_LINES = 6             # the nightly's notices are capped (result.MAX_NOTICES): above this, one summary line
 
 
@@ -41,10 +44,19 @@ NIGHTLY_LINES = 6             # the nightly's notices are capped (result.MAX_NOT
 class Seen:
     runs: int = 0             # beta runs in the window that ran this check
     new: int = 0              # new findings over those runs
+    unread: int = 0           # artifacts in the window that could not be downloaded (or were left for time)
 
 
 def parse_artifact(data: bytes, ids: set) -> dict | None:
-    """{beta id: (ran, new findings)} from one beta-results zip, or None when it is not one we accept."""
+    """{beta id: (ran, new findings)} from one beta-results zip, or None when it is not one we accept. Never
+    raises: a damaged artifact (any pull request run can upload one) counts nothing and blinds nothing else."""
+    try:
+        return _parse(data, ids)
+    except Exception:  # noqa: BLE001 - zlib.error and the like from a damaged member
+        return None
+
+
+def _parse(data: bytes, ids: set) -> dict | None:
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
         infos = [i for i in zf.infolist() if i.filename == MEMBER]
@@ -61,7 +73,7 @@ def parse_artifact(data: bytes, ids: set) -> dict | None:
         doc = json.loads(raw.decode("utf-8"))
     except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, EOFError, NotImplementedError):
         return None
-    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("checks"), list):
+    if not isinstance(doc, dict) or not (type(doc.get("version")) is int and doc["version"] == 1) or not isinstance(doc.get("checks"), list):
         return None
     out: dict = {}
     for c in doc["checks"][:500]:
@@ -81,7 +93,7 @@ def _ts(s) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def history(api, repo: str, ids: set, since: datetime) -> dict:
+def history(api, repo: str, ids: set, since: datetime, budget: float = READ_BUDGET_S, clock=time.monotonic) -> dict:
     """{beta id: Seen} over the beta-results artifacts created since `since`. api: collect.Api (or a fake
     with get_page and download). Raises RuntimeError when the listing cannot be read."""
     newest: dict = {}                       # workflow run id -> newest artifact of that run
@@ -89,7 +101,7 @@ def history(api, repo: str, ids: set, since: datetime) -> dict:
     for _ in range(MAX_PAGES):
         status, body, nxt = api.get_page(path)
         if status != 200 or not isinstance(body, dict) or not isinstance(body.get("artifacts"), list):
-            raise RuntimeError(f"the artifact list answered HTTP {status}")
+            raise RuntimeError(f"the artifact list answered HTTP {status}"[:60])
         arts = [a for a in body["artifacts"] if isinstance(a, dict)]
         for a in arts:
             wr = a.get("workflow_run") if isinstance(a.get("workflow_run"), dict) else {}
@@ -103,15 +115,24 @@ def history(api, repo: str, ids: set, since: datetime) -> dict:
             break
         path = nxt
     seen = {i: Seen() for i in ids}
+    start, unread = clock(), 0
     for a in sorted(newest.values(), key=lambda x: x["id"], reverse=True)[:MAX_DOWNLOADS]:
         if int(a.get("size_in_bytes") or 0) > MAX_ARTIFACT_BYTES:
             continue
+        if clock() - start > budget:
+            unread += 1
+            continue
         data = api.download(f"/repos/{repo}/actions/artifacts/{a['id']}/zip", MAX_ARTIFACT_BYTES)
-        got = parse_artifact(data, ids) if data else None
+        if not data:
+            unread += 1
+            continue
+        got = parse_artifact(data, ids)
         for cid, (ran, n) in (got or {}).items():
             if ran:
                 seen[cid].runs += 1
                 seen[cid].new += n
+    for v in seen.values():
+        v.unread = unread
     return seen
 
 
@@ -133,21 +154,24 @@ def _plural(n: int, word: str) -> str:
 
 
 def line(check, today: date, seen: Seen | None, why_unknown: str = "") -> str:
-    """One beta check, plain text. seen None: the beta-results artifacts were not read (why_unknown)."""
-    parts = [f"beta check {check.id} ({check.runner}" + (f", issue #{check.issue}" if check.issue else "") + ")"]
-    if check.added:
-        age = (today - check.added).days
-        parts.append(f"added {check.added.isoformat()}, {_plural(max(age, 0), 'day')} old")
+    """One beta check, plain text. seen None: the beta-results artifacts were not read (why_unknown). The ready
+    clause comes before the findings clause, so a notice cut at 300 characters keeps it."""
+    parts = [f"added {check.added.isoformat()}, {_plural(max((today - check.added).days, 0), 'day')} old"] if check.added else []
+    age = (today - check.added).days if check.added else None
+    if age is not None and age >= GRADUATION_DAYS:
+        parts.append("ready for a graduation decision (a person graduates it to the gate or removes it)")
+    if seen is not None and not seen.runs and seen.unread:
+        seen, why_unknown = None, f"{_plural(seen.unread, 'beta-results artifact')} could not be downloaded"
     if seen is None:
-        parts.append(f"findings in the last {WINDOW_DAYS} days not known ({why_unknown or 'not read'})")
+        parts.append(f"findings in the last {WINDOW_DAYS} days not known ({(why_unknown or 'not read')[:80]})")
     elif seen.runs:
         parts.append(f"{_plural(seen.new, 'new finding')} in {WINDOW_DAYS} days ({_plural(seen.runs, 'run')})")
+    elif age is not None and age < QUIET_GRACE_DAYS:
+        parts.append("no result yet")
     else:
         parts.append(f"no result in {WINDOW_DAYS} days")
-    text = ": ".join(parts[:1]) + (": " + "; ".join(parts[1:]) if len(parts) > 1 else "")
-    if check.added and (today - check.added).days >= GRADUATION_DAYS:
-        text += "; ready for a graduation decision (a person graduates it to the gate or removes it)"
-    return text
+    head = f"beta check {check.id} ({check.runner}" + (f", issue #{check.issue}" if check.issue else "") + ")"
+    return head + ": " + "; ".join(parts)
 
 
 def lines(today: date, api=None, repo: str = "", home=None, central: bool | None = None,
@@ -168,15 +192,17 @@ def lines(today: date, api=None, repo: str = "", home=None, central: bool | None
         try:
             since = datetime(today.year, today.month, today.day, tzinfo=timezone.utc) - timedelta(days=WINDOW_DAYS)
             seen = history(api, repo, {c.id for c in found}, since)
+        except RuntimeError as exc:         # history's own fixed words (the listing's HTTP status)
+            why = f"artifacts not read: {str(exc)[:60]}"
         except Exception as exc:  # noqa: BLE001 - a report line, never a crash of the nightly or the report
-            from .selfimprove.issues import one_line
-            why = f"the beta-results artifacts could not be read: {one_line(exc, 160)}"
+            why = f"artifacts not read: {type(exc).__name__}"[:80]
     return [line(c, today, seen.get(c.id) if seen is not None else None, why) for c in found]
 
 
-def nightly(all_lines: list[str]) -> list[str]:
-    """The nightly's share of the notices: every line, or one summary line when there are many."""
-    if len(all_lines) <= NIGHTLY_LINES:
+def nightly(all_lines: list[str], room: int = NIGHTLY_LINES) -> list[str]:
+    """The nightly's share of the notices: every line, or one summary line when there are more than fit (room:
+    what the other notices leave of result.MAX_NOTICES, at most NIGHTLY_LINES)."""
+    if len(all_lines) <= min(max(room, 1), NIGHTLY_LINES):
         return all_lines
     ready = sum(1 for x in all_lines if "ready for a graduation decision" in x)
     quiet = sum(1 for x in all_lines if f"no result in {WINDOW_DAYS} days" in x)

@@ -1322,8 +1322,14 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
         out["why"] = "already done for this commit"
         return
     # The jobs also when results exist and the run is not green: a run red only from the beta job is green.
-    jobs = [] if results and run.get("conclusion") == "success" else \
-        list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
+    jobs: list = []
+    if not results or run.get("conclusion") != "success":
+        try:
+            jobs = list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
+        except ghmod.GitHubError:
+            if not results:
+                raise          # as before: without result files the jobs are the only facts
+            jobs = []          # judged from the result files, as before (the run reads red)
     v = classify(run, results, jobs, findings_dir)
     confirmed_red = any(r.kind == "confirm" and r.fields.get("sha") == sha for r in f.records)
     # Ready means the harness marked this very commit ready (its record), never just the draft flag: a
@@ -1592,7 +1598,19 @@ def head_green(step: Step, f: ghfacts.Facts) -> bool:
     sha = str((f.pr.get("head") or {}).get("sha", ""))
     runs = [r for r in f.runs if ghfacts.is_gate_run(r) and r.get("head_sha") == sha and r.get("status") == "completed"]
     runs.sort(key=lambda r: (str(r.get("created_at", "")), int(r.get("run_attempt") or 1)))
-    return bool(runs) and runs[-1].get("conclusion") == "success"
+    last = runs[-1] if runs else None
+    if last is None:
+        return False
+    if last.get("conclusion") == "success":
+        return True
+    if last.get("conclusion") != "failure":
+        return False
+    # 4.0.0-beta.7: a run red only from the beta job (it only warns) is green here too, by the same fail-closed rule.
+    try:
+        jobs = list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{last['id']}/jobs", key="jobs"))
+    except ghmod.GitHubError:
+        return False
+    return ghfacts.only_beta_red("failure", jobs)
 
 
 def _apply_review(step: Step, n: int, raw, out: dict) -> None:

@@ -71,6 +71,7 @@ GATE_WORKFLOW_FILES = ("pr-gate.yml", "gate.yml")   # the caller's gate (templat
 # or timed-out beta job never makes a gate run look failed (the judge, the Dependabot route).
 BETA_JOB = "Beta checks / Beta checks (beta)"
 RED_JOB_CONCLUSIONS = ("failure", "timed_out", "cancelled")
+OK_JOB_CONCLUSIONS = ("success", "skipped", "neutral")
 MARK_PREFIX = "<!-- harness-si:c1 "
 KINDS = ("start", "resume", "wait", "usage", "attempt", "confirm", "review", "ready", "done", "stop", "dependabot",
          "plan", "replan", "scope")
@@ -524,11 +525,18 @@ def without_beta(jobs) -> list:
 
 
 def only_beta_red(conclusion: str, jobs) -> bool:
-    """True when a failed gate run failed only because of the beta job: the run's conclusion is failure, the
-    beta job is red, and no other job is."""
-    jobs = list(jobs or [])
-    red = [j for j in jobs if isinstance(j, dict) and j.get("conclusion") in RED_JOB_CONCLUSIONS]
-    return conclusion == "failure" and bool(red) and all(is_beta_job(j) for j in red)
+    """True when a failed gate run failed only because of the beta job. Fails closed: the run's conclusion is
+    failure, the beta job is red, every other job is success, skipped or neutral (a job with no conclusion, or
+    action_required or startup_failure, keeps the run red), and the verdict job ("Final verdict", or "Branch
+    verdict") is among them and succeeded, as the beta job only runs after the verdict passed."""
+    from ..collect import BRANCH_CHECK, FINAL_CHECK
+    jobs = [j for j in jobs or [] if isinstance(j, dict)]
+    beta = [j for j in jobs if is_beta_job(j)]
+    rest = [j for j in jobs if not is_beta_job(j)]
+    return (conclusion == "failure"
+            and any(j.get("conclusion") in RED_JOB_CONCLUSIONS for j in beta)
+            and bool(rest) and all(j.get("conclusion") in OK_JOB_CONCLUSIONS for j in rest)
+            and any(j.get("name") in (FINAL_CHECK, BRANCH_CHECK) and j.get("conclusion") == "success" for j in rest))
 
 
 def branch_runs(gh, repo: str, branch: str) -> list[dict]:

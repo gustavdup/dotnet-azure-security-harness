@@ -171,10 +171,57 @@ def test_a_rerun_counts_once_and_old_or_expired_artifacts_are_left_out(tmp_path)
     _zip("{not json"),
     b"not a zip",
     _zip({"version": 2, "checks": []}),
+    _zip({"version": True, "checks": [{"id": "BETA-A", "status": "ran", "new_findings": 5}]}),
+    _zip({"version": 1.0, "checks": [{"id": "BETA-A", "status": "ran", "new_findings": 5}]}),
 ])
 def test_a_hostile_artifact_counts_nothing(tmp_path, blob):
-    [line] = _lines(tmp_path, {"BETA-A": TODAY}, FakeApi([_art(31, 301)], {31: blob}))
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=10)}, FakeApi([_art(31, 301)], {31: blob}))
     assert "no result in 30 days" in line
+
+
+def _damaged() -> bytes:
+    good = _zip(_doc(("BETA-A", "ran", 5)) | {"pad": "x" * 2000})
+    i = good.index(b"PK\x01\x02")                 # flip bytes inside the member's compressed data
+    return good[:60] + bytes(b ^ 0xFF for b in good[60:200]) + good[200:i] + good[i:]
+
+
+def test_a_damaged_zip_counts_nothing_and_keeps_the_good_counts(tmp_path):
+    assert BR.parse_artifact(_damaged(), {"BETA-A"}) is None
+    arts = [_art(71, 701), _art(72, 702), _art(73, 703), _art(74, 704)]
+    blobs = {71: _zip(_doc(("BETA-A", "ran", 1))), 72: _zip(_doc(("BETA-A", "ran", 2))),
+             73: _zip(_doc(("BETA-A", "ran", 3))), 74: _damaged()}
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=10)}, FakeApi(arts, blobs))
+    assert "6 new findings in 30 days (3 runs)" in line
+
+
+def test_failed_downloads_read_not_known_never_no_result(tmp_path):
+    arts = [_art(80 + i, 800 + i) for i in range(5)]
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=40)}, FakeApi(arts, {}))
+    assert "not known (5 beta-results artifacts could not be downloaded)" in line
+    assert "no result" not in line and not BR.needs_a_person(line)
+    # a check that did run keeps its numbers beside an artifact that failed
+    [line] = _lines(tmp_path / "b", {"BETA-A": TODAY - timedelta(days=40)},
+                    FakeApi(arts, {80: _zip(_doc(("BETA-A", "ran", 2)))}))
+    assert "2 new findings in 30 days (1 run)" in line
+
+
+def test_the_read_stops_at_its_time_budget(tmp_path):
+    ticks = iter(range(0, 10_000, 100))
+    seen = BR.history(FakeApi([_art(91, 901), _art(92, 902)], {91: _zip(_doc(("BETA-A", "ran", 1))),
+                                                                 92: _zip(_doc(("BETA-A", "ran", 1)))}),
+                      "acme/harness", {"BETA-A"}, SINCE, budget=150, clock=lambda: next(ticks))
+    assert (seen["BETA-A"].runs, seen["BETA-A"].unread) == (1, 1)
+
+
+def test_a_new_check_with_no_run_yet_is_not_due(tmp_path):
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=6)}, FakeApi([], {}))
+    assert line.endswith("no result yet") and not BR.needs_a_person(line)
+
+
+def test_the_ready_clause_survives_the_notice_cut(tmp_path):
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=60)}, None)
+    assert "ready for a graduation decision" in result.notices(result.Result("X", extra={
+        "NOTICE": result.notice_value([line])}))[0]
 
 
 def test_no_artifact_text_is_ever_shown(tmp_path):
@@ -187,7 +234,7 @@ def test_no_artifact_text_is_ever_shown(tmp_path):
 
 def test_oversized_artifacts_are_not_downloaded(tmp_path):
     api = FakeApi([_art(51, 501, size_in_bytes=BR.MAX_ARTIFACT_BYTES + 1)], {51: _zip(_doc(("BETA-A", "ran", 4)))})
-    [line] = _lines(tmp_path, {"BETA-A": TODAY}, api)
+    [line] = _lines(tmp_path, {"BETA-A": TODAY - timedelta(days=10)}, api)
     assert "no result in 30 days" in line and not any(c.endswith("/zip") for c in api.calls)
 
 
@@ -196,6 +243,13 @@ def test_the_nightly_keeps_within_the_notice_cap():
     [one] = BR.nightly(many)
     assert one.startswith(f"{len(many)} beta checks: 0 ready for a graduation decision, {len(many)} with no result")
     assert BR.nightly(many[:2]) == many[:2]
+    assert len(BR.nightly(many[:3], room=2)) == 1 and BR.nightly(many[:2], room=2) == many[:2]
+
+
+def test_cmd_health_no_beta_check_and_a_broken_rollout_writes_nothing_beta(monkeypatch):
+    from harnesslib import paths
+    monkeypatch.setattr(paths, "setting", lambda name: Path("/nonexistent/rollout.yml"))
+    assert health.beta_notes() == []
 
 
 # ---------------------------------------------------------------- the nightly and the weekly report
@@ -203,6 +257,8 @@ def test_the_nightly_keeps_within_the_notice_cap():
 
 @pytest.mark.parametrize("on", [True, False])
 def test_beta_lines_reach_the_nightly_notices(world, monkeypatch, on):
+    from harnesslib import betarun
+    monkeypatch.setattr(betarun, "checks", lambda *a, **k: ["BETA-A"])
     monkeypatch.setattr(BR, "lines", lambda *a, **k: ["beta check BETA-A (module): added 2027-01-01, 59 days old; "
                                                       "no result in 30 days; ready for a graduation decision"])
     if on:
@@ -242,7 +298,7 @@ def test_the_beta_job_name_is_the_one_the_workflows_give():
 
 
 BETA_RED = {"name": ghfacts.BETA_JOB, "conclusion": "failure"}
-GREEN = [{"name": "Security gate / Final verdict", "conclusion": "success"}, {"name": "Harness / build-test", "conclusion": "success"}]
+GREEN = [{"name": "Final verdict", "conclusion": "success"}, {"name": "Harness / build-test", "conclusion": "success"}]
 
 
 def _results(tmp_path, **checks):
@@ -267,6 +323,55 @@ def test_judge_another_red_job_stays_red_and_the_beta_job_is_not_named(tmp_path)
     assert v.kind == "red" and v.jobs == ["Harness / scan"] and ghfacts.BETA_JOB not in "\n".join(v.lines)
     res = _results(tmp_path, **{"PR-06": ("FAIL", "tests_failed")})
     assert controller.classify({"conclusion": "failure"}, res, GREEN + [BETA_RED]).kind == "red"
+
+
+@pytest.mark.parametrize("jobs", [
+    [BETA_RED],                                                                        # no other job at all
+    GREEN + [BETA_RED, {"name": "Integrity / sentinel", "conclusion": None}],
+    GREEN + [BETA_RED, {"name": "Integrity / sentinel", "conclusion": "action_required"}],
+    GREEN + [BETA_RED, {"name": "Integrity / sentinel", "conclusion": "startup_failure"}],
+    [{"name": "Harness / build-test", "conclusion": "success"}, BETA_RED],             # no verdict job
+    [{"name": "Final verdict", "conclusion": "skipped"}, BETA_RED],                    # the verdict did not succeed
+    GREEN + [{"name": ghfacts.BETA_JOB, "conclusion": "success"}],                     # nothing red: not this rule
+])
+def test_the_beta_rule_fails_closed(jobs):
+    assert ghfacts.only_beta_red("failure", jobs) is False
+    assert controller.classify({"conclusion": "failure"}, None, jobs).kind != "green"
+
+
+def test_only_a_failed_run_is_turned_green():
+    for conclusion in ("cancelled", "timed_out", "success", None):
+        assert ghfacts.only_beta_red(conclusion, GREEN + [BETA_RED]) is False
+
+
+class _Reader:
+    def __init__(self, jobs):
+        self.jobs, self.calls = jobs, []
+
+    def paginate(self, path, params=None, key=None, max_pages=10):
+        self.calls.append(path)
+        if self.jobs is None:
+            from harnesslib.selfimprove import gh
+            raise gh.GitHubError(502, "bad gateway", path)
+        return iter(self.jobs)
+
+
+def _head(conclusion, jobs):
+    from types import SimpleNamespace
+    sha = "a" * 40
+    f = SimpleNamespace(pr={"head": {"sha": sha}}, runs=[{"id": 5, "path": ".github/workflows/gate.yml", "head_sha": sha,
+                                                          "status": "completed", "conclusion": conclusion}])
+    step = SimpleNamespace(repo="acme/harness", reader=_Reader(jobs))
+    return controller.head_green(step, f), step.reader.calls
+
+
+def test_head_green_uses_the_same_rule():
+    assert _head("success", None) == (True, [])                    # green: no jobs call
+    assert _head("failure", GREEN + [BETA_RED])[0] is True
+    assert _head("failure", GREEN + [BETA_RED, {"name": "Harness / scan", "conclusion": "failure"}])[0] is False
+    assert _head("failure", [BETA_RED])[0] is False
+    assert _head("failure", None)[0] is False                      # the jobs cannot be read: not green
+    assert _head("cancelled", GREEN + [BETA_RED]) == (False, [])
 
 
 def test_a_job_merely_named_like_beta_is_not_left_out():
