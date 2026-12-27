@@ -160,15 +160,15 @@ def test_an_agent_added_scan_is_a_notice_in_the_harness_repo_only(monkeypatch, t
 # ---------------------------------------------------------------- FIX7-5: the dates the AI roles are given
 
 
-def test_review_and_plan_prompts_do_not_pin_the_agent_added_date_to_their_own_day():
+def test_the_prompts_give_no_literal_date_and_keep_an_earlier_attempts_added_date():
+    """4.0.0-beta.7 (the beta group): the beta route replaced the agent-added dates; no prompt carries a date."""
     from harnesslib.selfimprove import roles
-    f = {"window_added": "2027-01-10", "window_date": "2027-03-07", "repo": "acme/app", "target_repo": "acme/app",
-         "category": "new-gate", "risk": "high", "allowed_paths": "src/**", "attempt": "2",
-         "registry_rules": roles.registry_rules(["src/**"])}
+    f = {"repo": "acme/app", "target_repo": "acme/app", "category": "new-gate", "risk": "high",
+         "allowed_paths": "harness/beta/**", "attempt": "2", "beta_rules": roles.beta_rules(["harness/beta/**"])}
     review = " ".join(roles.instructions("review", f).split())
-    assert "or the day before" not in review
-    assert "no later than 2027-01-10" in review and "keeps its added date" in review
+    assert "or the day before" not in review and "keeps its added date" in review
     plan = " ".join(roles.instructions("plan", f).split())
-    # the plan is read days later by the code step: no literal date in it, the code step's own dates win
-    assert "2027-01-10" not in plan and "2027-03-07" not in plan and "the date the code step is given" in plan
-    assert "2027-01-10" in roles.instructions("code", f)
+    assert "the day the code step writes the file" in plan and "harness/beta/checks.d/<ID>.yml" in plan
+    for role in ("plan", "code", "review"):
+        text = roles.instructions(role, f)
+        assert "$" not in text and "window_added" not in text and not __import__("re").search(r"\d{4}-\d{2}-\d{2}", text)

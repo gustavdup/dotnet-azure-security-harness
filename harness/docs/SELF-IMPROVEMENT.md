@@ -780,11 +780,14 @@ quarantined test only.
   Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
   it imports or reaches `setattr` and the like, a Checkov check file of another shape, an
   `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
-  entry changed or removed (`window_changed`), a `baseline.toml` ruleset floor lowered
+  entry changed or removed (`window_changed`), a core check moved to beta (`stage_lowered`), a
+  `warn_until` added, moved later or its `added` moved later (`warn_until_extended`), a check's gate
+  mode changed (`full_to_light`, `light_removed`), a `baseline.toml` ruleset floor lowered
   (`ruleset_floor_lowered`), or a CODEOWNERS line or owner removed, or a line with no owner added
-  (`codeowners_weaker`)) or `no_task`. A check, rule or code scanning job added
+  (`codeowners_weaker`)) or `no_task`. A check, rule or code scanning job added outside `harness/beta/`
   without its own new `agent-added.yml` entry, or with another date, is `outside_category`
-  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
+  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)); so is a beta
+  check file an agent may not write ([An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
 - **The workflow exceptions** (harness repo only). Both need a `new-gate` or `harness-fix` task with
@@ -1029,6 +1032,45 @@ base commit, so a pull request never brings its own.
   HX-BOTPR rule, but its agent hooks refuse workflow edits, so in practice it cannot use the exception.
 - **Later.** Added `run:` steps (scanners with no action) need a per-run approval by a person before
   they run; not built.
+
+### An agent's new check is a beta check
+
+Since 4.0.0-beta.7 (the beta group). A check or rule a self-improvement task builds is a **beta check**:
+it runs only in the "Beta checks (beta)" run, always warns, never feeds a verdict, and a person
+graduates it to core when it has earned it (agents never do). The agent adds new files under
+`harness/beta/` only, in this layout:
+
+| Path | What it holds |
+|---|---|
+| `harness/beta/checks.d/<ID>.yml` | One check, named after its id: `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day it is written), `issue`, `runner` (`module`, `semgrep` or `checkov`) |
+| `harness/beta/lib/betachecks/<name>.py` | A module check (`python -m betachecks.<name>`), with the same rules as any new module an agent writes |
+| `harness/beta/rules/semgrep/`, `harness/beta/rules/checkov/` | Semgrep rules, and Checkov checks of the fixed shape |
+| `harness/beta/plants/`, `harness/beta/tests/` | Its plants and tests |
+
+The prompts give these rules, and the push guard and HX-BOTPR (any category, from the base commit's
+code) refuse an agent change that:
+
+- changes or removes a file that is already under `harness/beta/`, or adds one outside the layout
+  above (`outside_category`): a person changes, removes or graduates a beta check;
+- writes a check file whose `stage` is not `beta`, whose `mode` is not `full`, that sets `warn_until`
+  or any gate key (`job`, `requires`, `events`, `optional`, `page_on_fail`, `planned`, `turn_on`), whose
+  `added` is ahead of tomorrow, or whose id does not have the shape of a check id or is not its file
+  name (`outside_category`);
+- adds anything to `harness/config/checks.d/` (core checks, a person's: `protected_path`), or touches
+  the beta runner or the graduation command (`betarun.py`, `graduate.py`; agent-locked);
+- adds a `checks.yml` entry with `stage` or `warn_until`, with `mode: light`, with an id of the wrong
+  shape, or with the id of a beta check (`outside_category`).
+
+A beta check needs no `agent-added.yml` entry: it never blocks, so it has no window. Code scanning jobs
+are not beta checks (a workflow change, which also needs a person's integrity label) and keep the
+block-new rule below until it retires.
+
+The weakening detector reads the check registry across `checks.yml` and both fragment folders:
+`stage_lowered` (a core check moved to beta), `warn_until_extended` (a `warn_until` added to a check
+that exists, moved later, or its `added` moved later), `full_to_light` and `light_removed` (a core
+check's gate mode changed either way) fail an agent change and are a warning for a person. Removing a
+beta check (`beta_removed`) is a notice only: it never blocked. A changed core fragment is still a
+file no rule proves for INT-SETTINGS, so it always needs a person.
 
 ### What an agent adds starts as block-new
 

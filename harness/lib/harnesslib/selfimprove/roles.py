@@ -46,7 +46,6 @@ import re
 import string
 import sys
 from dataclasses import asdict
-from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
@@ -212,11 +211,9 @@ def facts(signal: Signal | None, task: dict) -> dict:
     # guard and HX-BOTPR hold the change to, and a re-plan has no signal (SI-13).
     globs = issue_scope(task) or globs
     attempt = task.get("attempt", 1)
-    from .. import agentadded
-    w_added, w_date = agentadded.window_dates(datetime.now(timezone.utc).date())
-    return {"window_added": w_added.isoformat(), "window_date": w_date.isoformat(),"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
+    return {"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
             "allowed_paths": ", ".join(globs) if globs else "the paths the issue names",
-            "registry_rules": registry_rules(globs),
+            "beta_rules": beta_rules(globs),
             "attempt": str(int(attempt) if isinstance(attempt, int) and not isinstance(attempt, bool) else 1)}
 
 
@@ -231,25 +228,33 @@ def issue_scope(task: dict) -> list:
     return [g for g in plan_paths_from_body(body) if isinstance(g, str) and _GLOB.match(g)][:30]
 
 
-def registry_rules(globs: list) -> str:
-    """The agent-added registry rules for the plan and code prompts (D14), from agentadded's own
-    constants: which file, which sections and keys, the dates, and whether the task's paths include it."""
-    from .. import agentadded
+BETA_GLOB_PROBE = "harness/beta/checks.d/X.yml"
+
+
+def beta_rules(globs: list) -> str:
+    """The beta check rules for the plan prompt (4.0.0-beta.7, the beta group): where an agent's new check goes,
+    and whether the task's paths include that folder. In a product repo there are none."""
     if not paths.is_central():
-        return ("not used in this repository: the agent-added registry is the harness repo's own, so add no "
-                "registry entry here.")
-    req = agentadded._REQUIRED  # noqa: SLF001 - the registry's own required keys
-    keys = "; ".join(f"{sec}: {', '.join(req[sec])}" for sec in agentadded.SECTIONS)
-    inside = any(fnmatch.fnmatchcase(agentadded.FILE_REL, g) for g in globs)
-    text = (f"{agentadded.FILE_REL}. Every check, rule or code scanning job the change adds needs its own new entry "
-            f"there, in one of the sections {', '.join(agentadded.SECTIONS)} (required keys: {keys}), with added: the "
-            f"day the code step runs and backlog_blocks_from: exactly {agentadded.BACKLOG_DAYS} days later; it starts "
-            "as block-new, and an entry that is there already is never changed. ")
-    if inside:
-        return text + "The registry is inside the allowed paths, so plan its entry with the change."
-    return text + ("The registry is NOT inside the allowed paths: a change that adds a check, rule or code scanning job "
-                   "cannot be made within them, so say so and that a person adds the registry to the issue's "
-                   "`May change:` line.")
+        return ("not used in this repository: beta checks are the harness repo's own, so add none here.")
+    text = ("every check or rule the change adds is a beta check, new files under harness/beta/ only: a fragment "
+            "harness/beta/checks.d/<ID>.yml (stage: beta, mode: full, added, issue, runner; never warn_until) and its "
+            "code, rules, plants and tests in the beta folder. It only warns until a person graduates it; nothing is "
+            "added to harness/config/checks.yml or harness/config/checks.d/, and no existing beta file changes. ")
+    if any(fnmatch.fnmatchcase(BETA_GLOB_PROBE, g) for g in globs):
+        text += "The beta folder is inside the allowed paths, so plan the check there. "
+    else:
+        text += ("The beta folder is NOT inside the allowed paths: a change that adds a check or rule cannot be made "
+                 "within them, so say so and that a person adds harness/beta/** to the issue's `May change:` line. ")
+    # A code scanning job is not a beta check (plan J5): until the agent-added registry retires, each one the change
+    # adds has its own new `scans` entry there (D14), added the day the code step runs.
+    from .. import agentadded
+    text += (f"A code scanning job or language the change adds is not a beta check: it needs its own new `scans` entry in "
+             f"{agentadded.FILE_REL} (added: the day the code step runs, backlog_blocks_from: exactly "
+             f"{agentadded.BACKLOG_DAYS} days later), and an entry that is there is never changed; ")
+    if any(fnmatch.fnmatchcase(agentadded.FILE_REL, g) for g in globs):
+        return text + "the agent-added registry is inside the allowed paths, so plan its entry with the change."
+    return text + ("the agent-added registry is NOT inside the allowed paths, so a change that adds a code scanning job "
+                   "cannot be made within them: say so.")
 
 
 def _signal(task: dict) -> Signal | None:

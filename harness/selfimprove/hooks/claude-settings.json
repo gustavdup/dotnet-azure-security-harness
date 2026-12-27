@@ -412,7 +412,19 @@
       "Edit(./harness/config/scan-holds.yml)",
       "Write(./harness/config/scan-holds.yml)",
       "MultiEdit(./harness/config/scan-holds.yml)",
-      "NotebookEdit(./harness/config/scan-holds.yml)"
+      "NotebookEdit(./harness/config/scan-holds.yml)",
+      "Edit(./harness/config/checks.d/**)",
+      "Write(./harness/config/checks.d/**)",
+      "MultiEdit(./harness/config/checks.d/**)",
+      "NotebookEdit(./harness/config/checks.d/**)",
+      "Edit(./harness/lib/harnesslib/betarun.py)",
+      "Write(./harness/lib/harnesslib/betarun.py)",
+      "MultiEdit(./harness/lib/harnesslib/betarun.py)",
+      "NotebookEdit(./harness/lib/harnesslib/betarun.py)",
+      "Edit(./harness/lib/harnesslib/graduate.py)",
+      "Write(./harness/lib/harnesslib/graduate.py)",
+      "MultiEdit(./harness/lib/harnesslib/graduate.py)",
+      "NotebookEdit(./harness/lib/harnesslib/graduate.py)"
     ]
   },
   "hooks": {

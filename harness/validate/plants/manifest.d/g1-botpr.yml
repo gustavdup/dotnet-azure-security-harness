@@ -56,4 +56,14 @@ suites:
       - botpr-new-gate-key-in-existing-check
       - botpr-new-gate-sitecustomize
       - botpr-dependabot-not-judged
+      - botpr-beta-check-ok
+      - botpr-agent-core-fragment
+      - botpr-beta-outside-layout
+      - botpr-beta-core-stage
+      - botpr-beta-warn-until
+      - botpr-beta-light-mode
+      - botpr-beta-edits-existing
+      - botpr-agent-graduates-beta
+      - botpr-agent-entry-warn-until
+      - botpr-agent-entry-bad-id
       - botpr-runner-patch-workflow

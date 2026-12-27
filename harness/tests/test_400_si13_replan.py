@@ -141,7 +141,7 @@ def test_the_live_case_re_plans_and_the_code_role_gets_the_new_plan(monkeypatch)
     res, fake, task = _plan_role(w, s, out["tasks"][0], n)
     prompt = fake.prompts[-1]
     assert agentadded.FILE_REL in roles.facts(None, task)["allowed_paths"]
-    assert "The registry is inside the allowed paths" in prompt and f"{agentadded.BACKLOG_DAYS} days later" in prompt
+    assert "the agent-added registry is inside the allowed paths" in prompt and f"{agentadded.BACKLOG_DAYS} days later" in prompt
     rec = roles._record("plan", task, {}, res)                      # noqa: SLF001
     assert rec["made_for"]["harness_version"] == "9.0.0-beta.4"
     issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (res.text, None)}, records={"plan": rec})
@@ -307,11 +307,15 @@ def test_a_scan_that_moves_a_not_started_scope_keeps_the_old_plan():
     assert "(the new plan)" in current and "(the old plan)" in olds[0]
 
 
-def test_registry_rules_in_a_product_repo_and_outside_the_paths(monkeypatch):
-    assert "NOT inside the allowed paths" in roles.registry_rules(OLD_PATHS)
-    assert "inside the allowed paths, so plan" in roles.registry_rules(NEW_PATHS)
+def test_beta_rules_in_a_product_repo_and_outside_the_paths(monkeypatch):
+    # 4.0.0-beta.7: the beta folder replaced the agent-added registry in the prompts
+    assert "The beta folder is NOT inside the allowed paths" in roles.beta_rules(OLD_PATHS)
+    assert "registry is NOT inside" in roles.beta_rules(OLD_PATHS)
+    assert "registry is inside the allowed paths, so plan" in roles.beta_rules(NEW_PATHS)
+    assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/beta/**"])
+    assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/**"])
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
-    assert roles.registry_rules(NEW_PATHS).startswith("not used in this repository")
+    assert roles.beta_rules(["harness/beta/**"]).startswith("not used in this repository")
 
 
 def test_the_setting_is_validated():
@@ -438,7 +442,7 @@ def test_a_task_planned_before_records_re_plans_on_the_go_ahead(monkeypatch):
     # No scan has run since the upgrade: the scope is the one the issue had, and the plan role is told
     # that the registry is outside it (a scan before the go-ahead brings the newer scope).
     res, fake, _task = _plan_role(w, s, out["tasks"][0], n)
-    assert "The registry is NOT inside the allowed paths" in fake.prompts[-1]
+    assert "the agent-added registry is NOT inside the allowed paths" in fake.prompts[-1]
 
 
 def test_decide_never_starts_a_stale_plan_when_the_re_plan_step_did_not_run(monkeypatch):

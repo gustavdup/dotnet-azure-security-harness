@@ -1070,8 +1070,9 @@ def _is_python(rel: str, text: str | None) -> bool:
 # Recheck of #325 (M2, S1): where a new-gate task may add a Python file. Anywhere else on a Python path a
 # new file can run by itself (a module named after one of the standard library shadows it, PYTHONPATH
 # comes first). The Checkov folder holds custom checks Checkov imports at start, so their shape is fixed.
-NEW_GATE_PY_HOMES = ("harness/lib/harnesslib/", "harness/github/pr-gate/pr-07-checkov/custom-checks/")
-_CHECKOV_DIR = NEW_GATE_PY_HOMES[1]
+NEW_GATE_PY_HOMES = ("harness/lib/harnesslib/", "harness/github/pr-gate/pr-07-checkov/custom-checks/",
+                     "harness/beta/lib/betachecks/", "harness/beta/rules/checkov/")
+_CHECKOV_DIR = (NEW_GATE_PY_HOMES[1], NEW_GATE_PY_HOMES[3])
 _CHECKOV_IMPORTS = re.compile(r"^(?:__future__|typing|re|checkov\.(?:\w+\.)*base_\w*check|checkov\.common\.models\.enums)$")
 
 
@@ -1147,9 +1148,9 @@ def new_module_problems(rel: str, head_t: str | None) -> list:
         return []
     p = agentpaths.norm(rel) or ""
     if not p.startswith(NEW_GATE_PY_HOMES) or not p.endswith(".py"):
-        return [f"{rel}: a new Python file goes only in harness/lib/harnesslib/ or the Checkov custom-checks folder, as "
-                ".py (Python runs some files by itself from any folder on its path, and a module named after one of "
-                "the standard library replaces it)"]
+        return [f"{rel}: a new Python file goes only in harness/lib/harnesslib/, the Checkov custom-checks folder, "
+                "harness/beta/lib/betachecks/ or harness/beta/rules/checkov/, as .py (Python runs some files by itself "
+                "from any folder on its path, and a module named after one of the standard library replaces it)"]
     try:
         tree = ast.parse(head_t)
     except (SyntaxError, ValueError) as exc:
@@ -1184,6 +1185,133 @@ def add_only_code_problem(rel: str, base_t: str | None, head_t: str | None) -> l
         if not head_t.startswith(b):
             return [f"{rel}: lines added between existing lines; an add-only change to this file adds at the end only"]
     return []
+
+
+# 4.0.0-beta.7 (the beta group, PR C; plan J1, J2, J5). What an agent builds is a beta check: new files under
+# harness/beta/ only, in this layout. A beta check never blocks; a person graduates it to core (moving its
+# files), never an agent. The rules hold for every agent category (a harness-fix whose plan names the folder
+# too), on top of the category's own path rules.
+BETA_ROOT = weaken.BETA_ROOT
+BETA_LAYOUT = (
+    ("checks.d/", re.compile(r"^[^/]+\.yml$")),                   # one fragment per check, named <id>.yml
+    ("lib/betachecks/", re.compile(r"^([a-z0-9_]+/)*[a-z0-9_]+\.py$")),   # module checks (a namespace package)
+    ("rules/semgrep/", re.compile(r"^[^/]+\.ya?ml$")),
+    ("rules/checkov/", re.compile(r"^[^/]+\.py$")),
+    ("plants/", re.compile(r"^.+$")),
+    ("tests/", re.compile(r"^.+$")),
+)
+# The keys a beta fragment never carries (policy.BETA_REFUSED_KEYS) and the runners it may name (BETA_RUNNERS):
+# copies, as weaken's id rule is (test_400_b7c_agent_route checks they agree).
+BETA_REFUSED_KEYS = ("warn_until", "job", "requires", "events", "optional", "page_on_fail", "planned", "turn_on")
+BETA_RUNNERS = ("module", "semgrep", "checkov")
+# What an agent's new checks.yml entry (the D14 route, until it retires) may not carry: a stage (the folder
+# decides it), a warn window (a person's, review of #371 B1) or the light gate (a person decides what runs there).
+AGENT_ENTRY_REFUSED = ("stage", "warn_until")
+
+
+def is_beta_path(rel: str) -> bool:
+    return (agentpaths.norm(rel) or "").startswith(BETA_ROOT)
+
+
+def beta_path_problems(rel: str, base_t: str | None, head_t: str | None) -> list:
+    """[(reason, detail)] for an agent change under harness/beta/ ([] for any other path): new files only,
+    in the J1 layout, and a fragment that is a beta check (stage: beta, mode: full, no warn_until, named after
+    an id of the right shape). Changing or removing a beta file, and so graduating one, is a person's change."""
+    p = agentpaths.norm(rel) or ""
+    if not p.startswith(BETA_ROOT):
+        return []
+    if base_t is not None:
+        what = "removes" if head_t is None else "changes"
+        return [("outside_category", f"{rel}: an agent {what} an existing beta file; an agent adds new beta files only, "
+                                     "and a person changes, removes or graduates a beta check")]
+    sub = p[len(BETA_ROOT):]
+    if not any(sub.startswith(d) and pat.match(sub[len(d):]) for d, pat in BETA_LAYOUT):
+        return [("outside_category", f"{rel}: not a beta check file. A beta check is harness/beta/checks.d/<id>.yml with "
+                                     "its code in harness/beta/lib/betachecks/, rules/semgrep/ or rules/checkov/, and its "
+                                     "plants/ and tests/")]
+    if head_t is None or not weaken.is_beta_fragment(rel):
+        return []
+    try:
+        doc = weaken.strict_load(head_t)
+    except yaml.YAMLError as exc:
+        return [("outside_category", f"{rel}: not readable by the strict YAML reader ({_yaml_why(exc)})")]
+    if not isinstance(doc, dict):
+        return [("outside_category", f"{rel}: a beta check file is one mapping")]
+    out = []
+    cid = doc.get("id")
+    why = weaken.id_problem(cid)
+    name = str(rel).rsplit("/", 1)[-1]
+    if why:
+        out.append(("outside_category", f"{rel}: {why}"))
+    elif name != f"{cid}.yml":
+        out.append(("outside_category", f"{rel}: the file is named after its id ({cid}.yml)"))
+    if doc.get("stage") != "beta":
+        out.append(("outside_category", f"{rel}: an agent's check is `stage: beta` (stage {doc.get('stage')!r}); a person "
+                                        "graduates a check to core"))
+    if doc.get("mode") != "full":
+        out.append(("outside_category", f"{rel}: an agent's check is `mode: full` (mode {doc.get('mode')!r}); a beta "
+                                        "check never runs in the light gate"))
+    for k in BETA_REFUSED_KEYS:
+        if k in doc:
+            why = ("a beta check never blocks, so it has no warn window; a person sets one when graduating it"
+                   if k == "warn_until" else "a beta check runs in the beta run only, never in a gate workflow")
+            out.append(("outside_category", f"{rel}: {k} on a beta check ({why})"))
+    if doc.get("runner") not in BETA_RUNNERS:
+        out.append(("outside_category", f"{rel}: runner is one of {', '.join(BETA_RUNNERS)}"))
+    # added: the day the agent writes the file. Never ahead (a person's graduation counts its default warn
+    # window from it, plan J4); an earlier day only shortens that window.
+    from datetime import date, datetime, timedelta, timezone
+    added = doc.get("added")
+    tomorrow = datetime.now(timezone.utc).date() + timedelta(days=1)
+    if not isinstance(added, date) or isinstance(added, datetime):
+        out.append(("outside_category", f"{rel}: added is the day the check is written, as YYYY-MM-DD"))
+    elif added > tomorrow:
+        out.append(("outside_category", f"{rel}: added {added.isoformat()} is in the future; write the day the check "
+                                        "is written"))
+    return out
+
+
+def _beta_ids(roots) -> set:
+    """Lower-cased ids of the beta fragments in the first root that has the folder (file names; the loader
+    refuses a file not named after its id)."""
+    for r in roots:
+        d = Path(r) / weaken.BETA_FRAGMENT_DIR if r is not None else None
+        if d is not None and d.is_dir():
+            return {f.name[:-4].lower() for f in d.iterdir() if f.name.endswith(".yml")}
+    return set()
+
+
+def agent_entry_problems(rel: str, base_t: str | None, head_t: str | None, roots=()) -> list:
+    """[(reason, detail)] for an agent's new entries in harness/config/checks.yml (any category; the D14 route
+    until it retires): the id has the shape of a fragment id (policy.FRAGMENT_ID), no `stage` or `warn_until`,
+    never `mode: light`, and not the id of a beta check (graduation is a person's). roots: trees whose
+    harness/beta/checks.d/ lists the base's beta ids (without one, the loader's duplicate refusal is the
+    backstop). Existing entries are the extension point and weaken rules' business."""
+    if (agentpaths.norm(rel) or "") != weaken.REGISTRY_FILE or head_t is None:
+        return []
+    try:
+        base = weaken._checks(weaken.strict_load(base_t)) if base_t is not None else {}   # noqa: SLF001
+        head = weaken._checks(weaken.strict_load(head_t))   # noqa: SLF001
+    except yaml.YAMLError:
+        return []     # yaml_problem and weaken report an unreadable file
+    beta = _beta_ids(roots)
+    out = []
+    for cid, (_, c) in sorted(head.items()):
+        if cid in base:
+            continue
+        why = weaken.id_problem(cid)
+        if why:
+            out.append(("outside_category", f"{rel}: new check {cid[:60]}: {why}"))
+        for k in AGENT_ENTRY_REFUSED:
+            if k in c:
+                out.append(("outside_category", f"{rel}: new check {cid}: an agent never sets `{k}` (a person's change)"))
+        if str(c.get("mode") or "full").strip().lower() != "full":
+            out.append(("outside_category", f"{rel}: new check {cid}: an agent's check is `mode: full`; a person decides "
+                                            "what runs in the light gate"))
+        if cid.lower() in beta:
+            out.append(("outside_category", f"{rel}: new check {cid}: a beta check of that id exists; a person graduates "
+                                            "a beta check, never an agent"))
+    return out
 
 
 def _pytest_block(text: str) -> str:
@@ -1288,6 +1416,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails += [("check_weakened", why) for why in add_only_code_problem(rel, base_t, head_t)]
         if cat == "new-gate" and added and harness_repo and not _doc_or_test(rel):
             fails += [("check_weakened", why) for why in new_module_problems(rel, head_t)]
+        # 4.0.0-beta.7: the beta folder and an agent's new checks.yml entry, for every category
+        fails += beta_path_problems(rel, base_t, head_t)
+        fails += agent_entry_problems(rel, base_t, head_t, [r for r in (tree_root, base_root) if r])
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
@@ -1303,7 +1434,9 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
     if harness_repo:
         # D14: what an agent adds starts as block-new, with its own agent-added.yml entry (added + 56 days).
         from datetime import datetime, timezone
-        fails += agentadded.change_problems(changed, base_root, head_root, datetime.now(timezone.utc).date(), created,
+        # 4.0.0-beta.7: a beta check (harness/beta/) never blocks, so it has no D14 window and no registry entry.
+        fails += agentadded.change_problems([c for c in changed if not is_beta_path(str(c))], base_root, head_root,
+                                            datetime.now(timezone.utc).date(), created,
                                             tree_root=tree_root, ref_root=ref_root)
     return fails
 

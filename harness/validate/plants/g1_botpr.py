@@ -311,6 +311,27 @@ HX_RULE_TEXT = "rules:\n  - id: harness-abp-old\n    pattern: old()\n    message
 HX_RULE_NEW = "  - id: harness-abp-new\n    pattern: new()\n    message: new\n    languages: [csharp]\n    severity: ERROR\n"
 HX_RULES = dict(HX_BASE, **{HX_RULE_FILE: HX_RULE_TEXT})
 
+# 4.0.0-beta.7 (the beta group, PR C): an agent's new check is a beta check, new files under harness/beta/ only.
+BETA_FRAG = "harness/beta/checks.d/B-NEWCHECK.yml"
+
+
+def beta_fragment(cid: str = "B-NEWCHECK", **over) -> str:
+    """A beta check fragment as an agent writes it (stage: beta, mode: full, added today); over: keys to set
+    (None drops one)."""
+    keys = {"id": cid, "name": "New check", "owner": "a", "stage": "beta", "mode": "full",
+            "added": _TODAY.isoformat(), "issue": 1, "runner": "module"}
+    keys.update(over)
+    return "".join(f"{k}: {v}\n" for k, v in keys.items() if v is not None)
+
+
+BETA_CHECK = {BETA_FRAG: beta_fragment(),
+              "harness/beta/lib/betachecks/newcheck.py": "def main(argv=None):\n    return 0\n",
+              "harness/beta/rules/semgrep/newcheck.yml": "rules:\n  - id: harness-beta-new\n    pattern: new()\n"
+                                                         "    message: new\n    languages: [csharp]\n    severity: ERROR\n",
+              "harness/beta/tests/test_newcheck.py": "def test_main():\n    assert True\n"}
+HX_BETA = dict(HX_BASE, **{BETA_FRAG: beta_fragment()})
+NEW_GATE = dict(central=True, category="new-gate", go_ahead=True)
+
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
     "botpr-workflow-edit": ("BLOCKED:protected_path", dict(base_files=DEP_BASE, edits={
@@ -450,6 +471,32 @@ SCENARIOS = {
         "harness/lib/sitecustomize.py": "import os\nos.environ.setdefault('X', '1')\n"})),
     "botpr-dependabot-not-judged": ("OK", dict(base_files=DEP_BASE, author="dependabot[bot]", author_type="Bot",
                                                head_ref="dependabot/nuget/Lib-1.0.1", category=None, edits=DEP_FIX)),
+    # 4.0.0-beta.7 (the beta group): an agent's check is a beta check (new files under harness/beta/, stage: beta,
+    # mode: full, no warn window); it never edits a beta file, and never graduates one.
+    "botpr-beta-check-ok": ("OK", dict(base_files=HX_BASE, edits=BETA_CHECK, **NEW_GATE)),
+    "botpr-agent-core-fragment": ("BLOCKED:protected_path", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.d/B-NEWCHECK.yml": beta_fragment(stage="core", added=None, issue=None, runner=None,
+                                                                workflow="pr-gate")}, **NEW_GATE)),
+    "botpr-beta-outside-layout": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        "harness/beta/newcheck.py": "def main(argv=None):\n    return 0\n"}, **NEW_GATE)),
+    "botpr-beta-core-stage": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        BETA_FRAG: beta_fragment(stage="core")}, **NEW_GATE)),
+    "botpr-beta-warn-until": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        BETA_FRAG: beta_fragment(warn_until=(_TODAY + timedelta(days=30)).isoformat())}, **NEW_GATE)),
+    "botpr-beta-light-mode": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        BETA_FRAG: beta_fragment(mode="light")}, **NEW_GATE)),
+    "botpr-beta-edits-existing": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
+        BETA_FRAG: beta_fragment(name="Renamed")}, **NEW_GATE)),
+    "botpr-agent-graduates-beta": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
+        BETA_FRAG: None, "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: B-NEWCHECK, owner: a, job: build }\n",
+        REGISTRY: registry(checks=["B-NEWCHECK"])}, **NEW_GATE)),
+    "botpr-agent-entry-warn-until": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + f"      - {{ id: PR-99, owner: a, job: build, added: {_TODAY.isoformat()}, "
+                                     f"warn_until: {(_TODAY + timedelta(days=30)).isoformat()} }}\n",
+        REGISTRY: registry(checks=["PR-99"])}, **NEW_GATE)),
+    "botpr-agent-entry-bad-id": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: 'PR 99', owner: a, job: build }\n",
+        REGISTRY: registry(checks=["'PR 99'"])}, **NEW_GATE)),
 }
 
 
