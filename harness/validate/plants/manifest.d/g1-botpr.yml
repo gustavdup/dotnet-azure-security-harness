@@ -28,7 +28,7 @@ suites:
       - botpr-dependency-fix-ok
       - botpr-new-gate-edits-verdict
       - botpr-new-gate-changes-existing
-      - botpr-new-gate-adds-check-ok
+      - botpr-new-gate-adds-core-check
       - botpr-codescan-dependency-fix
       - botpr-person-reserved-branch
       - botpr-dependency-fix-harness-parser
@@ -43,10 +43,9 @@ suites:
       - botpr-additive-not-named
       - botpr-additive-step-removed
       - botpr-agent-rule-no-window
-      - botpr-agent-window-for-existing-rule
-      - botpr-agent-window-not-56-days
       - botpr-agent-gitleaks-rule
       - botpr-agent-rule-with-window
+      - botpr-agent-core-checkov-check
       - botpr-missing-test-global-alias
       - botpr-test-commented-out
       - botpr-test-class-made-abstract

@@ -5,7 +5,7 @@
 2. The shipped list excludes the Checkov canary (infrastructure) and the sentinel scan corpus
    (entry-point), and nothing else of harness/azure or the basic-auth snippet.
 3. code-scan-extra.yml scans the workflows with CodeQL `actions`. Its first run found no alerts, so it has
-   no hold: its alerts count for EST-07 at once (the python entry of agent-added.yml is unchanged).
+   no hold: its alerts count for EST-07 at once (the python hold, now in scan-holds.yml, is unchanged).
 4. PR-07 in the harness repo also reads Checkov reports of the harness's own Bicep (harness/azure and
    the basic-auth snippet): findings and files Checkov cannot parse warn until a fixed date, unless the
    pull request adds or changes the file (then they block at once).
@@ -20,7 +20,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harnesslib import agentadded
 from harnesslib import app as appcfg
 from harnesslib import coverage as cov
 from harnesslib import scanners
@@ -157,29 +156,24 @@ EXTRA = ".github/workflows/code-scan-extra.yml"
 def test_code_scan_extra_scans_the_workflows_with_codeql_actions():
     wf = yaml.safe_load((ROOT / EXTRA).read_text())
     assert wf["jobs"]["scan"]["strategy"]["matrix"]["language"] == ["python", "actions"]
-    assert {lang for _w, lang in agentadded.scans_of((ROOT / EXTRA).read_text(), EXTRA)} == {"python", "actions"}
 
 
 def test_the_actions_alerts_are_not_held_and_the_python_hold_is_unchanged():
-    reg = agentadded.load_central(HARNESS / "config")
-    (p,) = reg.of("scans")
-    assert (p.workflow, p.languages, p.added, p.backlog_blocks_from, p.issue) == (
-        EXTRA, ("python",), date(2026, 12, 23), date(2027, 2, 17), 270)
-    # At run time, with this checkout's workflows: adding actions to the matrix suspends nothing, the python
-    # alerts stay held until their date, and an actions alert counts at once.
-    held = agentadded.unshared_scans(reg, ROOT)
-    assert held.suspended == []
+    """4.0.0-beta.7 (plan J6): the python hold moved from agent-added.yml to scan-holds.yml, same end date."""
+    from harnesslib import scanholds
+    holds = scanholds.load_central(HARNESS / "config")
     key = f"{EXTRA}:scan"
-    assert held.scan_until(key, f"{key}/language:python", date(2026, 12, 27)) == date(2027, 2, 17)
-    assert held.scan_until(key, f"{key}/language:actions", date(2026, 12, 27)) is None
+    created = date(2026, 12, 23)
+    assert holds.until(f"{key}/language:python", date(2026, 12, 27), created, central=True) == date(2027, 2, 17)
+    assert holds.until(f"{key}/language:actions", date(2026, 12, 27), created, central=True) is None
 
 
-def test_scan_holds_yml_is_not_the_mechanism_for_this_workflow():
-    """scan-holds.yml holds only the harness's own category (harness-codeql/<language>), and a category input in
-    code-scan-extra.yml would suspend its registry entries (SEC9-4): nothing holds the actions alerts."""
+def test_no_category_in_code_scan_extra():
+    """The python hold matches the default category GitHub records for this job; a category input would move
+    its alerts out of the hold, and nothing holds the actions alerts."""
     from harnesslib import scanholds
     cats = {h.category for h in scanholds.load_central(HARNESS / "config").holds}
-    assert not any(c.endswith("/actions") for c in cats)
+    assert not any(c.endswith("/actions") or c.endswith(":actions") for c in cats)
     assert "category" not in (ROOT / EXTRA).read_text().split("jobs:", 1)[1]
 
 
@@ -323,7 +317,7 @@ def test_the_verdict_warns_before_the_date_unless_the_change_touches_the_finding
     from datetime import datetime, timezone
     from harnesslib import result as R
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from test_400_b4_agent_added import _verdict
+    from test_400_b7d_retire import _verdict
     o = scanners.with_harness_iac(scanners.Outcome("PASS", "ok", 1, 1), _scan(tmp_path, today=today, changed=changed))
     R.start(tmp_path / "res", "PR-07")
     R.finish(tmp_path / "res", "PR-07", **o.finish_kwargs())

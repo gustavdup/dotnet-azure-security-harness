@@ -213,12 +213,10 @@ def test_an_unreadable_fragment_is_unreadable(tmp_path):
 
 def test_unlisted_knows_a_registry_date(tmp_path, monkeypatch):
     """Review of #371, S8: weaken._unlisted (locked) gives the mode Rollout.gate gives, a registry date included,
-    after D14 and never for a check the lock table keeps blocking."""
-    from harnesslib import agentadded, paths
-    real = paths.central_config()
+    and never for a check the lock table keeps blocking. (The D14 registry it also read retired in PR D.)"""
+    from harnesslib import paths
     cfg = tmp_path / "config"
     cfg.mkdir()
-    (cfg / "agent-added.yml").write_text((real / "agent-added.yml").read_text())
     until = TODAY + timedelta(days=40)
     (cfg / "checks.yml").write_text(BASE_CHECKS.replace("PR-01, owner: a, job: build }",
                                                         f"XT-01, owner: a, job: build, added: {TODAY}, warn_until: {until} }}")
@@ -229,8 +227,7 @@ def test_unlisted_knows_a_registry_date(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "central_config", lambda: cfg)
     reg = policy.load_registry(cfg / "checks.yml", beta_roots=[])
     assert reg.warn_until() == {"XT-01": until, "PR-77": until}
-    added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
-    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added, registry_until=reg.warn_until())
+    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), registry_until=reg.warn_until())
     for cid in ("XT-01", "PR-77", "PR-02", "PR-04"):
         g = r.gate(cid)
         want = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}
@@ -240,10 +237,8 @@ def test_unlisted_knows_a_registry_date(tmp_path, monkeypatch):
 
 def test_unlisted_never_dates_a_locked_check(tmp_path, monkeypatch):
     from harnesslib import paths
-    real = paths.central_config()
     cfg = tmp_path / "config"
     cfg.mkdir()
-    (cfg / "agent-added.yml").write_text((real / "agent-added.yml").read_text())
     locked = sorted(policy.LOCKED)[0]
     (cfg / "checks.yml").write_text(f"version: 1\nworkflows:\n  pr-gate:\n    checks:\n      - {{ id: {locked}, owner: a, "
                                     f"job: x, added: {TODAY}, warn_until: {TODAY + timedelta(days=5)} }}\n")
@@ -353,40 +348,28 @@ def test_harness_fix_adding_a_bad_beta_fragment_is_refused_too(tmp_path):
     assert not v.ok and "stage: beta" in text(v), v
 
 
-@pytest.mark.parametrize("entry,why", [
-    ("{ id: PR-99, owner: a, job: build, stage: core }", "never sets `stage`"),
-    (f"{{ id: PR-99, owner: a, job: build, added: {TODAY}, warn_until: {TODAY + timedelta(days=5)} }}", "never sets `warn_until`"),
-    ("{ id: PR-99, owner: a, job: build, mode: light }", "`mode: full`"),
-    ("{ id: 'PR 99', owner: a, job: build }", "single hyphens"),
-    ("{ id: hx-results, owner: a, job: build }", "gate's own rows"),
+@pytest.mark.parametrize("entry", [
+    "{ id: PR-99, owner: a, job: build }",
+    "{ id: PR-99, owner: a, job: build, mode: full }",
+    f"{{ id: PR-99, owner: a, job: build, added: {TODAY}, warn_until: {TODAY + timedelta(days=5)} }}",
+    "{ id: b-newcheck, owner: a, job: build }",
 ])
-def test_an_agents_new_checks_yml_entry(entry, why):
-    head = BASE_CHECKS + f"      - {entry}\n"
-    probs = B.agent_entry_problems(CHECKS, BASE_CHECKS, head)
-    assert probs and all(r == "outside_category" for r, _ in probs) and why in " ".join(d for _, d in probs), probs
-
-
-def test_an_agents_new_checks_yml_entry_twins():
-    ok = BASE_CHECKS + "      - { id: PR-99, owner: a, job: build, mode: full }\n"
-    assert B.agent_entry_problems(CHECKS, BASE_CHECKS, ok) == []
-    # an existing entry with a key is the extension point's and weaken's business, not this rule's
-    assert B.agent_entry_problems(CHECKS, BASE_CHECKS, BASE_CHECKS) == []
-
-
-def test_an_agent_never_graduates_a_beta_check(tmp_path):
-    tree = tmp_path / "tree"
-    write(tree, {G.BETA_FRAG: G.beta_fragment()})
-    head = BASE_CHECKS + "      - { id: b-newcheck, owner: a, job: build }\n"
-    probs = B.agent_entry_problems(CHECKS, BASE_CHECKS, head, [tree])
-    assert any("a person graduates" in d for _, d in probs), probs
-    # Where the beta folder cannot be read, the registry loader's duplicate id refusal stops the change.
-    assert B.agent_entry_problems(CHECKS, BASE_CHECKS, head, []) == []
+def test_an_agents_new_checks_yml_entry_is_refused(tmp_path, entry):
+    """PR D: the D14 route is retired, so any new checks.yml entry from an agent is refused (a new check is a beta
+    check; graduating one is a person's command)."""
+    b, h = tmp_path / "base", tmp_path / "head"
+    write(b, {CHECKS: BASE_CHECKS})
+    write(h, {CHECKS: BASE_CHECKS + f"      - {entry}\n"})
+    probs = B.core_addition_problems([CHECKS], b, h)
+    assert probs and all(r == "outside_category" for r, _ in probs) and B.NEW_CHECK_IS_BETA in probs[0][1], probs
+    write(h, {CHECKS: BASE_CHECKS})
+    assert B.core_addition_problems([CHECKS], b, h) == []
 
 
 def test_the_beta_id_refusal_reads_the_head_checkout(tmp_path):
     """Review of #373, S2: HX-BOTPR's base root holds only the changed files; the head checkout is read too."""
-    base = {CHECKS: BASE_CHECKS, G.REGISTRY: None}
-    head = {CHECKS: BASE_CHECKS + "      - { id: B-ONE, owner: a, job: build }\n", G.REGISTRY: G.registry(checks=["B-ONE"])}
+    base = {CHECKS: BASE_CHECKS}
+    head = {CHECKS: BASE_CHECKS + "      - { id: B-ONE, owner: a, job: build }\n"}
     b, h = tmp_path / "base", tmp_path / "head"
     write(b, base)
     write(h, dict(head, **{BETA: G.beta_fragment("B-ONE")}))     # the beta file is unchanged: only in the checkout
@@ -394,7 +377,7 @@ def test_the_beta_id_refusal_reads_the_head_checkout(tmp_path):
              commit_authors=["acme-harness[bot]"], changed_files=sorted(head), task_issue=1, category="new-gate",
              go_ahead=True, started_by_policy=False)
     v = B.judge(B.PrFacts(**d), b, h, True)
-    assert not v.ok and "a beta check of that id exists" in text(v), v
+    assert not v.ok and "new check B-ONE" in text(v), v
 
 
 def test_added_is_not_before_the_pull_request(tmp_path):
@@ -410,14 +393,14 @@ def test_added_is_not_before_the_pull_request(tmp_path):
     assert not v.ok and "before this pull request was opened" in text(v), v
 
 
-def test_the_d14_route_still_works(tmp_path):
-    """PR D retires agent-added.yml; until then an agent's checks.yml entry still needs its window."""
+def test_the_d14_route_is_retired(tmp_path):
+    """PR D: an agent's checks.yml entry is refused; no window file makes it pass."""
     base = {CHECKS: BASE_CHECKS}
     head = {CHECKS: BASE_CHECKS + "      - { id: PR-99, owner: a, job: build }\n"}
     v = judge(tmp_path / "no", base, head)
-    assert not v.ok and "agent-added.yml" in text(v), v
-    v = judge(tmp_path / "ok", base, dict(head, **{G.REGISTRY: G.registry(checks=["PR-99"])}))
-    assert v.ok, v
+    assert not v.ok and "new check PR-99" in text(v), v
+    v = judge(tmp_path / "ok", base, dict(head, **{"harness/config/agent-added.yml": "version: 1\nchecks: []\n"}))
+    assert not v.ok, v
 
 
 # ---------------------------------------------------------------- the prompts
@@ -441,7 +424,7 @@ def test_the_prompts_send_new_checks_to_the_beta_folder():
 
 def test_the_standing_texts_send_new_checks_to_the_beta_folder():
     """Review of #373, B2: the agent instructions template and the task issue's acceptance lines name harness/beta/,
-    and name agent-added.yml only for a code scanning job."""
+    and never name agent-added.yml (retired in PR D)."""
     from harnesslib.selfimprove import issues
     tpl = (HARNESS / "templates" / "agents" / "self-improve-agent.md").read_text()
     texts = {"template": tpl, "new-gate": issues.ACCEPTANCE_BY_CATEGORY["new-gate"],
@@ -449,9 +432,7 @@ def test_the_standing_texts_send_new_checks_to_the_beta_folder():
     for name, t in texts.items():
         flat = " ".join(t.split())
         assert name == "harness-fix" or "harness/beta/" in flat, name
-        for sentence in re.split(r"(?<=[.;])\s", flat):
-            if "agent-added.yml" in sentence:
-                assert "code scanning job" in sentence, (name, sentence)
+        assert "agent-added" not in flat, name
     assert "harness/beta/" in issues.ACCEPTANCE_BY_CATEGORY["harness-fix"]
     for f in ("AGENTS.md", "CLAUDE.md"):
         assert "a new check or rule is a beta check" in " ".join((HARNESS.parent / f).read_text().split()), f

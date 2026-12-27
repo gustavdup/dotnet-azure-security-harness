@@ -1,10 +1,10 @@
 """SI-13 (4.0.0-beta.5): a go-ahead on a stale plan re-plans first.
 
 The live case: a plan written under one harness release (a new scan workflow, no registry entry) was
-started after the upgrade; the new release's rules refuse a scan added without its agent-added.yml
-entry, the code role rightly changed nothing (stop no_change), and a go-ahead had no way to get a new
-plan. Here the same situation on a synthetic repo and a synthetic language: the go-ahead re-plans,
-the old plan is kept under the earlier plans, the detector's newer scope (with the registry) is
+started after the upgrade; the new release's rules refused a scan added without its registry entry (the
+retired agent-added.yml; here a synthetic extra path, EXTRA), the code role rightly changed nothing
+(stop no_change), and a go-ahead had no way to get a new plan. Here the same situation on a synthetic
+repo and a synthetic language: the go-ahead re-plans, the old plan is kept under the earlier plans, the detector's newer scope (with the registry) is
 applied, the go-ahead is taken off, the plan role sees the scope and the registry rules, and after a
 fresh go-ahead the code role gets the new plan and not the old one.
 """
@@ -22,7 +22,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "validate" / "plants"))
 import si_c1_world as W  # noqa: E402
 
-from harnesslib import agentadded  # noqa: E402
 from harnesslib.selfimprove import (config, controller, ghfacts, issues, names, replan,  # noqa: E402
                                     roles)
 from harnesslib.selfimprove.engines import runner  # noqa: E402
@@ -32,7 +31,9 @@ from harnesslib.selfimprove.providers.fake import FakeProvider  # noqa: E402
 ROOT = HERE.parent.parent
 WORKFLOW = ".github/workflows/scan-more.yml"
 OLD_PATHS = [WORKFLOW, "harness/CHANGELOG.md"]
-NEW_PATHS = [WORKFLOW, agentadded.FILE_REL, "harness/CHANGELOG.md"]
+# The newer scope's extra path (in the live case the retired agent-added.yml; any path the old scope lacks).
+EXTRA = "harness/docs/scan-more.md"
+NEW_PATHS = [WORKFLOW, EXTRA, "harness/CHANGELOG.md"]
 OLD_PLAN = "1. Add the lang-x scan job to the scan workflow. (the old plan)"
 NEW_PLAN = "1. Add the lang-x scan job and its registry entry. (the new plan)"
 
@@ -113,7 +114,7 @@ def test_the_live_case_re_plans_and_the_code_role_gets_the_new_plan(monkeypatch)
     # started, so its scope stays, but the detector's scope is kept for a re-plan.
     issues.open_or_update(w.step(s).gh, W.REPO, _signal(NEW_PATHS), s)
     assert len(_records(w, n, "scope")) == 1
-    assert agentadded.FILE_REL not in issues.split_sections(w.r["issues"][str(n)]["body"])[1][issues.SECTIONS[5]]
+    assert EXTRA not in issues.split_sections(w.r["issues"][str(n)]["body"])[1][issues.SECTIONS[5]]
     issues.open_or_update(w.step(s).gh, W.REPO, _signal(NEW_PATHS), s)
     assert len(_records(w, n, "scope")) == 1                        # once per scope
     w.fake.tick(60)
@@ -130,7 +131,7 @@ def test_the_live_case_re_plans_and_the_code_role_gets_the_new_plan(monkeypatch)
     assert current.startswith(issues.PLAN_MISSING) and not issues.has_plan(body)
     assert len(olds) == 1 and "(the old plan)" in olds[0] and "9.0.0-beta.3" in olds[0]
     assert "<details>" in section
-    assert f"`{agentadded.FILE_REL}`" in issues.split_sections(body)[1][issues.SECTIONS[5]]
+    assert f"`{EXTRA}`" in issues.split_sections(body)[1][issues.SECTIONS[5]]
     assert names.LABEL_GO_AHEAD not in w.labels(n) and names.LABEL_NEEDS_HUMAN not in w.labels(n)
     rp = _records(w, n, "replan")
     assert len(rp) == 1 and rp[0].fields["reason"] == "harness_version" and rp[0].fields["by"] == "go-ahead:lead"
@@ -140,8 +141,8 @@ def test_the_live_case_re_plans_and_the_code_role_gets_the_new_plan(monkeypatch)
     # The plan role gets the scope the guard holds the change to, and the registry rules.
     res, fake, task = _plan_role(w, s, out["tasks"][0], n)
     prompt = fake.prompts[-1]
-    assert agentadded.FILE_REL in roles.facts(None, task)["allowed_paths"]
-    assert "the agent-added registry is inside the allowed paths" in prompt and f"{agentadded.BACKLOG_DAYS} days later" in prompt
+    assert EXTRA in roles.facts(None, task)["allowed_paths"]
+    assert "gets no hold" in prompt      # 4.0.0-beta.7: a scan job an agent adds writes no registry entry
     rec = roles._record("plan", task, {}, res)                      # noqa: SLF001
     assert rec["made_for"]["harness_version"] == "9.0.0-beta.4"
     issues.publish_plan(w.step(s).gh, W.REPO, n, s, {"plan": (res.text, None)}, records={"plan": rec})
@@ -310,8 +311,7 @@ def test_a_scan_that_moves_a_not_started_scope_keeps_the_old_plan():
 def test_beta_rules_in_a_product_repo_and_outside_the_paths(monkeypatch):
     # 4.0.0-beta.7: the beta folder replaced the agent-added registry in the prompts
     assert "The beta folder is NOT inside the allowed paths" in roles.beta_rules(OLD_PATHS)
-    assert "registry is NOT inside" in roles.beta_rules(OLD_PATHS)
-    assert "registry is inside the allowed paths, so plan" in roles.beta_rules(NEW_PATHS)
+    assert "gets no hold" in roles.beta_rules(OLD_PATHS) and "agent-added" not in roles.beta_rules(OLD_PATHS)
     assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/beta/**"])
     assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/**"])
     assert "The beta folder is inside the allowed paths" in roles.beta_rules([], "new-gate")
@@ -444,7 +444,7 @@ def test_a_task_planned_before_records_re_plans_on_the_go_ahead(monkeypatch):
     # No scan has run since the upgrade: the scope is the one the issue had, and the plan role is told
     # that the registry is outside it (a scan before the go-ahead brings the newer scope).
     res, fake, _task = _plan_role(w, s, out["tasks"][0], n)
-    assert "the agent-added registry is NOT inside the allowed paths" in fake.prompts[-1]
+    assert "gets no hold" in fake.prompts[-1]
 
 
 def test_decide_never_starts_a_stale_plan_when_the_re_plan_step_did_not_run(monkeypatch):

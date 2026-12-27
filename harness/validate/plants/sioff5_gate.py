@@ -68,7 +68,7 @@ def p_warns_before_the_date_then_blocks():
     from datetime import date
     from harnesslib import policy
     r = policy.Rollout.__new__(policy.Rollout)
-    r.gates, r.default, r.agent_added = {}, policy.Gate("default", "block"), {}
+    r.gates, r.default = {}, policy.Gate("default", "block")
     g = policy.Rollout.gate(r, "PR-07-DOCKER")
     ok = g.kind == "warn-until" and g.in_warn_mode(date(2027, 1, 5)) and not g.in_warn_mode(date(2027, 2, 18))
     return ok, g.mode_text
