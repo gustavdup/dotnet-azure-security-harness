@@ -36,6 +36,7 @@ import test_400_fxr10_s as S  # noqa: E402  (the gate's PR-04 steps through the 
 
 # sha256 of upstream config/gitleaks.toml at each Gitleaks tag the harness has vendored (re-vendor: add a row).
 UPSTREAM_SHA256 = {"v8.30.1": "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf"}
+ESCAPED_KEY = re.compile(r'(?m)^    "\\u0041Iza([0-9A-Za-z_-]{35})",$')
 
 # The reviewer's 21 names: 2 were found before (control.cs, and a.dll through a typo upstream), 19 not.
 NAMES = ["a.png", "a.svg", "a.pdf", "a.bin", "a.exe", "a.dll", "a.docx", "a.ttf", "a.pdb", "a.suo",
@@ -68,7 +69,12 @@ def test_vendored_defaults_are_the_pinned_upstream_file_with_only_the_paths_cut(
     assert f"#   sha256:   {sha} " in header
     removed = re.findall(r"(?m)^#REMOVED# .*$", body)
     assert len(removed) == 24
+    # 4.0.0-beta.6: upstream's test keys are TOML basic strings with the first letter escaped, so no line
+    # is a literal key GitHub secret scanning reports (test_b6_no_provider_literals.py).
+    assert len(re.findall(ESCAPED_KEY, body)) == 16
     upstream = re.sub(r"(?m)^#REMOVED# ", "", body)
+    upstream = re.sub(ESCAPED_KEY, lambda m: "    '''" + "A" + "Iza" + m.group(1) + "''',", upstream)
+    assert not re.search(r'(?m)^\s*"\\u', upstream), "an escaped line the test does not undo"
     assert hashlib.sha256(upstream.encode()).hexdigest() == sha
     assert "'''(?:^|/)node_modules(?:/.*)?$'''" in upstream and "'''gitleaks\\.toml'''" in upstream
 

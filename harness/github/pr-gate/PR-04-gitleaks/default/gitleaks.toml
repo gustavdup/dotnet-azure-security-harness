@@ -1,18 +1,25 @@
 # VENDORED: the default Gitleaks configuration of the Gitleaks version the harness pins
-# (harness/images/gitleaks/Dockerfile), with one change. The harness config ../gitleaks.toml extends it
+# (harness/images/gitleaks/Dockerfile), with two changes. The harness config ../gitleaks.toml extends it
 # by path instead of `useDefault = true`.
 #   source:   https://raw.githubusercontent.com/gitleaks/gitleaks/v8.30.1/config/gitleaks.toml
 #   version:  v8.30.1
 #   sha256:   e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf (the upstream file)
-# The one change: [allowlist].paths keeps only `(?:^|/)\.git$`. Upstream also skips 24 path patterns
+# Change 1: [allowlist].paths keeps only `(?:^|/)\.git$`. Upstream also skips 24 path patterns
 # (images, fonts, office files, .bin, .exe, any node_modules or vendor folder, lock files, library-style
 # .js names, any path holding "gitleaks.toml", ...) in every scan, and Gitleaks appends an extended
 # config's allowlists with no switch to drop them, so a secret in a file with such a name was never
 # found (harness/README.md, "No file is skipped for its name"). The removed lines stay below, commented
-# out: a test rebuilds the upstream bytes and checks the sha256. Everything after the end marker is the upstream
-# file, byte for byte, apart from those lines.
+# out with a leading `#REMOVED# `.
+# Change 2 (4.0.0-beta.6): the gcp-api-key rule's allowlist lists upstream's 16 test keys. Written as
+# literals, GitHub secret scanning reports each one as a Google API key, here and in every repo that
+# holds the hook's merged copy (.githooks/gitleaks.toml). Each one is written as a TOML basic string
+# with its first letter escaped ("\u0041Iza...", where upstream has a literal string), which TOML
+# reads as the same string, so Gitleaks gets the same allowlist.
+# A test undoes both changes, rebuilds the upstream bytes and checks the sha256. Everything after the end
+# marker is the upstream file, byte for byte, apart from those lines.
 # Agent-locked, like ../gitleaks.toml. To move Gitleaks: replace the body with the new tag's
-# config/gitleaks.toml, cut the paths the same way, update this header (the tests check it).
+# config/gitleaks.toml, cut the paths and escape the keys the same way, update this header (the tests
+# check it).
 # ---- end of the harness header ----
 # This file has been auto-generated. Do not edit manually.
 # If you would like to contribute new rules, please use
@@ -632,22 +639,22 @@ entropy = 4
 keywords = ["aiza"]
 [[rules.allowlists]]
 regexes = [
-    '''AIzaSyabcdefghijklmnopqrstuvwxyz1234567''',
-    '''AIzaSyAnLA7NfeLquW1tJFpx_eQCxoX-oo6YyIs''',
-    '''AIzaSyCkEhVjf3pduRDt6d1yKOMitrUEke8agEM''',
-    '''AIzaSyDMAScliyLx7F0NPDEJi1QmyCgHIAODrlU''',
-    '''AIzaSyD3asb-2pEZVqMkmL6M9N6nHZRR_znhrh0''',
-    '''AIzayDNSXIbFmlXbIE6mCzDLQAqITYefhixbX4A''',
-    '''AIzaSyAdOS2zB6NCsk1pCdZ4-P6GBdi_UUPwX7c''',
-    '''AIzaSyASWm6HmTMdYWpgMnjRBjxcQ9CKctWmLd4''',
-    '''AIzaSyANUvH9H9BsUccjsu2pCmEkOPjjaXeDQgY''',
-    '''AIzaSyA5_iVawFQ8ABuTZNUdcwERLJv_a_p4wtM''',
-    '''AIzaSyA4UrcGxgwQFTfaI3no3t7Lt1sjmdnP5sQ''',
-    '''AIzaSyDSb51JiIcB6OJpwwMicseKRhhrOq1cS7g''',
-    '''AIzaSyBF2RrAIm4a0mO64EShQfqfd2AFnzAvvuU''',
-    '''AIzaSyBcE-OOIbhjyR83gm4r2MFCu4MJmprNXsw''',
-    '''AIzaSyB8qGxt4ec15vitgn44duC5ucxaOi4FmqE''',
-    '''AIzaSyA8vmApnrHNFE0bApF4hoZ11srVL_n0nvY''',
+    "\u0041IzaSyabcdefghijklmnopqrstuvwxyz1234567",
+    "\u0041IzaSyAnLA7NfeLquW1tJFpx_eQCxoX-oo6YyIs",
+    "\u0041IzaSyCkEhVjf3pduRDt6d1yKOMitrUEke8agEM",
+    "\u0041IzaSyDMAScliyLx7F0NPDEJi1QmyCgHIAODrlU",
+    "\u0041IzaSyD3asb-2pEZVqMkmL6M9N6nHZRR_znhrh0",
+    "\u0041IzayDNSXIbFmlXbIE6mCzDLQAqITYefhixbX4A",
+    "\u0041IzaSyAdOS2zB6NCsk1pCdZ4-P6GBdi_UUPwX7c",
+    "\u0041IzaSyASWm6HmTMdYWpgMnjRBjxcQ9CKctWmLd4",
+    "\u0041IzaSyANUvH9H9BsUccjsu2pCmEkOPjjaXeDQgY",
+    "\u0041IzaSyA5_iVawFQ8ABuTZNUdcwERLJv_a_p4wtM",
+    "\u0041IzaSyA4UrcGxgwQFTfaI3no3t7Lt1sjmdnP5sQ",
+    "\u0041IzaSyDSb51JiIcB6OJpwwMicseKRhhrOq1cS7g",
+    "\u0041IzaSyBF2RrAIm4a0mO64EShQfqfd2AFnzAvvuU",
+    "\u0041IzaSyBcE-OOIbhjyR83gm4r2MFCu4MJmprNXsw",
+    "\u0041IzaSyB8qGxt4ec15vitgn44duC5ucxaOi4FmqE",
+    "\u0041IzaSyA8vmApnrHNFE0bApF4hoZ11srVL_n0nvY",
 ]
 
 [[rules]]
