@@ -343,18 +343,19 @@ class Rollout:
         if own is None and check_id in UNLISTED_DATED:
             until, note = UNLISTED_DATED[check_id]
             own = Gate(check_id, "warn-until", until=until, owner="[Dev lead]", note=note)
-        if own is None and check_id in self.registry_until and not lock_refuses_warn(check_id):
-            # 4.0.0-beta.7: a core check whose registry entry carries warn_until (at most MAX_WARN_DAYS after its
-            # `added`, load_registry). A rollout.yml line wins; the lock table wins over both.
-            d = self.registry_until[check_id]
-            own = Gate(check_id, "warn-until", until=d, owner="[Dev lead]",
-                       note=f"checks.yml warn_until: warns until {d.isoformat()}, then blocks (default when unlisted)")
         if own is None and check_id in self.agent_added and check_id not in LOCKED:
             # D14: a check a self-improvement task added. New findings block at once; existing ones warn
             # until the registry's date, then block like any other check. A rollout.yml line wins.
             d = self.agent_added[check_id]
             own = Gate(check_id, "block-new", backlog_blocks_from=d, owner="[Dev lead]",
                        note=f"Added by a self-improvement task: new findings block, existing ones from {d.isoformat()}")
+        if own is None and check_id in self.registry_until and not lock_refuses_warn(check_id):
+            # 4.0.0-beta.7: a core check whose registry entry carries warn_until (load_registry and load_rollout cap
+            # it). After D14, never over it: load_rollout refuses a check in both. A rollout.yml line wins; the lock
+            # table wins over all. No owner here: the check's own owner is shown.
+            d = self.registry_until[check_id]
+            own = Gate(check_id, "warn-until", until=d,
+                       note=f"checks.yml warn_until: warns until {d.isoformat()}, then blocks (default when unlisted)")
         if own is None:
             return Gate(check_id, "block")
         return own
@@ -522,8 +523,34 @@ def load_rollout(path: Path, now: datetime | None = None, agent_added=None, regi
     r = Rollout(offset, gates, default,
                 agent_added={e.check: e.backlog_blocks_from for e in agent_added.of("checks")},
                 registry_until=registry.warn_until() if registry is not None else {})
-    r.validate(r.today(now))
+    today = r.today(now)
+    both = sorted(set(r.agent_added) & set(r.registry_until))
+    if both:
+        raise PolicyError(f"checks.yml {', '.join(both)}: warn_until is not allowed on a check that agent-added.yml lists "
+                          "(D14: its new findings block at once and its backlog date is the registry's). Remove `warn_until`")
+    if registry is not None:
+        problems = registry_date_problems(registry, today)
+        if problems:
+            raise PolicyError("; ".join(problems))
+    r.validate(today)
     return r
+
+
+def registry_date_problems(registry: "Registry", today: date) -> list[str]:
+    """4.0.0-beta.7: the registry's warn_until dates against the run's clock. A date may reach at most
+    MAX_WARN_DAYS ahead of today (as a rollout.yml warn-until), and `added` is never later than tomorrow, so
+    the cap from `added` cannot be moved by a far-future `added`. Both only get easier as days pass, so a
+    released registry never starts failing later."""
+    out = []
+    cap = today + timedelta(days=MAX_WARN_DAYS)
+    for c in sorted((c for cs in registry.workflows.values() for c in cs if c.warn_until is not None), key=lambda c: c.id):
+        if c.added is not None and c.added > today + timedelta(days=1):
+            out.append(f"checks.yml {c.id}: added {c.added.isoformat()} is in the future; added is the day the check was "
+                       "added. Write that day")
+        if c.warn_until > cap:
+            out.append(f"checks.yml {c.id}: warn_until {c.warn_until.isoformat()} is more than {MAX_WARN_DAYS} days ahead. "
+                       f"Write `warn_until: {cap.isoformat()}` or an earlier date (renew it with a reviewed change)")
+    return out
 
 
 def parse_base_rollout(raw, agent_added: dict | None = None, registry_until: dict | None = None) -> Rollout:
@@ -857,6 +884,11 @@ CORE_FRAGMENTS = "checks.d"
 BETA_ROOTS = ("beta",)
 BETA_FRAGMENTS = "checks.d"
 STAGES = ("core", "beta")
+# The shape of a fragment's id (every shipped id matches), and the verdict's own row ids, which no check may take
+# (aggregate.POLICY_CHECK and RESULTS_CHECK; a test keeps them equal). Ids are unique ignoring case.
+FRAGMENT_ID = re.compile(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$")
+FRAGMENT_ID_MAX = 40
+RESERVED_IDS = frozenset({"HX-POLICY", "HX-RESULTS"})
 MODES = ("light", "full")
 BETA_RUNNERS = ("module", "semgrep", "checkov")
 # The keys of one check entry (checks.yml and fragments alike); a fragment refuses any other key.
@@ -978,6 +1010,8 @@ def load_registry(path: Path, beta_roots: "list[Path] | None" = None) -> Registr
     if beta_roots is None:
         beta_roots = [path.parent.parent / r for r in BETA_ROOTS] if path.parent.name == "config" else []
     for root in beta_roots:
+        if Path(root).is_symlink():
+            raise PolicyError(f"{root}: a beta root must be a plain folder, not a link")
         for f in _fragment_files(Path(root) / BETA_FRAGMENTS):
             c, _ = _fragment(f, "beta", set(wfs))
             _add_once(c, f, where)
@@ -994,6 +1028,9 @@ def _check_def(c: dict, at: str, stage: str) -> CheckDef:
         raise PolicyError(f"{at}: internal must be true or false, not {c['internal']!r}")
     if "planned" in c and c["planned"] is not True:
         raise PolicyError(f"{at}: planned is true or left out, not {c['planned']!r}")
+    ev = c.get("events")
+    if ev is not None and (not isinstance(ev, list) or not all(isinstance(x, str) for x in ev)):
+        raise PolicyError(f"{at}: events must be a list of event names, not {ev!r}")
     asked = c.get("stage", stage)
     if asked not in STAGES:
         raise PolicyError(f"{at}: stage must be core or beta, not {asked!r}")
@@ -1062,9 +1099,11 @@ def _check_def(c: dict, at: str, stage: str) -> CheckDef:
 def _fragment_files(folder: Path) -> list[Path]:
     """The fragment files of one checks.d folder, sorted ([] when the folder does not exist). Anything but a
     plain <name>.yml file in it is refused, so a file is never skipped without a word."""
+    if folder.is_symlink():
+        raise PolicyError(f"{folder}: must be a plain folder of <id>.yml files, not a link")
     if not folder.exists():
         return []
-    if folder.is_symlink() or not folder.is_dir():
+    if not folder.is_dir():
         raise PolicyError(f"{folder}: must be a plain folder of <id>.yml files")
     out = []
     for f in sorted(folder.iterdir()):
@@ -1087,7 +1126,7 @@ def fragment_entries(folder: Path) -> list[dict]:
 def _fragment(f: Path, stage: str, workflows: set) -> tuple[CheckDef, str]:
     """One fragment file: (the check, its workflow key; '' for beta)."""
     doc = load_yaml(f)
-    at = f"{f.parent.name}/{f.name}"
+    at = f"{f.parent.parent.name}/{f.parent.name}/{f.name}"
     bad = sorted(set(map(str, doc)) - CHECK_KEYS - {"workflow"})
     if bad:
         hint = (" (a fragment adds one check; workflow sections and skip_allowlist stay in checks.yml)"
@@ -1095,7 +1134,14 @@ def _fragment(f: Path, stage: str, workflows: set) -> tuple[CheckDef, str]:
         raise PolicyError(f"{at}: unknown key(s) {', '.join(bad)}{hint}. A fragment is one check entry")
     if not doc.get("id") or not doc.get("owner"):
         raise PolicyError(f"{at}: a check needs an id and an owner")
-    cid = str(doc["id"])
+    raw_id = doc["id"]
+    if not isinstance(raw_id, str) or not FRAGMENT_ID.match(raw_id) or len(raw_id) > FRAGMENT_ID_MAX:
+        raise PolicyError(f"{at}: id must be letters and digits in parts joined by single hyphens (like PR-02-HX), at "
+                          f"most {FRAGMENT_ID_MAX} characters, not {raw_id!r}")
+    if raw_id.upper() in RESERVED_IDS:
+        raise PolicyError(f"{at}: {raw_id} is one of the verdict's own rows ({', '.join(sorted(RESERVED_IDS))}). Give "
+                          "the check its own id")
+    cid = raw_id
     if f.stem != cid:
         raise PolicyError(f"{at}: the file is named after its check. Rename it to {cid}.yml")
     wf = ""
@@ -1112,9 +1158,11 @@ def _fragment(f: Path, stage: str, workflows: set) -> tuple[CheckDef, str]:
 
 def _add_once(c: CheckDef, f: Path, where: dict) -> None:
     """Add-only: a fragment never redefines a check that checks.yml or an earlier fragment has."""
-    if c.id in where:
-        raise PolicyError(f"{f.parent.name}/{f.name}: {c.id} is already defined in {where[c.id]}; a fragment adds a new "
-                          "check and never changes one (give it a new id)")
+    twin = next((k for k in where if k.lower() == c.id.lower()), None)
+    if twin is not None:
+        same = "" if twin == c.id else f" (as {twin}; ids are unique ignoring case)"
+        raise PolicyError(f"{f.parent.parent.name}/{f.parent.name}/{f.name}: {c.id} is already defined in {where[twin]}"
+                          f"{same}; a fragment adds a new check and never changes one (give it a new id)")
     where[c.id] = f"{f.parent.parent.name}/{f.parent.name}/{f.name}"
 
 

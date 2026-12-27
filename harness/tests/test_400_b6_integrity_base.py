@@ -283,13 +283,22 @@ def test_rollout_a_date_compares_as_a_date(tmp_path):
     assert _roll_hits(tmp_path / "u", odd, odd + "  PR-03: { mode: block }\n") == []
 
 
+def policy_paths_checks():
+    from harnesslib import paths
+    return paths.central_config() / "checks.yml"
+
+
 def test_rollout_unlisted_modes_equal_the_gates(monkeypatch):
     """weaken._unlisted reads policy.py as data (the integrity jobs never import policy.py); it must give
     the mode policy.Rollout.gate gives for every check with no rollout.yml entry."""
     from harnesslib import agentadded, policy
     added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
-    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added)
-    ids = set(policy.UNLISTED_4_0) | set(policy.UNLISTED_DATED) | set(added) | {"WF-02", "GH-ACCESS", "PR-02", "PR-04"}
+    # 4.0.0-beta.7 (review of #371, S8): with the shipped registry's warn_until dates too, so this fails the day the
+    # first date ships and weaken._unlisted (locked) does not know it yet.
+    until = policy.load_registry(policy_paths_checks()).warn_until()
+    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added, registry_until=until)
+    ids = (set(policy.UNLISTED_4_0) | set(policy.UNLISTED_DATED) | set(added) | set(until)
+           | {"WF-02", "GH-ACCESS", "PR-02", "PR-04"})
     for cid in sorted(ids):
         g = r.gate(cid)
         want = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}

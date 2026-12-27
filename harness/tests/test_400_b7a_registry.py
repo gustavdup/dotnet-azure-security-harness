@@ -20,6 +20,7 @@ from harnesslib import checktable
 from harnesslib import policy as P
 from harnesslib import result as R
 
+from test_400_inta_switch_off import repo  # noqa: F401 - fixture
 from test_aggregate import PR_IDS, _baselines
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
@@ -56,6 +57,9 @@ def _load(config_dir):
 
 
 def test_the_shipped_registry_is_all_core_with_no_beta_and_no_warn_until():
+    # Tripwire (review of #371, S1): no registry date and no core fragment ships until the first pull request
+    # that does so also brings the sentinel cases (a date added to an existing check, a date moved later, an
+    # `added` moved later, each shown as weaker) and the matching weaken rules. Remove this check only then.
     reg = P.load_registry(Path(checktable.CHECKS))
     every = [c for cs in reg.workflows.values() for c in cs]
     assert every and all(c.stage == "core" for c in every)
@@ -217,6 +221,45 @@ def test_a_symlinked_fragment_is_refused(config_dir, tmp_path):
         _load(config_dir)
 
 
+def test_a_symlinked_or_dangling_folder_and_a_symlinked_beta_root_are_refused(config_dir, tmp_path):
+    # Review of #371, S6: refused, never followed and never skipped without a word.
+    (config_dir / "checks.d").symlink_to(tmp_path / "missing")                       # dangling
+    with pytest.raises(P.PolicyError, match="not a link"):
+        _load(config_dir)
+    (config_dir / "checks.d").unlink()
+    _write(tmp_path / "real-root" / "checks.d", BETA)
+    (config_dir.parent / "beta").symlink_to(tmp_path / "real-root")
+    with pytest.raises(P.PolicyError, match="a beta root must be a plain folder, not a link"):
+        _load(config_dir)
+
+
+@pytest.mark.parametrize("bad_id, msg", [
+    ("BETA EXAMPLE", "id must be letters and digits"),
+    ("..BETA", "id must be letters and digits"),
+    ("BETA--X", "id must be letters and digits"),
+    ("A" * 41, "id must be letters and digits"),
+    (["BETA"], "id must be letters and digits"),
+    ("HX-RESULTS", "one of the verdict's own rows"),
+    ("hx-policy", "one of the verdict's own rows"),
+    ("pr-04", r"pr-04 is already defined in checks.yml \(pr-gate\) \(as PR-04; ids are unique ignoring case\)"),
+])
+def test_a_fragment_id_has_a_fixed_shape(config_dir, bad_id, msg):
+    e = _beta(id=bad_id)
+    _write(_beta_dir(config_dir), e, name=bad_id if isinstance(bad_id, str) and "/" not in bad_id and len(bad_id) < 60 else "BAD")
+    with pytest.raises(P.PolicyError, match=msg):
+        _load(config_dir)
+
+
+def test_reserved_ids_are_the_verdict_rows():
+    assert P.RESERVED_IDS == {A.POLICY_CHECK, A.RESULTS_CHECK}
+
+
+def test_events_must_be_a_list_of_names(config_dir):
+    _write(_core_dir(config_dir), _core(events=5))
+    with pytest.raises(P.PolicyError, match="events must be a list of event names"):
+        _load(config_dir)
+
+
 def _edit_checks(config_dir, cid, **kw):
     f = config_dir / "checks.yml"
     doc = yaml.safe_load(f.read_text())
@@ -273,14 +316,65 @@ def test_the_lock_table_wins_over_a_registry_date():
     assert r.gate("PR-10").kind == "warn-until"
 
 
-def test_the_hardcoded_defaults_come_before_the_registry_date():
-    # Order in Rollout.gate: rollout.yml, the built-in unlisted defaults, then the registry date, then agent-added.
+def test_the_order_is_rollout_defaults_agent_added_then_the_registry_date():
+    # Order in Rollout.gate: rollout.yml, the built-in unlisted defaults, agent-added (D14), then the registry date.
+    # A registry date never loosens D14 (review of #371, B1); load_rollout refuses a check in both.
     r = P.Rollout(0.0, {}, P.Gate("default", "block"),
-                  registry_until={"PR-07-DOCKER": date(2027, 1, 1), "X-1": date(2027, 1, 5)},
+                  registry_until={"PR-07-DOCKER": date(2027, 1, 1), "X-1": date(2027, 1, 5), "X-2": date(2027, 1, 6)},
                   agent_added={"X-1": date(2027, 2, 1)})
     assert r.gate("PR-07-DOCKER").until == P.UNLISTED_DATED["PR-07-DOCKER"][0]
     g = r.gate("X-1")
-    assert (g.kind, g.until) == ("warn-until", date(2027, 1, 5))
+    assert (g.kind, g.backlog_blocks_from, g.until) == ("block-new", date(2027, 2, 1), None)
+    assert g.decide("FAIL", 1, 0, date(2027, 1, 2)) == "block"
+    g = r.gate("X-2")
+    assert (g.kind, g.until, g.owner) == ("warn-until", date(2027, 1, 6), "")
+
+
+def test_warn_until_on_an_agent_added_check_is_refused(config_dir):
+    from harnesslib import agentadded as AA
+    _write(_core_dir(config_dir), _core(added="2026-12-10", warn_until="2027-01-10"))
+    entry = {"check": "PR-77-EXAMPLE", "added": "2026-12-10", "backlog_blocks_from": "2027-02-04", "issue": 1}
+    (config_dir / AA.FILE_NAME).write_text(yaml.safe_dump({"version": 1, "checks": [entry], "rules": [], "scans": []}))
+    added = AA.AgentAdded(entries=[AA.Entry(kind="checks", added=date(2026, 12, 10), backlog_blocks_from=date(2027, 2, 4),
+                                            check="PR-77-EXAMPLE")])
+    with pytest.raises(P.PolicyError, match=r"checks.yml PR-77-EXAMPLE: warn_until is not allowed on a check that "
+                                            r"agent-added.yml lists .D14"):
+        P.load_rollout(config_dir / "rollout.yml", NOW, agent_added=added, registry=_load(config_dir))
+
+
+@pytest.mark.parametrize("added, until, msg", [
+    ("2026-12-10", "2027-03-14", "warn_until 2027-03-14 is more than 90 days ahead. Write .warn_until: 2027-03-14"),
+    ("2029-01-01", "2029-02-01", "added 2029-01-01 is in the future"),
+])
+def test_a_registry_date_is_capped_against_today(config_dir, added, until, msg):
+    # 2026-12-14 + 90 days is 2027-03-14: allowed; one day later is refused. A far-future `added` is refused, so
+    # the cap from added cannot be moved.
+    if until == "2027-03-14":
+        _write(_core_dir(config_dir), _core(added="2026-12-14", warn_until="2027-03-14"))
+        assert P.load_rollout(config_dir / "rollout.yml", NOW, registry=_load(config_dir)).gate("PR-77-EXAMPLE").until == date(2027, 3, 14)
+        _write(_core_dir(config_dir), _core(added="2026-12-15", warn_until="2027-03-15"))
+        msg = msg.replace("2027-03-14 is", "2027-03-15 is")
+    else:
+        _write(_core_dir(config_dir), _core(added=added, warn_until=until))
+    with pytest.raises(P.PolicyError, match=msg):
+        P.load_rollout(config_dir / "rollout.yml", NOW, registry=_load(config_dir))
+
+
+def test_the_scope_view_sees_the_registry_date_on_both_sides(tmp_path, config_dir, repo, monkeypatch):
+    # Review of #371, S2: _base_rollout carries the registry's dates, so an unchanged rollout.yml never shows a
+    # registry date as "block -> warn-until" (a loosening) in the scope warning.
+    from datetime import timedelta
+
+    from harnesslib import __main__ as M
+    today = datetime.now(timezone.utc).date()
+    _write(_core_dir(config_dir), _core(added=today.isoformat(), warn_until=(today + timedelta(days=30)).isoformat()))
+    monkeypatch.setattr(M, "CENTRAL", config_dir)
+    text = yaml.safe_dump({"version": 1, "default": "block", "gates": {}})
+    base_ref = repo.commit({".harness/rollout.yml": text})
+    repo.commit({"docs/notes.md": "x\n"})
+    base = M._base_rollout(base_ref)
+    assert base.gate("PR-77-EXAMPLE").kind == "warn-until"
+    assert M._scope_mode_changes(base_ref) == []
 
 
 def test_load_rollout_reads_the_harness_registry_by_default(config_dir):

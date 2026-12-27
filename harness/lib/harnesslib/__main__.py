@@ -216,7 +216,13 @@ def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
         added = {e.check: e.backlog_blocks_from for e in agentadded.load_central(CENTRAL).of("checks")}
     except policy.PolicyError:
         added = {}      # aggregate reports the registry itself and uses its own on both sides
-    return policy.parse_base_rollout(raw, added)
+    try:
+        # 4.0.0-beta.7: the harness registry's warn_until dates, as the head side has them (aggregate copies the
+        # head's onto the base too), so the scope view never shows a registry date as a loosening.
+        until = policy.load_registry(CENTRAL / "checks.yml").warn_until()
+    except policy.PolicyError:
+        until = {}      # aggregate reports the registry itself
+    return policy.parse_base_rollout(raw, added, until)
 
 
 def _only_rollout_change(base_ref: str) -> bool:
@@ -1370,7 +1376,8 @@ def _scope_mode_changes(ref: str) -> list[str]:
     if base is None:
         return []
     try:
-        head = policy.load_rollout(S("rollout.yml"))
+        registry = policy.load_registry(CENTRAL / "checks.yml")
+        head = policy.load_rollout(S("rollout.yml"), registry=registry)   # the same registry dates as the base side
     except policy.PolicyError:
         return []       # the verdict reports the configuration error
     today = head.today()
@@ -1381,7 +1388,7 @@ def _scope_mode_changes(ref: str) -> list[str]:
                  else "every failing check was judged block"))
         return []
     lines = []
-    for c in policy.load_registry(CENTRAL / "checks.yml").workflows.get("pr-gate", []):
+    for c in registry.workflows.get("pr-gate", []):
         h = head.gate(c.id)
         m = A.rollout_change(c.id, A.base_gate(base, c.id), h, today, only)
         if not m or h.kind == "off":

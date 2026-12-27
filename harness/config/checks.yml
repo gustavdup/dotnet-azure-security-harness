@@ -29,11 +29,14 @@
 #                                                  decides the stage, so `stage: beta` here is refused.
 #   warn_until: YYYY-MM-DD, added: YYYY-MM-DD      4.0.0-beta.7, core only: a check rollout.yml does not list warns until the
 #                                                  date, then blocks (a rollout.yml line wins; never for a check the lock table
-#                                                  keeps blocking). Needs added; at most 90 days after it.
+#                                                  keeps blocking, or one agent-added.yml lists). Needs added (never later
+#                                                  than tomorrow); at most 90 days after it and 90 days ahead of the run.
 #
 # Fragments (4.0.0-beta.7, add-only): harness/config/checks.d/<id>.yml adds one core check (the keys above plus
 # `workflow: <section>`), harness/beta/checks.d/<id>.yml one beta check (stage: beta, mode: full, added, issue and
-# runner: module, semgrep or checkov; no warn_until, job or workflow). A fragment never redefines an id.
+# runner: module, semgrep or checkov; no warn_until, job or workflow). A fragment never redefines an id (ignoring
+# case); its id is letters and digits joined by single hyphens, at most 40 characters, never HX-POLICY or
+# HX-RESULTS. A checks.d folder holds <id>.yml files only: no keep file, no link.
 #
 # Plain names (3.3). Every check has these; check ids and job keys never change (3.4.0 renamed two workflow files:
 # repo-nightly.yml and repo-watch.yml; 4.0.0 renamed the repo watch's check id advisory-watch to repo-watch,
