@@ -46,6 +46,8 @@ EXAMPLES = {
     "harness/lib/harnesslib/estate.py": ("harness/lib/harnesslib/estate.py", "harness/lib/harnesslib/estates.py"),
     "harness/lib/harnesslib/scanholds.py": ("harness/lib/harnesslib/scanholds.py", "harness/lib/harnesslib/scanhold.py"),
     "harness/config/scan-holds.yml": ("harness/config/scan-holds.yml", "harness/config/scan-holds.yaml"),
+    # 4.0.0-beta.7 PR D: graduated rule windows
+    "harness/config/rules.d/**": ("harness/config/rules.d/B-NEW-RULE.yml", "harness/config/rules.yml"),
     # M5: the rest of the base code the lock and the light job import
     "harness/lib/harnesslib/ghread.py": ("harness/lib/harnesslib/ghread.py", "harness/lib/harnesslib/gh.py"),
     "harness/lib/harnesslib/__init__.py": ("harness/lib/harnesslib/__init__.py", "harness/lib/__init__.py"),
