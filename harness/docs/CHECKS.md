@@ -79,6 +79,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Gitleaks (commit range and tree)
 - **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Private key files
 
