@@ -1382,7 +1382,8 @@ def _pytest_block(text: str) -> str:
 
 
 def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_ahead: bool,
-          editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None, created=None) -> list:
+          editable_workflow_kinds: tuple, plan_paths, tree_root=None, ref_root=None, created=None,
+          own_beta: dict | None = None) -> list:
     """[(reason, detail)] for the path, category and weakening rules (no go-ahead or task rules).
     tree_root: the full checkout at the base when base_root and head_root hold only the changed files
     (the project files a new test file sits in are read from it). ref_root: a tree with the workflows of
@@ -1436,7 +1437,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
                 fails.append(("protected_path", f"{rel}: {exc}"))
                 continue
         in_category.append((rel, base_t, head_t))
-    new_beta = new_beta_checks([r for r, _, _ in in_category], base_root, head_root)
+    # own_beta: the beta checks this task's earlier attempts added (push guard), so a later attempt may add to them.
+    new_beta = dict(own_beta or {}, **new_beta_checks([r for r, _, _ in in_category], base_root, head_root))
     for rel, base_t, head_t in in_category:
         added = not _exists(base_root, rel)
         deleted = not _exists(head_root, rel)
@@ -1636,8 +1638,11 @@ def guard_patch(repo_root, patch_path, category: str, harness_repo: bool, go_ahe
                            capture_output=True, env=env, check=False)
         if a.returncode != 0:
             return Verdict(False, "protected_path", [f"protected_path: patch not applied: {a.stderr.decode(errors='replace')[:200]}"])
+        # The beta checks an earlier attempt of this task added (own files are never in the guard's base tree).
+        own_beta = new_beta_checks([r for r in sorted(own) if r not in changed], base, repo_root)
         return _verdict(_core(changed, base, head, category, harness_repo, go_ahead, editable_workflow_kinds, plan_paths,
-                              tree_root=repo_root, ref_root=Path(ref_root) if ref_root is not None else None))
+                              tree_root=repo_root, ref_root=Path(ref_root) if ref_root is not None else None,
+                              own_beta=own_beta))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

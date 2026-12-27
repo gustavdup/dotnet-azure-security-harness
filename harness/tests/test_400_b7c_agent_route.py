@@ -461,3 +461,19 @@ def test_the_roles_carry_no_window_dates():
     from harnesslib.selfimprove import roles
     facts = roles.facts(None, {"repo": "acme/harness", "category": "new-gate"})
     assert "window_added" not in facts and "window_date" not in facts and "beta_rules" in facts
+
+
+def test_push_guard_lets_a_later_attempt_add_to_its_own_beta_check(tmp_path):
+    """Recheck of #373, R1: a later attempt's patch has no fragment (an earlier attempt added it)."""
+    earlier = {G.BETA_FRAG: G.beta_fragment(), "harness/beta/lib/betachecks/b_newcheck.py": "def main(argv=None):\n    return 0\n"}
+    later = {"harness/beta/tests/B-NEWCHECK/test_newcheck.py": "def test_main():\n    assert True\n"}
+    for name, task_added, ok in (("own", tuple(earlier), True), ("not-own", (), False)):
+        repo = tmp_path / name / "repo"
+        G.make_repo(repo, dict(G.HX_BASE, **earlier), dict(G.HX_BASE, **earlier, **later))
+        patch = tmp_path / name / "p.patch"
+        patch.write_text(G.git(repo, "diff", "--binary", "HEAD~1", "HEAD") + "\n")
+        G.git(repo, "reset", "-q", "--hard", "HEAD~1")
+        v = B.guard_patch(repo, patch, "new-gate", harness_repo=True, go_ahead=True, task_added=task_added)
+        assert v.ok is ok, (name, v)
+        if not ok:
+            assert "this change adds" in " ".join(v.details), v

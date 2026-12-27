@@ -486,11 +486,10 @@ SCENARIOS = {
                                                                 workflow="pr-gate")}, **NEW_GATE)),
     "botpr-beta-outside-layout": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         "harness/beta/newcheck.py": "def main(argv=None):\n    return 0\n"}, **NEW_GATE)),
-    # A new file in an existing beta check's rule folder would change what that check reports.
+    # A new file for an existing beta check (here a plants file, which the D14 rules do not read) is refused:
+    # each check's files come with its fragment, so no later file changes what it reports.
     "botpr-beta-rule-for-existing-check": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
-        "harness/beta/rules/semgrep/B-NEWCHECK/more.yml": "rules:\n  - id: harness-beta-more\n    pattern: more()\n"
-                                                          "    message: m\n    languages: [csharp]\n    severity: ERROR\n"},
-        **NEW_GATE)),
+        "harness/beta/plants/B-NEWCHECK/more.yml": "cases: []\n"}, **NEW_GATE)),
     "botpr-beta-core-stage": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         BETA_FRAG: beta_fragment(stage="core")}, **NEW_GATE)),
     "botpr-beta-warn-until": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={

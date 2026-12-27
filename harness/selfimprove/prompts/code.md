@@ -32,7 +32,10 @@ attempt, fix that failure first.
     never `warn_until`, `job`, `requires`, `events`, `optional`, `page_on_fail`, `planned` or `turn_on`;
   - its code, in the check's own place only (each beta check runs with its own files): a module check
     is one file harness/beta/lib/betachecks/<id>.py (the id in lower case, `-` as `_`; standard
-    library only; no __init__.py); Semgrep rules go in harness/beta/rules/semgrep/<ID>/ (rule id
+    library only; no __init__.py), run on its own as
+    `python3 -I -B <file> --repo /repo --out /out/findings.json`: it reads the repository at --repo
+    (read only) and writes `{"findings": [{"file", "line", "message"}]}` as JSON to the --out file;
+    Semgrep rules go in harness/beta/rules/semgrep/<ID>/ (rule id
     `harness-<name>`, lower case, no dot) and a Checkov check in harness/beta/rules/checkov/<ID>/ (id
     `HX_<NAME>`, one check class), for a check with that `runner`;
   - its plants in harness/beta/plants/<ID>/ and its tests in harness/beta/tests/<ID>/;
