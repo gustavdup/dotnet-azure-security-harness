@@ -83,7 +83,10 @@ jobs:
         continue-on-error: true
         # No token here: each check runs in a container with no network, no environment, the checkout and
         # the beta folder read only (harnesslib.betarun docker_argv). Always exit 0.
-        run: python -m harnesslib.betarun run --repo "$GITHUB_WORKSPACE" --base-ref HEAD^1 --out "$RUNNER_TEMP/beta" --summary "$GITHUB_STEP_SUMMARY"
+        # The images are the ones setup-job.sh pulled for this job (versions.JOB_IMAGES["beta"]).
+        run: |
+          echo "Images: module checks $EGRESS_PROXY_IMAGE, semgrep $SEMGREP_IMAGE, checkov $CHECKOV_IMAGE"
+          python -m harnesslib.betarun run --repo "$GITHUB_WORKSPACE" --base-ref HEAD^1 --out "$RUNNER_TEMP/beta" --summary "$GITHUB_STEP_SUMMARY"
       - name: Keep the results
         if: always() && steps.harness.outcome == 'success'
         continue-on-error: true
