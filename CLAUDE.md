@@ -250,7 +250,6 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/config/coverage-exclusions.yml`
 - `harness/lib/harnesslib/shellscan.py`
 - `harness/lib/harnesslib/weaken.py`
-- `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`
 - `harness/lib/harnesslib/pincheck.py`
 - `harness/lib/harnesslib/selfimprove/**`
@@ -302,6 +301,7 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/scanholds.py`
 - `harness/config/scan-holds.yml`
 - `harness/config/checks.d/**`
+- `harness/config/rules.d/**`
 - `harness/lib/harnesslib/betarun.py`
 - `harness/lib/harnesslib/graduate.py`
 - every file whose name starts with `Dockerfile` or `Containerfile` (any case), in any folder (this repo only)

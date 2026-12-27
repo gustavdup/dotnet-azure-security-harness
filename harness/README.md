@@ -542,13 +542,21 @@ must never only warn (4.0.0).
 
 **A check a `rollout.yml` does not list yet** (4.0.0) runs as: HX-COVERAGE and HX-FLAKY `warn`,
 PR-01-JS and PR-11 `block-new`, every other check `block` (PR-10 included). Add the new entries from
-`harness/templates/settings/rollout.yml` with their dates. A check a self-improvement task added
-(4.0.0-beta.4, DECISIONS-4.0 D14) runs as `block-new` with the `backlog_blocks_from` date of its entry
-in the harness's `harness/config/agent-added.yml` (added + 56 days): new findings block at once,
-existing ones from that date. List the id in `.harness/rollout.yml` to choose another mode. A rule an
-agent added to an existing check warns on its existing findings until its date even when the check is
-locked (the report says "(new rule, blocks from <date>)"); only the harness's own registry grants that,
-never a repo's settings ([SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md#what-an-agent-adds-starts-as-block-new)).
+`harness/templates/settings/rollout.yml` with their dates.
+
+**The beta group and graduation** (4.0.0-beta.7, DECISIONS-4.0 J1 to J9). A check or rule a
+self-improvement task adds is a beta check under `harness/beta/`: it runs in the beta run only and never
+blocks a pull request. A person graduates it with `python -m harnesslib.graduate <ID>` (refused without
+an attack plant and a control plant, or for a rule id of the wrong shape or one core already uses),
+which moves its files into the core paths in one change that needs the `harness-integrity-change` label
+and a person's review. A graduated check gets `warn_until` in `harness/config/checks.d/<ID>.yml` (by
+default its `added` + 56 days, capped at 90): a `rollout.yml` that does not list it warns until that day,
+then blocks. A graduated rule gets a window in `harness/config/rules.d/<ID>.yml`: its existing findings
+warn until the day, even when the check is locked (the report says "(new rule, blocks from <date>)"),
+new findings block at once; only the harness's own config grants that, never a repo's settings
+([SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md#an-agents-new-check-is-a-beta-check)). The 4.0.0-beta.4 registry
+`harness/config/agent-added.yml` (D14) is retired: a copy that still has the file gets a configuration
+error naming where each entry goes.
 
 **Switching a check off** (4.0.0): `gates.<id>.enabled: false` in `rollout.yml`, with `owner` and
 `note`, stops a check that does not fit the repo; it is listed as "not running" on every run. Never
@@ -560,7 +568,7 @@ commit, so a pull request cannot switch a check off for itself.
 **A pull request cannot loosen a mode for itself** (4.0.0-beta.6; a product repo with its settings
 folder in the repo). On a pull request each failing
 check is decided twice, with the base commit's `rollout.yml` and with the pull request's, both
-resolved by the running harness (the same defaults for an unlisted check, the same agent-added
+resolved by the running harness (the same defaults for an unlisted check, the same registry
 dates); it blocks if either blocks. So a later `warn-until` or `backlog_blocks_from` date, `warn`,
 `block-new` instead of `block`, or an entry removed counts from the next pull request after the
 change merges. A stricter mode applies at once. The exception is a pull request that changes only

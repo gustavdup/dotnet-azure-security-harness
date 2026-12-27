@@ -237,8 +237,8 @@ Risk is fixed in code; settings cannot change it.
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only, judged on the parsed YAML; a scope key the base leaves at its default is compared with that default); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | a beta check: new files under `harness/beta/` only (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, its module, rules, plants and tests; [An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)); tests and docs. Until part D of the beta group, HX-BOTPR still accepts a new `harness/config/checks.yml` entry or rule with its own `harness/config/agent-added.yml` entry (block-new for 56 days, D14), but the prompts and instructions no longer ask for it | any change to an existing harness file or to an existing beta file (code: not even an added line or function; an existing entry: not even a new key), `harness/config/checks.d/`, a check's stage, warn window or light mode, a new Python file outside `harness/beta/lib/betachecks/`, `harness/beta/rules/checkov/`, `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
-| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a check or rule it adds is a beta check under `harness/beta/` (new files only); a code scanning job it adds needs its new `agent-added.yml` `scans` entry (D14) | the agent-locked paths, an existing beta file, an existing `agent-added.yml` entry, secret detection rules |
+| `new-gate` | high | the harness repo, then a harness release | a beta check: new files under `harness/beta/` only (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, its module, rules, plants and tests; [An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)); tests and docs. | any change to an existing harness file or to an existing beta file (code: not even an added line or function; an existing entry: not even a new key), `harness/config/checks.d/`, a check's stage, warn window or light mode, a new Python file outside `harness/beta/lib/betachecks/`, `harness/beta/rules/checkov/`, `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, a new `harness/config/checks.yml` entry or core rule, `harness/config/rules.d/`, secret detection (Gitleaks) rules, licence lists |
+| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a check or rule it adds is a beta check under `harness/beta/` (new files only); a code scanning job it adds gets no hold | the agent-locked paths, an existing beta file, a new core check or rule, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
 the harness creates `harness-si/dep-<n>` at Dependabot's head commit and the agent adds the fix
@@ -532,7 +532,7 @@ its issue was closed as completed gets a new issue.
 
 A plan is written once, when the issue is opened, for one harness version and one commit of the
 default branch. The rules an agent change must pass can change after that (a harness upgrade can add
-one, such as the agent-added registry entry for a new scan), and so can the code. A go-ahead on such
+one, such as the beta folder for a new check), and so can the code. A go-ahead on such
 a plan would run the code role on it, and the AI rightly changes nothing (`no_change`). So every
 plan the harness publishes gets a `plan` record on the issue (the harness version, the commit the
 plan role read and a hash of the plan), and a person's go-ahead checks it first.
@@ -571,9 +571,8 @@ A re-plan, in the go-ahead's own run (job `si-triage`, no AI, before `si-roles`)
    is, and the status says so.
 3. The go-ahead is taken off: it was given for the old plan. `harness-needs-human` and the stop are
    cleared, and a `replan` record says who asked and why.
-4. The plan role runs (only that role) with the issue's current scope and the agent-added registry
-   rules (which file, the sections and keys, the dates, and whether the scope includes the
-   registry), and `si-publish` writes the new plan with its `plan` record.
+4. The plan role runs (only that role) with the issue's current scope and the beta folder rules
+   (the layout, and whether the scope includes the beta folder), and `si-publish` writes the new plan with its `plan` record.
 5. `si-decide` then treats the task like any task with a new plan: under start policy `never` it
    waits for a person to read the plan and give the go-ahead again; a category the policy starts on
    its own starts within the limits. Only a go-ahead given after the new plan was published counts
@@ -778,15 +777,13 @@ quarantined test only.
   an existing harness file other than a new entry in an extension point (a key added to an existing
   checks.yml entry, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/` and the
   Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
-  it imports or reaches `setattr` and the like, a Checkov check file of another shape, an
-  `agent-added.yml` entry for something the change does not add (`window_added`) or an existing
-  entry changed or removed (`window_changed`), a core check moved to beta (`stage_lowered`), a
+  it imports or reaches `setattr` and the like, a Checkov check file of another shape, a core check moved to beta (`stage_lowered`), a
   `warn_until` added, moved later or its `added` moved later (`warn_until_extended`), a check's gate
   mode changed (`full_to_light`, `light_removed`), a `baseline.toml` ruleset floor lowered
   (`ruleset_floor_lowered`), or a CODEOWNERS line or owner removed, or a line with no owner added
-  (`codeowners_weaker`)) or `no_task`. A check, rule or code scanning job added outside `harness/beta/`
-  without its own new `agent-added.yml` entry, or with another date, is `outside_category`
-  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)); so is a beta
+  (`codeowners_weaker`)) or `no_task`. A new check entry, Semgrep rule id or custom Checkov check added
+  outside `harness/beta/`, or a licence list addition, is `outside_category` (a person graduates a beta
+  check: [Graduation](#graduation)); so is a beta
   check file an agent may not write ([An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
   pull request code runs, so an agent pull request cannot change the code that judges it.
@@ -866,7 +863,7 @@ quarantined test only.
   `harness-self-improve`: it reports the credentials as not checked in that job
   (`--no-credentials`), never as missing. Missing self-improvement labels are a note. Its detail also
   lists what self-improvement added and is about to block, and every postponed date
-  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)); never a FAIL.
+  ([Graduation](#graduation)); never a FAIL.
 
 ### What HX-SELFTEST proves for an agent pull request
 
@@ -972,9 +969,8 @@ base commit, so a pull request never brings its own.
   anyone reviews it, and GitHub's reference says the extractors of compiled languages may run build
   logic from the tree even with build mode none (a package restore, Gradle or Maven, build scripts).
   A gap of a compiled language stays a person's change.
-- **Every added code scanning job** (each workflow and language) needs its own new entry in
-  `harness/config/agent-added.yml`: its open alerts are held out of EST-07 until the entry's date
-  ([What an agent adds starts as block-new](#what-an-agent-adds-starts-as-block-new)).
+- **An added code scanning job gets no hold** (4.0.0-beta.7): its open alerts count for EST-07 from
+  its first run. A hold is a person's `harness/config/scan-holds.yml` entry.
 - **Pins come from the default branch.** The pins an added step may use are read from the step
   `uses:` values of the workflows of the default branch commit the task started from: never a comment
   or a `run:` script, and on a later attempt never the task branch (the push job reads that commit's
@@ -1038,16 +1034,15 @@ base commit, so a pull request never brings its own.
 Since 4.0.0-beta.7 (the beta group). A check or rule a self-improvement task builds is a **beta check**:
 it runs only in the "Beta checks (beta)" run, always warns, never feeds a verdict, and a person
 graduates it to core when it has earned it (agents never do). The prompts, the agent instructions
-and the task issue send it to new files under `harness/beta/` only, in this layout (until part D of the
-beta group retires the older route, HX-BOTPR still also accepts a check or rule added with its own
-`agent-added.yml` entry, below):
+and the task issue send it to new files under `harness/beta/` only, in this layout:
 
 | Path | What it holds |
 |---|---|
 | `harness/beta/checks.d/<ID>.yml` | One check, named after its id: `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day it is written), `issue`, `runner` (`module`, `semgrep` or `checkov`) |
 | `harness/beta/lib/betachecks/<id>.py` | A module check: one file, the id in lower case with `-` as `_`, for a check with `runner: module`, with the same rules as any new module an agent writes |
 | `harness/beta/rules/semgrep/<ID>/`, `harness/beta/rules/checkov/<ID>/` | Semgrep rules, and Checkov checks of the fixed shape, for a check with that `runner` |
-| `harness/beta/plants/<ID>/`, `harness/beta/tests/<ID>/` | Its plants and tests |
+| `harness/beta/plants/<ID>/attack/`, `harness/beta/plants/<ID>/control/` | Its plants: an attack plant (files the check must report) and a control plant (files it must pass), at least one file each. They are read as files and never run by the guard or the graduation command; a check graduates only with both |
+| `harness/beta/tests/<ID>/` | Its tests |
 
 Every file but the check file sits under its check's id and is added in the same change as the check
 file. The beta run gives each check only its own files, so a new file can never change what an
@@ -1065,12 +1060,13 @@ code) refuse an agent change that:
   name (`outside_category`);
 - adds anything to `harness/config/checks.d/` (core checks, a person's: `protected_path`), or touches
   the beta runner or the graduation command (`betarun.py`, `graduate.py`; agent-locked);
-- adds a `checks.yml` entry with `stage` or `warn_until`, with `mode: light`, with an id of the wrong
-  shape, or with the id of a beta check (`outside_category`).
+- adds to core what is now a beta check's, outside `harness/beta/` (`outside_category`): a new entry in
+  `checks.yml`, a new Semgrep rule id in a core rule file, a new custom Checkov check id, or an addition
+  to a licence list; or writes a rule window in `harness/config/rules.d/` (a person's: `protected_path`).
 
-A beta check needs no `agent-added.yml` entry: it never blocks, so it has no window. Code scanning jobs
-are not beta checks (a workflow change, which also needs a person's integrity label) and keep the
-block-new rule below until it retires.
+A beta check has no warn window: it never blocks. A code scanning job or language an agent adds (a
+workflow change, which also needs a person's integrity label) is not a beta check and gets no hold:
+its alerts count for EST-07 from its first run.
 
 The weakening detector reads the check registry across `checks.yml` and both fragment folders:
 `stage_lowered` (a core check moved to beta), `warn_until_extended` (a `warn_until` added to a check
@@ -1081,86 +1077,43 @@ a warning naming the rule (a check moved to beta shows there as `registry_check_
 changed core fragment is still a file no rule proves there, so it shows as "needs a person" (an agent's
 change to one fails). Removing a beta check (`beta_removed`) is a notice only: it never blocked.
 
-### What an agent adds starts as block-new
+### Graduation
 
-Owner decision 23 Dec 2026 (DECISIONS-4.0 D14, 4.0.0-beta.4). Every check, rule or code scanning job a
-self-improvement task adds enters as **block-new**:
+Since 4.0.0-beta.7 (DECISIONS-4.0 J4 to J9). A person graduates a beta check when it has earned it:
 
-- a finding in code the pull request changes (a new finding) blocks at once;
-- a finding in code that was already there (backlog) warns until `backlog_blocks_from`, exactly 56 days
-  after `added`. From that date it counts like any other finding of its kind, with no commit needed:
-  the check becomes a normal check like all the others.
+```
+python -m harnesslib.graduate <ID> [--warn-until YYYY-MM-DD|none] [--workflow pr-gate] [--dry-run]
+```
 
-**The registry** is `harness/config/agent-added.yml` (`harnesslib/agentadded.py`, agent-locked). It is
-read from the harness's own config only, never from a product repo's settings folder, so a date is
-the same in every repo. The 56 days count from the day the agent writes the entry (at most a day
-before its pull request is opened); a person may move the date when the pull request merges.
-`added` never changes once the entry is merged, for anyone: the pull request gate compares the
-registry with the base commit's (a changed `added` is a configuration error) and an `added` later than
-tomorrow is refused, so "stretched" always counts from the day the entry was first added. To
-postpone, move `backlog_blocks_from` and name the `owner:`; every nightly lists it.
+The command refuses, and changes nothing, when the check has no attack plant or no control plant, when
+a rule id has the wrong shape (Semgrep `harness-<name>`, no dot; Checkov `HX_<NAME>`: the prefixes keep
+them apart from registry packs and built-in `CKV_` checks), is written twice, or is already used by a
+core rule, a locked rule or another graduated check, when a target file exists, when a module check's
+name is already a harnesslib module, or when a date is past the caps. Otherwise it moves the check's
+files into core in one step and prints every file that now runs or is read in the trusted path, for
+the pull request body:
 
-| Section | Entry | What the date does |
+| runner | Moves to | Window |
 |---|---|---|
-| `checks` | `check` (a new id in checks.yml) | A repo's `rollout.yml` that does not list the id runs it as `block-new` with this `backlog_blocks_from` (before: `block`). A `rollout.yml` line for the id wins; a locked id never takes a window |
-| `rules` | `check`, `rule` (a Semgrep rule id, a Checkov `HX_` id) | Before the date, a finding of the rule in code the pull request does not change is a window finding (`WINDOW_FINDINGS`, the report says "(new rule, blocks from <date>)"): a FAIL with only these warns, even in a locked check. Semgrep on a pull request (`--baseline-commit`) reports only new findings, which block; on a full scan every finding of the rule is a window finding. Checkov uses the pull request's changed files |
-| `scans` | `workflow`, `languages` | EST-07 holds the open code scanning alerts of that job (matched on the alert's most recent analysis and category) until the date and lists them as held; from the date the normal deadlines apply, as for every other scan. New alerts in code a pull request changes are blocked by GitHub's own code scanning merge protection, as for any CodeQL analysis |
+| `module` | `harness/lib/harnesslib/<id>.py`; the check to `harness/config/checks.d/<ID>.yml` with `stage: core`, `mode: full` and `planned: true` (a person wires its job, then removes `planned`; until then no verdict expects it) | `warn_until` in the fragment: a `rollout.yml` that does not list the check warns until the date, then blocks; a `rollout.yml` line and the lock table win |
+| `semgrep` | each rule file into the owning check's rules folder (`harness-abp-*` rules to PR-05, other `harness-*` rules to PR-02-HX; one beta check joins one check) | `harness/config/rules.d/<ID>.yml`: before the date a finding of the rule in code the pull request does not change is a window finding (`WINDOW_FINDINGS`, the report says "(new rule, blocks from <date>)"); a FAIL with only these warns, even in a locked check; new findings block at once |
+| `checkov` | each check file into `PR-07-checkov/custom-checks/` | as for `semgrep`, under PR-07 (Checkov uses the pull request's changed files) |
 
-**What the agent must write.** One new entry per thing it adds, with `added:` the day of the change
-and `backlog_blocks_from:` exactly 56 days later (the prompts give both dates). The push guard and
-HX-BOTPR, from the base commit's code, refuse an agent change:
+Plants move to `harness/validate/plants/graduated/<ID>/` and tests to `harness/tests/`. The default date
+is the check's `added` + 56 days when that day is still ahead, else none; a person may pass another date
+(at most 90 days after `added` and 90 days ahead of today) or `none`. Run twice, the command says the
+check is already graduated. `--root team` is refused until a team copy's overlay (`team/beta/`) is built.
 
-- that adds a check id, a Semgrep rule, a Checkov custom check or a code scanning job (workflow and
-  language) without its own new entry (`outside_category`);
-- whose new entry has `added` outside the day of the change (the guard: yesterday to tomorrow in UTC;
-  HX-BOTPR: from the day before the pull request was opened) or another date than added + 56 days
-  (`outside_category`);
-- whose new entry names something the change does not add: that would give an existing check a warn
-  window (`check_weakened`, `window_added`). A rule or check id counts as added only when it is nowhere
-  in the base tree: every Semgrep rule file, every custom check (any depth, ids read from the Python
-  code, never a comment) and every rule in `locked-rules.yml`, compared on the last dotted part
-  Semgrep reports a finding under. A new rule whose id is already there, the same new id in two files,
-  a Semgrep id that is not `harness-<name>` (no dot; so it can never equal a community rule's name), a
-  custom check id that is not `HX_<NAME>` or sits in a subfolder (the canary would not check it), and an
-  entry for a locked rule are refused (`window_added`); a locked rule's finding is never windowed at run
-  time either;
-- that adds a code scanning job (or a language to one) whose alert category could differ from what it
-  analyses: the job must have one init step with `languages: ${{ matrix.language }}`, a matrix with the
-  single key `language` and no `category` input, and may scan only languages no base workflow scans
-  (aliases of one CodeQL extractor, such as `javascript`, `typescript` and `javascript-typescript`,
-  count as one language), so no existing scan's alert can fall under the new hold (`window_added`). A
-  missing, empty or blank `languages` (CodeQL then detects the languages itself) is a scan of a
-  language nobody can name: refused, and while any workflow of the checkout has such a scan EST-07
-  holds no agent-added scan's alerts at all. Two ids of one extractor added in one change are refused
-  too. At run time EST-07 also holds nothing for a registered workflow that has a code scanning job of
-  another shape (a person's change). A hold that does not apply is never silent: EST-07 names the cause
-  in a notice, and the nightly and the backlog report list the entry as "hold suspended" with it;
-- that changes or removes an existing entry (`check_weakened`, `window_changed`): a later attempt never
-  rewrites a window; the task stops for a person;
-- that adds or changes a secret detection (Gitleaks) rule, in any category (the Gitleaks configuration
-  is agent-locked: `protected_path`), or adds to a licence list (`outside_category`): a person's change.
+The graduation pull request is a person's: the core paths it writes are integrity locked, so it needs
+the `harness-integrity-change` label and a person's review. The windows are read from the harness's own
+config only, never from a product repo's settings folder, so a date is the same in every repo. A file
+in `harness/config/rules.d/` that does not load is a configuration error (the verdict blocks); the
+pull request gate's "Blocks soon" list counts a graduated rule's existing findings on every run.
 
-A new check reports new and backlog counts with `agentadded.split()` (a finding in a file the pull
-request does not change is backlog), or block-new means nothing: a FAIL with no counts blocks. A
-`harness-fix` that makes an existing check stricter gives the new findings a rule id with its own entry;
-a rule written as Python inside an existing check has no boundary a diff can prove, so the prompts and
-the person's review are the control there. Residual (SEC8-3, the same limit): a change to an
-existing rule's patterns is not seen as a change to that rule, so a `harness-fix` that moves patterns
-out of an existing rule into a new `harness-` rule with its own entry gives those findings a warn
-window; the person who reviews the pull request checks that a new rule's patterns are not taken from an
-existing one.
-
-**A person** may set any date with a reviewed change. An entry whose date is later than added + 56 days
-(stretched) needs an `owner:` (the gate refuses the file otherwise), and **every nightly lists it**
-(the run summary's **Notices** list, from HX-SELFIMPROVE: the check, its date, the date an agent would
-have written and the owner; shown also when the check passes), so a postponed check is never silent.
-**From 14 days before a date** the nightly warns in the same list: HX-SELFIMPROVE names the check, rule
-or scan and the date, and EST-07 says how many held alerts of a scan then start to count (a scan is a
-harness repo workflow, so a product repo's nightly names only checks and rules). The weekly backlog
-report issue lists the same lines, 30 days ahead;
-the pull request gate's "Blocks soon" list counts a check's or rule's existing findings on every run
-(rules on every run, checks from 14 days before). A file that cannot be read is a configuration error
-(the verdict blocks), like a bad `rollout.yml`.
+The 4.0.0-beta.4 registry `harness/config/agent-added.yml` (D14) is retired with no read-only release:
+a copy that still has the file gets a configuration error naming where each entry goes. Its one live
+code scanning hold (the extra python scan) is now a `harness/config/scan-holds.yml` entry with
+`where: harness` and the same end date.
 
 ## 8. Azure rows and alerts
 
