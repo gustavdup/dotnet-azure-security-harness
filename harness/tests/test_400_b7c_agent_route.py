@@ -342,8 +342,7 @@ def test_an_agent_never_graduates_a_beta_check(tmp_path):
     head = BASE_CHECKS + "      - { id: b-newcheck, owner: a, job: build }\n"
     probs = B.agent_entry_problems(CHECKS, BASE_CHECKS, head, [tree])
     assert any("a person graduates" in d for _, d in probs), probs
-    # No tree to read (HX-BOTPR's roots hold the changed files only): the loader's duplicate id refusal
-    # (policy.load_registry, case ignored) is the backstop.
+    # Where the beta folder cannot be read, the registry loader's duplicate id refusal stops the change.
     assert B.agent_entry_problems(CHECKS, BASE_CHECKS, head, []) == []
 
 

@@ -1068,9 +1068,10 @@ block-new rule below until it retires.
 The weakening detector reads the check registry across `checks.yml` and both fragment folders:
 `stage_lowered` (a core check moved to beta), `warn_until_extended` (a `warn_until` added to a check
 that exists, moved later, or its `added` moved later), `full_to_light` and `light_removed` (a core
-check's gate mode changed either way) fail an agent change and are a warning for a person. Removing a
-beta check (`beta_removed`) is a notice only: it never blocked. A changed core fragment is still a
-file no rule proves for INT-SETTINGS, so it always needs a person.
+check's gate mode changed either way) fail an agent change in HX-BOTPR for every registry file. In
+INT-SETTINGS a person's change to `checks.yml` that hits one of them is a warning naming the rule; a
+changed core fragment is still a file no rule proves there, so it shows as "needs a person" (an agent's
+change to one fails). Removing a beta check (`beta_removed`) is a notice only: it never blocked.
 
 ### What an agent adds starts as block-new
 

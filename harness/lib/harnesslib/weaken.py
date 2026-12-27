@@ -1059,7 +1059,7 @@ def _unlisted(gid: str) -> dict:
     except yaml.YAMLError as exc:
         raise _Unreadable(f"the agent-added registry does not parse ({type(exc).__name__}): the unlisted modes "
                           "cannot be read") from None
-    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED"):
+    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED", "NEW_ALWAYS_BLOCKS"):
         v = consts.get(name)
         if not isinstance(v, (dict, frozenset)) or (isinstance(v, dict) and _NOT_A_DATE in v.values()):
             # The running code's own table is not its literal: the unlisted modes are unknown (fail closed).
@@ -1084,8 +1084,7 @@ def _unlisted(gid: str) -> dict:
             return {"mode": "block-new", "backlog_blocks_from": found.get("backlog_blocks_from")}
     # 4.0.0-beta.7: after D14, the registry's warn_until (checks.yml and the core fragments), as Rollout.gate; never
     # for a check the lock table keeps blocking (LOCKED, NEW_ALWAYS_BLOCKS).
-    nab = consts.get("NEW_ALWAYS_BLOCKS")
-    if gid not in locked and not (isinstance(nab, frozenset) and gid in nab):
+    if gid not in locked and gid not in consts.get("NEW_ALWAYS_BLOCKS"):
         until = _registry_until(paths.central_config()).get(gid)
         if until is not None:
             return {"mode": f"warn-until:{until.isoformat()}"}
