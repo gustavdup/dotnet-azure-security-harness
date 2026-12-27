@@ -33,9 +33,12 @@ env:
 jobs:
   beta:
     name: Beta checks (beta)
-    if: github.event_name == 'pull_request'
+    # The caller already holds the draft and verdict conditions; the draft one again here as a second line.
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Even a failed setup step or the time limit never makes the run's conclusion red (review S2).
+    continue-on-error: true
     permissions:
       contents: read           # the merge commit
       packages: read           # pull the harness image and the scanner mirror when the packages are private

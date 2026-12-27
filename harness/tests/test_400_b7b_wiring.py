@@ -64,7 +64,8 @@ def test_beta_workflow_is_one_read_only_job_with_no_secret():
     job = wf["jobs"]["beta"]
     assert job["name"] == "Beta checks (beta)" and job["timeout-minutes"] == 10
     assert job["permissions"] == {"contents": "read", "packages": "read"}
-    assert job["if"] == "github.event_name == 'pull_request'"
+    assert job["if"] == "github.event_name == 'pull_request' && !github.event.pull_request.draft"
+    assert job["continue-on-error"] is True
     text = BETA.read_text()
     assert "secrets." not in text and "id-token" not in text.split("\njobs:", 1)[1]
     assert "  HARNESS_IMAGE: '' # harness-image\n" in text       # the release pins it (pin-image.sh)

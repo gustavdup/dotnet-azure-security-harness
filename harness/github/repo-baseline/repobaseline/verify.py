@@ -1066,7 +1066,8 @@ def beta_not_required_row(*rulesets) -> Row:
     if beta:
         return Row(rid, FAIL, f"required: {', '.join(beta)}; the beta checks only warn and are never required "
                               "(remove it from the ruleset; repo-baseline plan --apply writes the ruleset without it)")
-    return Row(rid, PASS, f"\"{C.BETA_CHECK}\" is not required")
+    return Row(rid, PASS, f"\"{C.BETA_CHECK}\" is not required by the harness rulesets (branch and review; "
+                          "other rulesets and classic branch protection are not read here)")
 
 
 def integrity_checks_row(cfg: dict, ready: dict | None, why: str, live: dict | None) -> Row:

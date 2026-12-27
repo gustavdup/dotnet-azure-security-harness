@@ -65,6 +65,8 @@ EXAMPLES = {
     "harness/images/gitleaks/**": ("harness/images/gitleaks/Dockerfile", "harness/images/syft/Dockerfile"),
     "harness/images/semgrep/**": ("harness/images/semgrep/Dockerfile", "harness/images/semgrep.md"),
     "harness/images/checkov/**": ("harness/images/checkov/Dockerfile", "harness/images/azure-cli/Dockerfile"),
+    "harness/lib/harnesslib/betarun.py": ("harness/lib/harnesslib/betarun.py", "harness/lib/harnesslib/betarun_x.py"),
+    "harness/images/egress-proxy/**": ("harness/images/egress-proxy/Dockerfile", "harness/images/egress-proxyx/Dockerfile"),
     "harness/requirements.txt": ("harness/requirements.txt", "harness/requirements.in"),
     "harness/requirements-dev.txt": ("harness/requirements-dev.txt", "harness/github/advisory-watch/requirements-dev.txt"),
 }

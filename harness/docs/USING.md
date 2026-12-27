@@ -732,16 +732,23 @@ under `harness/beta/`: `lib/betachecks/<module>.py` (the id in lower case, with 
 `rules/semgrep/<ID>/` or `rules/checkov/<ID>/`. This release ships no beta check.
 
 How it runs (`python -m harnesslib.betarun run`): each check in its own container from a pinned image
-(module checks in the pinned Python image of `harness/images/egress-proxy`, Python's standard library only;
-the Semgrep and Checkov images for rules), with no network, no environment but `HOME`, every capability
-dropped, a read-only root, the checkout and the beta folder read only, and one empty output folder. Each
-check has 2 minutes and the run 7, inside the job's 10. A module check gets `--repo /repo --out
-/out/findings.json` and writes `{"findings": [{"file", "line", "message"}]}`. A check that crashes, times
-out or has no file is a notice. Findings are warning annotations; the job summary lists the new ones
-(in a file the pull request changed) and counts the rest; the artefact `beta-results` keeps them all
-for 30 days. The job always ends green, writes nothing the gate reads, and its check "Beta checks (beta)"
-is a reserved name: any other job named so fails WF-01. repo-baseline verify fails a ruleset that
-requires it (`ruleset.branch.beta_not_required`), and its floor refuses it in `baseline.toml`.
+(module checks in the pinned Python image of `harness/images/egress-proxy`; the Semgrep and Checkov images
+for rules), with no network, no environment but `HOME`, every capability dropped, a read-only root, no
+container log, the checkout and the beta folder read only, and one empty output folder, deleted once its
+report is read. Each check has 2 minutes and the run 5, inside the job's 10. Each check runs only its own
+files: a module check is one file, run as `python3 -I -B /beta/lib/betachecks/<module>.py --repo /repo
+--out /out/findings.json` (isolated mode: no other beta file and no `PYTHON*` variable reaches it, so it
+has Python's standard library only), and writes `{"findings": [{"file", "line", "message"}]}`; a rule
+check gets only `rules/<runner>/<ID>/` (Checkov: only the ids that folder declares). A check that
+crashes, times out or has no file is a notice. Findings are warning annotations; the job summary lists
+the new ones (in a file the pull request changed) as plain text and counts the rest; the artefact
+`beta-results` keeps the counts and up to 50 new findings per check for 30 days. The beta run reads the
+scanned repo's own `.semgrepignore`, `.checkov.yaml` and `checkov:skip` comments, which the gate's scans
+neutralise; HX-SUPPRESS reports those files first. The job is `continue-on-error` and always ends green, writes nothing the gate reads, and its check "Beta checks (beta)"
+is a reserved name: any other job named so fails WF-01. repo-baseline verify fails a harness ruleset (branch or
+review) that requires it (`ruleset.branch.beta_not_required`; other rulesets and classic branch protection
+are not read), and its floor refuses it in `baseline.toml`. When beta checks exist, the gate run ends up to
+10 minutes later, after the `beta` job.
 
 Upgrading a product repo to 4.0.0-beta.7: in a person's own pull request run `install-callers --version
 X --apply`, which adds the `beta` job to `pr-gate.yml`. Change no ruleset.

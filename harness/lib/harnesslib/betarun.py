@@ -22,12 +22,17 @@ The kinds (plan J5), by the fragment's `runner`, under the check's beta root:
 
 | runner  | Files                                   | Container                                   |
 |---------|-----------------------------------------|---------------------------------------------|
-| module  | lib/<package>/<module>.py               | the pinned Python image (harness/images/egress-proxy), `python3 -m <package>.<module> --repo /repo --out /out/findings.json`; the module writes {"findings": [{"file", "line", "message"}]}; Python's standard library only |
+| module  | lib/<package>/<module>.py (one file)    | the pinned Python image (harness/images/egress-proxy), `python3 -I -B /beta/lib/<package>/<module>.py --repo /repo --out /out/findings.json`, no environment; isolated mode keeps every other beta file off its import path, so it runs its one file and Python's standard library only; it writes {"findings": [{"file", "line", "message"}]} |
 | semgrep | rules/semgrep/<ID>/ (rule files)        | the pinned Semgrep image, those rules only  |
 | checkov | rules/checkov/<ID>/ (custom checks)     | the pinned Checkov image, those check ids only (a copy of the folder with the __init__.py Checkov needs) |
 
 <package> is MODULE_PACKAGE and <module> the id in lower case with `_` for `-` (BETA-X-1: beta_x_1). Core
 code never imports beta code: this module only names the folder it mounts into a container.
+
+Each check runs only its own files (review S6): one module file, or the rule files of rules/<runner>/<ID>/
+(Checkov: only the ids that folder declares). A file added for another check cannot change what this one
+reports. Within one check's folder a rule id may still repeat, or a Checkov file may carry the id of a
+built-in check: graduating a check compares its ids with the core rules.
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -49,7 +55,7 @@ MODULE_PACKAGE = "betachecks"
 # The pinned image of each runner (a folder of harness/images; versions.JOB_IMAGES["beta"] lists the same).
 IMAGES = {"module": "egress-proxy", "semgrep": "semgrep", "checkov": "checkov"}
 CHECK_TIMEOUT_S = 120
-RUN_BUDGET_S = 420           # under the job's 10 minutes, so the job always ends green
+RUN_BUDGET_S = 300           # well under the job's 10 minutes (setup and image pulls come first)
 MAX_REPORT_BYTES = 5_000_000
 MAX_FINDINGS = 1000          # read per check
 SHOWN_NEW = 50               # new findings listed per check in the summary
@@ -133,7 +139,8 @@ def docker_argv(image: str, repo: Path, beta_root: Path, out: Path, name: str, e
     extra NAME=value pairs (fixed values only; never a token). Nothing of the runner's environment is passed on."""
     argv = ["docker", "run", "--rm", "--pull", "never", "--name", name, "--network", "none", "--read-only",
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "-e", "HOME=/tmp", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "2g", "--user", scan_user(),
+            "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "2g", "--log-driver", "none",
+            "--user", scan_user(),
             "-v", f"{Path(repo).resolve()}:/repo:ro", "-v", f"{Path(beta_root).resolve()}:/beta:ro",
             "-v", f"{Path(out).resolve()}:/out", "-w", "/tmp", "--entrypoint", entrypoint]
     for e in env:
@@ -145,26 +152,37 @@ def module_name(check_id: str) -> str:
     return check_id.lower().replace("-", "_")
 
 
+def _inside(root: Path, p: Path) -> bool:
+    """p sits under the beta root and no part of the way there is a link (review N2)."""
+    try:
+        return p.resolve() == root.resolve() / p.relative_to(root)
+    except (OSError, ValueError):
+        return False
+
+
 def plan(check, beta_root: Path) -> tuple[str, list, tuple, str]:
     """(entrypoint, arguments, env, why not) for one check; why not is '' when it can run."""
     root = Path(beta_root)
     if check.runner == "module":
         mod = module_name(check.id)
         f = root / "lib" / MODULE_PACKAGE / f"{mod}.py"
-        if not f.is_file() or f.is_symlink():
+        if not f.is_file() or not _inside(root, f):
             return "", [], (), f"no lib/{MODULE_PACKAGE}/{mod}.py under the beta root"
-        return ("python3", ["-B", "-s", "-m", f"{MODULE_PACKAGE}.{mod}", "--repo", "/repo", "--out", "/out/findings.json"],
-                ("PYTHONPATH=/beta/lib", "PYTHONDONTWRITEBYTECODE=1"), "")
+        # -I: no PYTHON* variable, no user site, and the script's own folder off sys.path, so no other file
+        # under the beta root reaches this check (review S6).
+        return ("python3", ["-I", "-B", f"/beta/lib/{MODULE_PACKAGE}/{mod}.py", "--repo", "/repo", "--out", "/out/findings.json"],
+                (), "")
     if check.runner == "semgrep":
         d = root / "rules" / "semgrep" / check.id
-        if not d.is_dir() or d.is_symlink() or not any(d.glob("*.y*ml")):
+        if not d.is_dir() or not _inside(root, d) or not any(x.is_file() and not x.is_symlink() for x in d.glob("*.y*ml")):
             return "", [], (), f"no rule files in rules/semgrep/{check.id}/ under the beta root"
         return ("semgrep", ["scan", "--config", f"/beta/rules/semgrep/{check.id}", "--metrics=off",
                  "--disable-version-check", "--disable-nosem", "--quiet", "--json", "--output", "/out/semgrep.json", "/repo"],
                 (), "")
     if check.runner == "checkov":
         d = root / "rules" / "checkov" / check.id
-        ids = sorted({m.group(1) for p in (sorted(d.glob("*.py")) if d.is_dir() and not d.is_symlink() else [])
+        files = [x for x in sorted(d.glob("*.py")) if x.is_file() and not x.is_symlink()] if d.is_dir() and _inside(root, d) else []
+        ids = sorted({m.group(1) for p in files
                       for m in _CHECKOV_ID.finditer(p.read_text(encoding="utf-8", errors="replace"))})
         if not ids:
             return "", [], (), f"no custom check (a `id = \"CKV_...\"` line) in rules/checkov/{check.id}/ under the beta root"
@@ -304,11 +322,20 @@ def run_one(check, beta_root: Path, repo: Path, work: Path, home=None, timeout: 
         res.status, res.detail = "no_image", f"no pinned image for the {check.runner} runner"
         return res
     out = work / check.id
+    try:
+        return _start(res, check, beta_root, repo, work, out, image, entrypoint, command, env, timeout, runner)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)       # nothing a check wrote outlives its parse
+        shutil.rmtree(work / f"{check.id}.root", ignore_errors=True)
+
+
+def _start(res, check, beta_root, repo, work, out, image, entrypoint, command, env, timeout, runner) -> Result:
     out.mkdir(parents=True, exist_ok=True)
     if check.runner == "checkov":
         beta_root = checkov_root(Path(beta_root) / "rules" / "checkov" / check.id, work / f"{check.id}.root", check.id)
     if os.getuid() == 0:
-        os.chmod(out, 0o777)   # noqa: S103 - the container runs as 65534 (scan_user) and writes here
+        os.chown(out, 65534, 65534)   # the container's user (scan_user) writes here, nobody else
+        os.chmod(out, 0o700)
     name = f"harness-beta-{secrets.token_hex(6)}"
     t0 = time.monotonic()
     try:
@@ -322,6 +349,10 @@ def run_one(check, beta_root: Path, repo: Path, work: Path, home=None, timeout: 
         res.status, res.detail = "crashed", f"docker did not start: {type(exc).__name__}"
         return res
     res.seconds = time.monotonic() - t0
+    return _read(res, check, out, p)
+
+
+def _read(res: Result, check, out: Path, p) -> Result:
     stdout = p.stdout if isinstance(p.stdout, bytes) else str(p.stdout or "").encode()
     stderr = p.stderr if isinstance(p.stderr, bytes) else str(p.stderr or "").encode()
     try:
@@ -353,7 +384,11 @@ def run(repo: Path, work: Path, base_ref: str = "", home=None, central: bool | N
         if left < 10:
             out.append(Result(c.id, c.runner, "skipped", "the run's time budget is used up"))
             continue
-        beta_root = Path(reg_sources.get(c.id, "")).parent.parent
+        src = reg_sources.get(c.id)
+        if not src:
+            out.append(Result(c.id, c.runner, "missing", "the registry does not say where this beta check is"))
+            continue
+        beta_root = Path(src).parent.parent
         try:
             r = run_one(c, beta_root, repo, work, home, min(CHECK_TIMEOUT_S, left), runner)
         except Exception as exc:  # noqa: BLE001 - a beta check never fails the run
@@ -367,10 +402,12 @@ def run(repo: Path, work: Path, base_ref: str = "", home=None, central: bool | N
 
 
 def _cell(s: str) -> str:
-    return _text(s, 200).replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("`", "'")
+    from . import mdsafe
+    return mdsafe.text(_text(s, 200), 200)
 
 
 def summary(results: list, changed_known: bool = True) -> str:
+    from . import mdsafe
     lines = ["### Beta checks (beta): warnings only, never part of a verdict", ""]
     if not results:
         return "\n".join(lines + ["No beta check ran.", ""])
@@ -384,9 +421,9 @@ def summary(results: list, changed_known: bool = True) -> str:
             continue
         lines += ["", f"**{_cell(r.id)}**: {len(r.new)} new finding(s)", ""]
         for f in r.new[:SHOWN_NEW]:
-            lines.append(f"- `{_cell(f['file'])}`" + (f" line {f['line']}" if f["line"] else "") + f": {_cell(f['message'])}")
+            lines.append(f"- {mdsafe.code(f['file'], 200)}" + (f" line {f['line']}" if f["line"] else "") + f": {_cell(f['message'])}")
         if len(r.new) > SHOWN_NEW:
-            lines.append(f"- and {len(r.new) - SHOWN_NEW} more (the beta-results artifact)")
+            lines.append(f"- and {len(r.new) - SHOWN_NEW} more (counted in the beta-results artifact)")
     return "\n".join(lines) + "\n"
 
 

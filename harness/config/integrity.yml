@@ -51,6 +51,9 @@ lock_paths:            # Integrity lock (harness repo), fnmatch on the lower-cas
   - harness/images/gitleaks/**
   - harness/images/semgrep/**
   - harness/images/checkov/**
+  # the beta run's sandbox line and the image agent-written module checks run in (4.0.0-beta.7)
+  - harness/lib/harnesslib/betarun.py
+  - harness/images/egress-proxy/**
   # what the lock, light, sentinel and pin-check venvs install (round 13, I4); every harness/requirements*.txt
   - harness/requirements.txt
   - harness/requirements-dev.txt

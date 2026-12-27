@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -152,7 +153,7 @@ def test_docker_line_has_no_network_no_environment_and_a_read_only_tree(tmp_path
                          "python3", ["-m", "x"], ("PYTHONPATH=/beta/lib",))
     s = " ".join(argv)
     for want in ("--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
-                 "--pids-limit 256", "--memory 2g", "--pull never", "--rm", "--entrypoint python3"):
+                 "--pids-limit 256", "--memory 2g", "--log-driver none", "--pull never", "--rm", "--entrypoint python3"):
         assert want in s, want
     assert f"{(tmp_path / 'repo').resolve()}:/repo:ro" in argv and f"{(tmp_path / 'beta').resolve()}:/beta:ro" in argv
     assert f"{(tmp_path / 'out').resolve()}:/out" in argv
@@ -176,11 +177,101 @@ def test_plans_for_each_runner_and_what_is_missing(tmp_path):
     (root / "rules" / "checkov" / "BETA-C").mkdir(parents=True)
     (root / "rules" / "checkov" / "BETA-C" / "c.py").write_text('class X:\n    id = "CKV_BETA_7"\n')
     ep, args, env, why = B.plan(reg.beta["BETA-M"], root)
-    assert (ep, why) == ("python3", "") and args[:4] == ["-B", "-s", "-m", "betachecks.beta_m"] and "PYTHONPATH=/beta/lib" in env
+    assert (ep, why, env) == ("python3", "", ())
+    assert args == ["-I", "-B", "/beta/lib/betachecks/beta_m.py", "--repo", "/repo", "--out", "/out/findings.json"]
     ep, args, env, why = B.plan(reg.beta["BETA-S"], root)
     assert ep == "semgrep" and "--metrics=off" in args and "/beta/rules/semgrep/BETA-S" in args and env == ()
     ep, args, env, why = B.plan(reg.beta["BETA-C"], root)
     assert ep == "checkov" and args[args.index("--check") + 1] == "CKV_BETA_7" and "--skip-download" in args
+
+
+def test_each_check_runs_only_its_own_files(tmp_path):
+    """S6 (review of #373 and #374): a file added for another check, or a new file next to a module check, is not
+    named in this check's container line, and a module check runs one file in isolated mode."""
+    home = _home(tmp_path, {"BETA-M": "module", "BETA-N": "module", "BETA-S": "semgrep", "BETA-T": "semgrep",
+                            "BETA-C": "checkov", "BETA-D": "checkov"})
+    reg = P.load_registry(home / "config" / "checks.yml")
+    root = home / "beta"
+    _module(home, "BETA-M")
+    _module(home, "BETA-N")
+    (root / "lib" / "betachecks" / "helper.py").write_text("X = 1\n")
+    for runner, ids, name, body in (("semgrep", ("BETA-S", "BETA-T"), "r.yml", "rules: []\n"),
+                                    ("checkov", ("BETA-C", "BETA-D"), "c.py", 'class X:\n    id = "CKV_{}"\n')):
+        for cid in ids:
+            d = root / "rules" / runner / cid
+            d.mkdir(parents=True)
+            (d / name).write_text(body.format(cid.replace("-", "_")))
+    (root / "rules" / "semgrep" / "BETA-T" / "extra.yml").write_text("rules: []\n")
+    (root / "rules" / "checkov" / "BETA-D" / "extra.py").write_text('class Y:\n    id = "CKV_BETA_C"\n')
+    for cid, mine in (("BETA-M", "/beta/lib/betachecks/beta_m.py"), ("BETA-S", "/beta/rules/semgrep/BETA-S"),
+                      ("BETA-C", "/beta/rules/checkov/BETA-C")):
+        _ep, args, env, why = B.plan(reg.beta[cid], root)
+        named = [a for a in args if a.startswith("/beta")]
+        assert why == "" and named == [mine] and env == (), (cid, args)
+    args = B.plan(reg.beta["BETA-C"], root)[1]
+    assert args[args.index("--check") + 1] == "CKV_BETA_C"
+
+
+def test_a_module_check_cannot_import_another_beta_file(tmp_path):
+    """-I keeps the script's folder and PYTHONPATH off sys.path: a sibling file never runs (the host Python
+    stands in for the pinned image's; the flags are the ones plan() gives)."""
+    lib = tmp_path / "beta" / "lib" / "betachecks"
+    lib.mkdir(parents=True)
+    (lib / "helper.py").write_text("raise SystemExit('SIBLING_RAN')\n")
+    (lib / "beta_m.py").write_text("try:\n    import helper\nexcept ImportError:\n    print('ISOLATED')\n")
+    flags = [a for a in B.plan(type("C", (), {"runner": "module", "id": "BETA-M"})(), tmp_path / "beta")[1] if a.startswith("-")][:2]
+    assert flags == ["-I", "-B"]
+    env = dict(os.environ, PYTHONPATH=str(lib), PYTHONSTARTUP=str(lib / "helper.py"))
+    p = subprocess.run([sys.executable, *flags, str(lib / "beta_m.py")], env=env, cwd=str(lib), capture_output=True, text=True)
+    assert p.stdout.strip() == "ISOLATED" and "SIBLING_RAN" not in p.stdout + p.stderr
+
+
+def test_a_linked_rule_folder_or_module_is_missing(tmp_path):
+    home = _home(tmp_path, {"BETA-M": "module", "BETA-S": "semgrep"})
+    reg = P.load_registry(home / "config" / "checks.yml")
+    root, elsewhere = home / "beta", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "r.yml").write_text("rules: []\n")
+    (elsewhere / "m.py").write_text("print(1)\n")
+    (root / "rules" / "semgrep").mkdir(parents=True)
+    (root / "rules" / "semgrep" / "BETA-S").symlink_to(elsewhere)
+    (root / "lib").mkdir(parents=True)
+    (root / "lib" / "betachecks").symlink_to(elsewhere)
+    (elsewhere / "beta_m.py").write_text("print(1)\n")
+    assert "rules/semgrep/BETA-S/" in B.plan(reg.beta["BETA-S"], root)[3]
+    assert "lib/betachecks/beta_m.py" in B.plan(reg.beta["BETA-M"], root)[3]
+
+
+def test_output_folders_are_removed_after_each_check(tmp_path):
+    home = _home(tmp_path, {"BETA-M": "module", "BETA-C": "checkov"})
+    _module(home, "BETA-M")
+    d = home / "beta" / "rules" / "checkov" / "BETA-C"
+    d.mkdir(parents=True)
+    (d / "c.py").write_text('class X:\n    id = "CKV_BETA_1"\n')
+    repo, base = _repo(tmp_path)
+    work = tmp_path / "work"
+    res = B.run(repo, work, base, home, central=True,
+                runner=FakeDocker({"python3": {"findings": [{"file": "New.cs", "line": 1, "message": "m"}]}, "checkov": {}}))
+    assert [r.status for r in res] == ["ran", "ran"] and res[1].findings and list(work.iterdir()) == []
+    res = B.run(repo, work, base, home, central=True, runner=FakeDocker(raise_timeout=True))
+    assert [r.status for r in res] == ["timed_out", "timed_out"] and list(work.iterdir()) == []
+
+
+def test_a_beta_check_with_no_recorded_source_is_missing(tmp_path, monkeypatch):
+    home = _home(tmp_path, {"BETA-M": "module"})
+    _module(home, "BETA-M")
+    repo, base = _repo(tmp_path)
+    real = P.load_registry
+
+    def no_source(path):
+        reg = real(path)
+        reg.sources.pop("BETA-M", None)
+        return reg
+    monkeypatch.setattr(P, "load_registry", no_source)
+    docker = FakeDocker()
+    res = B.run(repo, tmp_path / "work", base, home, central=True, runner=docker)
+    assert [(r.status, r.detail) for r in res] == [("missing", "the registry does not say where this beta check is")]
+    assert docker.calls == []
 
 
 def test_a_checkov_folder_is_copied_with_the_init_file_checkov_needs(tmp_path):
@@ -280,7 +371,13 @@ def test_findings_text_cannot_start_a_workflow_command_or_break_the_table():
     assert len(lines) == 1 and lines[0].startswith("::warning file=a%2Cb%3Ac.cs,line=3,title=Beta check BETA-M::")
     assert "\n" not in lines[0] and "\r" not in lines[0]
     md = B.summary([r])
-    assert "::add-mask::" in md and "\n::add-mask" not in md and "\\|&lt;b&gt;'" in md
+    assert "::add-mask::" in md and "\n::add-mask" not in md and "\\|&lt;b&gt;\\`" in md and "<b>" not in md
+    # S1 (review of #374): links, images, mentions and bare URLs in a finding stay text (mdsafe).
+    r.new = [{"file": "a.cs", "line": 1, "rule": "",
+              "message": "see [here](https://e.example/x) ![i](https://e.example/i.png) @someone https://e.example/y"}]
+    md = B.summary([r])
+    assert "[here](" not in md and "![i](" not in md and "@someone" not in md and "https://e" not in md
+    assert "\\[here\\]" in md and "@\u200bsomeone" in md
 
 
 def test_the_run_writes_nothing_where_the_gate_results_go(tmp_path, monkeypatch):
@@ -326,7 +423,8 @@ def test_the_container_has_no_network_no_token_and_a_read_only_tree(tmp_path, mo
         d.mkdir()
     (repo / "a.txt").write_text("tree\n")
     if os.getuid() == 0:
-        os.chmod(out, 0o777)
+        os.chown(out, 65534, 65534)   # the container's user (scan_user)
+        os.chmod(out, 0o700)
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_fake_for_test")
     monkeypatch.setenv("GH_TOKEN", "ghs_fake_for_test")
     monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", "fake_runtime_token")
