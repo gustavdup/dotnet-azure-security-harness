@@ -290,17 +290,15 @@ var rules = [
     deploy: securityRulesEnabled
   }
   {
-    // W-4: the ways to blind the alerts (diagnostic settings, rules, action groups, the DCR and its
-    // tables, Logic Apps, metric alerts, web tests, alert processing rules, a federated credential on
-    // the GitHub identity). Every setup or upgrade run that writes one of them pages once: the plan
-    // says so first. 3.4.0 (group V): a Tags API write logs Microsoft.Resources/tags/write and also the
-    // resource's own write (with that authorization action); a tag-only change is not a blinding
-    // change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
-    // 4.0.0-beta.5: keyed by the CorrelationId (the row's own _ItemId when it has none), the operation,
-    // the caller and the target: for a delete (or a Logic App disable) the resource, so every delete
-    // pages; for a write the resource type, so one deploy of many rules of one type pages once and
-    // another type in the same change pages on its own (a reused correlation id cannot hide a later
-    // change). The alert lists each resource with its row count (Resources, up to 50).
+    // W-4: the ways to blind the alerts (diagnostic settings, rules, action groups, the DCR and its tables, Logic Apps,
+    // metric alerts, web tests, alert processing rules, a federated credential on the GitHub identity). Every setup or
+    // upgrade run that writes one of them pages once: the plan says so first. 3.4.0 (group V): a Tags API write logs
+    // Microsoft.Resources/tags/write and also the resource's own write (with that authorization action); a tag-only change
+    // is not a blinding change, so those rows are left out. Harness tags are set inside the Bicep deployments anyway.
+    // 4.0.0-beta.5: keyed by the CorrelationId (the row's own _ItemId when it has none), the operation, the caller and the
+    // target: for a delete (or a Logic App disable) the resource, so every delete pages; for a write the resource type, so
+    // one deploy of many rules of one type pages once and another type in the same change pages on its own (a reused
+    // correlation id cannot hide a later change). The alert lists each resource with its row count (Resources, up to 50).
     suffix: 'w4-monitoring-changed'
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
@@ -358,14 +356,14 @@ __CAP__
     deploy: !empty(estateRepo)
   }
   // ---- 4.0.0 self-improvement (plan 4.7): SI-1 to SI-5 -----------------------------------------
-  // SI-1 to SI-4 read only the rows the self-improve workflow sends from the default branch
-  // (self_improve_event, self_improve_status; harnesslib/collect.py SI_COLUMNS), SI-5 the alert rows of
-  // the scheduled drills workflow (default branch, harness repo); never pr_run or pr_check (untrusted archives). Their items are alert-routes.yml not_wake_up
-  // entries, so they notify (e-mail and Teams on ag-<stem>-notify); the team pages one by moving its
-  // item to wake_up (D8: SI-5 is the candidate). With self-improvement off no row matches and they
-  // stay quiet. A log alert sees 2 days at most, so the week and 8-day conditions read the nightly
-  // status row (stops_7d, last_run), not the event history.
   {
+    // SI-1 to SI-4 read only the rows the self-improve workflow sends from the default branch
+    // (self_improve_event, self_improve_status; harnesslib/collect.py SI_COLUMNS), SI-5 the alert rows of
+    // the scheduled drills workflow (default branch, harness repo); never pr_run or pr_check (untrusted archives). Their items are alert-routes.yml not_wake_up
+    // entries, so they notify (e-mail and Teams on ag-<stem>-notify); the team pages one by moving its
+    // item to wake_up (D8: SI-5 is the candidate). With self-improvement off no row matches and they
+    // stay quiet. A log alert sees 2 days at most, so the week and 8-day conditions read the nightly
+    // status row (stops_7d, last_run), not the event history.
     // A guard refused an agent's change: HX-BOTPR protected_path or check_weakened (the controller's
     // attempt and stop rows), or the engine refused a patch before it was pushed (patch_refused).
     suffix: 'si1-guard-violation'

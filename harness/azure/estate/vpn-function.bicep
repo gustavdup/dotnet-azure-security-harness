@@ -75,7 +75,7 @@ SigninLogs
     Source = "SigninLogs",
     DeviceTrust = case(tostring(Dev.isCompliant) =~ "true", "compliant", tostring(Dev.isManaged) =~ "true", "managed", "unmanaged"),
     Ingested
-''', '__APPFILTER__', empty(vpnEntraApp) ? 'true' : 'AppDisplayName =~ "${replace(replace(vpnEntraApp, '"', ''), '\\', '')}"'), '__SERVICE__', empty(vpnEntraApp) ? 'entra' : 'vpn'), '\r', '')
+''', '__APPFILTER__', empty(vpnEntraApp) ? 'true' : 'AppDisplayName =~ "${replace(replace(vpnEntraApp, '"', ''), '\u{5C}', '')}"'), '__SERVICE__', empty(vpnEntraApp) ? 'entra' : 'vpn'), '\r', '')
 
 // ---- FortiGate: two front ends (CEF or plain syslog), one shared tail ------------------------------
 // Each front end produces: TimeGenerated, Ingested, LogId, Sub, Action, UserRaw, Ip, Status, ReasonRaw.
