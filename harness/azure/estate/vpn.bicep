@@ -153,7 +153,8 @@ var frequency = 'PT${evaluationFrequencyMinutes}M'
 var silentHours = source == 'fortigate-syslog' ? 2 : 48
 
 var allowedList = string(allowedCountries)
-var adminList = string(map(adminUsers, u => toLower(string(u))))
+var adminUsersLower = [for u in adminUsers: toLower(string(u))]
+var adminList = string(adminUsersLower)
 
 var people = '("vpn", "entra")'
 
