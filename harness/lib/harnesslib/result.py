@@ -465,33 +465,53 @@ REDACTED = "[redacted]"
 
 # beta.6: provider token shapes, masked whole before anything else, wherever they stand: after "_", "=" or
 # a quote, before a full stop, with "_", ".", "-" or "~" inside (a signed token, the stateless GitHub
-# installation token ghs_<app id>_<signed token>, an Entra ID client secret), with no upper length cap.
-# The same shapes as the self-improvement secrets rules (selfimprove/sanitize.py, integrity-locked, kept
-# separate so this module does not import locked code). Each starts only where it can start, so the pass
-# stays linear on large input.
+# installation token ghs_<app id>_<signed token>, an Entra ID client secret), with no upper length cap, and
+# Azure key values after their key name (the name stays). The same shapes as the self-improvement secrets
+# rules (selfimprove/sanitize.py), kept here rather than imported, so this module does not depend on
+# integrity-locked code and lock coverage is unchanged; keep the two in step. Each starts only where it can
+# start, so the pass stays linear on large input.
 _URL64 = "[A-Za-z0-9_-]"
-_B64 = "[A-Za-z0-9+/]"
 _AAD = "[A-Za-z0-9_~.-]"
 _NOT_AFTER_ALNUM = "(?<![A-Za-z0-9])"
-_TOKEN_SHAPES = tuple(re.compile(rx) for rx in (
-    # Ends on a letter, digit or "_", so a full stop or dash after it stays.
-    _NOT_AFTER_ALNUM + r"gh[pousr]_(?=[0-9A-Za-z_.-]{36})(?:[0-9A-Za-z_]++|[.-]++(?=[0-9A-Za-z_]))++",
-    _NOT_AFTER_ALNUM + r"github_pat_[0-9A-Za-z_]{50,}+",
+_V = r"(?:[A-Za-z0-9+/]|\\u002[Bb]|\\/)"              # a base64 character, or as System.Text.Json writes it
+_PLUS = r"(?:\+|\\u002[Bb])"
+_EDGE_L, _EDGE_R = r"(?<![A-Za-z0-9+/\\])", "(?![A-Za-z0-9+/=])"
+_SEP = r"""\\?["']?(?:\s*[:=]\s*|\s+)\\?["']?"""
+# (pattern, keeps its first group): a key-value shape keeps the key name and masks only the value.
+_TOKEN_SHAPES = tuple((re.compile(rx), keep) for rx, keep in (
+    # GitHub: "_", "." and "-" only when a digit or capital comes early (a long name is not a token); ends
+    # on a letter, digit or "_", so a full stop or dash after it stays.
+    (_NOT_AFTER_ALNUM + r"gh[pousr]_(?:(?=[a-z_.-]{0,36}[0-9A-Z])(?=[0-9A-Za-z_.-]{36})"
+     r"(?:[0-9A-Za-z_]++|[.-]++(?=[0-9A-Za-z_]))++|[0-9A-Za-z]{36,}+)", False),
+    (_NOT_AFTER_ALNUM + r"github_pat_[0-9A-Za-z_]{50,}+", False),
     # A signed token (header.payload.signature), with any prefix in its run of token characters.
-    "(?<!" + _URL64 + ")(?=" + _URL64 + "*?eyJ" + _URL64 + "{10})" + _URL64 + "++\\.eyJ" + _URL64 + "{10,}+\\." + _URL64 + "{10,}+",
-    _NOT_AFTER_ALNUM + r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![0-9A-Za-z])",
-    _NOT_AFTER_ALNUM + r"sk-ant-[A-Za-z0-9_-]{20,}+",
-    "(?<!" + _URL64 + ")(?=(?>" + _URL64 + "*?sk-)" + _URL64 + "{20,}?T3BlbkFJ" + _URL64 + "{20})" + _URL64 + "++",
-    _NOT_AFTER_ALNUM + r"xox[abposr]-[A-Za-z0-9-]{10,}+",
-    _NOT_AFTER_ALNUM + r"AIza[0-9A-Za-z_-]{35,}+",
-    _NOT_AFTER_ALNUM + r"npm_[A-Za-z0-9]{36,}+",
-    _NOT_AFTER_ALNUM + r"oy2[a-z0-9]{43}(?![A-Za-z0-9])",
+    ("(?<!" + _URL64 + ")(?=" + _URL64 + "*?eyJ" + _URL64 + "{10})" + _URL64 + "++\\.eyJ" + _URL64 + "{10,}+\\."
+     + _URL64 + "{10,}+", False),
+    (_NOT_AFTER_ALNUM + r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![0-9A-Za-z])", False),
+    (_NOT_AFTER_ALNUM + r"sk-ant-[A-Za-z0-9_-]{20,}+", False),
+    ("(?<!" + _URL64 + ")(?=(?>" + _URL64 + "*?sk-)" + _URL64 + "{20,}?T3BlbkFJ" + _URL64 + "{20})" + _URL64 + "++", False),
+    (_NOT_AFTER_ALNUM + r"xox[abposr]-[A-Za-z0-9-]{10,}+", False),
+    (_NOT_AFTER_ALNUM + r"AIza[0-9A-Za-z_-]{35,}+", False),
+    (_NOT_AFTER_ALNUM + r"npm_[A-Za-z0-9]{36,}+", False),
+    (_NOT_AFTER_ALNUM + r"oy2[a-z0-9]{43}(?![A-Za-z0-9])", False),
     # An Entra ID client secret (a digit, then Q~, then 31 to 34 characters): its whole run, so a name
     # joined by "_" before it or a full stop after it goes too.
-    "(?<!" + _AAD + ")(?=(?>" + _AAD + "*?[0-9]Q~)" + _AAD + "{31})" + _AAD + "++",
-    "(?<![A-Za-z0-9+/])" + _B64 + "{76}(?:\\+AS" + "t|AC" + "Db|AP" + "IM)" + _B64 + "{5}[AQgw]==(?![A-Za-z0-9+/=])",
-    "(?<![A-Za-z0-9+/])" + _B64 + "{33}\\+A(?:S" + "b|E" + "h|R" + "m)" + _B64 + "{5}[AEIMQUYcgkosw048]=(?![A-Za-z0-9+/=])",
-    "(?<!" + _URL64 + ")" + _URL64 + "{44}Az" + "Fu" + _URL64 + "{5}[AQgw]==(?![A-Za-z0-9_=-])",
+    ("(?<!" + _AAD + ")(?=(?>" + _AAD + "*?[0-9]Q~)" + _AAD + "{31})" + _AAD + "++", False),
+    # Microsoft's identifiable keys (88, 44, 52, annotated 84) and Azure Functions keys.
+    (_EDGE_L + _V + "{76}(?:" + _PLUS + "AS" + "t|AC" + "Db|AP" + "IM|" + _PLUS + "AB" + "a|" + _PLUS + "AM" + "C)"
+     + _V + "{5}[AQgw]==" + _EDGE_R, False),
+    (_EDGE_L + _V + "{33}(?:" + _PLUS + "AS" + "b|" + _PLUS + "AE" + "h|" + _PLUS + "AR" + "m|AI" + "oT|AZ" + "EG|Az" + "Ca)"
+     + _V + "{5}[AEIMQUYcgkosw048]=" + _EDGE_R, False),
+    (_EDGE_L + _V + "{42}(?:" + _PLUS + "AC" + "R|Az" + "Se)[A-D]" + _V + "{5}" + _EDGE_R, False),
+    (_NOT_AFTER_ALNUM + "[A-Za-z0-9]{52}" + "JQ" + "QJ9" + "[A-Za-z0-9]{27}(?![A-Za-z0-9])", False),
+    (_NOT_AFTER_ALNUM + _URL64 + "{44}Az" + "Fu" + _URL64 + "{5}[AQgw](?:==|%3[Dd]%3[Dd])", False),
+    # Azure key values after their key name: AccountKey= (40 or more); other names and forms, the real
+    # lengths; a SAS signature in a query string (30 or more), or at the start of a token or in JSON (43).
+    (r"(?i)(accountkey=)" + _V + r"{40,}+={0,2}", True),
+    (r"(?i)((?:account|storage)[_-]?key" + _SEP + ")" + _V + "{86}==", True),
+    (r"(?i)(access[_-]?key" + _SEP + ")(?:" + _V + "{86}==|" + _V + "{43}=)", True),
+    (r"(?i)((?:[?&]|&amp;|\\u0026)sig=)[A-Za-z0-9%+/]{30,}+={0,2}", True),
+    (r"""(?i)((?<![A-Za-z0-9_.-])sig=|["']sig["']\s*:\s*["'])(?:[A-Za-z0-9+/]|%2[BF]){43}(?:=|%3D)(?![A-Za-z0-9+/=%])""", True),
 ))
 
 
@@ -516,8 +536,8 @@ def redact(text: str) -> str:
     password, secret, key or token word; quoted values with letters and digits (or 20+ characters);
     long opaque tokens."""
     text = str(text or "")
-    for rx in _TOKEN_SHAPES:
-        text = rx.sub(REDACTED, text)
+    for rx, keep in _TOKEN_SHAPES:
+        text = rx.sub((lambda m: m.group(1) + REDACTED) if keep else REDACTED, text)
     text = _KEYWORD_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
     text = _QUOTED.sub(lambda m: f"{m.group(1)}{REDACTED}{m.group(1)}" if _secretish(m.group(2)) else m.group(0), text)
     return _LONG_TOKEN.sub(lambda m: REDACTED if _secretish(m.group(0), quoted=False) and not m.group(0).startswith("GHSA-")
