@@ -693,6 +693,7 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             if bp_owner:
                 rows.append(bypass_uses_row(runner, base, ctx.default_branch, bp_owner))
             rows.append(integrity_checks_row(cfg, ready, ready_why, live.get("ruleset")))
+            rows.append(beta_not_required_row(live.get("ruleset"), rv))
             rows.append(codeowners_floor_row(runner, base, ctx.default_branch, cfg, writers))
             rows += code_owner_rows(runner, base, ctx.default_branch, cfg, admin)
             if not cs_wanted:
@@ -1050,6 +1051,22 @@ def integrity_ready(runner, base: str, branch: str, cfg: dict) -> tuple[dict | N
                 out[check] = True
                 break
     return out, ""
+
+
+def beta_not_required_row(*rulesets) -> Row:
+    """ruleset.branch.beta_not_required (4.0.0-beta.7): no ruleset read here requires the beta run's check
+    ("Beta checks (beta)", any context holding it). The beta checks only warn; a required one would block
+    every pull request on a run that is skipped when there is no beta check."""
+    rid = "ruleset.branch.beta_not_required"
+    have = []
+    for rs in rulesets:
+        rules = {x.get("type"): (x.get("parameters") or {}) for x in (rs or {}).get("rules") or []}
+        have += [c.get("context") for c in rules.get("required_status_checks", {}).get("required_status_checks") or []]
+    beta = C.requires_beta(have)
+    if beta:
+        return Row(rid, FAIL, f"required: {', '.join(beta)}; the beta checks only warn and are never required "
+                              "(remove it from the ruleset; repo-baseline plan --apply writes the ruleset without it)")
+    return Row(rid, PASS, f"\"{C.BETA_CHECK}\" is not required")
 
 
 def integrity_checks_row(cfg: dict, ready: dict | None, why: str, live: dict | None) -> Row:

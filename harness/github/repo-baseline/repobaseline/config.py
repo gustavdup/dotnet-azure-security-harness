@@ -552,6 +552,15 @@ LOCK_CHECK = "Integrity files unchanged (base checked)"
 # "Pin not older than the base").
 PIN_CHECK = "Harness pin check / Pin not older than the base"
 PIN_CALL = "/.github/workflows/pin-check.yml@"       # the caller's call of the pin check (its readiness needle)
+# 4.0.0-beta.7 (the beta group): the beta run's job name. Its checks only warn, so it is never a required check:
+# the floor refuses it in baseline.toml and verify fails a ruleset that requires any context holding it
+# ("Beta checks / Beta checks (beta)" in a product repo).
+BETA_CHECK = "Beta checks (beta)"
+
+
+def requires_beta(contexts) -> list:
+    """The required check contexts that hold the beta run's name (any case)."""
+    return sorted({str(c) for c in contexts or [] if BETA_CHECK.lower() in str(c or "").lower()})
 
 
 # Open core (design-for-upstream rule 4): the add-on's workflows may carry the addon- prefix. A check is ready when
@@ -596,6 +605,10 @@ def floor_problems(cfg: dict) -> list[str]:
     if not isinstance(checks, list) or FLOOR_CHECK not in checks:
         errors.append(f"floor: branch_ruleset.required_status_checks must contain \"{FLOOR_CHECK}\" "
                       "(the gate; without it nothing blocks a merge)")
+    beta = requires_beta(checks if isinstance(checks, list) else [])
+    if beta:
+        errors.append(f"floor: branch_ruleset.required_status_checks must not contain {', '.join(map(repr, beta))}: "
+                      "the beta checks only warn and are never required (remove it)")
     iid = br["status_checks_integration_id"]
     if isinstance(iid, bool) or iid != GITHUB_ACTIONS_APP_ID:
         errors.append(f"floor: branch_ruleset.status_checks_integration_id must be {GITHUB_ACTIONS_APP_ID} "

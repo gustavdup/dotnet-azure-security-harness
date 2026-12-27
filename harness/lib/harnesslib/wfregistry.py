@@ -8,7 +8,9 @@ fragment folders in the harness folder:
                                   shape. Read by WF-01 (guards), the pin check and the add-on.
   config/companion-calls.d/*.yml  companion workflows a gate caller must call at the same release,
                                   with the jobs of the add-on's caller part (templates/caller/parts/).
-                                  Read by install-callers, WF-01 and the pin check.
+                                  Read by install-callers, WF-01 and the pin check. `optional: true`
+                                  (4.0.0-beta.7, the core's beta run): a caller may leave the part out;
+                                  when it holds any job of it, the same rules apply.
 
 No fragment: the core rules alone apply (the three verdict names and the pin check's name are the
 core's). A fragment that cannot be read, has an unknown key or repeats an id is a RegistryError, which
@@ -80,6 +82,7 @@ class Companion:
     call_job: str       # the caller job that calls it
     part: str           # the caller part, relative to the harness folder
     from_: str          # the first release whose caller must call it
+    optional: bool = False   # 4.0.0-beta.7: the caller may leave the whole part out (judged only when present)
 
 
 CORE_CANONICAL = (
@@ -164,8 +167,11 @@ def load_companions(home=None) -> tuple:
             raise RegistryError(f"{where}: only version: 1 and companions: are allowed")
         for cid, c in doc["companions"].items():
             keys = {"caller", "workflow", "call_job", "part", "from"}
-            if not isinstance(cid, str) or not _ID.match(cid) or not isinstance(c, dict) or set(c) != keys:
-                raise RegistryError(f"{where}: companion {cid!r} needs exactly {', '.join(sorted(keys))}")
+            if not isinstance(cid, str) or not _ID.match(cid) or not isinstance(c, dict) or set(c) - {"optional"} != keys:
+                raise RegistryError(f"{where}: companion {cid!r} needs exactly {', '.join(sorted(keys))} "
+                                    "(and optionally `optional: true`)")
+            if "optional" in c and not isinstance(c["optional"], bool):
+                raise RegistryError(f"{where}: companion {cid}: optional is true or false")
             if any(x.id == cid for x in out):
                 raise RegistryError(f"{where}: the companion {cid} is already registered")
             if not (_FILE.match(str(c["caller"])) and _FILE.match(str(c["workflow"]))):
@@ -175,7 +181,8 @@ def load_companions(home=None) -> tuple:
                 raise RegistryError(f"{where}: companion {cid}: part must be under templates/caller/parts/")
             if not _VERSION.match(str(c["from"]).strip().removeprefix("v")):
                 raise RegistryError(f"{where}: companion {cid}: from must be a harness version")
-            out.append(Companion(cid, str(c["caller"]), str(c["workflow"]), str(c["call_job"]), part, str(c["from"])))
+            out.append(Companion(cid, str(c["caller"]), str(c["workflow"]), str(c["call_job"]), part, str(c["from"]),
+                                 c.get("optional") is True))
     return tuple(out)
 
 
@@ -449,7 +456,8 @@ def companion_problems(caller_text: str, part_text: str, comp: Companion, source
     the call job's `uses` is the pin rule's), or the caller has workflow-level keys that change how
     the part's jobs run (caller_shape_problems). source and sha (the pin check: the judged gate pin):
     the companion must be called at exactly that repo and commit, whatever other gate call the caller
-    holds (review of #330, S1)."""
+    holds (review of #330, S1). An optional companion (4.0.0-beta.7) whose part the caller holds no job of
+    gives no finding."""
     doc = load(caller_text)
     try:
         pjobs = part_jobs(part_text)
@@ -459,6 +467,8 @@ def companion_problems(caller_text: str, part_text: str, comp: Companion, source
         return [("companion_not_called", "the gate caller is not readable YAML")]
     gid, owner_repo, gsha = gate_call(doc, comp.caller)
     jobs = doc.get("jobs") or {}
+    if comp.optional and not (set(pjobs) & set(jobs)):
+        return []       # an optional part the caller left out entirely (4.0.0-beta.7)
     out = [("companion_shape", m) for m in caller_shape_problems(caller_text)]
     job = jobs.get(comp.call_job)
     m = _SHA_REF.match(str((job or {}).get("uses") or "").strip()) if isinstance(job, dict) else None

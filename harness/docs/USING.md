@@ -112,6 +112,12 @@ verdict (base checked)** (**Branch integrity verdict (base checked)** into anoth
 fails with "not run: fix the gate first" when the gate did not pass
 ([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
 
+Then, on a ready pull request whose gate passed, the caller's `beta` job runs the **beta checks**
+(4.0.0-beta.7, [`beta.yml`](#betayml)): checks an agent built, which only warn until a person graduates
+them to the gate. Its check "Beta checks / Beta checks (beta)" is never required and never changes a
+verdict. It is skipped when there is no beta check to run, which is always the case in a product repo on
+the stable channel.
+
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
 any branch gets at least the secret check. The mode comes from GitHub's event payload (the author's
@@ -654,7 +660,9 @@ The pull request gate ("Security gate"). Triggers: `workflow_call` only; the pro
 `pull_request` (opened, synchronize, reopened, ready_for_review) and `push` to the default branch.
 Inputs: `settings-dir` (the settings folder, default `.harness`), `draft-quick-checks` (true in the
 caller template: drafts run the light gate), `selftest` (harness repo only: the harness's own tests and
-actionlint), `harness-image` (set by the release; never edit). Secrets: `TEAMS_WEBHOOK_URL`, and
+actionlint), `harness-image` (set by the release; never edit). Outputs: `verdict`, `draft-message`,
+`fixit-summary`, `fixit-notes` and (4.0.0-beta.7) `beta-count`, the number of beta checks the caller's
+`beta` job would run ([`beta.yml`](#betayml)). Secrets: `TEAMS_WEBHOOK_URL`, and
 `HARNESS_RELEASE_TOKEN` only for a private harness repo (below). Its caller
 job "Final verdict" is a required check, beside "Harness pin check / Pin not older than the base" and,
 with the Integrity add-on, "Integrity verdict (base checked)". Since 4.0.0 the caller grants `issues: read` (HX-BOTPR
@@ -702,6 +710,41 @@ by `repo-baseline plan --apply`. A rollback to a release before 4.0.0-beta.5 als
 this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:
 `pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
 check required there; leave the merge queue off (the harness rulesets do not use one).
+
+#### `beta.yml`
+
+The beta run (4.0.0-beta.7, the beta group). Triggers: `workflow_call` only. Input: `settings-dir`
+(default `.harness`, the same as the gate's). No secrets and no `id-token`: the job holds `contents: read`
+and `packages: read` only. The gate caller's job `beta` ("Beta checks") calls it at the same harness pin
+as `pr-gate.yml`, after the gate's `verdict` job passed, on a pull request that is not a draft, and only
+when the gate's policy job counted at least one beta check to run (the `pr-gate.yml` output
+`beta-count`; the job is skipped at 0). The `beta` job comes from the core caller part
+`harness/templates/caller/parts/beta.yml`, which `install-callers` adds to `pr-gate.yml`; the companion
+fragment `harness/config/companion-calls.d/beta.yml` marks it optional, so a caller may leave it out, and
+the pin check and WF-01 hold a caller that has it to the part and to the gate's pin. No job needs it.
+
+Which beta checks run: in the harness repo, the beta checks of the pull request's own tree; in a product
+repo, the beta checks of its pinned harness, and only when `.harness/updates.yml` says
+`harness_channel: beta`. A product repo on the stable channel counts 0, so a stable team sees an
+agent-built check only after a person graduated it. A beta check is one file,
+`harness/beta/checks.d/<id>.yml`, with `runner: module`, `semgrep` or `checkov`; its code or rules sit
+under `harness/beta/`: `lib/betachecks/<module>.py` (the id in lower case, with underscores for hyphens),
+`rules/semgrep/<ID>/` or `rules/checkov/<ID>/`. This release ships no beta check.
+
+How it runs (`python -m harnesslib.betarun run`): each check in its own container from a pinned image
+(module checks in the pinned Python image of `harness/images/egress-proxy`, Python's standard library only;
+the Semgrep and Checkov images for rules), with no network, no environment but `HOME`, every capability
+dropped, a read-only root, the checkout and the beta folder read only, and one empty output folder. Each
+check has 2 minutes and the run 7, inside the job's 10. A module check gets `--repo /repo --out
+/out/findings.json` and writes `{"findings": [{"file", "line", "message"}]}`. A check that crashes, times
+out or has no file is a notice. Findings are warning annotations; the job summary lists the new ones
+(in a file the pull request changed) and counts the rest; the artefact `beta-results` keeps them all
+for 30 days. The job always ends green, writes nothing the gate reads, and its check "Beta checks (beta)"
+is a reserved name: any other job named so fails WF-01. repo-baseline verify fails a ruleset that
+requires it (`ruleset.branch.beta_not_required`), and its floor refuses it in `baseline.toml`.
+
+Upgrading a product repo to 4.0.0-beta.7: in a person's own pull request run `install-callers --version
+X --apply`, which adds the `beta` job to `pr-gate.yml`. Change no ruleset.
 
 #### `addon-integrity.yml`
 
@@ -1493,7 +1536,8 @@ the callers are in place (a first install sets it by hand while copying the sett
 1.1): run
 `PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta` (or
 `stable`) from `harness/lib` of a harness clone; it writes the key and pins the callers in one change for
-a pull request ([Beta releases](#beta-releases-opt-in)). WF-02 and HX-VERSIONS fail a beta pin on the
+a pull request ([Beta releases](#beta-releases-opt-in)). Since 4.0.0-beta.7 the beta channel also runs
+the pinned harness's beta checks, which only warn ([`beta.yml`](#betayml)); the stable channel runs none. WF-02 and HX-VERSIONS fail a beta pin on the
 stable channel.
 
 #### `self-improve.yml`

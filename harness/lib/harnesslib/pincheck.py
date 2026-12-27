@@ -159,7 +159,8 @@ def companion_called(files: dict[str, str], source: str, harness_get, companions
     gate workflow on pull_request pins a release at or after the companion's `from` (release order), the
     same caller calls the companion workflow at exactly that owner/repo and sha, with the jobs of that
     release's caller part (YAML parse, comments ignored). Findings companion_not_called,
-    companion_pin_differs, companion_shape. No label excuses them, the rollback label included."""
+    companion_pin_differs, companion_shape. No label excuses them, the rollback label included. An optional
+    companion (4.0.0-beta.7, the beta run) is judged only when the caller holds a job of its part."""
     from . import versions, wfregistry
     if companions is None:
         try:

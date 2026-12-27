@@ -494,6 +494,11 @@ def test_no_core_module_imports_betachecks():
                 names = [a.value for a in n.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
             if any(x == "betachecks" or x.startswith("betachecks.") or ".betachecks" in x for x in names):
                 bad.append(f"{f.relative_to(LIB)}:{n.lineno}")
-        if "betachecks" in f.read_text(encoding="utf-8"):
+        # 4.0.0-beta.7, PR B: the beta runner names the package folder it runs in a container (MODULE_PACKAGE);
+        # it never imports it (the import checks above still cover it).
+        if "betachecks" in f.read_text(encoding="utf-8") and f.relative_to(LIB).as_posix() not in NAMES_BETACHECKS:
             bad.append(f"{f.relative_to(LIB)}: names betachecks")
     assert not bad, bad
+
+
+NAMES_BETACHECKS = {"betarun.py"}

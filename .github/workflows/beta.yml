@@ -1,0 +1,98 @@
+# beta (4.0.0-beta.7, the beta group): the agent-built checks that only warn. Called by the gate caller's
+# `beta` job (gate.yml here; a product repo's pr-gate.yml, at the same release sha as pr-gate.yml, from the
+# core caller part harness/templates/caller/parts/beta.yml) only on a ready pull request whose gate verdict
+# passed, and only when the gate's policy job counted at least one beta check to run (`beta-count`):
+# the harness repo runs the beta checks of the tree under test, a product repo those of its pinned harness
+# on the beta channel only (harness_channel: beta). This file is fixed: beta checks are data
+# (harness/beta/checks.d/<id>.yml), never workflow jobs.
+# It holds no secret and no id-token. Each check runs in its own container with no network, no token and
+# the tree read only (harnesslib.betarun). It always ends green, uploads `beta-results` and feeds no
+# verdict: "Beta checks (beta)" is never a required check (repo-baseline verify). harness/docs/USING.md.
+name: Beta checks
+run-name: "Beta checks (${{ github.event_name }})"
+
+on:
+  workflow_call:
+    inputs:
+      settings-dir:
+        description: The repo's harness settings folder (the same as the gate's).
+        type: string
+        required: false
+        default: .harness
+
+permissions: {}
+
+env:
+  # The harness image, pinned by digest by the release (harness/bin/pin-image.sh). Empty here: the
+  # harness repo runs the tree under test; a product repo calls a release, which pins this line.
+  HARNESS_IMAGE: '' # harness-image
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+jobs:
+  beta:
+    name: Beta checks (beta)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read           # the merge commit
+      packages: read           # pull the harness image and the scanner mirror when the packages are private
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness (pinned image, or this repo's harness/)
+        id: harness
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [[ ! "$HARNESS_SETTINGS" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$HARNESS_SETTINGS" == *..* ]]; then
+            echo "::notice title=Beta checks::settings-dir must be a plain folder path in the repo; no beta check ran"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::notice title=Beta checks::this harness commit has no pinned image (call a harness release); no beta check ran"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::notice title=Beta checks::no harness tree at $home; no beta check ran"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" --no-app
+      - name: Beta checks (warnings only, never a verdict)
+        if: steps.harness.outcome == 'success'
+        continue-on-error: true
+        # No token here: each check runs in a container with no network, no environment, the checkout and
+        # the beta folder read only (harnesslib.betarun docker_argv). Always exit 0.
+        run: python -m harnesslib.betarun run --repo "$GITHUB_WORKSPACE" --base-ref HEAD^1 --out "$RUNNER_TEMP/beta" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Keep the results
+        if: always() && steps.harness.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: beta-results
+          path: ${{ runner.temp }}/beta/beta-results.json
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Never a verdict
+        if: always()
+        run: echo "beta checks only warn; this job always ends green"

@@ -115,6 +115,9 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "si-outcome": (), "si-rollback": (), "si-ignore": (), "si-report": (), "si-health": (), "si-send": (),
     # 4.0.0-beta.4: the missed-secret detector's input runs the gate's Gitleaks command over the alerts' commits.
     "si-secret-alerts": ("gitleaks",),
+    # 4.0.0-beta.7 (the beta group): beta.yml's job runs each beta check in one of these (harnesslib.betarun
+    # IMAGES): Semgrep rules, Checkov checks, and module checks in the pinned Python image.
+    "beta": ("semgrep", "checkov", "egress-proxy"),
 }
 
 
