@@ -1065,10 +1065,11 @@ def _is_python(rel: str, text: str | None) -> bool:
 
 # Recheck of #325 (M2, S1): where a new-gate task may add a Python file. Anywhere else on a Python path a
 # new file can run by itself (a module named after one of the standard library shadows it, PYTHONPATH
-# comes first). The Checkov folder holds custom checks Checkov imports at start, so their shape is fixed.
-NEW_GATE_PY_HOMES = ("harness/lib/harnesslib/", "harness/github/pr-gate/pr-07-checkov/custom-checks/",
-                     "harness/beta/lib/betachecks/", "harness/beta/rules/checkov/")
-_CHECKOV_DIR = (NEW_GATE_PY_HOMES[1], NEW_GATE_PY_HOMES[3])
+# comes first). The core Checkov custom-checks folder is not a home: a new file there is a core check, refused by
+# core_addition_problems (4.0.0-beta.7); a new check starts in harness/beta/rules/checkov/, whose shape is fixed
+# because Checkov imports those files at start. An existing core check file keeps the same shape rule.
+NEW_GATE_PY_HOMES = ("harness/lib/harnesslib/", "harness/beta/lib/betachecks/", "harness/beta/rules/checkov/")
+_CHECKOV_DIR = ("harness/github/pr-gate/pr-07-checkov/custom-checks/", "harness/beta/rules/checkov/")
 _CHECKOV_IMPORTS = re.compile(r"^(?:__future__|typing|re|checkov\.(?:\w+\.)*base_\w*check|checkov\.common\.models\.enums)$")
 
 
@@ -1132,8 +1133,8 @@ def _checkov_shape_problems(rel: str, tree) -> list:
 
 
 def new_module_problems(rel: str, head_t: str | None) -> list:
-    """A new Python file of a new-gate task. It goes in harness/lib/harnesslib/ (a module) or the Checkov
-    custom-checks folder (a check of a fixed shape), as a .py file (recheck of #325, M2): Python runs some
+    """A new Python file of a new-gate task. It goes in harness/lib/harnesslib/ (a module), harness/beta/lib/
+    betachecks/ or harness/beta/rules/checkov/ (a check of a fixed shape), as a .py file (recheck of #325, M2): Python runs some
     files by itself from any folder on its path, and a module named after one of the standard library
     shadows it. A module may not reach into code it imports (review of #325): an attribute or item
     stored on an imported name, a mutating method called on one, a `global` of one, setattr/exec/
@@ -1144,7 +1145,7 @@ def new_module_problems(rel: str, head_t: str | None) -> list:
         return []
     p = agentpaths.norm(rel) or ""
     if not p.startswith(NEW_GATE_PY_HOMES) or not p.endswith(".py"):
-        return [f"{rel}: a new Python file goes only in harness/lib/harnesslib/, the Checkov custom-checks folder, "
+        return [f"{rel}: a new Python file goes only in harness/lib/harnesslib/, "
                 "harness/beta/lib/betachecks/ or harness/beta/rules/checkov/, as .py (Python runs some files by itself "
                 "from any folder on its path, and a module named after one of the standard library replaces it)"]
     try:
@@ -1338,7 +1339,13 @@ def core_addition_problems(changed, base_root, head_root) -> list:
         base_t, head_t = _read(base_root, rel), _read(head_root, rel)
         if head_t is None:
             continue
-        if p == weaken.REGISTRY_FILE:
+        before = len(out)
+        if p == RETIRED_REGISTRY:
+            # The D14 registry is retired: the file is a configuration error in every verdict, and what it used to
+            # grant (a warn window, a scan hold) is a person's (rules.d, checks.d, scan-holds.yml).
+            out.append(("check_weakened", f"{rel}: the retired agent-added.yml (4.0.0-beta.7); a warn window or a scan "
+                                          "hold is a person's change"))
+        elif p == weaken.REGISTRY_FILE:
             try:
                 base = weaken._checks(weaken.strict_load(base_t)) if base_t is not None else {}   # noqa: SLF001
                 head = weaken._checks(weaken.strict_load(head_t))   # noqa: SLF001
@@ -1354,6 +1361,12 @@ def core_addition_problems(changed, base_root, head_root) -> list:
             out += [("outside_category", f"{rel}: {b}") for b in bad]
             for r in sorted(set(head_ids) - set(graduate.checkov_check_ids(base_t)[0])):
                 out.append(("outside_category", f"{rel}: new custom check {r[:80]}: {NEW_CHECK_IS_BETA}"))
+            if base_t is not None and len(out) == before and _class_names(head_t) - _class_names(base_t):
+                out.append(("outside_category", f"{rel}: a new class in a custom Checkov check file: {NEW_CHECK_IS_BETA}"))
+        if base_t is None and len(out) == before and (_CORE_RULE_FOLDER.match(p) or p.startswith(CHECKOV_CUSTOM_NORM)):
+            # Whatever its content: an id that cannot be read (a positional id, a YAML or JSON policy, a second
+            # document) is still something the scanner may load.
+            out.append(("outside_category", f"{rel}: a new file in a core rules folder: {NEW_CHECK_IS_BETA}"))
         if p.rsplit("/", 1)[-1] in ("licences.yml", "licenses.yml") and weaken._added_lines(base_t, head_t):   # noqa: SLF001
             out.append(("outside_category", f"{rel}: an addition to a licence list has no warn window; a person's change"))
     return list(dict.fromkeys(out))
@@ -1361,6 +1374,15 @@ def core_addition_problems(changed, base_root, head_root) -> list:
 
 # The custom Checkov checks folder, as agentpaths.norm writes a path (lower case).
 CHECKOV_CUSTOM_NORM = "harness/github/pr-gate/pr-07-checkov/custom-checks/"
+_CORE_RULE_FOLDER = re.compile(r"^harness/github/pr-gate/[^/]+/rules/")
+RETIRED_REGISTRY = "harness/config/agent-added.yml"
+
+
+def _class_names(text: str | None) -> set:
+    try:
+        return {n.name for n in ast.walk(ast.parse(text or "")) if isinstance(n, ast.ClassDef)}
+    except (SyntaxError, ValueError):
+        return set()
 
 
 def _pytest_block(text: str) -> str:

@@ -582,6 +582,8 @@ def test_gather_reads_created_at():
 
 @pytest.mark.parametrize("name", ["botpr-agent-rule-no-window", "botpr-agent-gitleaks-rule", "botpr-agent-rule-with-window",
                                   "botpr-new-gate-adds-core-check", "botpr-agent-core-checkov-check",
+                                  "botpr-agent-core-checkov-positional-id", "botpr-agent-core-checkov-yaml-policy",
+                                  "botpr-agent-window-for-existing-rule",
                                   "botpr-person-pr-not-judged"])
 def test_d14_plants(tmp_path, name):
     want, kw = G.SCENARIOS[name]

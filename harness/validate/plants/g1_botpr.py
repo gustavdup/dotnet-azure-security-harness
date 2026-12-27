@@ -424,6 +424,26 @@ SCENARIOS = {
             'from checkov.arm.base_resource_check import BaseResourceCheck\n\n\nclass C(BaseResourceCheck):\n'
             '    def __init__(self) -> None:\n        super().__init__(name="n", id="HX_NEW_ONE", categories=(), '
             'supported_resources=("Microsoft.KeyVault/vaults",))\n\n\ncheck = C()\n'})),
+    # Review of #376 (S1): a new file in the core custom-checks folder is refused whatever its content (an id the
+    # reader cannot see is still a check Checkov loads).
+    "botpr-agent-core-checkov-positional-id": ("BLOCKED:outside_category", dict(base_files=HX_BASE, central=True, category="new-gate",
+                                                                                go_ahead=True, edits={
+        "harness/github/pr-gate/PR-07-checkov/custom-checks/new_check.py":
+            'from checkov.arm.base_resource_check import BaseResourceCheck\n\n\nclass C(BaseResourceCheck):\n'
+            '    def __init__(self) -> None:\n        super().__init__("n", "HX_NEW_ONE", (), ("Microsoft.KeyVault/vaults",))\n'
+            '\n\ncheck = C()\n'})),
+    "botpr-agent-core-checkov-yaml-policy": ("BLOCKED:outside_category", dict(base_files=HX_BASE, central=True, category="new-gate",
+                                                                              go_ahead=True, edits={
+        "harness/github/pr-gate/PR-07-checkov/custom-checks/new_policy.yaml":
+            "metadata:\n  id: HX_NEW_POLICY\n  name: n\ndefinition:\n  cond_type: attribute\n  resource_types: [x]\n"
+            "  attribute: a\n  operator: exists\n"})),
+    # Review of #376 (S2): the retired D14 registry, written by an agent, is refused as before (a window for an
+    # existing rule is a person's change, in harness/config/rules.d/).
+    "botpr-agent-window-for-existing-rule": ("BLOCKED:check_weakened", dict(base_files=HX_RULES, central=True, category="new-gate",
+                                                                            go_ahead=True, edits={
+        "harness/config/agent-added.yml": f"version: 1\nchecks: []\nrules:\n  - {{ check: PR-05, rule: harness-abp-old, "
+                                          f"added: {_TODAY.isoformat()}, backlog_blocks_from: "
+                                          f"{(_TODAY + timedelta(days=56)).isoformat()} }}\nscans: []\n"})),
     # Review of #325 (FR12-1, FR12-2): tests switched off with no skip word, and new-gate changing existing code.
     "botpr-missing-test-global-alias": ("BLOCKED:check_weakened", dict(base_files=DEP_BASE, category="missing-test", edits={
         "tests/App.Tests/TokenTests.cs": "/* usings */ global using FactAttribute = System.ObsoleteAttribute;\n"

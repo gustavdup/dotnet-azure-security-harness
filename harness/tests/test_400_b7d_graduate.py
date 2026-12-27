@@ -260,3 +260,80 @@ def test_a_persons_none_and_a_late_graduation_have_no_window(home):
     assert "warn_until" not in pl.writes[home / "config" / "checks.d" / "B-MADE-UP.yml"].split("\n", 2)[2]
     late = G.plan(home, "B-MADE-UP", today=ADDED + timedelta(days=60))
     assert late.warn_until is None
+
+
+# ---------------------------------------------------------------- review of #376 (S3, S4, N1 to N3)
+
+
+def _tree(home):
+    return sorted(p.relative_to(home).as_posix() for p in home.rglob("*"))
+
+
+def test_a_file_in_place_of_a_target_folder_is_refused_and_nothing_moves(home):
+    beta(home, "B-MADE-UP", "module")
+    (home / "tests").mkdir()
+    (home / "tests" / "fixtures").write_text("a file, not a folder\n")
+    before = _tree(home)
+    refused(home, "B-MADE-UP", "is a link or a file")
+    assert _tree(home) == before
+
+
+def test_a_failed_move_is_undone(home, monkeypatch):
+    beta(home, "B-MADE-UP", "module")
+    pl = G.plan(home, "B-MADE-UP", today=TODAY)
+    before = _tree(home)
+    real, calls = shutil.move, []
+
+    def flaky(s, t):
+        calls.append(t)
+        if len(calls) == 3:
+            raise PermissionError("made up")
+        return real(s, t)
+    monkeypatch.setattr(G.shutil, "move", flaky)
+    with pytest.raises(G.GraduateError, match="every move was undone"):
+        G.apply(home, pl)
+    monkeypatch.setattr(G.shutil, "move", real)
+    after = _tree(home)
+    assert set(before) <= set(after)          # every beta file is back; only empty target folders may be left
+    assert all((home / p).is_dir() for p in set(after) - set(before))
+    assert (home / "beta" / "checks.d" / "B-MADE-UP.yml").is_file()
+
+
+@pytest.mark.parametrize("name", ["Bad\x1b[2K.cs", "Bad`x`.cs", "@someone.cs", "Bad\t.cs", "Bad‮.cs"])
+def test_a_name_that_is_not_plain_is_refused(home, name):
+    beta(home, "B-MADE-UP", "module")
+    (home / "beta" / "plants" / "B-MADE-UP" / "attack" / name).write_text("x\n")
+    before = _tree(home)
+    refused(home, "B-MADE-UP", "not plain")
+    assert _tree(home) == before
+
+
+@pytest.mark.parametrize("text", [
+    # a decoy id beside the real one passed by name
+    CK_CHECK.replace("class C", 'id = "HX_DECOY"\nREAL = "CKV_AZURE_1"\n\n\nclass C').replace('id="{rid}"', "id=REAL"),
+    # the id as a positional argument
+    CK_CHECK.replace('super().__init__(name="n", id="{rid}", ', 'super().__init__("n", "CKV_AZURE_1", '),
+    # the id through **
+    CK_CHECK.replace('super().__init__(name="n", id="{rid}", ', 'super().__init__(**{{"id": "CKV_AZURE_1"}}, name="n", '),
+    # single quotes: the PR-07 canary would not read it
+    CK_CHECK.replace('id="{rid}"', "id='{rid}'"),
+])
+def test_a_checkov_id_is_read_as_checkov_registers_it(home, text):
+    beta(home, "B-CK", "checkov", rules={"MadeUp.py": text.format(rid="HX_MADE_UP_VAULT")})
+    with pytest.raises(G.GraduateError):
+        G.plan(home, "B-CK", today=TODAY)
+
+
+def test_a_checkov_graduation_says_to_extend_the_canary(home):
+    beta(home, "B-CK", "checkov", rules={"MadeUp.py": CK_CHECK.format(rid="HX_MADE_UP_VAULT")})
+    pl = G.plan(home, "B-CK", today=TODAY)
+    assert any("canary" in n and "HX_MADE_UP_VAULT" in n for n in pl.notes)
+
+
+def test_an_id_that_is_a_path_a_future_added_and_a_stdlib_name_are_refused(home):
+    (home / "config" / "checks.d").mkdir(exist_ok=True)
+    refused(home, "../checks", "is not a check id")
+    beta(home, "B-LATER", "module", added=TODAY + timedelta(days=5))
+    refused(home, "B-LATER", "in the future")
+    beta(home, "json", "module")
+    refused(home, "json", "standard library")

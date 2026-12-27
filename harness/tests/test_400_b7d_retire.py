@@ -360,3 +360,42 @@ def test_a_licence_addition_is_refused_and_beta_paths_are_left_alone(tmp_path):
 def test_the_extension_points_no_longer_name_the_registry_or_the_retired_file():
     assert "harness/config/checks.yml" not in botpr.EXTENSION_POINTS
     assert "harness/config/agent-added.yml" not in botpr.EXTENSION_POINTS
+
+
+def test_a_harness_hold_names_a_job_whose_category_is_the_language_it_analyses():
+    """What SEC7-2 and SEC9-4 guarded, for the hold that is left: the held category is one job and one language,
+    and that job analyses exactly what its matrix says, so no other scan's alerts can carry the category."""
+    import re
+    for h in scanholds.load_central(HARNESS / "config").holds:
+        m = re.fullmatch(r"(\.github/workflows/[^:]+):([^/]+)/language:(.+)", h.category)
+        if h.where != "harness" or not m:
+            continue
+        job = yaml.safe_load((HARNESS.parent / m.group(1)).read_text(encoding="utf-8"))["jobs"][m.group(2)]
+        matrix = job["strategy"]["matrix"]
+        assert set(matrix) == {"language"} and m.group(3) in matrix["language"], h.category
+        inits = [s for s in job["steps"] if str(s.get("uses", "")).lower().startswith("github/codeql-action/init@")]
+        assert len(inits) == 1 and inits[0]["with"]["languages"] == "${{ matrix.language }}", h.category
+        assert not any("category" in (s.get("with") or {}) for s in job["steps"]), h.category
+
+
+def test_an_agent_may_not_give_an_added_scan_a_category():
+    """The other half: an agent's added analyze step takes no input at all, and no upload step is listed."""
+    from harnesslib import agentworkflows
+    cfg = agentworkflows.load_actions()
+    entries = {e["uses"]: e for e in cfg["actions"]} if isinstance(cfg.get("actions"), list) else cfg["actions"]
+    assert not any("upload-sarif" in u for u in entries)
+    assert not entries["github/codeql-action/analyze"]["inputs"]
+
+
+def test_a_locked_rule_is_never_windowed_whatever_the_windows_say(tmp_path):
+    """SEC7-1 at run time (its test went with the D14 file): a locked community rule's finding blocks even when a
+    window names it."""
+    import json
+    locked = scanners.LockedRules(rules={"community-made-up-sqli": date(2000, 1, 1)}, classes={})
+    report = tmp_path / "s.json"
+    report.write_text(json.dumps({"results": [{"check_id": "community.lang.made.up.community-made-up-sqli",
+                                               "path": "src/a.cs", "start": {"line": 3}, "extra": {"lines": "x"}}],
+                                  "errors": [], "paths": {"scanned": ["src/a.cs"]}}))
+    outs = scanners.parse_semgrep(report, False, set(), set(), locked=locked, today=date(2027, 1, 4),
+                                  windows={("PR-02-HX", "community-made-up-sqli"): date(2027, 2, 22)})
+    assert outs["PR-02-HX"].reason == "new_findings" and not outs["PR-02-HX"].window_findings

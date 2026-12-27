@@ -533,9 +533,9 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 | Reason | What it means | What a person does |
 | --- | --- | --- |
 | `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code, the Gitleaks configuration (secret detection rules: a person's change only, 4.0.0-beta.4) | A person makes that change in their own pull request, or closes the agent's |
-| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.7) a new `harness/config/checks.yml` entry, Semgrep rule id or custom Checkov check outside `harness/beta/`, or an addition to a licence list (a new check or rule is a beta check, and a person graduates it with `python -m harnesslib.graduate`); or (4.0.0-beta.7) an agent change to an existing file under `harness/beta/`, a file outside the beta layout, a beta check file that is not `stage: beta` and `mode: full` or sets `warn_until`, or a new `checks.yml` entry with `stage`, `warn_until`, `mode: light`, a malformed id or a beta check's id | Close it, or narrow the task; a person may add the entry or set another date, and a person graduates a beta check |
+| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.7) a new `harness/config/checks.yml` entry, Semgrep rule id or custom Checkov check outside `harness/beta/` (any new file in a core rules folder or the Checkov custom-checks folder, and a new class in an existing custom check file), or an addition to a licence list (a new check or rule is a beta check, and a person graduates it with `python -m harnesslib.graduate`); or (4.0.0-beta.7) an agent change to an existing file under `harness/beta/`, a file outside the beta layout, or a beta check file that is not `stage: beta` and `mode: full` or sets `warn_until` | Close it, or narrow the task; a person graduates a beta check |
 | `no_go_ahead` | The task needs a person's go-ahead on its issue | Give the go-ahead (below) if the change is wanted |
-| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `stage_lowered: a core check moved to beta, `warn_until_extended`: a check's `warn_until` added, moved later or its `added` moved later, `full_to_light` or `light_removed`: a check's gate mode changed, `ruleset_floor_lowered`: a `baseline.toml` ruleset floor lowered, `codeowners_weaker`: a CODEOWNERS line or owner removed, or a line with no owner added, ...) | Close it; the agent may not do that |
+| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `stage_lowered`: a core check moved to beta, `warn_until_extended`: a check's `warn_until` added, moved later or its `added` moved later, `full_to_light` or `light_removed`: a check's gate mode changed, `ruleset_floor_lowered`: a `baseline.toml` ruleset floor lowered, `codeowners_weaker`: a CODEOWNERS line or owner removed, or a line with no owner added, the retired `harness/config/agent-added.yml` written again, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
 Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
@@ -2192,6 +2192,26 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    tests". They are upstream Gitleaks test values, not keys, and the next nightly EST-07 lists them in
    one notice. Before the repo runs beta.6 they fail EST-07 open or closed; a repo that cannot wait
    closes them and adds one `secret-scanning:<n>` suppression per alert.
+
+**Upgrading from 4.0.0-beta.6 to 4.0.0-beta.7**, for a product repo on the beta channel and for a
+harness copy:
+
+1. Bump the pin with `install-callers --version 4.0.0-beta.7 --apply`, as above.
+2. A product repo with self-improvement in use: run `python -m harnesslib agents-md --write` and merge
+   it. The locked list changed (`agentadded.py` is gone, `harness/config/rules.d/**` is new);
+   HX-SELFIMPROVE reports `agent_instructions_stale` until then.
+3. A harness copy: delete `harness/config/agent-added.yml` if it is still there (the 4.0.0-beta.4
+   registry is retired with no read-only release, and a copy that has it gets a configuration error in
+   every verdict). Move each entry a person added: a check's date to `warn_until` in its
+   `harness/config/checks.d/<ID>.yml`, a rule's date to a `harness/config/rules.d/<ID>.yml` file, a
+   scan's hold to a `harness/config/scan-holds.yml` entry.
+4. Dashboards or queries that read the result reason `agent_rule_window` now read `rule_window`.
+5. An agent's new check or rule is now a beta check under `harness/beta/` that never blocks until a
+   person graduates it, and a code scanning job an agent adds gets no hold (its alerts count for EST-07
+   from its first run). Steps 7 and 8 of the 4.0.0-beta.4 upgrade (an agent-added check is block-new
+   until its date; the nightly names agent-added dates) no longer apply.
+6. Open self-improvement tasks whose plan writes an `agent-added.yml` entry name a retired file:
+   re-plan them (`/replan`) before the next go-ahead.
 
 ### Beta releases (opt in)
 

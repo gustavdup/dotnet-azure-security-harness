@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -58,6 +59,9 @@ TESTS_DIR = "tests"
 FIXTURES_DIR = "tests/fixtures/graduated"
 # The core paths a beta check's files can join, relative to the harness folder (rule ids are read from these).
 CORE_RULE_ROOTS = ("github",)
+
+
+PLAIN_NAME = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.+-]*$")
 
 
 class GraduateError(Exception):
@@ -120,6 +124,33 @@ def checkov_check_ids(text: str | None) -> tuple[list, list]:
                 if v is not None and ((isinstance(t, ast.Name) and t.id == "id") or
                                       (isinstance(t, ast.Attribute) and t.attr == "id")):
                     ids.append(v)
+    return ids, problems
+
+
+def checkov_registered_ids(text: str | None) -> tuple[list, list]:
+    """(ids, problems) as Checkov registers them: each class's __init__ makes one super().__init__(...) call whose
+    `id=` keyword is a plain string, with no positional argument and no ** (so the id cannot come from elsewhere),
+    and the file holds no other string `id`. The canary's reader (scanners.custom_check_ids) must see the same ids."""
+    ids_any, problems = checkov_check_ids(text)
+    if text is None or problems:
+        return [], problems
+    tree, ids = ast.parse(text), []
+    for cls in [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]:
+        calls = [c for f in cls.body if isinstance(f, ast.FunctionDef) and f.name == "__init__" for c in ast.walk(f)
+                 if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "__init__"]
+        kw = {k.arg: k.value for c in calls for k in c.keywords}
+        v = kw.get("id")
+        if len(calls) != 1 or calls[0].args or None in kw or not (isinstance(v, ast.Constant) and isinstance(v.value, str)):
+            problems.append(f"class {cls.name}: its id must be the keyword id=\"HX_<NAME>\" of the one super().__init__(...) "
+                            "call of its __init__ (no positional argument, no **, no name)")
+        else:
+            ids.append(v.value)
+    stray = sorted(set(ids_any) - set(ids))
+    if stray:
+        problems.append(f"a string `id` that is not a check's own id ({', '.join(stray)[:80]})")
+    seen = re.findall(r'\bid\s*=\s*"(HX_[A-Z0-9_]+)"', text)
+    if not problems and sorted(seen) != sorted(ids):
+        problems.append("the id must be written id=\"HX_<NAME>\" with double quotes (the PR-07 canary reads it that way)")
     return ids, problems
 
 
@@ -204,6 +235,10 @@ def _files(folder: Path, what: str) -> list:
     for d, dirs, files in os.walk(folder):
         for n in list(dirs) + files:
             p = Path(d) / n
+            if not PLAIN_NAME.match(n):
+                raise GraduateError(f"{what}: a file or folder name that is not plain ({n!r}; letters, digits, dot, "
+                                    "underscore, plus and hyphen only, as the list for the pull request body shows "
+                                    "it); rename it")
             if p.is_symlink():
                 raise GraduateError(f"{what}: {p.relative_to(folder)} is a link; graduation moves plain files only")
         out += [Path(d) / f for f in files]
@@ -240,6 +275,11 @@ def _no_target(p: Path, what: str) -> None:
     if p.exists() or p.is_symlink():
         raise GraduateError(f"{what}: {p} exists already; graduation never overwrites a file (rename the beta file, "
                             "or give the check another id)")
+    for a in p.parents:
+        if a.is_symlink() or (a.exists() and not a.is_dir()):
+            raise GraduateError(f"{what}: {a} is a link or a file, so {p.name} cannot be written under it")
+        if a.is_dir():
+            break       # the first folder that exists: everything above it exists too
 
 
 def plan(home: Path, check_id: str, *, root: str = "harness", warn_until=None, workflow: str = "pr-gate",
@@ -252,6 +292,8 @@ def plan(home: Path, check_id: str, *, root: str = "harness", warn_until=None, w
                             "overlay work, and graduation in a copy then moves files within team/")
     if root != "harness":
         raise GraduateError(f"--root must be harness or team, not {root!r}")
+    if not P.FRAGMENT_ID.match(str(check_id)) or len(str(check_id)) > P.FRAGMENT_ID_MAX:
+        raise GraduateError(f"{check_id!r} is not a check id (letters and digits in parts joined by single hyphens)")
     beta = home / "beta"
     cfg = home / "config"
     frag = beta / P.BETA_FRAGMENTS / f"{check_id}.yml"
@@ -274,6 +316,9 @@ def plan(home: Path, check_id: str, *, root: str = "harness", warn_until=None, w
     if workflow not in reg.workflows:
         raise GraduateError(f"--workflow must be a workflow section of checks.yml ({', '.join(sorted(reg.workflows))}), "
                             f"not {workflow!r}")
+    if c.added > today + timedelta(days=1):
+        raise GraduateError(f"{check_id}: added {c.added} is in the future; the core registry refuses that. Correct the "
+                            "beta fragment first")
     pl = Plan(check_id, c.runner, warn_until=_warn_until(warn_until, c.added, today))
     pl.removes.append(frag)
 
@@ -346,6 +391,10 @@ def _plan_module(home: Path, beta: Path, c, pl: Plan, workflow: str, core_frag: 
     if not src.is_file() or src.is_symlink():
         raise GraduateError(f"{c.id}: its module harness/beta/lib/{MODULE_PACKAGE}/{mod}.py is missing")
     lib = home / "lib" / "harnesslib"
+    import keyword
+    if mod in sys.stdlib_module_names or keyword.iskeyword(mod) or mod.startswith("test_") or mod in ("conftest", "yaml"):
+        raise GraduateError(f"{c.id}: {mod}.py is a name Python or pytest reads as something else (a standard library "
+                            "module, a keyword, a test file); give the check another id")
     if (lib / mod).exists() or (lib / f"{mod}.py").exists():
         raise GraduateError(f"{c.id}: harnesslib already has a module named {mod}; give the check another id")
     _no_target(core_frag, "core fragment")
@@ -383,8 +432,8 @@ def _plan_rules(home: Path, beta: Path, c, pl: Plan, window: Path) -> None:
             if not f.name.endswith(".py"):
                 problems.append(f"{rel}: not a custom Checkov check (.py)")
                 continue
-            found, bad = checkov_check_ids(text)
-            if not found:
+            found, bad = checkov_registered_ids(text)
+            if not found and not bad:
                 bad.append("no check id read (a string `id` of one check class)")
         problems += [f"{rel}: {b}" for b in bad]
         for r in found:
@@ -414,6 +463,9 @@ def _plan_rules(home: Path, beta: Path, c, pl: Plan, window: Path) -> None:
         _no_target(t, "rule file")
         pl.moves.append((f, t))
     _no_target(window, "rule window")
+    if c.runner == "checkov":
+        pl.notes.append(f"extend the PR-07 canary (harness/{CHECKOV_DIR.rsplit('/', 1)[0]}/canary/) so that {', '.join(ids)} "
+                        "fails on it: every custom check must fail on the canary, or PR-07 stops with a configuration error")
     doc = {"id": c.id, "check": owner, "added": c.added, "issue": c.issue}
     if pl.warn_until is not None:
         doc["warn_until"] = pl.warn_until
@@ -429,12 +481,22 @@ def apply(home: Path, pl: Plan) -> None:
     """Make the moves and writes of a plan, then remove the beta fragment and the check's empty beta folders."""
     if pl.done:
         return
-    for s, t in pl.moves:
-        Path(t).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(s), str(t))
-    for t, text in pl.writes.items():
-        Path(t).parent.mkdir(parents=True, exist_ok=True)
-        Path(t).write_text(text, encoding="utf-8")
+    moved, written = [], []
+    try:
+        for t in [t for _s, t in pl.moves] + list(pl.writes):
+            Path(t).parent.mkdir(parents=True, exist_ok=True)
+        for s, t in pl.moves:
+            shutil.move(str(s), str(t))
+            moved.append((s, t))
+        for t, text in pl.writes.items():
+            written.append(t)
+            Path(t).write_text(text, encoding="utf-8")
+    except OSError as exc:
+        for t in written:
+            Path(t).unlink(missing_ok=True)
+        for s, t in reversed(moved):
+            shutil.move(str(t), str(s))
+        raise GraduateError(f"could not write ({type(exc).__name__}: {exc}); every move was undone") from None
     for p in pl.removes:
         Path(p).unlink()
     beta = Path(home) / "beta"

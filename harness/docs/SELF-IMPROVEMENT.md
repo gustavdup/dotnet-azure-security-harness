@@ -237,7 +237,7 @@ Risk is fixed in code; settings cannot change it.
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only, judged on the parsed YAML; a scope key the base leaves at its default is compared with that default); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | a beta check: new files under `harness/beta/` only (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, its module, rules, plants and tests; [An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)); tests and docs. | any change to an existing harness file or to an existing beta file (code: not even an added line or function; an existing entry: not even a new key), `harness/config/checks.d/`, a check's stage, warn window or light mode, a new Python file outside `harness/beta/lib/betachecks/`, `harness/beta/rules/checkov/`, `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, a new `harness/config/checks.yml` entry or core rule, `harness/config/rules.d/`, secret detection (Gitleaks) rules, licence lists |
+| `new-gate` | high | the harness repo, then a harness release | a beta check: new files under `harness/beta/` only (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, its module, rules, plants and tests; [An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)); tests and docs. | any change to an existing harness file or to an existing beta file (code: not even an added line or function; an existing entry: not even a new key), `harness/config/checks.d/`, a check's stage, warn window or light mode, a new Python file outside `harness/beta/lib/betachecks/`, `harness/beta/rules/checkov/` and `harness/lib/harnesslib/`, any new file in a core rules folder or the Checkov custom-checks folder, a new class in an existing custom check file, existing checks' behaviour, the lock sets, a new `harness/config/checks.yml` entry or core rule, `harness/config/rules.d/`, secret detection (Gitleaks) rules, licence lists |
 | `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a check or rule it adds is a beta check under `harness/beta/` (new files only); a code scanning job it adds gets no hold | the agent-locked paths, an existing beta file, a new core check or rule, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
@@ -775,14 +775,15 @@ quarantined test only.
   discovered by a scan of the changed test files, read as the compiler reads them, so a test commented
   out, or its class made non-public, abstract, static or generic, is one fewer), a `new-gate` change to
   an existing harness file other than a new entry in an extension point (a key added to an existing
-  checks.yml entry, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/` and the
-  Checkov custom-checks folder, a new module that stores into, or calls a mutating method on, a name
+  checks.yml entry, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`,
+  `harness/beta/lib/betachecks/` and `harness/beta/rules/checkov/`, a new module that stores into, or calls a mutating method on, a name
   it imports or reaches `setattr` and the like, a Checkov check file of another shape, a core check moved to beta (`stage_lowered`), a
   `warn_until` added, moved later or its `added` moved later (`warn_until_extended`), a check's gate
   mode changed (`full_to_light`, `light_removed`), a `baseline.toml` ruleset floor lowered
   (`ruleset_floor_lowered`), or a CODEOWNERS line or owner removed, or a line with no owner added
   (`codeowners_weaker`)) or `no_task`. A new check entry, Semgrep rule id or custom Checkov check added
-  outside `harness/beta/`, or a licence list addition, is `outside_category` (a person graduates a beta
+  outside `harness/beta/` (any new file in a core rules folder or the Checkov custom-checks folder,
+  whatever its content, and a new class in an existing custom check file), or a licence list addition, is `outside_category` (a person graduates a beta
   check: [Graduation](#graduation)); so is a beta
   check file an agent may not write ([An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)).
   **In the harness repo it runs from the base commit's code** (a worktree of the base), before any
@@ -921,8 +922,9 @@ files by itself: the site module imports `sitecustomize` and `usercustomize` and
 from every folder on its path (PYTHONPATH included), a package runs its `__init__.py`, a compiled or
 native module is imported in place of the source, a module named after one of the standard library
 replaces it, and pytest runs `conftest.py`. An agent never adds or changes those files (any category),
-and a new-gate Python file goes only in `harness/lib/harnesslib/` or the Checkov custom-checks folder.
-Checkov imports every file in that folder, so a check file has a fixed shape (imports of the check
+and a new-gate Python file goes only in `harness/lib/harnesslib/`, `harness/beta/lib/betachecks/` or
+`harness/beta/rules/checkov/` (the core Checkov custom-checks folder takes no new file from an agent).
+Checkov imports every file in a checks folder, so a check file has a fixed shape (imports of the check
 base classes and enums, one class whose `__init__` is one `super().__init__(...)` of plain values, and
 `check = X()`). The backstop is the run (PR-06, HX-SELFTEST), the AI review and
 the person who reviews and merges the pull request, who reads every new module.
@@ -1088,8 +1090,12 @@ python -m harnesslib.graduate <ID> [--warn-until YYYY-MM-DD|none] [--workflow pr
 The command refuses, and changes nothing, when the check has no attack plant or no control plant, when
 a rule id has the wrong shape (Semgrep `harness-<name>`, no dot; Checkov `HX_<NAME>`: the prefixes keep
 them apart from registry packs and built-in `CKV_` checks), is written twice, or is already used by a
-core rule, a locked rule or another graduated check, when a target file exists, when a module check's
-name is already a harnesslib module, or when a date is past the caps. Otherwise it moves the check's
+core rule, a locked rule or another graduated check, when a Checkov check's id is not the plain
+`id="HX_<NAME>"` keyword of its one `super().__init__(...)` call (so the id checked is the id Checkov
+registers), when a file or folder name is not plain (letters, digits, dot, underscore, plus and hyphen),
+when a target file or a parent of it exists as a file or a link, when a module check's name is already a
+harnesslib module or a name Python or pytest reads as something else, when `added` is in the future, or
+when a date is past the caps. If a move fails part way, every move is undone. Otherwise it moves the check's
 files into core in one step and prints every file that now runs or is read in the trusted path, for
 the pull request body:
 
@@ -1097,15 +1103,17 @@ the pull request body:
 |---|---|---|
 | `module` | `harness/lib/harnesslib/<id>.py`; the check to `harness/config/checks.d/<ID>.yml` with `stage: core`, `mode: full` and `planned: true` (a person wires its job, then removes `planned`; until then no verdict expects it) | `warn_until` in the fragment: a `rollout.yml` that does not list the check warns until the date, then blocks; a `rollout.yml` line and the lock table win |
 | `semgrep` | each rule file into the owning check's rules folder (`harness-abp-*` rules to PR-05, other `harness-*` rules to PR-02-HX; one beta check joins one check) | `harness/config/rules.d/<ID>.yml`: before the date a finding of the rule in code the pull request does not change is a window finding (`WINDOW_FINDINGS`, the report says "(new rule, blocks from <date>)"); a FAIL with only these warns, even in a locked check; new findings block at once |
-| `checkov` | each check file into `PR-07-checkov/custom-checks/` | as for `semgrep`, under PR-07 (Checkov uses the pull request's changed files) |
+| `checkov` | each check file into `PR-07-checkov/custom-checks/`; a person then extends the PR-07 canary so the new check fails on it (the command prints this step; until then PR-07 stops with a configuration error) | as for `semgrep`, under PR-07 (Checkov uses the pull request's changed files) |
 
 Plants move to `harness/validate/plants/graduated/<ID>/` and tests to `harness/tests/`. The default date
 is the check's `added` + 56 days when that day is still ahead, else none; a person may pass another date
 (at most 90 days after `added` and 90 days ahead of today) or `none`. Run twice, the command says the
 check is already graduated. `--root team` is refused until a team copy's overlay (`team/beta/`) is built.
 
-The graduation pull request is a person's: the core paths it writes are integrity locked, so it needs
-the `harness-integrity-change` label and a person's review. The windows are read from the harness's own
+The graduation pull request is a person's: the plants it moves under `harness/validate/plants/` and a
+rule window under `harness/config/rules.d/` are integrity locked (the core fragment, the module, the rule
+files and the tests are not, but they travel in the same pull request), so it needs the
+`harness-integrity-change` label and a person's review. The windows are read from the harness's own
 config only, never from a product repo's settings folder, so a date is the same in every repo. A file
 in `harness/config/rules.d/` that does not load is a configuration error (the verdict blocks); the
 pull request gate's "Blocks soon" list counts a graduated rule's existing findings on every run.

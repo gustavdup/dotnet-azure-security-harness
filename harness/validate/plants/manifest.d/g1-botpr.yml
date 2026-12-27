@@ -46,6 +46,9 @@ suites:
       - botpr-agent-gitleaks-rule
       - botpr-agent-rule-with-window
       - botpr-agent-core-checkov-check
+      - botpr-agent-core-checkov-positional-id
+      - botpr-agent-core-checkov-yaml-policy
+      - botpr-agent-window-for-existing-rule
       - botpr-missing-test-global-alias
       - botpr-test-commented-out
       - botpr-test-class-made-abstract

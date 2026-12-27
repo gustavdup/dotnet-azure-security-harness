@@ -11,6 +11,8 @@
 # harness's own config only, never from a product repo's settings folder.
 # where: every (default) or harness. A `where: harness` entry holds alerts in the harness repo only, and its
 # category may be one harness workflow job's default category (.github/workflows/<file>.yml:<job>/language:<id>).
+# That job's matrix has the single key `language`, its one init step reads `languages: ${{ matrix.language }}` and
+# no step sets `category`, so no other scan's alerts can carry the held category (a test checks the shipped files).
 version: 1
 holds:
   - category: harness-codeql/javascript-typescript
