@@ -271,8 +271,8 @@ check = NewCheck()
 
 
 def test_a_clean_beta_check_passes_with_no_agent_added_entry(tmp_path):
-    head = dict(G.BETA_CHECK, **{"harness/beta/rules/checkov/new_check.py": CHECKOV,
-                                 "harness/beta/plants/b-newcheck.yml": "cases: []\n",
+    head = dict(G.BETA_CHECK, **{"harness/beta/checks.d/B-NEWCKV.yml": G.beta_fragment("B-NEWCKV", runner="checkov"),
+                                 "harness/beta/rules/checkov/B-NEWCKV/new_check.py": CHECKOV,
                                  "harness/docs/BETA-NOTES.md": "notes\n"})
     v = judge(tmp_path, {CHECKS: BASE_CHECKS}, dict(head, **{CHECKS: BASE_CHECKS}))
     assert v.ok, v
@@ -299,6 +299,12 @@ def test_a_beta_fragment_an_agent_may_not_write(tmp_path, over, why):
     ("harness/beta/run.py", "X = 1\n", "not a beta check file"),
     ("harness/beta/lib/other/x.py", "X = 1\n", "not a beta check file"),
     ("harness/beta/rules/semgrep/x.json", "{}", "not a beta check file"),
+    ("harness/beta/rules/semgrep/x.yml", "rules: []\n", "not a beta check file"),          # flat: no check folder
+    ("harness/beta/rules/semgrep/B-X/x.yml", "rules: []\n", "belongs to a beta check this change adds"),
+    ("harness/beta/lib/betachecks/b_x.py", "X = 1\n", "the module of a module check this change adds"),
+    ("harness/beta/lib/betachecks/sub/b_x.py", "X = 1\n", "not a beta check file"),
+    ("harness/beta/tests/B-X/test_x.py", "def test_x():\n    pass\n", "belongs to a beta check this change adds"),
+    ("harness/Beta/checks.d/B-NEWCHECK.yml", G.beta_fragment(), "in lower case"),
     ("harness/beta/checks.d/B-NEWCHECK.yml", "- id: B-NEWCHECK\n", "one mapping"),
 ])
 def test_a_beta_path_or_name_an_agent_may_not_add(tmp_path, rel, body, why):
@@ -307,9 +313,11 @@ def test_a_beta_path_or_name_an_agent_may_not_add(tmp_path, rel, body, why):
 
 
 def test_a_beta_module_keeps_the_new_module_rules(tmp_path):
-    v = judge(tmp_path, {}, {"harness/beta/lib/betachecks/x.py": "import re\nre.compile = None\n"})
+    frag = {G.BETA_FRAG: G.beta_fragment()}
+    v = judge(tmp_path, {}, dict(frag, **{"harness/beta/lib/betachecks/b_newcheck.py": "import re\nre.compile = None\n"}))
     assert not v.ok and v.reason == "check_weakened", v
-    v = judge(tmp_path / "2", {}, {"harness/beta/rules/checkov/x.py": "import os\nos.system('x')\n"})
+    ckv = {"harness/beta/checks.d/B-C.yml": G.beta_fragment("B-C", runner="checkov")}
+    v = judge(tmp_path / "2", {}, dict(ckv, **{"harness/beta/rules/checkov/B-C/x.py": "import os\nos.system('x')\n"}))
     assert not v.ok and "Checkov" in text(v), v
     v = judge(tmp_path / "3", {}, {"harness/beta/lib/betachecks/__init__.py": ""})
     assert not v.ok and v.reason == "protected_path", v
@@ -321,6 +329,22 @@ def test_an_agent_never_changes_or_removes_a_beta_file(tmp_path, category, kw):
     for i, head in enumerate(({G.BETA_FRAG: G.beta_fragment(name="Other")}, {G.BETA_FRAG: None})):
         v = judge(tmp_path / str(i), base, head, category=category, **kw)
         assert not v.ok and "existing beta file" in text(v), (category, v)
+
+
+@pytest.mark.parametrize("rel,runner", [("harness/beta/rules/semgrep/B-NEWCHECK/r.yml", "module"),
+                                        ("harness/beta/lib/betachecks/b_newcheck.py", "semgrep")])
+def test_a_file_matches_its_checks_runner(tmp_path, rel, runner):
+    v = judge(tmp_path, {}, {G.BETA_FRAG: G.beta_fragment(runner=runner), rel: "rules: []\n" if rel.endswith(".yml") else "X = 1\n"})
+    assert not v.ok and v.reason == "outside_category", v
+
+
+def test_no_new_file_for_an_existing_beta_check(tmp_path):
+    """Review of #374: the beta run gives a check only its own files, so a file for an existing check is refused."""
+    base = {G.BETA_FRAG: G.beta_fragment()}
+    for i, rel in enumerate(("harness/beta/lib/betachecks/b_newcheck.py", "harness/beta/rules/semgrep/B-NEWCHECK/x.yml",
+                             "harness/beta/plants/B-NEWCHECK/x.yml", "harness/beta/tests/B-NEWCHECK/test_x.py")):
+        v = judge(tmp_path / str(i), base, dict(base, **{rel: "X = 1\n"}))
+        assert not v.ok and "this change adds" in text(v), (rel, v)
 
 
 def test_harness_fix_adding_a_bad_beta_fragment_is_refused_too(tmp_path):

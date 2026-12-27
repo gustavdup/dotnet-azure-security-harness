@@ -1045,15 +1045,20 @@ beta group retires the older route, HX-BOTPR still also accepts a check or rule 
 | Path | What it holds |
 |---|---|
 | `harness/beta/checks.d/<ID>.yml` | One check, named after its id: `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day it is written), `issue`, `runner` (`module`, `semgrep` or `checkov`) |
-| `harness/beta/lib/betachecks/<name>.py` | A module check (`python -m betachecks.<name>`), with the same rules as any new module an agent writes |
-| `harness/beta/rules/semgrep/`, `harness/beta/rules/checkov/` | Semgrep rules, and Checkov checks of the fixed shape |
-| `harness/beta/plants/`, `harness/beta/tests/` | Its plants and tests |
+| `harness/beta/lib/betachecks/<id>.py` | A module check: one file, the id in lower case with `-` as `_`, for a check with `runner: module`, with the same rules as any new module an agent writes |
+| `harness/beta/rules/semgrep/<ID>/`, `harness/beta/rules/checkov/<ID>/` | Semgrep rules, and Checkov checks of the fixed shape, for a check with that `runner` |
+| `harness/beta/plants/<ID>/`, `harness/beta/tests/<ID>/` | Its plants and tests |
+
+Every file but the check file sits under its check's id and is added in the same change as the check
+file. The beta run gives each check only its own files, so a new file can never change what an
+existing beta check reports.
 
 The prompts give these rules, and the push guard and HX-BOTPR (any category, from the base commit's
 code) refuse an agent change that:
 
-- changes or removes a file that is already under `harness/beta/`, or adds one outside the layout
-  above (`outside_category`): a person changes, removes or graduates a beta check;
+- changes or removes a file that is already under `harness/beta/`, adds one outside the layout
+  above, or adds a file for a check the same change does not add (`outside_category`): a person
+  changes, removes or graduates a beta check;
 - writes a check file whose `stage` is not `beta`, whose `mode` is not `full`, that sets `warn_until`
   or any gate key (`job`, `requires`, `events`, `optional`, `page_on_fail`, `planned`, `turn_on`), whose
   `added` is ahead of tomorrow, or whose id does not have the shape of a check id or is not its file

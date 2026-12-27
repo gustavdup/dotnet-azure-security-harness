@@ -30,10 +30,13 @@ attempt, fix that failure first.
     with `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day you write the file,
     YYYY-MM-DD, read with `date -u +%F`), `issue` (the task's issue number) and `runner` (`module`, `semgrep` or `checkov`);
     never `warn_until`, `job`, `requires`, `events`, `optional`, `page_on_fail`, `planned` or `turn_on`;
-  - its code in harness/beta/lib/betachecks/<name>.py (run as `python -m betachecks.<name>`; no
-    __init__.py), a Semgrep rule in harness/beta/rules/semgrep/ (rule id `harness-<name>`, lower case,
-    no dot), or a Checkov check in harness/beta/rules/checkov/ (id `HX_<NAME>`, one check class);
-  - its plants in harness/beta/plants/ and its tests in harness/beta/tests/.
+  - its code, in the check's own place only (each beta check runs with its own files): a module check
+    is one file harness/beta/lib/betachecks/<id>.py (the id in lower case, `-` as `_`; standard
+    library only; no __init__.py); Semgrep rules go in harness/beta/rules/semgrep/<ID>/ (rule id
+    `harness-<name>`, lower case, no dot) and a Checkov check in harness/beta/rules/checkov/<ID>/ (id
+    `HX_<NAME>`, one check class), for a check with that `runner`;
+  - its plants in harness/beta/plants/<ID>/ and its tests in harness/beta/tests/<ID>/;
+  - all of it in the same change as the check file: never a file for a check that is there already.
   Never add a check to harness/config/checks.yml or harness/config/checks.d/ or a rule to an existing
   check's rules folder, and never set a check's stage, warn window or light mode: a person does that
   when graduating a check. A code scanning job or language you add (a workflow change, as above) is

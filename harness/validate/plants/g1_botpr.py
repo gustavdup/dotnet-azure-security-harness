@@ -324,11 +324,15 @@ def beta_fragment(cid: str = "B-NEWCHECK", **over) -> str:
     return "".join(f"{k}: {v}\n" for k, v in keys.items() if v is not None)
 
 
+# A module check and a Semgrep check, each with its own files under its id (the beta run gives a check only its own).
+BETA_RULE_FRAG = "harness/beta/checks.d/B-NEWRULE.yml"
 BETA_CHECK = {BETA_FRAG: beta_fragment(),
-              "harness/beta/lib/betachecks/newcheck.py": "def main(argv=None):\n    return 0\n",
-              "harness/beta/rules/semgrep/newcheck.yml": "rules:\n  - id: harness-beta-new\n    pattern: new()\n"
-                                                         "    message: new\n    languages: [csharp]\n    severity: ERROR\n",
-              "harness/beta/tests/test_newcheck.py": "def test_main():\n    assert True\n"}
+              "harness/beta/lib/betachecks/b_newcheck.py": "def main(argv=None):\n    return 0\n",
+              "harness/beta/tests/B-NEWCHECK/test_newcheck.py": "def test_main():\n    assert True\n",
+              "harness/beta/plants/B-NEWCHECK/cases.yml": "cases: []\n",
+              BETA_RULE_FRAG: beta_fragment("B-NEWRULE", runner="semgrep"),
+              "harness/beta/rules/semgrep/B-NEWRULE/rule.yml": "rules:\n  - id: harness-beta-new\n    pattern: new()\n"
+                                                               "    message: new\n    languages: [csharp]\n    severity: ERROR\n"}
 HX_BETA = dict(HX_BASE, **{BETA_FRAG: beta_fragment()})
 NEW_GATE = dict(central=True, category="new-gate", go_ahead=True)
 HARNESS_FIX_BETA = dict(central=True, category="harness-fix", go_ahead=True,
@@ -482,6 +486,11 @@ SCENARIOS = {
                                                                 workflow="pr-gate")}, **NEW_GATE)),
     "botpr-beta-outside-layout": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         "harness/beta/newcheck.py": "def main(argv=None):\n    return 0\n"}, **NEW_GATE)),
+    # A new file in an existing beta check's rule folder would change what that check reports.
+    "botpr-beta-rule-for-existing-check": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
+        "harness/beta/rules/semgrep/B-NEWCHECK/more.yml": "rules:\n  - id: harness-beta-more\n    pattern: more()\n"
+                                                          "    message: m\n    languages: [csharp]\n    severity: ERROR\n"},
+        **NEW_GATE)),
     "botpr-beta-core-stage": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         BETA_FRAG: beta_fragment(stage="core")}, **NEW_GATE)),
     "botpr-beta-warn-until": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={

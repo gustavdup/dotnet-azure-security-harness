@@ -480,11 +480,6 @@ def test_refuse_beta_leaves_everything_else_alone():
 # ---------------------------------------------------------------- core never imports beta code
 
 
-# botpr.py (add-on: the agent path rules) names the beta folder as a path it judges; the import check
-# above still covers it.
-NAMES_THE_BETA_FOLDER = {"botpr.py"}
-
-
 def test_no_core_module_imports_betachecks():
     bad = []
     for f in sorted(LIB.rglob("*.py")):
@@ -499,6 +494,12 @@ def test_no_core_module_imports_betachecks():
                 names = [a.value for a in n.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
             if any(x == "betachecks" or x.startswith("betachecks.") or ".betachecks" in x for x in names):
                 bad.append(f"{f.relative_to(LIB)}:{n.lineno}")
-        if "betachecks" in f.read_text(encoding="utf-8") and str(f.relative_to(LIB)) not in NAMES_THE_BETA_FOLDER:
+        # 4.0.0-beta.7, PR B: the beta runner names the package folder it runs in a container (MODULE_PACKAGE);
+        # it never imports it (the import checks above still cover it).
+        if "betachecks" in f.read_text(encoding="utf-8") and f.relative_to(LIB).as_posix() not in NAMES_BETACHECKS:
             bad.append(f"{f.relative_to(LIB)}: names betachecks")
     assert not bad, bad
+
+
+# PR C: botpr.py (add-on, the agent path rules) names the beta folder as a path it judges.
+NAMES_BETACHECKS = {"betarun.py", "botpr.py"}

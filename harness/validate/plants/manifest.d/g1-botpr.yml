@@ -59,6 +59,7 @@ suites:
       - botpr-beta-check-ok
       - botpr-agent-core-fragment
       - botpr-beta-outside-layout
+      - botpr-beta-rule-for-existing-check
       - botpr-beta-core-stage
       - botpr-beta-warn-until
       - botpr-beta-light-mode
