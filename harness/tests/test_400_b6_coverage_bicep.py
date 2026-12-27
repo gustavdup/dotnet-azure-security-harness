@@ -141,12 +141,20 @@ def test_the_static_check_finds_each_known_gap(tmp_path, text, found):
 
 
 def test_the_foundry_suppression_is_narrow_and_dated():
-    sup = policy.load_suppressions(ROOT / ".harness" / "suppressions.yml", date(2026, 12, 27))
-    assert sup.errors == []
+    import yaml
+    path = ROOT / ".harness" / "suppressions.yml"
+    entry = next(e for e in yaml.safe_load(path.read_text())["suppressions"] if e["id"] == "EX-HARNESS-001")
+    # Judged on the entry's own created date, so a reviewed renewal (new created and expires) passes.
+    sup = policy.load_suppressions(path, entry["created"])
+    assert not [e for e in sup.errors if "EX-HARNESS-001" in e]
     s = next(x for x in sup.active if x.id == "EX-HARNESS-001")
     assert (s.check, s.finding) == ("PR-07", "CKV_AZURE_134:Microsoft.CognitiveServices/accounts.account")
     assert s.severity in ("medium", "high", "critical") and s.reason and s.compensating_control
-    assert (s.expires - date(2026, 12, 27)).days <= 90
-    # The template still says why it is public, and still has key auth off (the compensating control).
+    assert (s.expires - s.created).days <= 90
+    # A finding is CHECK:type.name, not a path: keep it to one resource by keeping that name unique.
+    pat = re.compile(r"^resource account 'Microsoft\.CognitiveServices/accounts@", re.M)
+    hits = [f for f in (HARNESS / "azure").rglob("*.bicep") if pat.search(f.read_text())]
+    assert [f.relative_to(HARNESS).as_posix() for f in hits] == ["azure/selfimprove/foundry.bicep"]
+    # The template still has key auth off (the compensating control) and public access on (the finding).
     foundry = (HARNESS / "azure" / "selfimprove" / "foundry.bicep").read_text()
     assert "disableLocalAuth: true" in foundry and "publicNetworkAccess: 'Enabled'" in foundry

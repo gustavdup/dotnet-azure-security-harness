@@ -9,6 +9,7 @@ Every external call goes through an injected function, so the logic is unit test
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -622,6 +623,60 @@ def _enum(v) -> str:
     return _REASON.sub("", str(v or "").lower())[:40] or "no reason given"
 
 
+# 4.0.0-beta.6: Gitleaks v8.30.1's default config lists 16 Google API key look-alikes in its gcp-api-key
+# allowlist (upstream test values, no key of anyone's). 4.0.0-beta.5 shipped them as literals in the vendored
+# defaults and install-hooks.sh copied them into each product repo's .githooks/gitleaks.toml, where GitHub
+# secret scanning opened an alert for each. The alerts stay in git history, so closing them is the only way
+# out; this lets such a closing pass without 16 suppressions. It applies only when all of these hold: the
+# alert is resolved as false positive or used in tests, its type is google_api_key, GitHub's first location
+# is one of the two paths the harness wrote, and the value's sha256 is one of the 16 below (the values are
+# not stored). One notice names them on every run in the look-back window.
+HARNESS_SHIPPED_KEY_PATHS = (".githooks/gitleaks.toml", "harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml")
+HARNESS_SHIPPED_KEY_RESOLUTIONS = ("false_positive", "used_in_tests")
+HARNESS_SHIPPED_KEY_SHA256 = frozenset({
+    "f56e323494a6ffc2064e7a955908957d84f0755e5f975dabd64328d0359a8f7c",
+    "2037abcaffb2b77785da716cf7ccff4ff4d00c4ea930db0167b7d71f50af7eb4",
+    "3f370c9dd8225c63b5c77de1f785edc9712958f18bb612d5fa2e0ae33aeca682",
+    "e4a5542bb7fd7b67e943c71ad29c34b5972c9840597e7eda53e666f44d5da0b9",
+    "a19f89ab3555eac10c40741f6df79ecf0935998f15569f8db9d67bce0181fff6",
+    "0b476bdf9acf2123d547b5ae76f1e59884d8ec9553ee0c47e9f31fd4768f3f3c",
+    "eb540d2b6ee2a0a47c5779bc8a0141784c6b753840d4c6f4e2428a6e86e9e0b1",
+    "37f8f09bdf12c2f2eae4ead7273a62ddb0c23459cbf902892f282b57f7ed6619",
+    "8731261cb72d86267a32a532ebd3df429e2144e5e4ced7e13568bc9e6c8fb1b1",
+    "49f777db995e8260da7ca9ffdf0c08d66f0453e97ec967018baf2cdfe3b582d0",
+    "27a9a42931dff7eb2f8434e20a9bce976ea364e7bee49187f19d5cfeca9c7045",
+    "dc0fcf046c61640cbd1e8b999ada3262d722c2ca4bf42dceac999020ffdbb614",
+    "4c98242dcadc8b29005c6b4aad526552d5ea1842149154c0694adeec75847583",
+    "ea9bb1082cf95663f5faca23b8b15ef2aa0fce0a5c6df9c32dcb85b2e0a4513d",
+    "3a8b61d0f636b007840c0d40ba12bcf48465dc054cdc1a68704a33521d84b665",
+    "a6c814bc555ae62c7bd8b58ec07bf559c7ed3a009976a1e0acc9cef0d4473b41",
+})
+HARNESS_SHIPPED_NOTE = "harness-shipped test key:"
+
+
+def harness_shipped_key(a: dict) -> str | None:
+    """The path of a resolved secret scanning alert on one of the upstream Gitleaks test values a harness
+    release wrote there (see HARNESS_SHIPPED_KEY_SHA256), else None. Never returns or logs the value."""
+    loc = a.get("first_location_detected")
+    path = loc.get("path") if isinstance(loc, dict) else None
+    secret = a.get("secret")
+    if (a.get("state") != "resolved" or a.get("resolution") not in HARNESS_SHIPPED_KEY_RESOLUTIONS
+            or a.get("secret_type") != "google_api_key" or path not in HARNESS_SHIPPED_KEY_PATHS
+            or not isinstance(secret, str)
+            or hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest() not in HARNESS_SHIPPED_KEY_SHA256):
+        return None
+    return path
+
+
+def harness_shipped_note(excused: list[tuple]) -> str:
+    """One notice for the excused alerts: [(number, path, resolution, who)]."""
+    nums = ", ".join(f"#{n}" for n, *_ in excused[:20]) + (f" (+{len(excused) - 20} more)" if len(excused) > 20 else "")
+    paths = ", ".join(sorted({p for _, p, _, _ in excused}))
+    how = ", ".join(sorted({f"{r} by {w}" for _, _, r, w in excused}))
+    return (f"{HARNESS_SHIPPED_NOTE} secret scanning {nums} (google_api_key on {paths}; closed as {how}) not counted: "
+            "upstream Gitleaks test values that harness 4.0.0-beta.5 wrote there, not secrets")
+
+
 def recent_closed(gh_get, gh_pages, path: str, states: tuple, at_keys: tuple, cutoff: datetime) -> tuple[int, list | None]:
     """(status, alerts in one of states closed at or after cutoff). path asks for sort=updated,
     newest first; paging stops at the first page that holds nothing updated since cutoff. Each item
@@ -772,6 +827,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     unless a live suppression covers it: the GHSA id for Dependabot, code-scanning:<number> or
     secret-scanning:<number> for the others. Dependabot low and code scanning below high are not
     counted, as for open alerts. Who closed it and the reason code are named, never the comment.
+    A resolved alert on an upstream Gitleaks test value a harness release wrote (harness_shipped_key,
+    4.0.0-beta.6) is not counted; a notice names it.
     suppressed: the active suppressions' findings, or suppression_claims() (finding -> severity, id):
     then an entry whose severity is lower than the alert's own (a KEV alert counts as critical) is
     not applied and the detail names it (3.3.1, F-NEW-4).
@@ -930,14 +987,21 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             if gone is None:
                 infra.append(f"resolved secret scanning alerts: HTTP {code}")
             else:
+                excused: list[tuple] = []
                 for a in gone:
                     # Revoked is the fix the harness asks for (rotate the secret); every other resolution
                     # (false positive, used in tests, won't fix, pattern edited) needs a suppression.
                     if a.get("resolution") == "revoked" or covers(suppressed, f"secret-scanning:{a.get('number')}", None):
                         continue
+                    shipped = harness_shipped_key(a)
+                    if shipped:
+                        excused.append((a.get("number"), shipped, _enum(a.get("resolution")), _login(a.get("resolved_by"))))
+                        continue
                     kind = re.sub(r"[^A-Za-z0-9 _.-]", "", str(a.get("secret_type") or "?"))[:60]
                     closed_problem("secret scanning", a.get("number"), kind, _closed_at(a, ("resolved_at",)),
                                    _login(a.get("resolved_by")), _enum(a.get("resolution")))
+                if excused:
+                    notes.append(harness_shipped_note(excused))
     if summary:
         summary["closed_without_suppression"] = len(closed)
         summary["closed_lookback_days"] = lookback
@@ -956,7 +1020,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     tail = "; ".join(notes)
     # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
     held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "new code scanning language:",
-                                                       "held until "))]
+                                                       "held until ", HARNESS_SHIPPED_NOTE))]
     if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):
