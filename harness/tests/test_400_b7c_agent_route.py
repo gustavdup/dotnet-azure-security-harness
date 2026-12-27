@@ -113,7 +113,20 @@ def test_rule_covers_stays_false_for_fragments():
     # Review of #371: INT-SETTINGS says "needs a person" for a changed file no rule reads. A new core fragment
     # is not a weakening, so a rule that read it would let an agent's core check pass there.
     assert not W.rule_covers(CORE) and not W.rule_covers(BETA)
+    for name in ("checks.yml", "updates.yml", "app.yml", "rollout.yml"):   # review of #373, S1: not by base name
+        assert not W.rule_covers(f"harness/config/checks.d/{name}") and not W.rule_covers(f"harness/beta/checks.d/{name}")
     assert W.rule_covers(CHECKS)
+
+
+def test_int_settings_needs_a_person_for_any_core_fragment(tmp_path):
+    from harnesslib.integrity import settings
+    for name in ("checks.yml", "updates.yml", "app.yml", "PR-77.yml"):
+        rel = f"harness/config/checks.d/{name}"
+        b, h = tmp_path / name / "b", tmp_path / name / "h"
+        write(b, {CHECKS: BASE_CHECKS})
+        write(h, {CHECKS: BASE_CHECKS, rel: f"id: {name[:-4]}\nname: x\nowner: a\nworkflow: pr-gate\njob: x\n"})
+        rows = [r for r in settings.evaluate(b, h, [rel], "agent", True) if rel in r["id"]]
+        assert rows and rows[0]["status"] == "FAIL" and "needs a person" in rows[0]["detail"], (name, rows)
 
 
 # ---------------------------------------------------------------- weaken: each rule and its twin
@@ -346,6 +359,33 @@ def test_an_agent_never_graduates_a_beta_check(tmp_path):
     assert B.agent_entry_problems(CHECKS, BASE_CHECKS, head, []) == []
 
 
+def test_the_beta_id_refusal_reads_the_head_checkout(tmp_path):
+    """Review of #373, S2: HX-BOTPR's base root holds only the changed files; the head checkout is read too."""
+    base = {CHECKS: BASE_CHECKS, G.REGISTRY: None}
+    head = {CHECKS: BASE_CHECKS + "      - { id: B-ONE, owner: a, job: build }\n", G.REGISTRY: G.registry(checks=["B-ONE"])}
+    b, h = tmp_path / "base", tmp_path / "head"
+    write(b, base)
+    write(h, dict(head, **{BETA: G.beta_fragment("B-ONE")}))     # the beta file is unchanged: only in the checkout
+    d = dict(repo="acme/app", pr_number=2, author_login="acme-harness[bot]", author_type="Bot", head_ref="harness-si/1-x",
+             commit_authors=["acme-harness[bot]"], changed_files=sorted(head), task_issue=1, category="new-gate",
+             go_ahead=True, started_by_policy=False)
+    v = B.judge(B.PrFacts(**d), b, h, True)
+    assert not v.ok and "a beta check of that id exists" in text(v), v
+
+
+def test_added_is_not_before_the_pull_request(tmp_path):
+    """Review of #373, S4: a beta check's age counts from `added`, so it is never before the day before the pull
+    request was opened (HX-BOTPR); the push guard has no creation date and checks only the upper bound."""
+    created = TODAY - timedelta(days=3)
+    old = G.beta_fragment(added=str(created - timedelta(days=2)))
+    probs = B.beta_path_problems(G.BETA_FRAG, None, old, created=created)
+    assert any("before this pull request was opened" in d for _, d in probs), probs
+    assert B.beta_path_problems(G.BETA_FRAG, None, G.beta_fragment(added=str(created - timedelta(days=1))), created=created) == []
+    assert B.beta_path_problems(G.BETA_FRAG, None, old) == []
+    v = judge(tmp_path, {}, {G.BETA_FRAG: old}, created_at=f"{created.isoformat()}T10:00:00Z")
+    assert not v.ok and "before this pull request was opened" in text(v), v
+
+
 def test_the_d14_route_still_works(tmp_path):
     """PR D retires agent-added.yml; until then an agent's checks.yml entry still needs its window."""
     base = {CHECKS: BASE_CHECKS}
@@ -373,6 +413,24 @@ def test_the_prompts_send_new_checks_to_the_beta_folder():
     for r in policy.BETA_RUNNERS:
         assert f"`{r}`" in code, r
     assert "harness/config/checks.d/" in code and "a person does that when graduating a check" in code
+
+
+def test_the_standing_texts_send_new_checks_to_the_beta_folder():
+    """Review of #373, B2: the agent instructions template and the task issue's acceptance lines name harness/beta/,
+    and name agent-added.yml only for a code scanning job."""
+    from harnesslib.selfimprove import issues
+    tpl = (HARNESS / "templates" / "agents" / "self-improve-agent.md").read_text()
+    texts = {"template": tpl, "new-gate": issues.ACCEPTANCE_BY_CATEGORY["new-gate"],
+             "harness-fix": issues.ACCEPTANCE_BY_CATEGORY["harness-fix"]}
+    for name, t in texts.items():
+        flat = " ".join(t.split())
+        assert name == "harness-fix" or "harness/beta/" in flat, name
+        for sentence in re.split(r"(?<=[.;])\s", flat):
+            if "agent-added.yml" in sentence:
+                assert "code scanning job" in sentence, (name, sentence)
+    assert "harness/beta/" in issues.ACCEPTANCE_BY_CATEGORY["harness-fix"]
+    for f in ("AGENTS.md", "CLAUDE.md"):
+        assert "a new check or rule is a beta check" in " ".join((HARNESS.parent / f).read_text().split()), f
 
 
 def test_the_roles_carry_no_window_dates():

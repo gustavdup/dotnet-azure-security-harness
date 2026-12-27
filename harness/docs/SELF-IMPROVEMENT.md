@@ -237,8 +237,8 @@ Risk is fixed in code; settings cannot change it.
 | `dependency-fix` | low | the repo with the Dependabot pull request | app and test code, package manifests and lock files; in the harness repo the dependency files only (`requirements*.txt`, `package.json` and lock files, project files, `Directory.Packages.props`) | `.github/**`, `.harness/**`, harness config; tests deleted or skipped; in the harness repo its own code, scripts and scanner settings (that is `harness-fix`) |
 | `missing-test` | low | the product repo | new test source files and test project files in test projects; on a later attempt also the files the task's own earlier attempts added (new against the default branch commit the task started from, as HX-BOTPR judges the pull request) | anything outside test projects; existing tests; a file a person's or any other commit put on or changed on the task branch; a test runner's or build tool's settings file (`pytest.ini`, `Directory.Build.*`, `*.runsettings`, `jest.config.*` and the like) |
 | `repo-config` | high | the product repo | `.github/dependabot.yml`, `.harness/updates.yml`, `.harness/app.yml` (additions only, judged on the parsed YAML; a scope key the base leaves at its default is compared with that default); in the harness repo also `harness/config/updates.yml` | workflows, rollout, suppressions, baselines, accepted access |
-| `new-gate` | high | the harness repo, then a harness release | new files under `harness/` (a new module, run as `python -m harnesslib.<module>`; a person wires it into a workflow), the fixture app, tests, plants, docs; new entries in the extension points, data files with a fixed shape (`harness/config/checks.yml`, `harness/config/job-images.yml`, `harness/config/agent-added.yml`, `harness/config/tool-capabilities.yml`, `harness/config/fix-hints.yml`, rule files; an existing entry stays exactly as it is, judged on the parsed data, and a new entry has a new id); each check, rule or scan it adds with its new `harness/config/agent-added.yml` entry (block-new for 56 days, D14) | any change to an existing harness file other than a new extension point entry (code: not even an added line or function; an existing entry: not even a new key), a new Python file outside `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
-| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a rule or scan it adds needs its new `agent-added.yml` entry (D14) | the agent-locked paths, an existing `agent-added.yml` entry, secret detection rules |
+| `new-gate` | high | the harness repo, then a harness release | a beta check: new files under `harness/beta/` only (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, its module, rules, plants and tests; [An agent's new check is a beta check](#an-agents-new-check-is-a-beta-check)); tests and docs. Until part D of the beta group, HX-BOTPR still accepts a new `harness/config/checks.yml` entry or rule with its own `harness/config/agent-added.yml` entry (block-new for 56 days, D14), but the prompts and instructions no longer ask for it | any change to an existing harness file or to an existing beta file (code: not even an added line or function; an existing entry: not even a new key), `harness/config/checks.d/`, a check's stage, warn window or light mode, a new Python file outside `harness/beta/lib/betachecks/`, `harness/beta/rules/checkov/`, `harness/lib/harnesslib/` and the Checkov custom-checks folder, existing checks' behaviour, the lock sets, an existing `agent-added.yml` entry, secret detection (Gitleaks) rules, licence lists |
+| `harness-fix` | high | the harness repo | the files a person (or the detector) names on the `May change:` line of the issue's "Category and risk" section; a path the AI plan names never counts; a check or rule it adds is a beta check under `harness/beta/` (new files only); a code scanning job it adds needs its new `agent-added.yml` `scans` entry (D14) | the agent-locked paths, an existing beta file, an existing `agent-added.yml` entry, secret detection rules |
 
 A failing Dependabot update is fixed in the agent's own pull request, never on Dependabot's branch:
 the harness creates `harness-si/dep-<n>` at Dependabot's head commit and the agent adds the fix
@@ -1037,8 +1037,10 @@ base commit, so a pull request never brings its own.
 
 Since 4.0.0-beta.7 (the beta group). A check or rule a self-improvement task builds is a **beta check**:
 it runs only in the "Beta checks (beta)" run, always warns, never feeds a verdict, and a person
-graduates it to core when it has earned it (agents never do). The agent adds new files under
-`harness/beta/` only, in this layout:
+graduates it to core when it has earned it (agents never do). The prompts, the agent instructions
+and the task issue send it to new files under `harness/beta/` only, in this layout (until part D of the
+beta group retires the older route, HX-BOTPR still also accepts a check or rule added with its own
+`agent-added.yml` entry, below):
 
 | Path | What it holds |
 |---|---|
@@ -1069,7 +1071,8 @@ The weakening detector reads the check registry across `checks.yml` and both fra
 `stage_lowered` (a core check moved to beta), `warn_until_extended` (a `warn_until` added to a check
 that exists, moved later, or its `added` moved later), `full_to_light` and `light_removed` (a core
 check's gate mode changed either way) fail an agent change in HX-BOTPR for every registry file. In
-INT-SETTINGS a person's change to `checks.yml` that hits one of them is a warning naming the rule; a
+INT-SETTINGS, which reads one file at a time, a person's change to `checks.yml` that hits one of them is
+a warning naming the rule (a check moved to beta shows there as `registry_check_removed`); a
 changed core fragment is still a file no rule proves there, so it shows as "needs a person" (an agent's
 change to one fails). Removing a beta check (`beta_removed`) is a notice only: it never blocked.
 

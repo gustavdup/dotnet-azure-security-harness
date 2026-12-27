@@ -314,6 +314,8 @@ def test_beta_rules_in_a_product_repo_and_outside_the_paths(monkeypatch):
     assert "registry is inside the allowed paths, so plan" in roles.beta_rules(NEW_PATHS)
     assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/beta/**"])
     assert "The beta folder is inside the allowed paths, so plan" in roles.beta_rules(["harness/**"])
+    assert "The beta folder is inside the allowed paths" in roles.beta_rules([], "new-gate")
+    assert "The beta folder is NOT inside" in roles.beta_rules([], "harness-fix")
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
     assert roles.beta_rules(["harness/beta/**"]).startswith("not used in this repository")
 

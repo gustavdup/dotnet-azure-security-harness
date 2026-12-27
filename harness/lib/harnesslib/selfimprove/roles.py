@@ -213,7 +213,7 @@ def facts(signal: Signal | None, task: dict) -> dict:
     attempt = task.get("attempt", 1)
     return {"repo": repo, "target_repo": target, "category": category, "risk": RISK[Category(category)].value,
             "allowed_paths": ", ".join(globs) if globs else "the paths the issue names",
-            "beta_rules": beta_rules(globs),
+            "beta_rules": beta_rules(globs, category),
             "attempt": str(int(attempt) if isinstance(attempt, int) and not isinstance(attempt, bool) else 1)}
 
 
@@ -231,7 +231,7 @@ def issue_scope(task: dict) -> list:
 BETA_GLOB_PROBE = "harness/beta/checks.d/X.yml"
 
 
-def beta_rules(globs: list) -> str:
+def beta_rules(globs: list, category: str = "") -> str:
     """The beta check rules for the plan prompt (4.0.0-beta.7, the beta group): where an agent's new check goes,
     and whether the task's paths include that folder. In a product repo there are none."""
     if not paths.is_central():
@@ -240,7 +240,8 @@ def beta_rules(globs: list) -> str:
             "harness/beta/checks.d/<ID>.yml (stage: beta, mode: full, added, issue, runner; never warn_until) and its "
             "code, rules, plants and tests in the beta folder. It only warns until a person graduates it; nothing is "
             "added to harness/config/checks.yml or harness/config/checks.d/, and no existing beta file changes. ")
-    if any(fnmatch.fnmatchcase(BETA_GLOB_PROBE, g) for g in globs):
+    # A new-gate task with no path list may add under harness/ (agentpaths.allowed), the beta folder included.
+    if any(fnmatch.fnmatchcase(BETA_GLOB_PROBE, g) for g in globs) or (category == "new-gate" and not globs):
         text += "The beta folder is inside the allowed paths, so plan the check there. "
     else:
         text += ("The beta folder is NOT inside the allowed paths: a change that adds a check or rule cannot be made "

@@ -66,4 +66,11 @@ suites:
       - botpr-agent-graduates-beta
       - botpr-agent-entry-warn-until
       - botpr-agent-entry-bad-id
+      - botpr-agent-entry-light
+      - botpr-agent-entry-stage
+      - botpr-agent-entry-beta-id
+      - botpr-agent-warn-until-added
+      - botpr-agent-full-to-light
+      - botpr-agent-light-removed
+      - botpr-agent-stage-lowered
       - botpr-runner-patch-workflow

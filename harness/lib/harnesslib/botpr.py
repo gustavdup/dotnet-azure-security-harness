@@ -1213,14 +1213,15 @@ def is_beta_path(rel: str) -> bool:
     return (agentpaths.norm(rel) or "").startswith(BETA_ROOT)
 
 
-def beta_path_problems(rel: str, base_t: str | None, head_t: str | None) -> list:
+def beta_path_problems(rel: str, base_t: str | None, head_t: str | None, existed: bool | None = None,
+                       created=None) -> list:
     """[(reason, detail)] for an agent change under harness/beta/ ([] for any other path): new files only,
     in the J1 layout, and a fragment that is a beta check (stage: beta, mode: full, no warn_until, named after
     an id of the right shape). Changing or removing a beta file, and so graduating one, is a person's change."""
     p = agentpaths.norm(rel) or ""
     if not p.startswith(BETA_ROOT):
         return []
-    if base_t is not None:
+    if (base_t is not None) if existed is None else existed:
         what = "removes" if head_t is None else "changes"
         return [("outside_category", f"{rel}: an agent {what} an existing beta file; an agent adds new beta files only, "
                                      "and a person changes, removes or graduates a beta check")]
@@ -1258,8 +1259,9 @@ def beta_path_problems(rel: str, base_t: str | None, head_t: str | None) -> list
             out.append(("outside_category", f"{rel}: {k} on a beta check ({why})"))
     if doc.get("runner") not in BETA_RUNNERS:
         out.append(("outside_category", f"{rel}: runner is one of {', '.join(BETA_RUNNERS)}"))
-    # added: the day the agent writes the file. Never ahead (a person's graduation counts its default warn
-    # window from it, plan J4); an earlier day only shortens that window.
+    # added: the day the agent writes the file. Never ahead, and in HX-BOTPR never before the day before the pull
+    # request was opened (as D14's range): a check's age (graduation window, "ready for a decision") counts from it.
+    # The push guard has no creation date, so a later attempt keeps its first day.
     from datetime import date, datetime, timedelta, timezone
     added = doc.get("added")
     tomorrow = datetime.now(timezone.utc).date() + timedelta(days=1)
@@ -1268,17 +1270,21 @@ def beta_path_problems(rel: str, base_t: str | None, head_t: str | None) -> list
     elif added > tomorrow:
         out.append(("outside_category", f"{rel}: added {added.isoformat()} is in the future; write the day the check "
                                         "is written"))
+    elif created is not None and added < created - timedelta(days=1):
+        out.append(("outside_category", f"{rel}: added {added.isoformat()} is before this pull request was opened "
+                                        f"({created.isoformat()}); write the day the check is written"))
     return out
 
 
 def _beta_ids(roots) -> set:
-    """Lower-cased ids of the beta fragments in the first root that has the folder (file names; the loader
-    refuses a file not named after its id)."""
+    """Lower-cased ids of the beta fragments in any of the roots (file names; the loader refuses a file not
+    named after its id). HX-BOTPR's base root holds the changed files only, so the head checkout is one of them."""
+    out: set = set()
     for r in roots:
         d = Path(r) / weaken.BETA_FRAGMENT_DIR if r is not None else None
         if d is not None and d.is_dir():
-            return {f.name[:-4].lower() for f in d.iterdir() if f.name.endswith(".yml")}
-    return set()
+            out |= {f.name[:-4].lower() for f in d.iterdir() if f.name.endswith(".yml")}
+    return out
 
 
 def agent_entry_problems(rel: str, base_t: str | None, head_t: str | None, roots=()) -> list:
@@ -1417,8 +1423,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
         if cat == "new-gate" and added and harness_repo and not _doc_or_test(rel):
             fails += [("check_weakened", why) for why in new_module_problems(rel, head_t)]
         # 4.0.0-beta.7: the beta folder and an agent's new checks.yml entry, for every category
-        fails += beta_path_problems(rel, base_t, head_t)
-        fails += agent_entry_problems(rel, base_t, head_t, [r for r in (tree_root, base_root) if r])
+        fails += beta_path_problems(rel, base_t, head_t, existed=not added, created=created)
+        fails += agent_entry_problems(rel, base_t, head_t, [r for r in (tree_root, base_root, head_root) if r])
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))

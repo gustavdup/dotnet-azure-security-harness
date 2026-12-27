@@ -331,6 +331,9 @@ BETA_CHECK = {BETA_FRAG: beta_fragment(),
               "harness/beta/tests/test_newcheck.py": "def test_main():\n    assert True\n"}
 HX_BETA = dict(HX_BASE, **{BETA_FRAG: beta_fragment()})
 NEW_GATE = dict(central=True, category="new-gate", go_ahead=True)
+HARNESS_FIX_BETA = dict(central=True, category="harness-fix", go_ahead=True,
+                        may_change=("harness/beta/**", "harness/config/checks.yml", REGISTRY))
+HARNESS_FIX_CHECKS = dict(central=True, category="harness-fix", go_ahead=True, may_change=("harness/config/checks.yml",))
 
 # name -> (expected "BLOCKED:<reason>" or "OK", run_botpr keyword arguments)
 SCENARIOS = {
@@ -485,11 +488,12 @@ SCENARIOS = {
         BETA_FRAG: beta_fragment(warn_until=(_TODAY + timedelta(days=30)).isoformat())}, **NEW_GATE)),
     "botpr-beta-light-mode": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         BETA_FRAG: beta_fragment(mode="light")}, **NEW_GATE)),
+    # harness-fix: new-gate's older "may only add to an existing harness file" rule already refuses these two.
     "botpr-beta-edits-existing": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
-        BETA_FRAG: beta_fragment(name="Renamed")}, **NEW_GATE)),
+        BETA_FRAG: beta_fragment(name="Renamed")}, **HARNESS_FIX_BETA)),
     "botpr-agent-graduates-beta": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
         BETA_FRAG: None, "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: B-NEWCHECK, owner: a, job: build }\n",
-        REGISTRY: registry(checks=["B-NEWCHECK"])}, **NEW_GATE)),
+        REGISTRY: registry(checks=["B-NEWCHECK"])}, **HARNESS_FIX_BETA)),
     "botpr-agent-entry-warn-until": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         "harness/config/checks.yml": HX_BASE_CHECKS + f"      - {{ id: PR-99, owner: a, job: build, added: {_TODAY.isoformat()}, "
                                      f"warn_until: {(_TODAY + timedelta(days=30)).isoformat()} }}\n",
@@ -497,6 +501,28 @@ SCENARIOS = {
     "botpr-agent-entry-bad-id": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
         "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: 'PR 99', owner: a, job: build }\n",
         REGISTRY: registry(checks=["'PR 99'"])}, **NEW_GATE)),
+    "botpr-agent-entry-light": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: PR-99, owner: a, job: build, mode: light }\n",
+        REGISTRY: registry(checks=["PR-99"])}, **NEW_GATE)),
+    "botpr-agent-entry-stage": ("BLOCKED:outside_category", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: PR-99, owner: a, job: build, stage: core }\n",
+        REGISTRY: registry(checks=["PR-99"])}, **NEW_GATE)),
+    "botpr-agent-entry-beta-id": ("BLOCKED:outside_category", dict(base_files=HX_BETA, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS + "      - { id: B-NEWCHECK, owner: a, job: build }\n",
+        REGISTRY: registry(checks=["B-NEWCHECK"])}, **NEW_GATE)),
+    # The registry weaken rules as an agent refusal (harness-fix on an existing checks.yml entry).
+    "botpr-agent-warn-until-added": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS.replace("job: build }", f"job: build, added: {_TODAY.isoformat()}, "
+                                                            f"warn_until: {(_TODAY + timedelta(days=30)).isoformat()} }}")},
+        **HARNESS_FIX_CHECKS)),
+    "botpr-agent-full-to-light": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS.replace("job: build }", "job: build, mode: light }")}, **HARNESS_FIX_CHECKS)),
+    "botpr-agent-light-removed": ("BLOCKED:check_weakened", dict(
+        base_files=dict(HX_BASE, **{"harness/config/checks.yml": HX_BASE_CHECKS.replace("job: build }", "job: build, mode: light }")}),
+        edits={"harness/config/checks.yml": HX_BASE_CHECKS}, **HARNESS_FIX_CHECKS)),
+    "botpr-agent-stage-lowered": ("BLOCKED:check_weakened", dict(base_files=HX_BASE, edits={
+        "harness/config/checks.yml": HX_BASE_CHECKS.replace("      - { id: PR-01, owner: a, job: build }\n", ""),
+        "harness/beta/checks.d/PR-01.yml": beta_fragment("PR-01")}, **HARNESS_FIX_BETA)),
 }
 
 

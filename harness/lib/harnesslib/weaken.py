@@ -2148,7 +2148,9 @@ def rule_covers(rel: str) -> bool:
     no rule reads needs a person). The catch-all rules (inline suppression markers in any file, a Python
     name defined twice) do not count: they read every file, and prove nothing about a settings file."""
     p = agentpaths.norm(rel)
-    if p is None:
+    # A check fragment is never read by a per-file rule, whatever its base name (checks.d/checks.yml is not
+    # checks.yml): INT-SETTINGS keeps it at "needs a person" (review of #371 and #373).
+    if p is None or is_core_fragment(rel) or is_beta_fragment(rel):
         return False
     n = _name(rel)
     return bool(

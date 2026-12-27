@@ -28,7 +28,7 @@ attempt, fix that failure first.
   - harness/beta/checks.d/<ID>.yml, one file per check, named after its id (letters and digits in
     parts joined by single hyphens, at most 40 characters, an id that is nowhere in the harness yet),
     with `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day you write the file,
-    YYYY-MM-DD), `issue` (the task's issue number) and `runner` (`module`, `semgrep` or `checkov`);
+    YYYY-MM-DD, read with `date -u +%F`), `issue` (the task's issue number) and `runner` (`module`, `semgrep` or `checkov`);
     never `warn_until`, `job`, `requires`, `events`, `optional`, `page_on_fail`, `planned` or `turn_on`;
   - its code in harness/beta/lib/betachecks/<name>.py (run as `python -m betachecks.<name>`; no
     __init__.py), a Semgrep rule in harness/beta/rules/semgrep/ (rule id `harness-<name>`, lower case,
