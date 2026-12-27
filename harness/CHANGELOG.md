@@ -92,16 +92,16 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   closes each open coverage task issue the harness opened whose gap the scan no longer reports (not while
   `harness-working`; at most 10 per run; self-improvement on only). A run whose `app.yml` or solution
   does not load, or that hits the file cut-off, closes nothing.
-
 - **Results redaction masks provider tokens whole**: test assertions, PR comment details and the
   app-start log tail now mask signed tokens, GitHub's long installation tokens and Entra ID client
-  secrets as a whole, and the text is masked before it is cut to length.
+  secrets as a whole, a value followed by a full stop is masked like any other, and the text is
+  masked before it is cut to length.
 
 ### Added
 
 - A test fails when any tracked file, or any file `install-hooks.sh` writes, holds a Google, GitHub,
   AWS, Slack or Stripe key format or a private key block, and also Azure key formats (account,
-  shared access and identifiable keys, SAS signatures, Entra ID client secrets), Stripe test keys,
+  shared access, identifiable and Functions keys, SAS signatures, Entra ID client secrets), Stripe test keys,
   NuGet and npm tokens, private keys inside JSON strings and GitHub's longer token formats.
 
 ### Breaking changes
