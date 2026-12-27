@@ -306,9 +306,6 @@ class Rollout:
     offset_hours: float
     gates: dict[str, Gate]
     default: Gate
-    # 4.0.0 beta.4 (D14): check id -> backlog date of every check a self-improvement agent added
-    # (agentadded.py, harness/config/agent-added.yml). Unlisted, such a check is block-new until that date.
-    agent_added: dict = field(default_factory=dict)
     # 4.0.0-beta.7: check id -> the `warn_until` date checks.yml (or a core fragment) gives it. Unlisted, such a
     # check is warn-until that date (Rollout.gate). Read from the harness's own registry, never a repo's settings.
     registry_until: dict = field(default_factory=dict)
@@ -343,16 +340,10 @@ class Rollout:
         if own is None and check_id in UNLISTED_DATED:
             until, note = UNLISTED_DATED[check_id]
             own = Gate(check_id, "warn-until", until=until, owner="[Dev lead]", note=note)
-        if own is None and check_id in self.agent_added and check_id not in LOCKED:
-            # D14: a check a self-improvement task added. New findings block at once; existing ones warn
-            # until the registry's date, then block like any other check. A rollout.yml line wins.
-            d = self.agent_added[check_id]
-            own = Gate(check_id, "block-new", backlog_blocks_from=d, owner="[Dev lead]",
-                       note=f"Added by a self-improvement task: new findings block, existing ones from {d.isoformat()}")
         if own is None and check_id in self.registry_until and not lock_refuses_warn(check_id):
             # 4.0.0-beta.7: a core check whose registry entry carries warn_until (load_registry and load_rollout cap
-            # it). After D14, never over it: load_rollout refuses a check in both. A rollout.yml line wins; the lock
-            # table wins over all. No owner here: the check's own owner is shown.
+            # it; `graduate` sets one when a person graduates a beta check). A rollout.yml line wins; the lock table
+            # wins over all. No owner here: the check's own owner is shown.
             d = self.registry_until[check_id]
             own = Gate(check_id, "warn-until", until=d,
                        note=f"checks.yml warn_until: warns until {d.isoformat()}, then blocks (default when unlisted)")
@@ -493,12 +484,11 @@ def switched_off_problems(rollout: Rollout, registry: "Registry") -> list[str]:
     return out
 
 
-def load_rollout(path: Path, now: datetime | None = None, agent_added=None, registry: "Registry | None" = None) -> Rollout:
+def load_rollout(path: Path, now: datetime | None = None, registry: "Registry | None" = None) -> Rollout:
     """Parse and validate rollout.yml. A value the lock table does not allow raises PolicyError
-    (validate(), with "today" from `now`, the run's clock). agent_added: the agentadded.AgentAdded
-    registry (None: the harness's own, harness/config/agent-added.yml; an unreadable one is a
-    PolicyError like a bad rollout.yml). registry: the check registry whose core `warn_until` dates give
-    unlisted checks their mode (None: the harness's own checks.yml; a missing file gives none)."""
+    (validate(), with "today" from `now`, the run's clock). registry: the check registry whose core
+    `warn_until` dates give unlisted checks their mode (None: the harness's own checks.yml; a missing file
+    gives none)."""
     data = load_yaml(path)
     gates_raw = data.get("gates") or {}
     if not isinstance(gates_raw, dict):
@@ -513,21 +503,12 @@ def load_rollout(path: Path, now: datetime | None = None, agent_added=None, regi
         # "Today" decides every date (suppression expiry, warn windows, locked-rule dates): a real
         # UTC offset only, so the file cannot move the policy date by years.
         raise PolicyError(f"rollout.yml: timezone_offset_hours {offset:g} is not a real UTC offset (-12 to 14)")
-    if agent_added is None:
-        from . import agentadded
-        agent_added = agentadded.load_central()
     if registry is None:
         from . import paths
         central = paths.central_config() / "checks.yml"
         registry = load_registry(central) if central.is_file() else None
-    r = Rollout(offset, gates, default,
-                agent_added={e.check: e.backlog_blocks_from for e in agent_added.of("checks")},
-                registry_until=registry.warn_until() if registry is not None else {})
+    r = Rollout(offset, gates, default, registry_until=registry.warn_until() if registry is not None else {})
     today = r.today(now)
-    both = sorted(set(r.agent_added) & set(r.registry_until))
-    if both:
-        raise PolicyError(f"checks.yml {', '.join(both)}: warn_until is not allowed on a check that agent-added.yml lists "
-                          "(D14: its new findings block at once and its backlog date is the registry's). Remove `warn_until`")
     if registry is not None:
         problems = registry_date_problems(registry, today)
         if problems:
@@ -553,16 +534,15 @@ def registry_date_problems(registry: "Registry", today: date) -> list[str]:
     return out
 
 
-def parse_base_rollout(raw, agent_added: dict | None = None, registry_until: dict | None = None) -> Rollout:
+def parse_base_rollout(raw, registry_until: dict | None = None) -> Rollout:
     """4.0.0-beta.6: the base commit's rollout.yml (a mapping, already read) as a Rollout, for judging a pull
     request with the base modes too. Parsed, never validated: a base value the newer lock table would refuse
-    still counts, so an upgrade is not stopped by it (the head is validated). agent_added: check id -> backlog
-    date, the same registry the head uses, so both sides resolve unlisted checks with the same code (registry_until
-    likewise: check id -> the registry's warn_until date; aggregate copies the head's onto the base). An entry
+    still counts, so an upgrade is not stopped by it (the head is validated). registry_until: check id -> the
+    registry's warn_until date, the same registry the head uses (aggregate copies the head's onto the base), so
+    both sides resolve unlisted checks with the same code. An entry
     that does not parse is recorded in `unread`; a file that is not a mapping, or `gates` that is not one, sets
     `unreadable`."""
-    r = Rollout(0.0, {}, Gate("default", "block"), agent_added=dict(agent_added or {}),
-                registry_until=dict(registry_until or {}))
+    r = Rollout(0.0, {}, Gate("default", "block"), registry_until=dict(registry_until or {}))
     if not isinstance(raw, dict):
         r.unreadable = "rollout.yml: top level must be a mapping"
         return r
@@ -881,6 +861,10 @@ WORKFLOW_META_KEYS = ("file", "scope", "reusable", "azure_read")
 # each beta root (BETA_ROOTS, relative to the harness folder; a team copy adds team/beta later). A fragment
 # never changes an existing check, a workflow section or skip_allowlist; the folder decides the stage.
 CORE_FRAGMENTS = "checks.d"
+# 4.0.0-beta.7 (PR D): a graduated beta rule check's window, one file per graduated check (load_rule_windows).
+RULE_WINDOWS = "rules.d"
+# The D14 registry (4.0.0-beta.4 to beta.6), retired with no read-only release (plan J6): present, a configuration error.
+RETIRED_AGENT_ADDED = "agent-added.yml"
 BETA_ROOTS = ("beta",)
 BETA_FRAGMENTS = "checks.d"
 STAGES = ("core", "beta")
@@ -971,6 +955,14 @@ def load_registry(path: Path, beta_roots: "list[Path] | None" = None) -> Registr
     BETA_ROOTS folder of the harness folder, when checks.yml sits in its config/ folder). Every problem is a
     PolicyError (a configuration error) that names the file and what to write instead."""
     path = Path(path)
+    retired = path.parent / RETIRED_AGENT_ADDED
+    if retired.exists() or retired.is_symlink():
+        # 4.0.0-beta.7 (plan J6): the D14 registry is gone, with no read-only release.
+        raise PolicyError(f"{retired.parent.name}/{RETIRED_AGENT_ADDED}: this file is retired (4.0.0-beta.7) and is no longer "
+                          "read. An agent's new check or rule is a beta check under harness/beta/ and only warns until a "
+                          f"person graduates it (python -m harnesslib.graduate): a graduated check's window is `warn_until` "
+                          f"in harness/config/{CORE_FRAGMENTS}/<ID>.yml, a graduated rule's is in harness/config/{RULE_WINDOWS}/"
+                          "<ID>.yml, and a code scanning hold is an entry in harness/config/scan-holds.yml. Delete the file")
     data = load_yaml(path)
     wfs: dict[str, list[CheckDef]] = {}
     meta: dict[str, dict] = {}
@@ -1220,3 +1212,123 @@ def apply_owners(text: str, owners: dict[str, str]) -> str:
     for role, who in owners.items():
         text = text.replace(role, who)
     return text
+
+
+# ---------------------------------------------------------------------------------------------- rule windows
+# 4.0.0-beta.7 (the beta group, PR D): a graduated beta rule check (runner semgrep or checkov) has no check of its
+# own. `graduate` moves its rules into the owning core check's rules folder and writes one file here, named after
+# the beta check's id: harness/config/rules.d/<ID>.yml. Until its warn_until, a finding of one of its rules in
+# code that was already there (backlog) warns; a new finding blocks at once, as for any rule of that check (the
+# lock table is never loosened: a rule window is never a check's warn-until). People only (agent-locked); read
+# from the harness's own config only, never a product repo's settings folder.
+RULE_WINDOW_KEYS = frozenset({"id", "check", "added", "issue", "warn_until", "rules", "note"})
+# The checks whose rules folders a graduated rule can join: scanners.SEMGREP_CHECKS and PR-07 (custom Checkov
+# checks). A test keeps the Semgrep part equal to scanners.SEMGREP_CHECKS.
+RULE_WINDOW_SEMGREP_CHECKS = ("PR-02", "PR-02-HX", "PR-05")
+RULE_WINDOW_CHECKS = RULE_WINDOW_SEMGREP_CHECKS + ("PR-07",)
+# The rule id shapes a graduated rule may have (the beta folder's: graduate checks them too). `harness-` keeps a
+# Semgrep id apart from every registry pack, `HX_` keeps a Checkov id apart from every built-in CKV_ check.
+SEMGREP_RULE_ID = re.compile(r"^harness-[a-z0-9][a-z0-9-]*$")
+CHECKOV_RULE_ID = re.compile(r"^HX_[A-Z0-9_]+$")
+
+
+@dataclass(frozen=True)
+class RuleWindow:
+    id: str
+    check: str
+    added: date
+    rules: tuple
+    warn_until: date | None = None
+    issue: int | None = None
+    source: str = ""
+
+
+@dataclass
+class RuleWindows:
+    windows: list = field(default_factory=list)
+
+    def rule_windows(self, check_ids, today: date) -> dict:
+        """{(check, rule): warn_until} for every graduated rule of these checks still in its window."""
+        ids = {check_ids} if isinstance(check_ids, str) else set(check_ids)
+        return {(w.check, r): w.warn_until for w in self.windows
+                if w.check in ids and w.warn_until is not None and today < w.warn_until for r in w.rules}
+
+    def date_problems(self, today: date) -> list[str]:
+        """As registry_date_problems: a window at most MAX_WARN_DAYS ahead of today, `added` never after tomorrow."""
+        out, cap = [], today + timedelta(days=MAX_WARN_DAYS)
+        for w in self.windows:
+            if w.added > today + timedelta(days=1):
+                out.append(f"{RULE_WINDOWS}/{w.id}.yml: added {w.added.isoformat()} is in the future; added is the day "
+                           "the beta check was added. Write that day")
+            if w.warn_until is not None and w.warn_until > cap:
+                out.append(f"{RULE_WINDOWS}/{w.id}.yml: warn_until {w.warn_until.isoformat()} is more than {MAX_WARN_DAYS} "
+                           f"days ahead. Write `warn_until: {cap.isoformat()}` or an earlier date")
+        return out
+
+
+def rule_id_problem(check: str, rule) -> str:
+    """'' when `rule` has the shape a graduated rule of `check` must have, else why not."""
+    if check == "PR-07":
+        return "" if isinstance(rule, str) and CHECKOV_RULE_ID.match(rule) else \
+            f"a custom Checkov check id is HX_<NAME> (capitals, digits, underscores), not {rule!r}"
+    return "" if isinstance(rule, str) and SEMGREP_RULE_ID.match(rule) else \
+        f"a Semgrep rule id is harness-<name> (lower case, digits, hyphens, no dot), not {rule!r}"
+
+
+def load_rule_windows(central_dir: Path | None = None, today: date | None = None) -> RuleWindows:
+    """Every file of harness/config/rules.d (RuleWindows([]) when there is none). Each problem is a PolicyError (a
+    configuration error) naming the file and what to write. today: also refuse dates against the run's clock."""
+    if central_dir is None:
+        from . import paths
+        central_dir = paths.central_config()
+    out, seen_ids, seen_rules = RuleWindows(), {}, {}
+    for f in _fragment_files(Path(central_dir) / RULE_WINDOWS):
+        at = f"{RULE_WINDOWS}/{f.name}"
+        doc = load_yaml(f)
+        bad = sorted(set(map(str, doc)) - RULE_WINDOW_KEYS)
+        if bad:
+            raise PolicyError(f"{at}: unknown key(s) {', '.join(bad)}. A rule window has "
+                              f"{', '.join(sorted(RULE_WINDOW_KEYS))}")
+        wid = doc.get("id")
+        if not isinstance(wid, str) or not FRAGMENT_ID.match(wid) or len(wid) > FRAGMENT_ID_MAX:
+            raise PolicyError(f"{at}: id is the graduated beta check's id (letters and digits in parts joined by single "
+                              f"hyphens), not {wid!r}")
+        if f.stem != wid:
+            raise PolicyError(f"{at}: the file is named after its id. Rename it to {wid}.yml")
+        if wid.lower() in seen_ids:
+            raise PolicyError(f"{at}: {wid} is already in {seen_ids[wid.lower()]} (ids are unique ignoring case)")
+        seen_ids[wid.lower()] = at
+        check = doc.get("check")
+        if check not in RULE_WINDOW_CHECKS:
+            raise PolicyError(f"{at}: check must be the core check whose rules folder holds the rules "
+                              f"({', '.join(RULE_WINDOW_CHECKS)}), not {check!r}")
+        if doc.get("added") is None:
+            raise PolicyError(f"{at}: added is required (the day the beta check was added)")
+        added = to_date(doc["added"], f"{at} added")
+        issue = doc.get("issue")
+        if issue is not None and (isinstance(issue, bool) or not isinstance(issue, int) or issue <= 0):
+            raise PolicyError(f"{at}: issue must be an issue number, not {issue!r}")
+        until = None
+        if doc.get("warn_until") is not None:
+            until = to_date(doc["warn_until"], f"{at} warn_until")
+            cap = added + timedelta(days=MAX_WARN_DAYS)
+            if until > cap:
+                raise PolicyError(f"{at}: warn_until {until.isoformat()} is more than {MAX_WARN_DAYS} days after added "
+                                  f"{added.isoformat()}. Write `warn_until: {cap.isoformat()}` or an earlier date")
+        rules = doc.get("rules")
+        if not isinstance(rules, list) or not rules:
+            raise PolicyError(f"{at}: rules is the list of rule ids the graduated check added")
+        for r in rules:
+            why = rule_id_problem(str(check), r)
+            if why:
+                raise PolicyError(f"{at}: {why}")
+            if r in seen_rules:
+                raise PolicyError(f"{at}: rule {r} is already in {seen_rules[r]}")
+            seen_rules[r] = at
+        out.windows.append(RuleWindow(id=wid, check=str(check), added=added, rules=tuple(rules), warn_until=until,
+                                      issue=issue, source=str(f)))
+    if today is not None:
+        problems = out.date_problems(today)
+        if problems:
+            raise PolicyError("; ".join(problems))
+    return out

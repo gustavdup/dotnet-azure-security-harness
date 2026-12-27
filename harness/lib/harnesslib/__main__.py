@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import agentadded, analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanholds, scanners, scanprep, tokens, updates, verdict_missing, versions
+from . import analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanholds, scanners, scanprep, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -194,7 +194,7 @@ def _base_switched_off(explicit_base: str = "") -> tuple[set[str] | None, str]:
 def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
     """The base commit's rollout modes. A check this pull request switches off is judged with the mode it had
     there (4.0.0 FXR2, GATE-7), and every FAIL is decided with the base mode too, so a pull request cannot
-    loosen a mode for itself (4.0.0-beta.6). Resolved by this code with the same agent-added registry as the
+    loosen a mode for itself (4.0.0-beta.6). Resolved by this code with the same registry dates as the
     head (policy.parse_base_rollout): only the content of rollout.yml differs between the two sides.
 
     None: no base (a push, settings outside the repo, a base without the settings folder: a first install).
@@ -213,16 +213,12 @@ def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
     if state not in ("file", "default"):
         return None
     try:
-        added = {e.check: e.backlog_blocks_from for e in agentadded.load_central(CENTRAL).of("checks")}
-    except policy.PolicyError:
-        added = {}      # aggregate reports the registry itself and uses its own on both sides
-    try:
         # 4.0.0-beta.7: the harness registry's warn_until dates, as the head side has them (aggregate copies the
         # head's onto the base too), so the scope view never shows a registry date as a loosening.
         until = policy.load_registry(CENTRAL / "checks.yml").warn_until()
     except policy.PolicyError:
         until = {}      # aggregate reports the registry itself
-    return policy.parse_base_rollout(raw, added, until)
+    return policy.parse_base_rollout(raw, until)
 
 
 def _only_rollout_change(base_ref: str) -> bool:
@@ -241,26 +237,6 @@ def _only_rollout_change(base_ref: str) -> bool:
         return False
     changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]
     return changed == [roll_rel]
-
-
-def _base_agent_added(explicit_base: str = "") -> str | None:
-    """The harness repo's agent-added.yml at the pull request's base commit (FIX7-4: an entry's added never
-    moves), '' when the base has none; None on a push or outside the harness repo."""
-    if not paths.is_central():
-        return None
-    ref = _base(explicit_base)
-    if not ref:
-        return None
-    try:
-        rel = Path(os.path.relpath(CENTRAL / agentadded.FILE_NAME, REPO)).as_posix()
-    except ValueError:
-        return None
-    if rel.startswith("../") or not _git_exists(ref, rel):
-        return ""
-    p = _git("show", f"{ref}:{rel}")
-    if p.returncode != 0:
-        raise policy.PolicyError(f"{rel} could not be read at the base commit {ref[:12]}")
-    return p.stdout.decode("utf-8", "replace")
 
 
 def _policy_now(explicit_base: str = "") -> tuple[datetime, str]:
@@ -1010,7 +986,7 @@ def cmd_parse_semgrep(a):
     if a.baseline and Path(a.baseline).exists():
         baseline = set(json.loads(Path(a.baseline).read_text(encoding="utf-8")).get("fingerprints") or [])
     suppressed = policy.fingerprint_suppressions(active)
-    windows = agentadded.load_central(CENTRAL).rule_windows(scanners.SEMGREP_CHECKS, today)   # D14
+    windows = policy.load_rule_windows(CENTRAL, today).rule_windows(scanners.SEMGREP_CHECKS, today)   # graduated rules
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
                                   suppressed=suppressed, read_source=scanners.read_repo_file(REPO), windows=windows,
                                   prep=a.prep, require_prep=True)
@@ -1059,8 +1035,9 @@ def cmd_parse_checkov(a):
             keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
         today = _today()
         sup = policy.load_suppressions(S("suppressions.yml"), today)
-        # D14: a custom check an agent added warns on files the pull request does not change, until its date.
-        windows = {r: d for (_c, r), d in agentadded.load_central(CENTRAL).rule_windows("PR-07", today).items()}
+        # A graduated custom check (harness/config/rules.d) warns on files the pull request does not change, until
+        # its warn_until.
+        windows = {r: d for (_c, r), d in policy.load_rule_windows(CENTRAL, today).rule_windows("PR-07", today).items()}
         harness = _harness_iac_reports(getattr(a, "harness_report", None))
         changed = _changed_since(base) if ((windows or harness) and base) else None
         o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active,
@@ -1322,7 +1299,7 @@ def _rollout_rel() -> str | None:
 
 def _changed_since(base_ref: str) -> set:
     """The repo-relative files the pull request changes (base commit to HEAD). A diff that cannot be read
-    is every file: nothing is treated as untouched (D14 windows then never apply to a pull request)."""
+    is every file: nothing is treated as untouched (graduated rule windows then never apply to a pull request)."""
     out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0:
         raise policy.PolicyError(f"the pull request's changed files could not be read from {base_ref[:12]}")
@@ -1631,11 +1608,9 @@ def cmd_estate(a):
                                      estate.suppression_claims(sup.active), gh_graphql=lambda q, v: gh_graphql(q, v, reader),
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
                                      kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)),
-                                     # D14: an agent-added code scanning job's alerts wait for its date (harness repo only);
-                                     # SI-off PR-4: a new core CodeQL language's alerts wait 56 days (every repo, scan-holds.yml)
-                                     scan_windows=scanholds.Windows(scanholds.load_central(CENTRAL),
-                                                                    agentadded.unshared_scans(agentadded.load_central(CENTRAL), REPO)
-                                                                    if paths.is_central() else None),
+                                     # SI-off PR-4: a new CodeQL analysis's alerts wait 56 days (scan-holds.yml; an entry
+                                     # with `where: harness` holds alerts in the harness repo only)
+                                     scan_windows=scanholds.Windows(scanholds.load_central(CENTRAL), central=paths.is_central()),
                                      today=_today())
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
@@ -1903,14 +1878,9 @@ def cmd_aggregate(a):
             rollout_only = False
     if note:
         print(f"::warning title=rollout.yml::{note}")
-    try:
-        base_reg = _base_agent_added(getattr(a, "base_ref", "") or "")
-    except policy.PolicyError as exc:
-        base_reg = None
-        print(f"::warning title=agent-added.yml::not compared with the base commit: {str(exc)[:200]}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light,
-                    base_switched_off=base_off, base_rollout=base_roll, base_agent_added=base_reg, rollout_only=rollout_only)
+                    base_switched_off=base_off, base_rollout=base_roll, rollout_only=rollout_only)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)

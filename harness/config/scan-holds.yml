@@ -9,8 +9,16 @@
 #
 # start is one fixed date, the same in every repo (the release that adds the analysis). Read from the
 # harness's own config only, never from a product repo's settings folder.
+# where: every (default) or harness. A `where: harness` entry holds alerts in the harness repo only, and its
+# category may be one harness workflow job's default category (.github/workflows/<file>.yml:<job>/language:<id>).
 version: 1
 holds:
   - category: harness-codeql/javascript-typescript
     start: 2026-12-28
     note: "codeql.yml analyze-javascript (4.0.0-beta.5): existing JavaScript and TypeScript alerts count from 2027-02-22"
+  # 4.0.0-beta.7 (plan J6): moved from the retired agent-added.yml, same end date (2027-02-17). Harness repo
+  # only, matched on the exact category GitHub records for that job and language (the analyze step sets none).
+  - category: .github/workflows/code-scan-extra.yml:scan/language:python
+    start: 2026-12-23
+    where: harness
+    note: "code-scan-extra.yml python (added 2026-12-23 by a self-improvement task, D13): existing alerts count from 2027-02-17"

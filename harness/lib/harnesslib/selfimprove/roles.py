@@ -246,16 +246,11 @@ def beta_rules(globs: list, category: str = "") -> str:
     else:
         text += ("The beta folder is NOT inside the allowed paths: a change that adds a check or rule cannot be made "
                  "within them, so say so and that a person adds harness/beta/** to the issue's `May change:` line. ")
-    # A code scanning job is not a beta check (plan J5): until the agent-added registry retires, each one the change
-    # adds has its own new `scans` entry there (D14), added the day the code step runs.
-    from .. import agentadded
-    text += (f"A code scanning job or language the change adds is not a beta check: it needs its own new `scans` entry in "
-             f"{agentadded.FILE_REL} (added: the day the code step runs, backlog_blocks_from: exactly "
-             f"{agentadded.BACKLOG_DAYS} days later), and an entry that is there is never changed; ")
-    if any(fnmatch.fnmatchcase(agentadded.FILE_REL, g) for g in globs):
-        return text + "the agent-added registry is inside the allowed paths, so plan its entry with the change."
-    return text + ("the agent-added registry is NOT inside the allowed paths, so a change that adds a code scanning job "
-                   "cannot be made within them: say so.")
+    # A code scanning job is not a beta check (plan J5). Since PR D it has no hold of its own: its alerts count for
+    # EST-07 from its first run, unless a person adds a harness/config/scan-holds.yml entry (agent-locked).
+    return text + ("A code scanning job or language the change adds is not a beta check and gets no hold: its alerts "
+                   "count for EST-07 from its first run. Nothing else is written for it (a hold is a person's "
+                   "harness/config/scan-holds.yml entry).")
 
 
 def _signal(task: dict) -> Signal | None:

@@ -27,7 +27,7 @@
 #                                                  decides the stage, so `stage: beta` here is refused.
 #   warn_until: YYYY-MM-DD, added: YYYY-MM-DD      4.0.0-beta.7, core only: a check rollout.yml does not list warns until the
 #                                                  date, then blocks (a rollout.yml line wins; never for a check the lock table
-#                                                  keeps blocking, or one agent-added.yml lists). Needs added (never later
+#                                                  keeps blocking). Needs added (never later
 #                                                  than tomorrow); at most 90 days after it and 90 days ahead of the run.
 #
 # Fragments (4.0.0-beta.7, add-only): harness/config/checks.d/<id>.yml adds one core check (the keys above plus

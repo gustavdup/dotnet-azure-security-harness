@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from . import agentadded, agentpaths, agentworkflows, weaken
+from . import agentpaths, agentworkflows, weaken
 
 CHECK_ID = "HX-BOTPR"
 
@@ -84,7 +84,7 @@ class PrFacts:
     started_by_policy: bool = False  # the start policy let this task begin without a person (low risk)
     allowed_paths: list = field(default_factory=list)    # harness-fix: the globs the issue's plan names
     notes: list = field(default_factory=list)            # how the facts were found (shown in the detail)
-    created_at: str = ""           # the pull request's created_at (event payload): agent-added.yml dates (D14)
+    created_at: str = ""           # the pull request's created_at (event payload): a beta check's `added` range
     agent_class: str = ""          # prclass.classify: agent | person | dependabot ("" not asked)
 
 
@@ -690,25 +690,21 @@ def yaml_problem(rel: str, base_t: str | None, head_t: str | None, add_only: boo
 # in PR-04's entry took it out of every product repo's verdict), and a list of plain values (skip_paths,
 # build_output) gains nothing. A new list entry is a mapping with an id no entry of the file has.
 _EXT_CONTAINERS = {
-    "harness/config/checks.yml": (("workflows", "*", "checks"),),
     "harness/config/job-images.yml": (("jobs",),),
-    "harness/config/agent-added.yml": (("checks",), ("rules",), ("scans",)),
     "harness/config/tool-capabilities.yml": (("languages",), ("ecosystems",), ("infrastructure",), ("pipelines",),
                                              ("tools",)),
     "harness/config/fix-hints.yml": (("rules",), ("tests",), ("reasons",), ("checks",), ("dependabot",)),
 }
-_EXT_RULE_FILE = re.compile(r"^harness/github/pr-gate/[^/]+/rules/[^/]+\.ya?ml$")
-EXTENSION_POINTS = tuple(_EXT_CONTAINERS) + ("rule files (harness/github/pr-gate/<check>/rules/*.yml, under rules:)",)
+# 4.0.0-beta.7 (PR D): checks.yml, agent-added.yml and the core rule files are no longer extension points. An
+# agent's new check or rule is a beta check under harness/beta/ (core_addition_problems refuses the old route).
+EXTENSION_POINTS = tuple(_EXT_CONTAINERS)
 # fix-hints sections keyed by a check id (or check:reason): a new key may not name a check the file
 # already has a hint for (new text for an existing check's failure is a person's change).
 _HINTS_BY_CHECK = ("checks", "reasons", "dependabot")
 
 
 def _ext_spec(rel: str) -> tuple | None:
-    p = agentpaths.norm(rel) or ""
-    if p in _EXT_CONTAINERS:
-        return _EXT_CONTAINERS[p]
-    return (("rules",),) if _EXT_RULE_FILE.match(p) else None
+    return _EXT_CONTAINERS.get(agentpaths.norm(rel) or "")
 
 
 def is_extension_point(rel: str) -> bool:
@@ -1254,9 +1250,6 @@ def _beta_layout_problem(rel: str, new_checks: dict) -> str:
 # copies, as weaken's id rule is (test_400_b7c_agent_route checks they agree).
 BETA_REFUSED_KEYS = ("warn_until", "job", "requires", "events", "optional", "page_on_fail", "planned", "turn_on")
 BETA_RUNNERS = ("module", "semgrep", "checkov")
-# What an agent's new checks.yml entry (the D14 route, until it retires) may not carry: a stage (the folder
-# decides it), a warn window (a person's, review of #371 B1) or the light gate (a person decides what runs there).
-AGENT_ENTRY_REFUSED = ("stage", "warn_until")
 
 
 def is_beta_path(rel: str) -> bool:
@@ -1310,7 +1303,7 @@ def beta_path_problems(rel: str, base_t: str | None, head_t: str | None, existed
     if doc.get("runner") not in BETA_RUNNERS:
         out.append(("outside_category", f"{rel}: runner is one of {', '.join(BETA_RUNNERS)}"))
     # added: the day the agent writes the file. Never ahead, and in HX-BOTPR never before the day before the pull
-    # request was opened (as D14's range): a check's age (graduation window, "ready for a decision") counts from it.
+    # request was opened: a check's age (graduation window, "ready for a decision") counts from it.
     # The push guard has no creation date, so a later attempt keeps its first day.
     from datetime import date, datetime, timedelta, timezone
     added = doc.get("added")
@@ -1326,48 +1319,48 @@ def beta_path_problems(rel: str, base_t: str | None, head_t: str | None, existed
     return out
 
 
-def _beta_ids(roots) -> set:
-    """Lower-cased ids of the beta fragments in any of the roots (file names; the loader refuses a file not
-    named after its id). HX-BOTPR's base root holds the changed files only, so the head checkout is one of them."""
-    out: set = set()
-    for r in roots:
-        d = Path(r) / weaken.BETA_FRAGMENT_DIR if r is not None else None
-        if d is not None and d.is_dir():
-            out |= {f.name[:-4].lower() for f in d.iterdir() if f.name.endswith(".yml")}
-    return out
+NEW_CHECK_IS_BETA = ("an agent's new check or rule is a beta check: new files under harness/beta/ (checks.d/<ID>.yml "
+                     "with its module or rules, plants and tests); a person graduates it to core")
 
 
-def agent_entry_problems(rel: str, base_t: str | None, head_t: str | None, roots=()) -> list:
-    """[(reason, detail)] for an agent's new entries in harness/config/checks.yml (any category; the D14 route
-    until it retires): the id has the shape of a fragment id (policy.FRAGMENT_ID), no `stage` or `warn_until`,
-    never `mode: light`, and not the id of a beta check (graduation is a person's). roots: trees whose
-    harness/beta/checks.d/ lists the base's beta ids (without one, the loader's duplicate refusal is the
-    backstop). Existing entries are the extension point and weaken rules' business."""
-    if (agentpaths.norm(rel) or "") != weaken.REGISTRY_FILE or head_t is None:
-        return []
-    try:
-        base = weaken._checks(weaken.strict_load(base_t)) if base_t is not None else {}   # noqa: SLF001
-        head = weaken._checks(weaken.strict_load(head_t))   # noqa: SLF001
-    except yaml.YAMLError:
-        return []     # yaml_problem and weaken report an unreadable file
-    beta = _beta_ids(roots)
+def core_addition_problems(changed, base_root, head_root) -> list:
+    """[(reason, detail)] for an agent change that adds to core what is now a beta check's (4.0.0-beta.7, PR D; the
+    D14 route is retired): a new check entry in harness/config/checks.yml, a new Semgrep rule id in a core rule
+    file, a new custom Checkov check id, or an addition to a licence list (no window exists for one: a person's
+    change). Any category. Beta paths are beta_path_problems' business; a changed or removed existing rule is the
+    weaken rules'. A rule file the base has is compared base to head (only ids it does not have count)."""
+    from . import graduate
     out = []
-    for cid, (_, c) in sorted(head.items()):
-        if cid in base:
+    for rel in sorted({str(c) for c in changed}):
+        if is_beta_path(rel):
             continue
-        why = weaken.id_problem(cid)
-        if why:
-            out.append(("outside_category", f"{rel}: new check {cid[:60]}: {why}"))
-        for k in AGENT_ENTRY_REFUSED:
-            if k in c:
-                out.append(("outside_category", f"{rel}: new check {cid}: an agent never sets `{k}` (a person's change)"))
-        if str(c.get("mode") or "full").strip().lower() != "full":
-            out.append(("outside_category", f"{rel}: new check {cid}: an agent's check is `mode: full`; a person decides "
-                                            "what runs in the light gate"))
-        if cid.lower() in beta:
-            out.append(("outside_category", f"{rel}: new check {cid}: a beta check of that id exists; a person graduates "
-                                            "a beta check, never an agent"))
-    return out
+        p = agentpaths.norm(rel) or ""
+        base_t, head_t = _read(base_root, rel), _read(head_root, rel)
+        if head_t is None:
+            continue
+        if p == weaken.REGISTRY_FILE:
+            try:
+                base = weaken._checks(weaken.strict_load(base_t)) if base_t is not None else {}   # noqa: SLF001
+                head = weaken._checks(weaken.strict_load(head_t))   # noqa: SLF001
+            except yaml.YAMLError:
+                continue     # yaml_problem and weaken report an unreadable file
+            for cid in sorted(set(head) - set(base)):
+                out.append(("outside_category", f"{rel}: new check {cid[:60]}: {NEW_CHECK_IS_BETA}"))
+        elif weaken._is_rule_file(rel):   # noqa: SLF001 - same package
+            for r in sorted(set(graduate.semgrep_rule_ids(head_t)) - set(graduate.semgrep_rule_ids(base_t))):
+                out.append(("outside_category", f"{rel}: new rule {r[:80]}: {NEW_CHECK_IS_BETA}"))
+        elif p.startswith(CHECKOV_CUSTOM_NORM) and p.endswith(".py"):
+            head_ids, bad = graduate.checkov_check_ids(head_t)
+            out += [("outside_category", f"{rel}: {b}") for b in bad]
+            for r in sorted(set(head_ids) - set(graduate.checkov_check_ids(base_t)[0])):
+                out.append(("outside_category", f"{rel}: new custom check {r[:80]}: {NEW_CHECK_IS_BETA}"))
+        if p.rsplit("/", 1)[-1] in ("licences.yml", "licenses.yml") and weaken._added_lines(base_t, head_t):   # noqa: SLF001
+            out.append(("outside_category", f"{rel}: an addition to a licence list has no warn window; a person's change"))
+    return list(dict.fromkeys(out))
+
+
+# The custom Checkov checks folder, as agentpaths.norm writes a path (lower case).
+CHECKOV_CUSTOM_NORM = "harness/github/pr-gate/pr-07-checkov/custom-checks/"
 
 
 def _pytest_block(text: str) -> str:
@@ -1475,9 +1468,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
             fails += [("check_weakened", why) for why in add_only_code_problem(rel, base_t, head_t)]
         if cat == "new-gate" and added and harness_repo and not _doc_or_test(rel):
             fails += [("check_weakened", why) for why in new_module_problems(rel, head_t)]
-        # 4.0.0-beta.7: the beta folder and an agent's new checks.yml entry, for every category
+        # 4.0.0-beta.7: the beta folder, for every category
         fails += beta_path_problems(rel, base_t, head_t, existed=not added, created=created, new_checks=new_beta)
-        fails += agent_entry_problems(rel, base_t, head_t, [r for r in (tree_root, base_root, head_root) if r])
         why = run_control_problem(rel, base_t, head_t, all_categories=cat not in new_files_only)
         if why:
             fails.append(("check_weakened", why))
@@ -1491,12 +1483,8 @@ def _core(changed, base_root, head_root, category: str, harness_repo: bool, go_a
     for w in weaken.detect(Path(base_root), Path(head_root), list(changed)):
         fails.append(("check_weakened", str(w)))
     if harness_repo:
-        # D14: what an agent adds starts as block-new, with its own agent-added.yml entry (added + 56 days).
-        from datetime import datetime, timezone
-        # 4.0.0-beta.7: a beta check (harness/beta/) never blocks, so it has no D14 window and no registry entry.
-        fails += agentadded.change_problems([c for c in changed if not is_beta_path(str(c))], base_root, head_root,
-                                            datetime.now(timezone.utc).date(), created,
-                                            tree_root=tree_root, ref_root=ref_root)
+        # 4.0.0-beta.7 (PR D): the D14 route is retired. A new check or rule in core is refused; it is a beta check.
+        fails += core_addition_problems(changed, base_root, head_root)
     return fails
 
 

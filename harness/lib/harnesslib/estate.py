@@ -833,9 +833,9 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     then an entry whose severity is lower than the alert's own (a KEV alert counts as critical) is
     not applied and the detail names it (3.3.1, F-NEW-4).
     report: filled with the per-alert rows and the summary (the JSON findings file).
-    scan_windows (4.0.0 beta.4, D14): the agentadded.AgentAdded registry. An open code scanning alert of a
-    job a self-improvement task added (matched on its most recent instance) that would be overdue is held
-    until the registry's date and listed in the notes; from that date the normal deadlines apply, as for
+    scan_windows: the code scanning holds (scanholds.Windows, harness/config/scan-holds.yml). An open code
+    scanning alert a hold covers (its most recent instance's category, its creation date) that would be overdue
+    is held until the hold's end and listed in the notes; from that date the normal deadlines apply, as for
     every other scan. From 14 days before the date the notes warn how many held alerts will then fail.
     today: the run's local date (default: now's UTC date)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
@@ -920,10 +920,6 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                                "auto-dismissed" if auto else _enum(a.get("dismissed_reason")))
     if tiers.get("code_security"):
         checked += 1
-        for e, reason in getattr(scan_windows, "suspended", None) or []:
-            # SEC9-3: a registered hold that does not apply says why (a NOTICE on every run, like the hold).
-            notes.append(f"agent-added code scanning job: {e.workflow} ({', '.join(e.languages)}) not held: {reason}; "
-                         f"its open alerts count like any scan's (registry date {e.backlog_blocks_from})")
         # Every page, oldest first (3.3.1, R2-331-3): an overdue alert is never on an unread page.
         code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=open&sort=created"
                                                              "&direction=asc&per_page=100")
@@ -940,12 +936,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                 sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
                 if sev not in ("high", "critical"):
                     continue
-                inst = a.get("most_recent_instance") or {}
-                # r13 I2: a core hold (scanholds.Windows) also reads the alert's own creation date.
-                if hasattr(scan_windows, "alert_until"):
-                    until = scan_windows.alert_until(a, today)
-                else:
-                    until = scan_windows.scan_until(inst.get("analysis_key"), inst.get("category"), today) if scan_windows else None
+                # r13 I2: a hold (scanholds.Windows) also reads the alert's own creation date.
+                until = scan_windows.alert_until(a, today) if scan_windows is not None else None
                 if until:
                     held.setdefault(until, []).append(f"#{a.get('number')}"
                                                       + (" overdue" if (now - _parse_ts(a["created_at"])).days > days[sev] else ""))
@@ -954,8 +946,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
             for until, nums in sorted(held.items()):
                 left, n = (until - today).days, len(nums)
-                # SI-off PR-4: a core hold (scanholds.Windows) names itself; the agent-added registry has no why().
-                label = scan_windows.why(until) if hasattr(scan_windows, "why") else "agent-added code scanning job, D14"
+                # SI-off PR-4: a hold (scanholds.Windows) names itself.
+                label = scan_windows.why(until)
                 if left <= 14:
                     notes.insert(0, f"{label.split(',')[0]}: in {left} day{'s' if left != 1 else ''} ({until}) its {n} open "
                                     f"high or critical alert{'s' if n != 1 else ''} start to count for EST-07 (deadlines as for any scan)")
@@ -1018,8 +1010,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             # The fix a person makes first: the parent that holds most alerts back (3.3.1 item 20).
             head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
-    # FIX7-1: the agent-added hold and its 14-day warning are notices too, shown on every run (also on PASS).
-    held_notice = [n for n in notes if n.startswith(("agent-added code scanning job:", "new code scanning language:",
+    # FIX7-1: a scan hold and its 14-day warning are notices too, shown on every run (also on PASS).
+    held_notice = [n for n in notes if n.startswith(("new code scanning language:",
                                                        "held until ", HARNESS_SHIPPED_NOTE))]
     if problems or closed:
         reasons = []

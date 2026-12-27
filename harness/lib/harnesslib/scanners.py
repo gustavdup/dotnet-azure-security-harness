@@ -34,8 +34,8 @@ class Outcome:
     backlog_findings: int = 0
     detail: str = ""
     findings: list[dict] = field(default_factory=list)
-    # D14: findings of a rule a self-improvement task added, in code that was already there, before the
-    # rule's agent-added.yml date. Written as the extra key WINDOW_FINDINGS (only when above 0); a FAIL
+    # Findings of a graduated rule (harness/config/rules.d), in code that was already there, before the
+    # rule's warn_until. Written as the extra key WINDOW_FINDINGS (only when above 0); a FAIL
     # with only these warns (aggregate._classify), whatever the check's mode.
     window_findings: int = 0
     # FIX7-1: lines shown on every run, also on PASS (result.NOTICE_KEY; the report's Notices list).
@@ -53,12 +53,13 @@ class Outcome:
         return out
 
 
-WINDOW_REASON = "agent_rule_window"
+WINDOW_REASON = "rule_window"
+RULE_WINDOW_VIA = "rule-window"   # aggregate.RULE_WINDOW_VIA
 
 
 def window_finding(f: dict, until) -> dict:
-    """Mark a finding as one of an agent-added rule in its window (D14): announced, never blocking yet."""
-    return {**f, "blocks_from": until.isoformat(), "via": "agent-added",
+    """Mark a finding as one of a graduated rule in its window (rules.d): announced, never blocking yet."""
+    return {**f, "blocks_from": until.isoformat(), "via": RULE_WINDOW_VIA,
             "message": f"(new rule, blocks from {until.isoformat()}) " + str(f.get("message") or "")}
 
 
@@ -1113,8 +1114,8 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     Otherwise findings whose fingerprint is in the dated baseline are backlog, except PR-02-HX
     findings (the harness's own rules and a locked community rule once enforced): the baseline
     never covers those (3.3.0; an exception is a PR-02-HX fingerprint suppression only).
-    windows: {(check, rule id): date} of rules a self-improvement task added (agentadded.rule_windows,
-    D14). On a full scan, a finding of such a rule that would be new is a window finding until the date
+    windows: {(check, rule id): date} of graduated rules still in their window (policy.RuleWindows.rule_windows,
+    harness/config/rules.d). On a full scan, a finding of such a rule that would be new is a window finding until the date
     (WINDOW_FINDINGS, warns). On a pull request (diff_aware) every finding is new and blocks.
     suppressed: active fingerprint suppressions (policy.fingerprint_suppressions()): PR-02-HX entries by
     the bare finding_fingerprint apply to PR-02-HX findings and to a locked rule's findings before its
@@ -1306,8 +1307,7 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
     left out; a check skipped in the code (`checkov:skip`) is a new finding unless an active PR-07
     entry covers it, so a skip comment alone never passes.
 
-    windows: {check id: date} of the custom checks a self-improvement task added (D14), still before
-    their date. A failed check of one in a file the pull request does not change (changed: repo-relative
+    windows: {check id: date} of the graduated custom checks still in their window (harness/config/rules.d). A failed check of one in a file the pull request does not change (changed: repo-relative
     paths; None off a pull request: every file) is a window finding (WINDOW_FINDINGS, warns)."""
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))

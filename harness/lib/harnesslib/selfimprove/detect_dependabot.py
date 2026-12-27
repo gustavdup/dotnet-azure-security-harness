@@ -83,12 +83,9 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 def _default_security_checks() -> set:
     try:
-        import yaml
-
-        from .. import paths
-        data = yaml.safe_load((paths.home() / "config" / "checks.yml").read_text(encoding="utf-8"))
-        return {c["id"] for w in (data.get("workflows") or {}).values() for c in (w.get("checks") or [])
-                if c.get("card") == "vulnerable-dependency"}
+        from .. import paths, policy
+        reg = policy.load_registry(paths.home() / "config" / "checks.yml")   # core fragments too (PR D)
+        return {c.id for cs in reg.workflows.values() for c in cs if c.card == "vulnerable-dependency"}
     except Exception:  # noqa: BLE001 - the fixed list below is the floor
         return set()
 

@@ -276,8 +276,8 @@ ACCEPTANCE_BY_CATEGORY = {
                  "unit tests, a plant that is BLOCKED and a passing control, and docs. It only warns until a person "
                  "graduates it."),
     "harness-fix": ("Only the files this section's `May change:` line names change; the planted scenarios stay BLOCKED. "
-                    "A check or rule it adds is a beta check under harness/beta/; a code scanning job it adds has its own "
-                    "harness/config/agent-added.yml `scans` entry (block-new for 56 days)."),
+                    "A check or rule it adds is a beta check under harness/beta/; a code scanning job it adds has no hold "
+                    "(its alerts count for EST-07 from its first run)."),
 }
 DEFAULT_PATHS = {
     "dependency-fix": "app and test code, package manifests and lock files",
