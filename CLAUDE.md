@@ -15,7 +15,7 @@ and all the docs. The version is one line in `harness/VERSION`; every change get
 ## Layout
 
 - `.github/workflows/`: reusable workflows (`pr-gate`, `repo-nightly`, `repo-watch`,
-  `codeql`, `dependabot-auto-merge`, `full-scan`, `self-improve`), this repo's own callers (`gate`,
+  `codeql`, `dependabot-auto-merge`, `full-scan`, `self-improve`, `beta` (the beta checks, which only warn)), this repo's own callers (`gate`,
   `full-scan-harness`), the estate jobs (`estate-github`, `estate-azure`, `estate-watch`, this repo
   only), `drills` (the monthly live drills, this repo only), `release`, `ghcr-cleanup`,
   `mirror-scanners`. `.github/CODEOWNERS` guards the gate and the agent-locked paths.

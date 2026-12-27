@@ -1,5 +1,5 @@
 """4.0.0-beta.7, the beta group, PR A: every pull request gate check declares its mode (light or full) in
-checks.yml (PR-04 excepted, see UNDECLARED), seeded from the jobs pr-gate.yml runs in a light gate. A test keeps the two in step: a check is
+checks.yml, seeded from the jobs pr-gate.yml runs in a light gate. A test keeps the two in step: a check is
 light exactly when its job runs without the mode job's `light == 'false'` condition (the quick checks), and
 that set of jobs is the aggregator's DRAFT_JOBS. Nothing reads `mode` to decide an outcome yet."""
 from pathlib import Path
@@ -25,17 +25,14 @@ def _light_jobs() -> set[str]:
     return {jid for jid, j in jobs.items() if jid not in NOT_SCAN_JOBS and FULL_ONLY not in str(j.get("if", ""))}
 
 
-# PR-04's lines are the context of the sentinel's K-requires-central canary patch (integrity-locked), so its
-# `mode: light` lands together with that patch's update, in a pull request with the owner's label.
-UNDECLARED = {"PR-04"}
+# 4.0.0-beta.7, PR B: PR-04 declares `mode: light`, in the same commit as the sentinel's K-requires-central canary
+# patch (integrity-locked), whose context is PR-04's lines. Nothing is left undeclared.
+UNDECLARED: set = set()
 
 
 def test_every_pr_gate_check_declares_its_mode():
     missing = {c["id"] for c in _raw_pr_gate() if c.get("mode") not in P.MODES}
     assert missing == UNDECLARED, missing
-    # The one undeclared check runs in a light job, so it is light once declared (nothing reads mode yet).
-    jobs = {c["id"]: c["job"] for c in _raw_pr_gate()}
-    assert all(jobs[cid] in _light_jobs() for cid in UNDECLARED)
 
 
 def test_the_light_jobs_are_the_draft_jobs():
@@ -49,7 +46,7 @@ def test_mode_matches_the_jobs_the_light_gate_runs():
     wrong = [(c.id, c.job, c.mode) for c in declared if (c.mode == "light") != (c.job in light)]
     assert not wrong, wrong
     assert sorted(c.id for c in declared if c.mode == "light") + sorted(UNDECLARED) == sorted(
-        ["PR-02", "PR-02-HX", "PR-05", "PR-04-KEYS", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-BOTPR"]) + ["PR-04"]
+        ["PR-02", "PR-02-HX", "PR-04", "PR-05", "PR-04-KEYS", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-BOTPR"])
 
 
 def test_the_light_list_matches_the_guide():
@@ -62,7 +59,7 @@ def test_the_light_list_matches_the_guide():
 
 
 def test_the_canary_patch_still_matches_pr04():
-    # Guard for the reason above: the PR-04 line stays exactly as the canary patch expects until both change.
+    # The PR-04 line is the context of the locked canary patch: the two change together.
     patch = (ROOT / "harness" / "validate" / "sentinel" / "canaries" / "K-requires-central.patch").read_text()
     old = next(ln[1:] for ln in patch.splitlines() if ln.startswith("-      - { id: PR-04,"))
     assert old in CHECKS.read_text().splitlines()
