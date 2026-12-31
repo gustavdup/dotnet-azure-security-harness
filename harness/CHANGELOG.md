@@ -66,8 +66,25 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
 - **HX-COVERAGE #308** (harness repo only): PR-07 also runs Checkov on `harness/azure` and the
   PR-07-BASICAUTH snippet. Until 2027-02-20 a finding, or a file Checkov cannot parse, in a file the pull
   request does not change warns, and the gate lists the date under "Blocks soon"; one in a file the pull
-  request adds or changes blocks; a missing or unknown report is PR-07 ERROR. Open now: CKV_AZURE_134 in
-  `selfimprove/foundry.bicep` and 4 files with newer Bicep syntax.
+  request adds or changes blocks; a missing or unknown report is PR-07 ERROR. In this release the scan
+  reads every file and reports no finding (next entry).
+- **The harness's own Bicep is at zero under PR-07** (harness repo only; follow-up to #308). The
+  pinned Checkov (3.4.15) could not parse four templates, so no Checkov check read them: `github/alerts.bicep`
+  (comment runs longer than its parser allows), `estate/vpn.bicep` and `estate/alerts.bicep` (`map()`
+  lambdas; the deployed-rules output also had an argument starting on a new line with `(`) and
+  `estate/vpn-function.bicep` (a string that ends in a backslash, now written `'\u{5C}'`). The
+  rewrites deploy the same thing: `github/alerts.bicep` and `estate/vpn-function.bicep` compile to the
+  same ARM JSON byte for byte, and the `map()` calls became `for` variables that give the same
+  arrays. The steps github-alerts, estate-alerts and estate-vpn get a new revision (5, 6 and 7) because
+  their files changed; no Azure redeploy is needed for this release.
+  CKV_AZURE_134 (public network access on the optional self-improvement Foundry account) stays: the
+  self-improvement jobs call that account from GitHub-hosted runners, which have no private path, so
+  `.harness/suppressions.yml` holds it as EX-HARNESS-001 (that one resource, medium, until
+  2027-03-27; key auth is off, the workflow identity signs in through OIDC and holds only Cognitive
+  Services User, and 4.0.0 only plans the account, it does not deploy it). The entry needs a decision
+  before it ends: see the harness repo upgrade steps below. A new test checks that the Bicep avoids the
+  syntax the pinned Checkov cannot parse; the gate's own scan runs the real Checkov on every harness
+  pull request.
 - **Coverage exclusions name their areas** (harness repo only, `harness/config/coverage-exclusions.yml`:
   build-scope, ecosystem, infrastructure, entry-point; default the first two). HX-BOTPR refuses an
   agent's new infrastructure file or source file under an entry that hides it.
@@ -75,11 +92,17 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   closes each open coverage task issue the harness opened whose gap the scan no longer reports (not while
   `harness-working`; at most 10 per run; self-improvement on only). A run whose `app.yml` or solution
   does not load, or that hits the file cut-off, closes nothing.
+- **Results redaction masks provider tokens whole**: test assertions, PR comment details and the
+  app-start log tail now mask signed tokens, GitHub's long installation tokens and Entra ID client
+  secrets as a whole, a value followed by a full stop is masked like any other, and the text is
+  masked before it is cut to length.
 
 ### Added
 
 - A test fails when any tracked file, or any file `install-hooks.sh` writes, holds a Google, GitHub,
-  AWS, Slack or Stripe key format or a private key block.
+  AWS, Slack or Stripe key format or a private key block, and also Azure key formats (account,
+  shared access, identifiable and Functions keys, SAS signatures, Entra ID client secrets), Stripe test keys,
+  NuGet and npm tokens, private keys inside JSON strings and GitHub's longer token formats.
 
 ### Breaking changes
 
@@ -108,10 +131,14 @@ with admin rights.
 1. Once this release is on the default branch, close each of the 16 `google_api_key` secret scanning
    alerts on `harness/github/pr-gate/PR-04-gitleaks/default/gitleaks.toml` as "Used in tests"
    (Security > Secret scanning). Until then the nightly EST-07 fails on them, open or closed.
-2. Before 2027-02-20, clear what PR-07 reports in the harness's own Bicep: fix CKV_AZURE_134 in
-   `harness/azure/selfimprove/foundry.bicep` or add a PR-07 suppression for it, and change the 4 files
-   Checkov cannot parse so that it reads them (a parse error has no suppression). From that date they
-   block every pull request in the harness repo.
+2. Nothing to clear in the harness's own Bicep: PR-07 reads every file and reports no finding. One
+   dated exception stays, EX-HARNESS-001 in `.harness/suppressions.yml`: public network access on the
+   optional self-improvement Foundry account (CKV_AZURE_134). It ends on 2027-03-27. Before that date,
+   decide: renew it in a reviewed pull request (new `created` and `expires`, at most 90 days apart), or
+   give the account a private path, set public network access to `Disabled` and remove the entry. From
+   2027-03-28 an entry left as it is fails HX-POLICY, and PR-07 reports the finding again, so every pull
+   request in the harness repo fails until one of the two is done. A team's own copy of the harness
+   carries the same entry and the same date.
 
 ## 4.0.0-beta.5 (25 Dec 2026)
 
