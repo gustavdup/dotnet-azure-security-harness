@@ -748,7 +748,7 @@ jobs:
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
         if: contains(needs.si-switch.outputs.text_providers, 'foundry')
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ vars.HARNESS_SI_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.HARNESS_SI_AZURE_TENANT_ID }}
@@ -1252,7 +1252,7 @@ jobs:
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
         if: contains(needs.si-switch.outputs.code_provider, 'foundry')
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ vars.HARNESS_SI_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.HARNESS_SI_AZURE_TENANT_ID }}
@@ -2015,7 +2015,7 @@ jobs:
       - # Foundry: no stored key; the job signs in with OIDC (plan 3.2, K11).
         name: Azure sign-in (provider foundry only)
         if: contains(needs.si-switch.outputs.text_providers, 'foundry')
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ vars.HARNESS_SI_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.HARNESS_SI_AZURE_TENANT_ID }}
@@ -2525,7 +2525,7 @@ jobs:
           path: harness-out/si-send
       - name: Azure login (OIDC)
         if: steps.rows.outcome == 'success' && hashFiles('harness-out/si-send/**/*.jsonl') != ''
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
