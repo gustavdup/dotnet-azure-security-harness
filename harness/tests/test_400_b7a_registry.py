@@ -316,30 +316,14 @@ def test_the_lock_table_wins_over_a_registry_date():
     assert r.gate("PR-10").kind == "warn-until"
 
 
-def test_the_order_is_rollout_defaults_agent_added_then_the_registry_date():
-    # Order in Rollout.gate: rollout.yml, the built-in unlisted defaults, agent-added (D14), then the registry date.
-    # A registry date never loosens D14 (review of #371, B1); load_rollout refuses a check in both.
+def test_the_order_is_rollout_defaults_then_the_registry_date():
+    # Order in Rollout.gate: rollout.yml, the built-in unlisted defaults, then the registry date (the D14 registry,
+    # once between them, retired in PR D).
     r = P.Rollout(0.0, {}, P.Gate("default", "block"),
-                  registry_until={"PR-07-DOCKER": date(2027, 1, 1), "X-1": date(2027, 1, 5), "X-2": date(2027, 1, 6)},
-                  agent_added={"X-1": date(2027, 2, 1)})
+                  registry_until={"PR-07-DOCKER": date(2027, 1, 1), "X-2": date(2027, 1, 6)})
     assert r.gate("PR-07-DOCKER").until == P.UNLISTED_DATED["PR-07-DOCKER"][0]
-    g = r.gate("X-1")
-    assert (g.kind, g.backlog_blocks_from, g.until) == ("block-new", date(2027, 2, 1), None)
-    assert g.decide("FAIL", 1, 0, date(2027, 1, 2)) == "block"
     g = r.gate("X-2")
     assert (g.kind, g.until, g.owner) == ("warn-until", date(2027, 1, 6), "")
-
-
-def test_warn_until_on_an_agent_added_check_is_refused(config_dir):
-    from harnesslib import agentadded as AA
-    _write(_core_dir(config_dir), _core(added="2026-12-10", warn_until="2027-01-10"))
-    entry = {"check": "PR-77-EXAMPLE", "added": "2026-12-10", "backlog_blocks_from": "2027-02-04", "issue": 1}
-    (config_dir / AA.FILE_NAME).write_text(yaml.safe_dump({"version": 1, "checks": [entry], "rules": [], "scans": []}))
-    added = AA.AgentAdded(entries=[AA.Entry(kind="checks", added=date(2026, 12, 10), backlog_blocks_from=date(2027, 2, 4),
-                                            check="PR-77-EXAMPLE")])
-    with pytest.raises(P.PolicyError, match=r"checks.yml PR-77-EXAMPLE: warn_until is not allowed on a check that "
-                                            r"agent-added.yml lists .D14"):
-        P.load_rollout(config_dir / "rollout.yml", NOW, agent_added=added, registry=_load(config_dir))
 
 
 @pytest.mark.parametrize("added, until, msg", [
@@ -494,6 +478,13 @@ def test_no_core_module_imports_betachecks():
                 names = [a.value for a in n.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
             if any(x == "betachecks" or x.startswith("betachecks.") or ".betachecks" in x for x in names):
                 bad.append(f"{f.relative_to(LIB)}:{n.lineno}")
-        if "betachecks" in f.read_text(encoding="utf-8"):
+        # 4.0.0-beta.7, PR B: the beta runner names the package folder it runs in a container (MODULE_PACKAGE);
+        # it never imports it (the import checks above still cover it).
+        if "betachecks" in f.read_text(encoding="utf-8") and f.relative_to(LIB).as_posix() not in NAMES_BETACHECKS:
             bad.append(f"{f.relative_to(LIB)}: names betachecks")
     assert not bad, bad
+
+
+# PR C: botpr.py (add-on, the agent path rules) names the beta folder as a path it judges. PR D: graduate.py (a
+# person's command) names it as the folder it moves a module check out of.
+NAMES_BETACHECKS = {"betarun.py", "botpr.py", "graduate.py"}

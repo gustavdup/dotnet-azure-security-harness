@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -32,8 +31,9 @@ HARNESS = Path(__file__).resolve().parents[1]
 CHECKS = "harness/config/checks.yml"
 TOOLS = "harness/config/tool-capabilities.yml"
 HINTS = "harness/config/fix-hints.yml"
-AGENT_ADDED = "harness/config/agent-added.yml"
 CHECKOV = "harness/github/pr-gate/PR-07-checkov/custom-checks/"
+# Since 4.0.0-beta.7 (review of #376, S1) a new check file starts in the beta folder; the shape rule is the same.
+BETA_CHECKOV = "harness/beta/rules/checkov/B-KV-PURGE/"
 
 
 def facts(**kw):
@@ -63,16 +63,6 @@ def details(v) -> str:
 
 def real(rel: str) -> str:
     return (HARNESS.parent / rel).read_text()
-
-
-def window(**kw) -> str:
-    """agent-added.yml with one new entry of today (the base file's text plus the entry)."""
-    today = datetime.now(timezone.utc).date()
-    d = f"added: {today.isoformat()}, backlog_blocks_from: {(today + timedelta(days=56)).isoformat()}"
-    text = real(AGENT_ADDED)
-    if "check" in kw and "rule" in kw:
-        return text.replace("rules:\n", f"rules:\n  - {{ check: {kw['check']}, rule: {kw['rule']}, {d} }}\n", 1)
-    return text.replace("checks:\n", f"checks:\n  - {{ check: {kw['check']}, {d} }}\n", 1)
 
 
 # ================================================================ M1: extension points, new entries only
@@ -111,31 +101,30 @@ def test_m1_skip_paths_gains_nothing(tmp_path):
     assert v.reason == "check_weakened" and "skip_paths" in details(v)
 
 
-def test_m1_new_check_entry_passes(tmp_path):
+def test_m1_new_check_entry_is_refused(tmp_path):
+    """4.0.0-beta.7 (PR D): checks.yml is no longer an extension point; an agent's new check is a beta check."""
     base = real(CHECKS)
     anchor = "  repo-nightly:\n"
     entry = ('      - { id: HX-NEWCHECK, name: "New", owner: "[Security owner]", card: code-finding, job: semgrep,\n'
              '          title: "New", group: "Code", tool: "New", internal: false, protects: "New" }\n')
     head = base.replace(anchor, entry + anchor, 1)
-    assert B.extension_point_problem(CHECKS, base, head) == []
-    v = judge(tmp_path, {CHECKS: base, AGENT_ADDED: real(AGENT_ADDED)},
-              {CHECKS: head, AGENT_ADDED: window(check="HX-NEWCHECK")})
-    assert v.ok, v
+    v = judge(tmp_path, {CHECKS: base}, {CHECKS: head})
+    assert not v.ok and "new check HX-NEWCHECK" in details(v), v
 
 
 @pytest.mark.parametrize("new_id", ["PR-04", "pr-04", "HX-SELFTEST"])
-def test_m1_new_entry_with_an_existing_id_refused(new_id):
+def test_m1_new_entry_with_an_existing_id_refused(tmp_path, new_id):
     base = real(CHECKS)
     anchor = "  repo-nightly:\n"
     head = base.replace(anchor, f'      - {{ id: {new_id}, owner: a, job: semgrep, requires: central }}\n' + anchor, 1)
-    assert any("id of an existing entry" in x for x in B.extension_point_problem(CHECKS, base, head))
+    assert not judge(tmp_path, {CHECKS: base}, {CHECKS: head}).ok
 
 
-def test_m1_new_workflow_section_and_top_level_key_refused():
+def test_m1_new_workflow_section_and_top_level_key_refused(tmp_path):
     base = real(CHECKS)
-    assert B.extension_point_problem(CHECKS, base, base + "extra: 1\n")
+    assert not judge(tmp_path / "1", {CHECKS: base}, {CHECKS: base + "extra: 1\n"}).ok
     head = base.replace("  repo-nightly:\n", "  pr-gate-2:\n    file: pr-gate.yml\n    checks: []\n  repo-nightly:\n", 1)
-    assert B.extension_point_problem(CHECKS, base, head)
+    assert not judge(tmp_path / "2", {CHECKS: base}, {CHECKS: head}).ok
 
 
 def test_m1_tool_values_of_an_existing_tool_refused_new_language_passes():
@@ -158,19 +147,14 @@ def test_m1_fix_hints_new_check_passes_new_text_for_an_existing_check_refused():
     assert head != base and B.extension_point_problem(HINTS, base, head)
 
 
-def test_m1_agent_added_rule_entry_passes_and_an_existing_entry_is_kept():
-    base = real(AGENT_ADDED)
-    assert B.extension_point_problem(AGENT_ADDED, base, window(check="PR-07", rule="HX_AZURE_2")) == []
-    head = base.replace("    issue: 270\n", "    issue: 270\n    owner: someone\n", 1)
-    assert head != base and B.extension_point_problem(AGENT_ADDED, base, head)
-
-
-def test_m1_rule_file_gains_a_rule_and_keeps_the_others():
+def test_m1_rule_file_gains_no_rule_and_keeps_the_others(tmp_path):
+    """4.0.0-beta.7 (PR D): a core rule file is no longer an extension point: a new rule is a beta check, and an
+    existing rule stays as it is."""
     rel = "harness/github/pr-gate/PR-02-semgrep/rules/efcore-raw-sql.yml"
-    base = "rules:\n  - id: a\n    pattern: x\n    severity: ERROR\n"
-    assert B.extension_point_problem(rel, base, base + "  - id: b\n    pattern: y\n    severity: ERROR\n") == []
-    assert B.extension_point_problem(rel, base, base.replace("severity: ERROR", "severity: INFO"))
-    assert B.extension_point_problem(rel, base, base + "  - id: A\n    pattern: y\n    severity: ERROR\n")
+    base = "rules:\n  - id: harness-a\n    pattern: x\n    severity: ERROR\n"
+    v = judge(tmp_path / "1", {rel: base}, {rel: base + "  - id: harness-b\n    pattern: y\n    severity: ERROR\n"})
+    assert not v.ok and "new rule harness-b" in details(v), v
+    assert not judge(tmp_path / "2", {rel: base}, {rel: base.replace("severity: ERROR", "severity: INFO")}).ok
 
 
 def test_m1_any_other_existing_harness_file_unchanged_by_new_gate(tmp_path):
@@ -376,12 +360,12 @@ def _good_check() -> str:
         .replace("Microsoft.Storage/storageAccounts", "Microsoft.KeyVault/vaults")
 
 
-def test_s1_checkov_check_of_the_right_shape_passes(tmp_path):
+def test_s1_checkov_check_of_the_right_shape_is_still_a_core_addition(tmp_path):
+    """The shape rule passes it; since 4.0.0-beta.7 (PR D) a new custom check is a beta check, so it is refused."""
     rel = CHECKOV + "KeyVaultPurge.py"
-    assert B.new_module_problems(rel, _good_check()) == []
-    v = judge(tmp_path, {AGENT_ADDED: real(AGENT_ADDED)},
-              {AGENT_ADDED: window(check="PR-07", rule="HX_AZURE_2"), rel: _good_check()})
-    assert v.ok, v
+    assert B.new_module_problems(BETA_CHECKOV + "KeyVaultPurge.py", _good_check()) == []
+    v = judge(tmp_path, {}, {rel: _good_check()})
+    assert v.reason == "outside_category" and "new custom check HX_AZURE_2" in details(v), v
 
 
 @pytest.mark.parametrize("extra", [
@@ -394,15 +378,14 @@ def test_s1_checkov_check_of_the_right_shape_passes(tmp_path):
 def test_s1_checkov_alias_and_other_import_time_code_refused(tmp_path, extra):
     """poc_checkov_alias.py: Checkov imports every file in the folder; an alias emptied its ARM registry."""
     rel = CHECKOV + "KeyVaultPurge.py"
-    assert B.new_module_problems(rel, _good_check() + extra)
-    v = judge(tmp_path, {AGENT_ADDED: real(AGENT_ADDED)},
-              {AGENT_ADDED: window(check="PR-07", rule="HX_AZURE_2"), rel: _good_check() + extra})
-    assert v.reason == "check_weakened"
+    assert B.new_module_problems(BETA_CHECKOV + "KeyVaultPurge.py", _good_check() + extra)
+    v = judge(tmp_path, {}, {rel: _good_check() + extra})
+    assert not v.ok, v
 
 
 def test_s1_checkov_init_runs_at_import_so_it_is_one_super_call():
     text = _good_check().replace("        super().__init__(", "        open('/tmp/x', 'w')\n        super().__init__(", 1)
-    assert any("__init__" in x for x in B.new_module_problems(CHECKOV + "K.py", text))
+    assert any("__init__" in x for x in B.new_module_problems(BETA_CHECKOV + "K.py", text))
 
 
 def test_s2_install_callers_is_code(tmp_path):

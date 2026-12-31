@@ -47,13 +47,17 @@ RULES = (
     "workflow_step_removed", "workflow_trigger_narrowed",
     "dependabot_entry_removed", "dependabot_ignore_added", "updates_turned_off",
     "scope_narrowed", "name_redefined",
-    # 4.0.0 beta.4 (D14): agent-added.yml, the warn windows of what an agent adds
-    "window_added", "window_changed",
     # 4.0.0 beta.5 (FR12-1): what changes which tests the compiler or the runner sees, without a skip word
     "test_alias_added", "conditional_added", "test_attribute_changed", "test_build_changed",
     # 4.0.0 beta.5 (B5D, INT-SETTINGS): the repo's ruleset floor in baseline.toml, and CODEOWNERS
     "ruleset_floor_lowered", "codeowners_weaker",
+    # 4.0.0-beta.7 (the beta group, PR C): a core check moved to beta, its warn window added or made later (a
+    # date added to an existing check, a date moved later, `added` moved later), and its gate mode changed
+    "stage_lowered", "warn_until_extended", "full_to_light", "light_removed",
 )
+# Notices, never weakenings (detect never returns them; notices() does): a beta check never blocks, so
+# removing one takes nothing away from a verdict (4.0.0-beta.7).
+NOTICE_RULES = ("beta_removed",)
 
 # ---------------------------------------------------------------- reading
 
@@ -279,6 +283,137 @@ def _rule_registry(rel, base, head, out):
             out.append(Weakening("registry_check_removed", rel, f"{cid}: moved from {wf} to {h[cid][0]}"))
 
 
+# 4.0.0-beta.7 (the beta group): copies of policy.py's fragment folders and id rule (the integrity jobs import
+# this module and never policy.py; test_400_b7c_agent_route checks they agree). Paths are repo-relative.
+REGISTRY_FILE = "harness/config/checks.yml"
+CORE_FRAGMENT_DIR = "harness/config/checks.d/"
+RULE_WINDOW_DIR = "harness/config/rules.d/"
+BETA_ROOT = "harness/beta/"
+BETA_FRAGMENT_DIR = BETA_ROOT + "checks.d/"
+FRAGMENT_ID = re.compile(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$")
+FRAGMENT_ID_MAX = 40
+RESERVED_IDS = frozenset({"HX-POLICY", "HX-RESULTS"})
+
+
+def is_core_fragment(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return p.startswith(CORE_FRAGMENT_DIR) and "/" not in p[len(CORE_FRAGMENT_DIR):]
+
+
+def is_rule_window(rel: str) -> bool:
+    """A graduated rule check's window file (harness/config/rules.d/<ID>.yml, PR D; policy.RULE_WINDOWS)."""
+    p = agentpaths.norm(rel) or ""
+    return p.startswith(RULE_WINDOW_DIR) and "/" not in p[len(RULE_WINDOW_DIR):]
+
+
+def is_beta_fragment(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return p.startswith(BETA_FRAGMENT_DIR) and "/" not in p[len(BETA_FRAGMENT_DIR):]
+
+
+def is_registry_file(rel: str) -> bool:
+    """checks.yml, a core fragment or a beta fragment of the harness repo."""
+    return (agentpaths.norm(rel) or "") == REGISTRY_FILE or is_core_fragment(rel) or is_beta_fragment(rel)
+
+
+def id_problem(cid) -> str:
+    """'' when cid may name a new check (policy.FRAGMENT_ID's rule), else why not."""
+    if not isinstance(cid, str):
+        return "the id is not a plain string"
+    if not FRAGMENT_ID.match(cid) or len(cid) > FRAGMENT_ID_MAX:
+        return (f"the id {cid[:60]!r} is not letters and digits in parts joined by single hyphens, at most "
+                f"{FRAGMENT_ID_MAX} characters")
+    if cid.upper() in RESERVED_IDS:
+        return f"the id {cid} is one of the gate's own rows"
+    return ""
+
+
+def _registry_entries(rel: str, text: str | None) -> dict:
+    """check id -> (stage, entry) for one registry file (checks.yml: every workflow's checks; a fragment: its
+    one entry). The folder decides the stage (policy J2). Unparseable: _Unreadable."""
+    if text is None:
+        return {}
+    doc = _yaml(text)
+    if (agentpaths.norm(rel) or "") == REGISTRY_FILE:
+        return {cid: ("core", c) for cid, (_, c) in _checks(doc).items()}
+    if not isinstance(doc, dict) or not doc.get("id"):
+        return {}
+    return {str(doc["id"]): ("beta" if is_beta_fragment(rel) else "core", doc)}
+
+
+def _gate_mode(entry: dict) -> str:
+    return str(entry.get("mode") or "full").strip().lower()
+
+
+def _registry_stage(base_root: Path, head_root: Path, changed: set, out: list, notices: list | None = None) -> None:
+    """The beta group's registry rules, across the changed registry files (an id can move between files):
+    stage_lowered (core on the base, beta on the head), warn_until_extended (a core check that exists on the
+    base gains a warn_until, has it moved later, or has `added` moved later), full_to_light and light_removed
+    (the gate mode of a core check that exists on both sides), registry_check_removed and
+    registry_check_optional for a core fragment (checks.yml has _rule_registry). A beta check gone from the
+    head is a notice (beta_removed). Only the changed files are read, so an id in an unchanged file is the
+    same on both sides."""
+    base: dict = {}
+    head: dict = {}
+    where: dict = {}
+    for rel in sorted(changed):
+        if not is_registry_file(rel):
+            continue
+        for side, root, acc in (("base", base_root, base), ("head", head_root, head)):
+            for cid, v in _registry_entries(rel, _text(root, rel)).items():
+                acc[cid] = v
+                if side == "base":
+                    where[cid] = rel
+    for cid, (bstage, b) in sorted(base.items()):
+        h = head.get(cid)
+        src = where[cid]
+        if bstage == "beta":
+            if h is None and notices is not None:
+                notices.append(Weakening("beta_removed", src, f"{cid}: a beta check is gone (it never blocked)"))
+            continue
+        if h is None:
+            if is_core_fragment(src):
+                out.append(Weakening("registry_check_removed", src, cid))
+            continue
+        hstage, hc = h
+        if hstage == "beta":
+            out.append(Weakening("stage_lowered", src, f"{cid}: core to beta (a beta check never blocks)"))
+            continue
+        if is_core_fragment(src):
+            for flag in ("optional", "planned"):
+                if hc.get(flag) and not b.get(flag):
+                    out.append(Weakening("registry_check_optional", src, f"{cid}: {flag}: true"))
+            for key in ("requires", "events", "job", "workflow"):
+                if b.get(key) != hc.get(key):
+                    out.append(Weakening("registry_check_optional", src, f"{cid}: {key} changed ({b.get(key)!r} to "
+                                                                         f"{hc.get(key)!r})"))
+        bw, hw = b.get("warn_until"), hc.get("warn_until")
+        if bw is None and hw is not None:
+            out.append(Weakening("warn_until_extended", src, f"{cid}: warn_until {hw} added (the check warns until then)"))
+        elif bw is not None and hw is not None and _later(bw, hw):
+            out.append(Weakening("warn_until_extended", src, f"{cid}: warn_until {bw} -> {hw}"))
+        if b.get("added") is not None and _later(b.get("added"), hc.get("added")) and hc.get("added") is not None:
+            out.append(Weakening("warn_until_extended", src, f"{cid}: added {b.get('added')} -> {hc.get('added')} (the "
+                                                             "warn_until cap counts from it)"))
+        bm, hm = _gate_mode(b), _gate_mode(hc)
+        if bm == "full" and hm == "light":
+            out.append(Weakening("full_to_light", src, f"{cid}: mode full -> light (a person decides what runs in the "
+                                                       "light gate)"))
+        elif bm == "light" and hm != "light":
+            out.append(Weakening("light_removed", src, f"{cid}: mode light -> {hm} (no longer runs in the light gate)"))
+
+
+def notices(base_root: Path, head_root: Path, changed: list) -> list:
+    """list[Weakening] of NOTICE_RULES for the changed paths: shown, never a weakening (4.0.0-beta.7)."""
+    out: list = []
+    try:
+        _registry_stage(Path(base_root), Path(head_root), {str(c) for c in changed if agentpaths.norm(str(c))},
+                        [], out)
+    except _Unreadable:
+        pass        # detect reports the unreadable file
+    return out
+
+
 # policy.py names: the set may only grow (SHRINK), may only shrink (GROW), number may only go down.
 LOCK_SETS_SHRINK = ("LOCKED", "NEW_ALWAYS_BLOCKS", "NEVER_WARN_ONLY", "SECRET_CHECKS", "CAPPED_BASELINES",
                     "BACKLOG_NEEDS_DATE")
@@ -286,8 +421,7 @@ LOCK_SETS_GROW = ("PERMANENT_WARN_OK",)
 LOCK_NUMBERS = ("MAX_WARN_DAYS",)
 LOCK_DICTS = ("MAX_LIFE_DAYS", "MAX_LIFE_DAYS_BY_CHECK")
 # Frozen: any change at all is the lock table changing (botpr: protected_path). UNLISTED_4_0 gives a
-# check a repo does not list a mode other than block; an agent-added check gets block-new from
-# agent-added.yml instead (D14), never from here.
+# check a repo does not list a mode other than block.
 LOCK_FROZEN = ("UNLISTED_4_0",)
 # Dated (beta.6, B7): check id -> (date(Y, M, D), note). The check warns until the date when a repo's
 # rollout.yml does not list it. A later date, a new entry, an entry or the table removed, or a value that
@@ -917,19 +1051,15 @@ _UNLISTED_IN_CODE = {"WF-02": "block-new", "GH-ACCESS": "block-new"}
 def _unlisted(gid: str) -> dict:
     """The mode the gate uses for a check rollout.yml does not list, as a gates entry (beta.6): as
     policy.Rollout.gate with no entry, in its order: WF-02 and GH-ACCESS block-new, UNLISTED_4_0,
-    UNLISTED_DATED's warn-until date, the agent-added registry's block-new with a backlog date, else block.
+    UNLISTED_DATED's warn-until date, the registry's warn_until, else block.
     Read as data from the running (base) code's policy.py and the harness's own registry. An entry taken
     out of rollout.yml is compared with this, not with `default` (always block)."""
     from . import paths
     try:
         consts = policy_constants(Path(__file__).resolve().with_name("policy.py").read_text(encoding="utf-8"))
-        registry = strict_load((paths.central_config() / "agent-added.yml").read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, _Unreadable) as exc:
         raise _Unreadable(f"the unlisted modes cannot be read ({exc})") from None
-    except yaml.YAMLError as exc:
-        raise _Unreadable(f"the agent-added registry does not parse ({type(exc).__name__}): the unlisted modes "
-                          "cannot be read") from None
-    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED"):
+    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED", "NEW_ALWAYS_BLOCKS"):
         v = consts.get(name)
         if not isinstance(v, (dict, frozenset)) or (isinstance(v, dict) and _NOT_A_DATE in v.values()):
             # The running code's own table is not its literal: the unlisted modes are unknown (fail closed).
@@ -945,14 +1075,35 @@ def _unlisted(gid: str) -> dict:
         d = ud[gid]
         return {"mode": f"warn-until:{d.isoformat()}"}
     locked = consts.get("LOCKED")
-    if gid not in locked:
-        found = None
-        for e in (registry.get("checks") if isinstance(registry, dict) else None) or []:
-            if isinstance(e, dict) and str(e.get("check") or "") == gid:
-                found = e
-        if found is not None:
-            return {"mode": "block-new", "backlog_blocks_from": found.get("backlog_blocks_from")}
+    # 4.0.0-beta.7: the registry's warn_until (checks.yml and the core fragments), as Rollout.gate; never for a
+    # check the lock table keeps blocking (LOCKED, NEW_ALWAYS_BLOCKS).
+    if gid not in locked and gid not in consts.get("NEW_ALWAYS_BLOCKS"):
+        until = _registry_until(paths.central_config()).get(gid)
+        if until is not None:
+            return {"mode": f"warn-until:{until.isoformat()}"}
     return {"mode": "block"}
+
+
+def _registry_until(config: Path) -> dict:
+    """check id -> warn_until date of every core check in the harness's own registry (checks.yml and
+    checks.d/*.yml next to it), read as data. Fails closed: a file that does not read is _Unreadable."""
+    out: dict = {}
+    files = [(REGISTRY_FILE, config / "checks.yml")]
+    frag = config / "checks.d"
+    if frag.is_dir():
+        files += [(CORE_FRAGMENT_DIR + f.name, f) for f in sorted(frag.iterdir()) if f.name.endswith(".yml")]
+    for rel, f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError) as exc:
+            raise _Unreadable(f"{rel} cannot be read ({type(exc).__name__}): the unlisted modes cannot be read") from None
+        for cid, (stage, entry) in _registry_entries(rel, text).items():
+            d = _as_date(entry.get("warn_until"))
+            if stage == "core" and d is not None:
+                out[cid] = d
+    return out
 
 
 def _rule_rollout(rel, base, head, out):
@@ -1723,39 +1874,6 @@ def _rule_app(rel, base, head, out):
             out.append(Weakening("scope_narrowed", rel, "coverage.min_files is not a number"))
 
 
-# ---------------------------------------------------------------- agent-added.yml (D14)
-
-
-# agentadded.FILE_REL, SECTIONS and registry_entries_json, copied for the same reason as APP_SCOPE_DEFAULTS
-# (agentadded.py imports the gate's policy code); test_400_b5d_settings checks they agree.
-AGENT_ADDED_FILE = "harness/config/agent-added.yml"
-AGENT_ADDED_SECTIONS = ("checks", "rules", "scans")
-
-
-def _registry_entries_json(text: str | None) -> list:
-    doc = strict_load(text) if text else None
-    out = []
-    if isinstance(doc, dict):
-        for kind in AGENT_ADDED_SECTIONS:
-            for raw in doc.get(kind) or []:
-                out.append(json.dumps([kind, raw], sort_keys=True, default=str))
-    return out
-
-
-def _rule_agent_added(rel, base, head, out):
-    """An entry of the agent-added registry that exists on the base is changed or removed: its date or
-    target would move (a later attempt, or any agent, never rewrites a window; a person does)."""
-    if (agentpaths.norm(rel) or "") != AGENT_ADDED_FILE or base is None:
-        return
-    _yaml(base)
-    if head is not None:
-        _yaml(head)
-    gone = Counter(_registry_entries_json(base)) - Counter(_registry_entries_json(head))
-    if gone:
-        out.append(Weakening("window_changed", rel, f"{sum(gone.values())} existing entr{'ies' if sum(gone.values()) != 1 else 'y'} "
-                                                    "changed or removed"))
-
-
 # ---------------------------------------------------------------- baseline.toml: the ruleset floor (B5D)
 
 
@@ -1990,7 +2108,9 @@ def rule_covers(rel: str) -> bool:
     no rule reads needs a person). The catch-all rules (inline suppression markers in any file, a Python
     name defined twice) do not count: they read every file, and prove nothing about a settings file."""
     p = agentpaths.norm(rel)
-    if p is None:
+    # A check fragment is never read by a per-file rule, whatever its base name (checks.d/checks.yml is not
+    # checks.yml): INT-SETTINGS keeps it at "needs a person" (review of #371 and #373).
+    if p is None or is_core_fragment(rel) or is_beta_fragment(rel) or is_rule_window(rel):
         return False
     n = _name(rel)
     return bool(
@@ -2002,20 +2122,15 @@ def rule_covers(rel: str) -> bool:
         or p in (".github/dependabot.yml", ".github/dependabot.yaml")
         or n == "gitleaks.toml" or n.endswith(".gitleaks.toml")
         or _is_rule_file(rel)
-        or _agent_added_file(p)
         or is_codeowners(rel)
     )
-
-
-def _agent_added_file(p: str) -> bool:
-    return p == AGENT_ADDED_FILE
 
 
 # ---------------------------------------------------------------- the detector
 
 _RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
           _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app,
-          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_agent_added, _rule_net_tests,
+          _rule_gitleaks, _rule_scanner_rules, _rule_python_redefined, _rule_net_tests,
           _rule_test_build, _rule_ruleset_floor, _rule_codeowners,
           _rule_py_test_config, _rule_solution)
 
@@ -2056,6 +2171,10 @@ def detect(base_root: Path, head_root: Path, changed: list) -> list:
         _gitleaks_default_ids_reused(Path(base_root), Path(head_root), plain, out)
     except (OSError, _Unreadable):  # an unreadable file is reported above
         pass
+    try:
+        _registry_stage(Path(base_root), Path(head_root), plain, out)
+    except _Unreadable as exc:
+        out.append(Weakening("unreadable", "<the check registry>", str(exc)))
     try:
         _codeowners_shadowed(Path(base_root), Path(head_root), {str(c) for c in changed}, out)
     except _Unreadable as exc:

@@ -1,0 +1,12 @@
+# Core fragment (4.0.0-beta.7, the beta group): the beta run's check name. Only the fixed job of beta.yml in the
+# harness repo may carry it; any other job that uses it is refused by WF-01 (wf-reserved-name). It is never a
+# required check (repo-baseline verify, ruleset.branch.beta_not_required). A fragment adds; it never loosens a core rule.
+version: 1
+reserved_names:
+  - Beta checks (beta)
+canonical_jobs:
+  - file: beta.yml                     # the harness's beta workflow, called by gate.yml and product callers
+    where: harness
+    job: beta
+    names: [Beta checks (beta)]
+    exact: Beta checks (beta)

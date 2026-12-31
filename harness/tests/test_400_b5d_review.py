@@ -250,7 +250,7 @@ def test_s7_the_copies_cover_what_the_rules_read():
     import ast
     import inspect
 
-    from harnesslib import agentadded, app
+    from harnesslib import app
     # the keys _rule_app reads through eff() (with their defaults): the iterables of the loops that call eff
     tree = ast.parse(inspect.getsource(W._rule_app))
     read = set()
@@ -260,10 +260,3 @@ def test_s7_the_copies_cover_what_the_rules_read():
             read |= {c.value for c in ast.walk(node.iter) if isinstance(c, ast.Constant)}
     assert read and read <= set(W.APP_SCOPE_DEFAULTS), read - set(W.APP_SCOPE_DEFAULTS)
     assert W.APP_SCOPE_DEFAULTS == {k: app.DEFAULTS[k] for k in W.APP_SCOPE_DEFAULTS}
-    text = ("checks:\n  - {check: HX-A, added: 2026-12-01}\nrules:\n  - {check: PR-02, rule: r1, added: 2026-12-01}\n"
-            "scans:\n  - {workflow: x.yml, languages: [python], added: 2026-12-01}\n")
-    assert W._registry_entries_json(text) == agentadded.registry_entries_json(text)
-    with pytest.raises(Exception):
-        W._registry_entries_json("checks: []\nchecks: []\n")
-    with pytest.raises(Exception):
-        agentadded.registry_entries_json("checks: []\nchecks: []\n")

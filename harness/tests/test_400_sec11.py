@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harnesslib import agentadded, botpr, checktable, estate, prcomment, scanners, scanprep, weaken
+from harnesslib import botpr, checktable, estate, prcomment, scanners, scanprep, weaken
 
 HARNESS = Path(__file__).resolve().parents[1]
 ROOT = HARNESS.parent
@@ -112,7 +112,7 @@ def test_y3_an_in_place_change_behind_an_anchor_is_still_refused(tmp_path):
 
 @pytest.mark.parametrize("rel", ["harness/config/fix-hints.yml", "harness/config/tool-capabilities.yml",
                                  "harness/config/checks.yml", "harness/config/licences.yml",
-                                 "harness/config/agent-added.yml", "harness/templates/settings/stack-manifest.yml"])
+                                 "harness/templates/settings/stack-manifest.yml"])
 def test_y1_every_agent_writable_harness_yaml_refuses_the_anchor_line(tmp_path, rel):
     base = (ROOT / rel).read_text(encoding="utf-8")
     out = core(tmp_path, {rel: base}, {rel: ANCHOR + base}, "new-gate")
@@ -149,13 +149,13 @@ def test_fix_hints_and_checks_loaders_refuse_a_repeated_key(tmp_path):
         checktable.load(c)
 
 
-def test_the_agent_added_registry_refuses_a_repeated_key(tmp_path):
-    p = tmp_path / "agent-added.yml"
-    p.write_text("version: 1\nentries: []\nentries: []\n")
-    with pytest.raises(Exception, match="written twice"):
-        agentadded.load(p)
-    entries, problem = agentadded._entries("version: 1\nentries: []\nentries: []\n")   # noqa: SLF001
-    assert entries == [] and "written twice" in problem
+def test_the_rule_window_loader_refuses_a_repeated_key(tmp_path):
+    """4.0.0-beta.7: the graduated rule windows (harness/config/rules.d, which replaced agent-added.yml's rules)."""
+    from harnesslib import policy
+    (tmp_path / "rules.d").mkdir()
+    (tmp_path / "rules.d" / "B-X.yml").write_text("id: B-X\ncheck: PR-02-HX\ncheck: PR-05\n")
+    with pytest.raises(policy.PolicyError, match="written twice"):
+        policy.load_rule_windows(tmp_path)
 
 
 def test_the_estate_manifest_reader_refuses_a_repeated_key():

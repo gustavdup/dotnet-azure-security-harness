@@ -1,0 +1,14 @@
+# 4.0.0-beta.7 PR B: the beta run (b7b_beta.py). Beta checks only warn: never a verdict, never required, sandboxed.
+suites:
+  b7b-beta:
+    script: b7b_beta.py
+    scenarios:
+      - beta-reserved-name-elsewhere
+      - beta-caller-pin-differs
+      - beta-runs-on-draft-or-failed-gate
+      - beta-result-in-gate-artifact
+      - beta-finding-never-changes-final-verdict
+      - beta-container-network-or-token
+      - beta-required-in-ruleset
+      - beta-caller-clean
+      - beta-stable-repo-counts-zero

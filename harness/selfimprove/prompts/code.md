@@ -23,26 +23,37 @@ attempt, fix that failure first.
   - a code scanning init step sets `build-mode: none`; the analyze step takes no inputs (no
     `category`);
   - plain YAML: no tabs, anchors or aliases, and quote values such as `on`, `off`, `yes` or `no`.
-- Every check, rule or code scanning job you add starts as block-new: add one new entry for it to
-  harness/config/agent-added.yml with `added: $window_added` and `backlog_blocks_from: $window_date`
-  (exactly these dates), and never change an entry that is there. A new check reports new and backlog
-  counts with `agentadded.split()` (a finding in a file the pull request does not change is backlog),
-  and a test shows such a finding warns before the date. Never add or change a secret detection
-  (Gitleaks) rule or a licence list: a person does that. A fix that makes an existing check stricter
-  gives the new findings a rule id with its own entry. A new rule or check needs an id that is nowhere
-  in the harness yet: a Semgrep rule id is `harness-<name>` (lower case, no dot) and a Checkov custom
-  check id is `HX_<NAME>` in a check class in the custom-checks folder itself. A new code scanning job
-  has one init step whose `languages` is exactly the `matrix.language` expression, a matrix with the
-  single key `language`, and scans only languages no workflow scans yet.
+- Every check or rule you add is a beta check: it only warns, in its own run, until a person
+  graduates it. Add new files under harness/beta/ only, never change or remove one that is there:
+  - harness/beta/checks.d/<ID>.yml, one file per check, named after its id (letters and digits in
+    parts joined by single hyphens, at most 40 characters, an id that is nowhere in the harness yet),
+    with `id`, `name`, `owner`, `stage: beta`, `mode: full`, `added` (the day you write the file,
+    YYYY-MM-DD, read with `date -u +%F`), `issue` (the task's issue number) and `runner` (`module`, `semgrep` or `checkov`);
+    never `warn_until`, `job`, `requires`, `events`, `optional`, `page_on_fail`, `planned` or `turn_on`;
+  - its code, in the check's own place only (each beta check runs with its own files): a module check
+    is one file harness/beta/lib/betachecks/<id>.py (the id in lower case, `-` as `_`; standard
+    library only; no __init__.py), run on its own as
+    `python3 -I -B <file> --repo /repo --out /out/findings.json`: it reads the repository at --repo
+    (read only) and writes `{"findings": [{"file", "line", "message"}]}` as JSON to the --out file;
+    Semgrep rules go in harness/beta/rules/semgrep/<ID>/ (rule id
+    `harness-<name>`, lower case, no dot) and a Checkov check in harness/beta/rules/checkov/<ID>/ (id
+    `HX_<NAME>`, one check class), for a check with that `runner`;
+  - its plants in harness/beta/plants/<ID>/: an attack plant (files the check must report) in
+    attack/ and a control plant (files it must pass) in control/, at least one file each, read as
+    files and never run; a person graduates no check without both;
+  - its tests in harness/beta/tests/<ID>/;
+  - all of it in the same change as the check file: never a file for a check that is there already.
+  Never add a check to harness/config/checks.yml or harness/config/checks.d/ or a rule to an existing
+  check's rules folder, and never set a check's stage, warn window or light mode: a person does that
+  when graduating a check. A code scanning job or language you add (a workflow change, as above) is
+  not a beta check and gets no hold: its alerts count for EST-07 from its first run, so write nothing
+  else for it. Never add or change a secret detection (Gitleaks) rule or a licence list: a
+  person does that.
 - A new-gate task never changes an existing harness file (Python, shell or other code, settings), not
-  even by adding a line, a function or a key: the harness refuses it. New code goes in a new module in
-  harness/lib/harnesslib/ (run as `python -m harnesslib.<module>`); a new check is a new entry in
-  harness/config/checks.yml, a new job's scanner images a new entry in harness/config/job-images.yml,
-  with the agent-added.yml entry above. An existing entry of those files stays exactly as it is, and a
-  new entry has a new id. Never add sitecustomize.py, usercustomize.py, a .pth file, an __init__.py or
-  a conftest.py outside the tests. A new module never changes what it imports (no attribute or item
-  stores on an imported name, no mutating calls on one, no setattr, exec or globals, also not through
-  getattr, builtins or operator). A person wires the new module into a workflow.
+  even by adding a line, a function or a key: the harness refuses it. Never add sitecustomize.py,
+  usercustomize.py, a .pth file, an __init__.py or a conftest.py outside the tests. A new module never
+  changes what it imports (no attribute or item stores on an imported name, no mutating calls on one,
+  no setattr, exec or globals, also not through getattr, builtins or operator).
 - Never switch an existing test off without a skip word either: no commenting out, no `#if`, no test
   class made non-public, abstract, static or generic, no `using` alias or type named like a test
   attribute, no assembly-level attribute, and no project, `Directory.Build.*` or `.runsettings` change

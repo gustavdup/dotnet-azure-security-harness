@@ -66,7 +66,6 @@ LOCKED_PATTERNS = (
     "harness/config/coverage-exclusions.yml",
     "harness/lib/harnesslib/shellscan.py",
     "harness/lib/harnesslib/weaken.py",
-    "harness/lib/harnesslib/agentadded.py",
     "harness/lib/harnesslib/guards.py",
     # FR12-3: the pin check (its reusable workflow is under .github/workflows/**, its caller template under templates/caller/**)
     "harness/lib/harnesslib/pincheck.py",
@@ -127,6 +126,13 @@ LOCKED_PATTERNS = (
     "harness/lib/harnesslib/estate.py",
     "harness/lib/harnesslib/scanholds.py",
     "harness/config/scan-holds.yml",
+    # 4.0.0-beta.7 (the beta group, plan J2, MF6): core check fragments are a person's (an agent's new check is a
+    # beta fragment under harness/beta/), and the code that runs beta checks or graduates one to core
+    "harness/config/checks.d/**",
+    # PR D: a graduated rule check's window (people only, like the core fragments)
+    "harness/config/rules.d/**",
+    "harness/lib/harnesslib/betarun.py",
+    "harness/lib/harnesslib/graduate.py",
 )
 # policy.py is not locked as a whole (a new gate may need a line there); a change to its lock sets is
 # refused by content (botpr: protected_path) and a smaller set is a weakening (weaken.lock_set_*).

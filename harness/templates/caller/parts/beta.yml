@@ -1,0 +1,16 @@
+# Core part (4.0.0-beta.7, the beta group) of the gate caller pr-gate.yml. install-callers appends this job
+# to .github/workflows/pr-gate.yml, pinned at the same release SHA as the gate
+# (harness/config/companion-calls.d/beta.yml, optional: a caller may leave it out; when it holds it, the pin
+# check and WF-01 hold it to this shape and that pin). It runs the agent-built beta checks, which only warn:
+# "Beta checks / Beta checks (beta)" is never a required check, and no job needs this one.
+jobs:
+  beta:
+    # After the gate passed, on a ready pull request, when the gate counted a beta check to run (skipped at
+    # 0: a stable-channel repo, or no beta check). No secrets, no id-token (harness/docs/USING.md, the beta run).
+    name: Beta checks
+    needs: [harness, verdict]
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.harness.outputs.verdict == 'pass' && needs.harness.outputs.beta-count != '' && needs.harness.outputs.beta-count != '0' }}
+    permissions: {contents: read, packages: read}
+    uses: OWNER/HARNESS/.github/workflows/beta.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness

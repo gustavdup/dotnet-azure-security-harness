@@ -103,9 +103,9 @@ def find_errors(records: list) -> list:
 
 def _cards(harness_home) -> dict:
     try:
-        import yaml
-        data = yaml.safe_load((Path(harness_home) / "config" / "checks.yml").read_text(encoding="utf-8"))
-        return {c["id"]: c.get("card", "") for w in (data.get("workflows") or {}).values() for c in (w.get("checks") or [])}
+        from .. import policy
+        reg = policy.load_registry(Path(harness_home) / "config" / "checks.yml")   # core fragments too (PR D)
+        return {c.id: c.card for cs in reg.workflows.values() for c in cs}
     except Exception:  # noqa: BLE001 - no card: no locked class from the card (the build list still applies)
         return {}
 

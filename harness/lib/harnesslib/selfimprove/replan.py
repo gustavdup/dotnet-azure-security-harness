@@ -2,7 +2,7 @@
 
 A plan is written once, by the plan role, when the issue is opened. It is written for one harness
 release and one commit of the default branch: the rules an agent change must pass (HX-BOTPR, the push
-guard, the agent-added registry) and the files it reads can change after that. A go-ahead on a plan
+guard, the beta folder layout) and the files it reads can change after that. A go-ahead on a plan
 the rules no longer accept runs the code role on it, and the AI rightly changes nothing (stop
 no_change). So the plan carries where it was made, and a person's go-ahead re-plans when it is stale.
 

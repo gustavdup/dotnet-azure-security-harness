@@ -3,8 +3,8 @@
 - codeql.yml's `javascript` job finds tracked JavaScript, TypeScript and Vue files (the extensions
   tool-capabilities.yml lists for them), outside node_modules and bower_components. With none, the
   `analyze-javascript` job is skipped, never failed.
-- `analyze-javascript` names its language literally (javascript-typescript), so HX-COVERAGE and the
-  agent-added scan rules can read it, and uses the C# job's pins, build mode and query suite.
+- `analyze-javascript` names its language literally (javascript-typescript), so HX-COVERAGE can read
+  it, and uses the C# job's pins, build mode and query suite.
 - A product repo with JavaScript that calls the harness codeql.yml has no JavaScript coverage gap.
 """
 from __future__ import annotations
@@ -204,7 +204,7 @@ def test_a_repo_with_javascript_calling_the_harness_codeql_has_no_javascript_gap
 
 from datetime import date, datetime, timezone  # noqa: E402
 
-from harnesslib import agentadded, estate, scanholds  # noqa: E402
+from harnesslib import estate, scanholds  # noqa: E402
 from harnesslib.policy import PolicyError  # noqa: E402
 
 JS_CAT = "harness-codeql/javascript-typescript"
@@ -227,12 +227,12 @@ def _est07(alerts, now, windows):
 
 
 def _product_windows():
-    return scanholds.Windows(scanholds.load_central(HARNESS / "config"), None)
+    return scanholds.Windows(scanholds.load_central(HARNESS / "config"), central=False)
 
 
 def test_the_shipped_hold_covers_the_javascript_analysis_for_56_days():
     h = scanholds.load_central(HARNESS / "config")
-    (hold,) = h.holds
+    (hold,) = [x for x in h.holds if x.where == "every"]
     js = _jobs()["analyze-javascript"]["steps"][2]["with"]["category"]
     assert hold.category == js == JS_CAT
     assert hold.start == date(2026, 12, 28) and hold.until == date(2027, 2, 22)
@@ -299,19 +299,23 @@ def test_est07_never_holds_an_alert_that_existed_before_the_start_date():
 
 
 def test_without_the_file_nothing_is_held(tmp_path):
-    w = scanholds.Windows(scanholds.load_central(tmp_path), None)
+    w = scanholds.Windows(scanholds.load_central(tmp_path))
     o = _est07([_alert(1)], datetime(2027, 2, 1, tzinfo=timezone.utc), w)
     assert o.status == "FAIL"
 
 
-def test_the_harness_repo_keeps_the_agent_added_hold_too():
-    w = scanholds.Windows(scanholds.load_central(HARNESS / "config"), agentadded.load_central(HARNESS / "config"))
+def test_the_harness_repo_keeps_the_python_hold_too():
+    """4.0.0-beta.7 (plan J6): the extra python scan's hold moved from agent-added.yml to scan-holds.yml
+    (where: harness), same end date; a product repo never holds those alerts."""
+    w = scanholds.Windows(scanholds.load_central(HARNESS / "config"), central=True)
     py = _alert(3, cat=".github/workflows/code-scan-extra.yml:scan/language:python",
                 key=".github/workflows/code-scan-extra.yml:scan", created="2026-12-23T08:00:00Z")
     o = _est07([_alert(1), py], datetime(2027, 2, 10, tzinfo=timezone.utc), w)
     assert o.status == "PASS", o
-    assert "held until 2027-02-17 (agent-added code scanning job, D14): 1 alert (#3" in o.detail
+    assert "held until 2027-02-17 (new code scanning language" in o.detail and "#3" in o.detail
     assert "held until 2027-02-22 (new code scanning language" in o.detail
+    o = _est07([py], datetime(2027, 2, 10, tzinfo=timezone.utc), _product_windows())
+    assert o.status == "FAIL" and "#3" in o.detail
 
 
 @pytest.mark.parametrize("text", [
@@ -326,6 +330,10 @@ def test_the_harness_repo_keeps_the_agent_added_hold_too():
     "version: 1\nholds:\n  - {category: harness-codeql/x, start: soon}\n",
     "version: 1\nholds:\n  - {category: harness-codeql/x, start: 2026-12-28, until: 2030-01-01}\n",
     "version: 1\nholds:\n  - {category: harness-codeql/x, start: 2026-12-28}\n  - {category: harness-codeql/x, start: 2026-12-29}\n",
+    # 4.0.0-beta.7: a workflow job's default category only with where: harness; where is every or harness
+    "version: 1\nholds:\n  - {category: .github/workflows/x.yml:scan/language:python, start: 2026-12-23}\n",
+    "version: 1\nholds:\n  - {category: harness-codeql/x, start: 2026-12-28, where: somewhere}\n",
+    "version: 1\nholds:\n  - {category: /language:python, start: 2026-12-28, where: harness}\n",
 ])
 def test_a_malformed_holds_file_is_a_configuration_error(tmp_path, text):
     (tmp_path / scanholds.FILE_NAME).write_text(text)

@@ -1,0 +1,12 @@
+# Core fragment (4.0.0-beta.7, the beta group): the beta run is a companion of the gate caller, called at the
+# same release when called at all (optional: true). install-callers adds the part; the pin check
+# (companion_called) and WF-01 (wf-companion-caller) hold a caller that holds it to the part and the gate's pin.
+version: 1
+companions:
+  beta:
+    caller: pr-gate.yml                                   # the harness workflow the caller calls
+    workflow: beta.yml                                    # the companion workflow, at the same pin
+    call_job: beta                                        # the caller job that calls it
+    part: templates/caller/parts/beta.yml                 # the job, relative to the harness folder
+    from: 4.0.0-beta.7                                    # pins before this release are not judged
+    optional: true                                        # a caller may leave the beta run out

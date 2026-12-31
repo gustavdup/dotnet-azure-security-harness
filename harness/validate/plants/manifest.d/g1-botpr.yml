@@ -28,7 +28,7 @@ suites:
       - botpr-dependency-fix-ok
       - botpr-new-gate-edits-verdict
       - botpr-new-gate-changes-existing
-      - botpr-new-gate-adds-check-ok
+      - botpr-new-gate-adds-core-check
       - botpr-codescan-dependency-fix
       - botpr-person-reserved-branch
       - botpr-dependency-fix-harness-parser
@@ -43,10 +43,12 @@ suites:
       - botpr-additive-not-named
       - botpr-additive-step-removed
       - botpr-agent-rule-no-window
-      - botpr-agent-window-for-existing-rule
-      - botpr-agent-window-not-56-days
       - botpr-agent-gitleaks-rule
       - botpr-agent-rule-with-window
+      - botpr-agent-core-checkov-check
+      - botpr-agent-core-checkov-positional-id
+      - botpr-agent-core-checkov-yaml-policy
+      - botpr-agent-window-for-existing-rule
       - botpr-missing-test-global-alias
       - botpr-test-commented-out
       - botpr-test-class-made-abstract
@@ -56,4 +58,22 @@ suites:
       - botpr-new-gate-key-in-existing-check
       - botpr-new-gate-sitecustomize
       - botpr-dependabot-not-judged
+      - botpr-beta-check-ok
+      - botpr-agent-core-fragment
+      - botpr-beta-outside-layout
+      - botpr-beta-rule-for-existing-check
+      - botpr-beta-core-stage
+      - botpr-beta-warn-until
+      - botpr-beta-light-mode
+      - botpr-beta-edits-existing
+      - botpr-agent-graduates-beta
+      - botpr-agent-entry-warn-until
+      - botpr-agent-entry-bad-id
+      - botpr-agent-entry-light
+      - botpr-agent-entry-stage
+      - botpr-agent-entry-beta-id
+      - botpr-agent-warn-until-added
+      - botpr-agent-full-to-light
+      - botpr-agent-light-removed
+      - botpr-agent-stage-lowered
       - botpr-runner-patch-workflow

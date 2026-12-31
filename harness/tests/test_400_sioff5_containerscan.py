@@ -271,7 +271,7 @@ def test_rollout_warns_first_for_8_weeks(rel):
 def test_an_older_rollout_yml_that_does_not_list_it_warns_until_the_date():
     assert policy.UNLISTED_DATED[C.CHECK_ID][0] == C.WARN_UNTIL
     r = policy.Rollout.__new__(policy.Rollout)
-    r.gates, r.default, r.agent_added = {}, policy.Gate("default", "block"), {}
+    r.gates, r.default = {}, policy.Gate("default", "block")
     g = policy.Rollout.gate(r, C.CHECK_ID)
     assert g.kind == "warn-until" and g.until == C.WARN_UNTIL
     assert g.in_warn_mode(date(2027, 2, 17)) and not g.in_warn_mode(date(2027, 2, 18))

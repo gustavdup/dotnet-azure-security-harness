@@ -147,18 +147,21 @@ def workflows() -> list[dict]:
 
 
 def checks() -> list[dict]:
-    yaml = _yaml()
+    # The registry as the gate reads it: checks.yml and the core fragments (harness/config/checks.d/, PR D).
+    import sys
+    sys.path.insert(0, str(REPO / "harness" / "lib"))
+    from harnesslib import policy
     f = REPO / "harness" / "config" / "checks.yml"
-    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    reg = policy.load_registry(f)
     out = []
     cards = set()
-    for wf in (data.get("workflows") or {}).values():
-        for c in wf.get("checks") or []:
-            if c.get("planned") is True:   # 4.0.0: registered, not written yet (guide entry when it is wired)
+    for cs in reg.workflows.values():
+        for c in cs:
+            if c.planned:   # 4.0.0: registered, not written yet (guide entry when it is wired)
                 continue
-            out.append(_item("check", c["id"], _rel(f)))
-            if c.get("card"):
-                cards.add(c["card"])
+            out.append(_item("check", c.id, _rel(Path(reg.sources.get(c.id) or f))))
+            if c.card:
+                cards.add(c.card)
     # Response cards also live in harness/README.md, Response cards, as **name** (CHECK-IDS)
     readme = (REPO / "harness" / "README.md").read_text(encoding="utf-8")
     m = re.search(r"^## [0-9. ]*Response cards$(.*?)^## ", readme, re.M | re.S)

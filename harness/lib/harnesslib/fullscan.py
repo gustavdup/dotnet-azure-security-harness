@@ -326,13 +326,13 @@ def _load_yaml(p: Path) -> dict:
 
 
 def _check_names(central: Path) -> dict[str, str]:
-    doc = _load_yaml(central / "checks.yml")
-    names = {}
-    for wf in (doc.get("workflows") or {}).values():
-        for c in (wf or {}).get("checks") or []:
-            if isinstance(c, dict) and c.get("id"):
-                names[str(c["id"])] = str(c.get("title") or c.get("name") or c["id"])
-    return names
+    """check id -> title of every core check (checks.yml and the core fragments: policy.load_registry, PR D)."""
+    from . import policy
+    try:
+        reg = policy.load_registry(central / "checks.yml")
+    except (OSError, policy.PolicyError):
+        return {}
+    return {c.id: str(c.title if c.title != c.id else (c.name or c.id)) for cs in reg.workflows.values() for c in cs}
 
 
 def _gate_modes(settings: Path, central: Path) -> dict[str, str]:
