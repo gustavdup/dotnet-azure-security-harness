@@ -83,12 +83,9 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 def _default_security_checks() -> set:
     try:
-        import yaml
-
-        from .. import paths
-        data = yaml.safe_load((paths.home() / "config" / "checks.yml").read_text(encoding="utf-8"))
-        return {c["id"] for w in (data.get("workflows") or {}).values() for c in (w.get("checks") or [])
-                if c.get("card") == "vulnerable-dependency"}
+        from .. import paths, policy
+        reg = policy.load_registry(paths.home() / "config" / "checks.yml")   # core fragments too (PR D)
+        return {c.id for cs in reg.workflows.values() for c in cs if c.card == "vulnerable-dependency"}
     except Exception:  # noqa: BLE001 - the fixed list below is the floor
         return set()
 
@@ -294,6 +291,16 @@ def gather(ctx) -> dict | None:
         raise _NotDependabot()
     if str(head.get("sha") or "") != head_sha:
         return None      # Dependabot moved its pull request since this run: the newer run decides
+    # 4.0.0-beta.7: a run red only because of the beta job (it only warns) is a green run here: no re-run, no
+    # task, no issue. si-route.sh sees only the run's conclusion, so the job names are read here, by name.
+    from .ghfacts import only_beta_red
+    if wr.get("conclusion") == "failure" and isinstance(wr.get("id"), int):
+        try:
+            jobs = list(ctx.gh.paginate(f"/repos/{ctx.repo}/actions/runs/{int(wr['id'])}/jobs", key="jobs"))
+        except GitHubError:
+            jobs = []
+        if only_beta_red("failure", jobs):
+            return None
     from .. import versions
     eco_m = _ECO.match(ref)
     default = str(((ctx.event or {}).get("repository") or {}).get("default_branch") or "")

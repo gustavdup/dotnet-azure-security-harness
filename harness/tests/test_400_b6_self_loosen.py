@@ -1,7 +1,7 @@
 """4.0.0-beta.6 (test app BLOCKER 2): a pull request cannot loosen a rollout mode for itself.
 
 On a pull request every FAIL is decided with the base commit's gate and with the pull request's gate,
-both resolved by the running code (same unlisted defaults, same agent-added registry); the verdict blocks
+both resolved by the running code (same unlisted defaults, same registry dates); the verdict blocks
 if either blocks. Tightening applies at once. A pull request that changes only the settings rollout.yml is
 judged by its own modes (it changes no code, so it adds no finding). `enabled: false` is unchanged
 (GATE-7). The comment and report.md name every self-loosening at the top."""
@@ -22,7 +22,6 @@ from test_400_inta_switch_off import repo  # noqa: F401 - fixture
 from test_aggregate import PR_IDS, _all_pass, _baselines
 
 from harnesslib import __main__ as M
-from harnesslib import agentadded as AA
 from harnesslib import aggregate as A
 from harnesslib import policy as P
 from harnesslib import prcomment as PC
@@ -272,25 +271,27 @@ def test_13_unreadable_base_fails_closed_unless_rollout_only(tmp_path, config_di
 # --------------------------------------------------------------------------- 14 to 16
 
 
-def _with_pr99(config_dir, until="2027-02-17"):
+UNTIL99 = date(2027, 2, 4)
+
+
+def _with_pr99(config_dir, until=UNTIL99.isoformat()):
+    """4.0.0-beta.7 (PR D): a graduated check with its registry warn_until (the D14 registry is retired)."""
     checks = config_dir / "checks.yml"
     text = checks.read_text()
     anchor = "      - { id: PR-11,"
     assert anchor in text
-    checks.write_text(text.replace(anchor, '      - { id: PR-99, name: "Agent check", owner: "[Dev lead]", card: test-failure, '
-                                           'job: build-test }\n' + anchor, 1))
-    entry = {"check": "PR-99", "added": "2026-12-23", "backlog_blocks_from": until, "issue": 1}
-    (config_dir / AA.FILE_NAME).write_text(yaml.safe_dump({"version": 1, "checks": [entry], "rules": [], "scans": []}))
+    checks.write_text(text.replace(anchor, '      - { id: PR-99, name: "Graduated check", owner: "[Dev lead]", card: test-failure, '
+                                           f'job: build-test, added: 2026-12-10, warn_until: {until} }}\n' + anchor, 1))
 
 
-def test_14_agent_added_check_keeps_block_new_inside_its_window(tmp_path, config_dir, repo, monkeypatch):  # noqa: F811
+def test_14_registry_dated_check_resolves_the_same_on_both_sides(tmp_path, config_dir, repo, monkeypatch):  # noqa: F811
     _with_pr99(config_dir)
     monkeypatch.setattr(M, "CENTRAL", config_dir)
     base_ref = repo.commit({".harness/rollout.yml": rollout_text({})})
     repo.commit({".harness/rollout.yml": rollout_text({"PR-06": WARN_UNTIL})})
     base = M._base_rollout(base_ref)
     g = base.gate("PR-99")
-    assert (g.kind, g.backlog_blocks_from) == ("block-new", date(2027, 2, 17))   # not block (D14)
+    assert (g.kind, g.until) == ("warn-until", UNTIL99)   # not block: the registry's date, as on the head
     PR = PR_IDS + ["PR-99"]
     _all_pass(tmp_path / "res", [c for c in PR if c != "PR-99"])
     R.finish(tmp_path / "res", "PR-99", "FAIL", "backlog", 0, 1, backlog_findings=2)
@@ -426,7 +427,7 @@ def test_18b_cmd_aggregate_passes_the_base_rollout_registry_and_exemption(repo, 
     with pytest.raises(Stop):
         M.cmd_aggregate(a)
     assert seen["base_rollout"].gate("PR-06").kind == "block"
-    assert seen["base_rollout"].gate("PR-99").kind == "block-new"
+    assert seen["base_rollout"].gate("PR-99").kind == "warn-until"
     assert seen["rollout_only"] is True
     repo.commit({"src/app.cs": "x\n"})
     with pytest.raises(Stop):
@@ -452,12 +453,12 @@ def test_18c_scope_changes_names_a_loosening(repo, monkeypatch, capsys):  # noqa
 
 def test_19_base_side_with_an_empty_file_resolves_like_the_head(tmp_path, config_dir):
     _with_pr99(config_dir)
-    reg = AA.load_central(config_dir)
-    added = {e.check: e.backlog_blocks_from for e in reg.of("checks")}
+    reg = P.load_registry(config_dir / "checks.yml")
     empty = tmp_path / "empty.yml"
     empty.write_text("version: 1\ndefault: block\n")
-    head = P.load_rollout(empty, NOW, agent_added=reg)
-    base = P.parse_base_rollout({}, added)
+    head = P.load_rollout(empty, NOW, registry=reg)
+    base = P.parse_base_rollout({}, reg.warn_until())
+    assert head.gate("PR-99").kind == "warn-until"
     ids = [c.id for wf in P.load_registry(config_dir / "checks.yml").workflows.values() for c in wf]
     assert "PR-99" in ids and len(ids) > 30
     for cid in ids:

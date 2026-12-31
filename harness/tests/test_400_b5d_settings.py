@@ -160,7 +160,7 @@ def test_codeowners_comments():
 @pytest.mark.parametrize("rel", [
     ".harness/suppressions.yml", ".harness/rollout.yml", ".harness/app.yml", ".harness/accepted-access.yml",
     ".harness/baseline.toml", ".harness/guard.yml", "harness/config/checks.yml", "harness/config/updates.yml",
-    "harness/config/agent-added.yml", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS",
+    ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS",
     ".github/workflows/pr-gate.yml", ".github/dependabot.yml", "harness/config/gitleaks.toml", ".gitleaksignore",
     "harness/lib/harnesslib/policy.py", "harness/validate/plants/manifest.yml"])
 def test_rule_covers_structural_files(rel):
@@ -397,11 +397,9 @@ def test_runner_person_warn_stays_warn(tmp_path):
 # ---------------------------------------------------------------- weaken copies and condition = "AND"
 
 def test_weaken_copies_agree_with_their_sources():
-    from harnesslib import agentadded, app
+    from harnesslib import app
     assert W.APP_SCOPE_DEFAULTS == {k: app.DEFAULTS[k] for k in W.APP_SCOPE_DEFAULTS}
-    assert W.AGENT_ADDED_FILE == agentadded.FILE_REL and W.AGENT_ADDED_SECTIONS == agentadded.SECTIONS
-    text = "checks:\n  - {check: HX-A, added: 2026-12-01}\nrules: []\n"
-    assert W._registry_entries_json(text) == agentadded.registry_entries_json(text)
+    assert not hasattr(W, "AGENT_ADDED_FILE")      # the D14 copies retired with agent-added.yml (PR D)
 
 
 GL = """[[rules]]

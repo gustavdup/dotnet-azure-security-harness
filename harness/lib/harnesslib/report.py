@@ -114,7 +114,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
 
 def notices_md(rows: list[Row]) -> list[str]:
     """The "Notices" list: each row's NOTICE lines (result.NOTICE_KEY), whatever its outcome, so a
-    passing check can still warn (FIX7-1: an agent-added check about to block, a postponed date)."""
+    passing check can still warn (FIX7-1: a hold about to end, a postponed date)."""
     items = [f"- {_cell(r.check_id)}: {_cell(n)}" for r in rows for n in (getattr(r, "notice", None) or [])]
     if not items:
         return []

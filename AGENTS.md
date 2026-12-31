@@ -56,10 +56,11 @@ merges it. The gate runs these checks:
   non-public, abstract, static or generic, a test attribute rebound by a `using` alias, or a test
   project's build settings changed. On an agent's pull request the gate checks that every test of the
   base commit still runs.
-- In the harness repo itself, a new check is new files only: a new module in `harness/lib/harnesslib/`,
-  and new entries in the extension points (`harness/config/checks.yml`, `harness/config/job-images.yml`,
-  `harness/config/agent-added.yml`). A new-gate task never changes an existing harness file or an
-  existing entry, and never adds `sitecustomize.py`, a `.pth` file or an `__init__.py`.
+- In the harness repo itself, a new check or rule is a beta check: new files under `harness/beta/` only
+  (`harness/beta/checks.d/<ID>.yml` with `stage: beta` and `mode: full`, and its code, rules, plants and
+  tests in that folder). A new-gate task never changes an existing harness file or an existing entry,
+  adds nothing to `harness/config/checks.yml` or `harness/config/checks.d/`, and never adds
+  `sitecustomize.py`, a `.pth` file or an `__init__.py`.
 - Never change a workflow, its permissions or `continue-on-error`. Change a harness settings file in
   `.harness/` only when the task names that file.
 - Change only what the task asks for. When the fix needs a path you may not change, stop and say so
@@ -115,7 +116,6 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/config/coverage-exclusions.yml`
 - `harness/lib/harnesslib/shellscan.py`
 - `harness/lib/harnesslib/weaken.py`
-- `harness/lib/harnesslib/agentadded.py`
 - `harness/lib/harnesslib/guards.py`
 - `harness/lib/harnesslib/pincheck.py`
 - `harness/lib/harnesslib/selfimprove/**`
@@ -166,6 +166,10 @@ The harness refuses an agent pull request that touches any of these (check HX-BO
 - `harness/lib/harnesslib/estate.py`
 - `harness/lib/harnesslib/scanholds.py`
 - `harness/config/scan-holds.yml`
+- `harness/config/checks.d/**`
+- `harness/config/rules.d/**`
+- `harness/lib/harnesslib/betarun.py`
+- `harness/lib/harnesslib/graduate.py`
 - every file whose name starts with `Dockerfile` or `Containerfile` (any case), in any folder (this repo only)
 
 ### Pull requests

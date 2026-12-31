@@ -35,6 +35,12 @@ on:
       fixit-notes:
         description: The ::error annotation lines, one per blocking check.
         value: ${{ jobs.verdict.outputs.notes }}
+      beta-count:
+        description: >-
+          4.0.0-beta.7: how many beta checks the caller's `beta` job would run (harnesslib.betarun count): the
+          tree's beta checks in the harness repo, the pinned harness's in a product repo on the beta channel
+          only, else 0. The `beta` job is skipped at 0. It never feeds the verdict.
+        value: ${{ jobs.policy.outputs.beta-count }}
     inputs:
       harness-image:
         description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
@@ -1000,6 +1006,8 @@ jobs:
       # ran (step botpr-base): the workflow's verdict output reads these, not the result file.
       botpr-central: ${{ steps.botpr-base.outputs.central }}
       botpr-blocks: ${{ steps.botpr-base.outputs.blocks }}
+      # 4.0.0-beta.7: the number of beta checks to run (never a result, never part of the digest; 0 when unknown).
+      beta-count: ${{ steps.beta-count.outputs.count || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1169,6 +1177,14 @@ jobs:
         # commit; a change to them shows here as a warning and applies from the next pull request.
         if: always() && github.event_name == 'pull_request'
         run: python -m harnesslib scope-changes
+      - name: Beta checks to run (beta-count; display only, never a result)
+        # 4.0.0-beta.7 (the beta group): the caller's `beta` job is skipped at 0 (plan J7). The harness repo
+        # counts the tree's beta checks; a product repo its pinned harness's on the beta channel only (J8).
+        # Writes nothing under harness-out/; a failure here counts 0 and never fails this job.
+        id: beta-count
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python -m harnesslib.betarun count --github-output "$GITHUB_OUTPUT"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()

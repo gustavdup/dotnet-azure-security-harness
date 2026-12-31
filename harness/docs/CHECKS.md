@@ -79,6 +79,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Gitleaks (commit range and tree)
 - **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Private key files
 
@@ -90,6 +91,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Key container files in the tree
 - **Owner:** [Security owner]; response card [`secret-found`](USING.md#5-response-cards)
 - **Job:** Secrets and private keys in code
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Vulnerable packages (High, Critical)
 
@@ -101,6 +103,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** NuGet Audit (High, Critical)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### Vulnerable packages (Moderate)
 
@@ -112,6 +115,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** NuGet Audit (Moderate)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### New dependencies review
 
@@ -123,6 +127,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Dependency review
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** New dependencies review (needs GitHub Code Security)
+- **Gate mode:** full gate only
 
 ### Vulnerable npm packages
 
@@ -134,6 +139,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** npm and yarn package audit (High, Critical in runtime packages)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** npm and yarn audit (PR-01-JS)
+- **Gate mode:** full gate only
 - **Turn it on:** Commit the lock file next to package.json (package-lock.json or yarn.lock); the audit reads the lock file
 
 ### Package licences
@@ -146,6 +152,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Licences of NuGet and npm packages (from the build's SBOM)
 - **Owner:** [Dev lead]; response card [`vulnerable-dependency`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 - **Turn it on:** Nothing to switch on: it runs once the app restores NuGet or npm packages (a repo with none has no licence to check)
 
 ### Known exploited vulnerabilities
@@ -232,6 +239,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Build and .NET security analysers
 - **Owner:** [Dev lead]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 
 ### Code security scan (community rules)
 
@@ -243,6 +251,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Semgrep CE (p/csharp, p/secrets, custom)
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Code security scan (harness rules)
 
@@ -254,6 +263,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### ABP framework rules
 
@@ -265,6 +275,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** ABP guard rules
 - **Owner:** [Security owner]; response card [`code-finding`](USING.md#5-response-cards)
 - **Job:** Code security scan (injection, unsafe patterns)
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Shell script problems
 
@@ -276,6 +287,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** ShellCheck on the harness's own shell scripts (new findings block)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Unit tests
 
@@ -287,6 +299,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** xUnit unit tests (all test projects except the security tests)
 - **Owner:** [Dev lead]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Build, vulnerable packages and unit tests
+- **Gate mode:** full gate only
 - **Turn it on:** Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead
 
 ### Security tests
@@ -299,6 +312,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Security tests (the examples and yours)
 - **Owner:** [Security owner]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** Security tests (access, tenants, secrets)
+- **Gate mode:** full gate only
 
 ### The app starts
 
@@ -310,6 +324,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** App starts (startup smoke test)
 - **Owner:** [Dev lead]; response card [`test-failure`](USING.md#5-response-cards)
 - **Job:** App starts (PR-10)
+- **Gate mode:** full gate only
 - **Turn it on:** List the host projects under startup_smoke.hosts in app.yml and add the StartupSmokeTests project from the harness template
 
 ### The app starts (nightly)
@@ -344,6 +359,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Checkov and Bicep checks on infra/
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
 ### Basic-auth publishing on web apps
@@ -356,6 +372,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Basic-auth publishing disabled on web apps (infra/)
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
 
 ### Container files
@@ -368,6 +385,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Dockerfiles and compose files
 - **Owner:** [Dev lead]; response card [`iac-finding`](USING.md#5-response-cards)
 - **Job:** Azure infrastructure settings
+- **Gate mode:** full gate only
 - **Turn it on:** Runs when the repo holds a Dockerfile or a docker-compose or compose file (the harness tree is not scanned in the harness repo)
 
 ### Firewall configuration changes
@@ -413,6 +431,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** .NET SDK currency (global.json)
 - **Owner:** [Dev lead]; response card [`runtime-behind`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Security gate wiring
 
@@ -424,6 +443,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Workflow hygiene
 
@@ -435,6 +455,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Switched-off or ignored scanners
 
@@ -446,6 +467,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Suppression audit (scanner ignore files, NuGet Audit switched off)
 - **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Agent pull requests cannot weaken the gate
 
@@ -457,6 +479,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Agent pull request guard (protected paths, category scope, go-ahead, weakened checks)
 - **Owner:** [Security owner]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Pipeline safety and .NET version
+- **Gate mode:** light and full (one of the quick checks)
 
 ### Repository settings
 
@@ -519,6 +542,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Harness self-test (the harness's own test suites)
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Workflow file errors
 
@@ -530,6 +554,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** actionlint on the workflows and the caller templates
 - **Owner:** [Dev lead]; response card [`gate-drift`](USING.md#5-response-cards)
 - **Job:** Harness self-test (this repo only)
+- **Gate mode:** full gate only
 
 ### Advisory watch is running
 
@@ -644,7 +669,7 @@ detail and used in `fix-hints.yml`) that 3.4.0 added or changed (3.3.1 was never
 | WF-01 | `wf-registry` | FAIL (4.0.0-beta.5) | A harness fragment in `config/workflow-rules.d` or `config/companion-calls.d` cannot be read, has an unknown key or repeats an id: fail closed. Locked: it blocks |
 | WF-01 | `skip_ci_marker` | FAIL | The pull request title, body or a commit message holds a GitHub skip-CI marker (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, a `skip-checks: true` trailer; any case or spacing). GitHub would run no workflows on the merge commit. Locked: it blocks. The finding's rule is `wf-skip-ci-marker` |
 | EST-07 | held alerts (detail) | PASS or FAIL (4.0.0-beta.4) | Harness repo only: an open code scanning alert of a job a self-improvement task added (`harness/config/agent-added.yml` `scans`) is held until the entry's date and listed as "held until <date>" instead of failing; from 14 days before, the detail says how many start to count then. From the date the normal deadlines apply, as for every other scan |
-| PR-02, PR-02-HX, PR-05, PR-07 | `agent_rule_window` | FAIL, decided WARN (4.0.0-beta.4) | Only findings of a rule a self-improvement task added (`agent-added.yml` `rules`), in code the pull request does not change, before the rule's date: the result carries `WINDOW_FINDINGS` and the report says "(new rule, blocks from <date>)". Warns whatever the check's mode, even in a locked check. A new finding still blocks; from the date the findings count like the check's others |
+| PR-02, PR-02-HX, PR-05, PR-07 | `rule_window` | FAIL, decided WARN (4.0.0-beta.7; `agent_rule_window` in 4.0.0-beta.4 to beta.6) | Only findings of a graduated rule (`harness/config/rules.d/<ID>.yml`), in code the pull request does not change, before the rule's `warn_until`: the result carries `WINDOW_FINDINGS` and the report says "(new rule, blocks from <date>)". Warns whatever the check's mode, even in a locked check. A new finding still blocks; from the date the findings count like the check's others |
 | EST-07 | `alert_dismissed_without_suppression` | FAIL | An alert dismissed (Dependabot, by a person or an auto-triage rule; code scanning) or a secret scanning alert resolved other than as revoked, in the last `closed_lookback_days` (default 30), with no live suppression. The detail names who closed it and the reason code. Not counted (4.0.0-beta.6): a `google_api_key` alert resolved as false positive or used in tests whose first location is `.githooks/gitleaks.toml` or the vendored `PR-04-gitleaks/default/gitleaks.toml` and whose value is one of the 16 upstream Gitleaks test values 4.0.0-beta.5 wrote there (matched by sha256); a notice names them |
 | EST-02, PR-09 | `tfm_unresolved` | ERROR | A project whose target framework cannot be read, also after reading `Directory.Build.props` and other `.props` files. Never a pass on the SDK pin alone |
 | EST-04 | `approved_change_invalid` | ERROR | No unapproved change, but an approved-change record breaks a rule (needs section, reason, owner, `approved_by` not the owner, `created`, and `expires` at most 365 days after `created`). A record that breaks a rule approves nothing |

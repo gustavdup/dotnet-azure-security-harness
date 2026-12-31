@@ -72,11 +72,10 @@ def _patch(tmp_path, base: dict, head: dict):
 
 
 def guard(tmp_path, head_text, base_text=None, plan=(WF,), kinds=KINDS, category="harness-fix", **kw):
-    # D14: the agent also writes the agent-added.yml entry of each scan it adds (G.window_for).
+    # 4.0.0-beta.7 (PR D): a scan an agent adds has no hold, so the change writes nothing else for it.
     base = {WF: base_text} if base_text is not None else {}
-    window = G.window_for(base, {WF: head_text})
-    repo, patch = _patch(tmp_path, base, {WF: head_text, **window})
-    return B.guard_patch(repo, patch, category, True, True, kinds, tuple(plan) + tuple(window), **kw)
+    repo, patch = _patch(tmp_path, base, {WF: head_text})
+    return B.guard_patch(repo, patch, category, True, True, kinds, tuple(plan), **kw)
 
 
 def refused(v, text=""):
@@ -156,11 +155,9 @@ def test_attempt_1_comment_line_cannot_teach_a_pin(tmp_path):
     repo, patch = _patch(tmp_path / "3", {WF: GOOD + note}, {WF: a2})
     refused(B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF,), ref_root=base))
     # control: attempt 2 that keeps the base pins is allowed
-    # (D14: attempt 1 wrote the ruby entry, attempt 2 adds the new language's entry to the task's own registry)
     wider = GOOD.replace("language: [ruby]", "language: [ruby, javascript-typescript]")
-    repo, patch = _patch(tmp_path / "4", {WF: GOOD, **G.window_for({}, {WF: GOOD})}, {WF: wider, **G.window_for({}, {WF: wider})})
-    assert B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF, G.REGISTRY), task_added=(WF, G.REGISTRY),
-                         ref_root=base).ok
+    repo, patch = _patch(tmp_path / "4", {WF: GOOD}, {WF: wider})
+    assert B.guard_patch(repo, patch, "harness-fix", True, True, KINDS, (WF,), task_added=(WF,), ref_root=base).ok
 
 
 def test_a_later_attempt_without_the_base_tree_never_passes_a_workflow(tmp_path):

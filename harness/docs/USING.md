@@ -112,6 +112,12 @@ verdict (base checked)** (**Branch integrity verdict (base checked)** into anoth
 fails with "not run: fix the gate first" when the gate did not pass
 ([`addon-integrity.yml`](#addon-integrityyml), [INTEGRITY.md](INTEGRITY.md)).
 
+Then, on a ready pull request whose gate passed, the caller's `beta` job runs the **beta checks**
+(4.0.0-beta.7, [`beta.yml`](#betayml)): checks an agent built, which only warn until a person graduates
+them to the gate. Its check "Beta checks / Beta checks (beta)" is never required and never changes a
+verdict. It is skipped when there is no beta check to run, which is always the case in a product repo on
+the stable channel.
+
 The first job of every run, "Gate mode (light or full)", says which mode ran and why ("full: agent
 pull request (author X)" for an agent). The light gate cannot be switched off: every pull request into
 any branch gets at least the secret check. The mode comes from GitHub's event payload (the author's
@@ -220,11 +226,10 @@ Two rows are the verdict's own, not checks in `checks.yml`:
 More in the comment: a pass with warned checks reads "PASSED WITH n WARNINGS" and gets the label
 `harness: warnings`; from 14 days before a gate flips, a "Blocks soon" line names the date and the count.
 The run summary of a verdict (the nightly's too) has a **Notices** list: lines a check asks to show on
-every run, also when it passes (result key `NOTICE`, since 4.0.0-beta.4). Today these are what
-self-improvement added: from 14 days before an agent-added check's, rule's or scan's date HX-SELFIMPROVE
-names it and the date (EST-07 counts a scan's held alerts in the harness repo), and every date a person
-stretched past added + 56 days is listed with its owner, so a postponed check is never silent. The weekly
-backlog report issue has the same lines under "Agent-added checks: blocking soon or postponed".
+every run, also when it passes (result key `NOTICE`, since 4.0.0-beta.4). Today EST-07 uses it: from 14
+days before a code scanning hold ends (`harness/config/scan-holds.yml`) it counts the held alerts that
+then start to count. (The agent-added dates HX-SELFIMPROVE listed retired in 4.0.0-beta.7; a graduated
+check's or rule's date shows in "Blocks soon".)
 Pull requests from forks (and Dependabot pull requests whose token stays read-only) get the report in the
 job summary instead of a comment.
 
@@ -528,9 +533,9 @@ harness repo HX-BOTPR is decided by the base commit's code before any pull reque
 | Reason | What it means | What a person does |
 | --- | --- | --- |
 | `protected_path` | The change touches an agent-locked path: workflows and local actions, CODEOWNERS, agent instructions (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/agents/`, the Copilot instructions and hooks), `.gitattributes`, the settings that decide what blocks (`rollout.yml`, `suppressions.yml`, baselines, `self-improve.yml`, `self-improve-ignores.yml`, `flaky-tests.yml`), the startup smoke tests, the guard's own code, the Gitleaks configuration (secret detection rules: a person's change only, 4.0.0-beta.4) | A person makes that change in their own pull request, or closes the agent's |
-| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.4) a check, rule or code scanning job added without its own new `harness/config/agent-added.yml` entry, with another date than added + 56 days, or an addition to a licence list | Close it, or narrow the task; a person may add the entry or set another date |
+| `outside_category` | A file the task's category does not allow; or (4.0.0-beta.7) a new `harness/config/checks.yml` entry, Semgrep rule id or custom Checkov check outside `harness/beta/` (any new file in a core rules folder or the Checkov custom-checks folder, and a new class in an existing custom check file), or an addition to a licence list (a new check or rule is a beta check, and a person graduates it with `python -m harnesslib.graduate`); or (4.0.0-beta.7) an agent change to an existing file under `harness/beta/`, a file outside the beta layout, or a beta check file that is not `stage: beta` and `mode: full` or sets `warn_until` | Close it, or narrow the task; a person graduates a beta check |
 | `no_go_ahead` | The task needs a person's go-ahead on its issue | Give the go-ahead (below) if the change is wanted |
-| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `window_added`: an `agent-added.yml` entry for something the change does not add, `window_changed`: an existing entry changed or removed, `ruleset_floor_lowered`: a `baseline.toml` ruleset floor lowered, `codeowners_weaker`: a CODEOWNERS line or owner removed, or a line with no owner added, ...) | Close it; the agent may not do that |
+| `check_weakened` | The change weakens a check (the detail names the rule: a test deleted or skipped, or switched off another way (`test_alias_added`: a using alias, global alias, assembly-level attribute or type named like a test attribute; `conditional_added`: an `#if` or `#define` in a test source; `test_attribute_changed`; `test_build_changed`: a project or test run setting that drops tests; `tests_fewer`: fewer tests discovered, also a test commented out or its class made non-public or abstract), an existing harness file changed by a `new-gate` task other than a new extension point entry (an existing checks.yml entry gaining `requires:`, for example), a new `new-gate` Python file outside `harness/lib/harnesslib/`, a rollout date moved, a suppression or `continue-on-error` added, a scan scope narrowed, `stage_lowered`: a core check moved to beta, `warn_until_extended`: a check's `warn_until` added, moved later or its `added` moved later, `full_to_light` or `light_removed`: a check's gate mode changed, `ruleset_floor_lowered`: a `baseline.toml` ruleset floor lowered, `codeowners_weaker`: a CODEOWNERS line or owner removed, or a line with no owner added, the retired `harness/config/agent-added.yml` written again, ...) | Close it; the agent may not do that |
 | `no_task` | No harness task issue matches the pull request | A person makes the change |
 
 Two exceptions for workflows, in the harness repo only, each with a person's go-ahead on a
@@ -638,8 +643,9 @@ nightly finding, with the label `harness-finding`:
 
 On Mondays the same job keeps one **backlog report** issue current: suppressions and dated baselines
 expiring, gates about to start blocking, accepted gaps expiring, dismissals due for review or expired,
-snoozes ending, dismissals waiting for their ignores entry, open self-improvement tasks and overdue
-finding issues. It comments only when something is due. The product repo's `repo-nightly.yml` caller
+snoozes ending, dismissals waiting for their ignores entry, open self-improvement tasks, overdue
+finding issues and, when the repo runs a beta check, the beta checks ([`beta.yml`](#betayml)). It
+comments only when something is due. The product repo's `repo-nightly.yml` caller
 must grant `issues: write` for this (the 4.0.0 caller template does); without it GitHub refuses the
 whole nightly run.
 
@@ -654,7 +660,9 @@ The pull request gate ("Security gate"). Triggers: `workflow_call` only; the pro
 `pull_request` (opened, synchronize, reopened, ready_for_review) and `push` to the default branch.
 Inputs: `settings-dir` (the settings folder, default `.harness`), `draft-quick-checks` (true in the
 caller template: drafts run the light gate), `selftest` (harness repo only: the harness's own tests and
-actionlint), `harness-image` (set by the release; never edit). Secrets: `TEAMS_WEBHOOK_URL`, and
+actionlint), `harness-image` (set by the release; never edit). Outputs: `verdict`, `draft-message`,
+`fixit-summary`, `fixit-notes` and (4.0.0-beta.7) `beta-count`, the number of beta checks the caller's
+`beta` job would run ([`beta.yml`](#betayml)). Secrets: `TEAMS_WEBHOOK_URL`, and
 `HARNESS_RELEASE_TOKEN` only for a private harness repo (below). Its caller
 job "Final verdict" is a required check, beside "Harness pin check / Pin not older than the base" and,
 with the Integrity add-on, "Integrity verdict (base checked)". Since 4.0.0 the caller grants `issues: read` (HX-BOTPR
@@ -702,6 +710,63 @@ by `repo-baseline plan --apply`. A rollback to a release before 4.0.0-beta.5 als
 this file only (Settings > Actions > Policies), or the required check never starts. A merge queue:
 `pull_request_target` does not run on `merge_group`, so a repo that uses a merge queue cannot keep this
 check required there; leave the merge queue off (the harness rulesets do not use one).
+
+#### `beta.yml`
+
+The beta run (4.0.0-beta.7, the beta group). Triggers: `workflow_call` only. Input: `settings-dir`
+(default `.harness`, the same as the gate's). No secrets and no `id-token`: the job holds `contents: read`
+and `packages: read` only. The gate caller's job `beta` ("Beta checks") calls it at the same harness pin
+as `pr-gate.yml`, after the gate's `verdict` job passed, on a pull request that is not a draft, and only
+when the gate's policy job counted at least one beta check to run (the `pr-gate.yml` output
+`beta-count`; the job is skipped at 0). The `beta` job comes from the core caller part
+`harness/templates/caller/parts/beta.yml`, which `install-callers` adds to `pr-gate.yml`; the companion
+fragment `harness/config/companion-calls.d/beta.yml` marks it optional, so a caller may leave it out, and
+the pin check and WF-01 hold a caller that has it to the part and to the gate's pin. No job needs it.
+
+Which beta checks run: in the harness repo, the beta checks of the pull request's own tree; in a product
+repo, the beta checks of its pinned harness, and only when `.harness/updates.yml` says
+`harness_channel: beta`. A product repo on the stable channel counts 0, so a stable team sees an
+agent-built check only after a person graduated it. A beta check is one file,
+`harness/beta/checks.d/<id>.yml`, with `runner: module`, `semgrep` or `checkov`; its code or rules sit
+under `harness/beta/`: `lib/betachecks/<module>.py` (the id in lower case, with underscores for hyphens),
+`rules/semgrep/<ID>/` or `rules/checkov/<ID>/`. This release ships no beta check.
+
+How it runs (`python -m harnesslib.betarun run`): each check in its own container from a pinned image
+(module checks in the pinned Python image of `harness/images/egress-proxy`; the Semgrep and Checkov images
+for rules), with no network, no environment but `HOME`, every capability dropped, a read-only root, no
+container log, the checkout and the beta folder read only, and one empty output folder, deleted once its
+report is read. Each check has 2 minutes and the run 5, inside the job's 10. Each check runs only its own
+files: a module check is one file, run as `python3 -I -B /beta/lib/betachecks/<module>.py --repo /repo
+--out /out/findings.json` (isolated mode: no other beta file and no `PYTHON*` variable reaches it, so it
+has Python's standard library only), and writes `{"findings": [{"file", "line", "message"}]}`; a rule
+check gets only `rules/<runner>/<ID>/` (Checkov: only the ids that folder declares). A check that
+crashes, times out or has no file is a notice. Findings are warning annotations; the job summary lists
+the new ones (in a file the pull request changed) as plain text and counts the rest; the artefact
+`beta-results` keeps the counts and up to 50 new findings per check for 30 days. The beta run reads the
+scanned repo's own `.semgrepignore`, `.checkov.yaml` and `checkov:skip` comments, which the gate's scans
+neutralise; HX-SUPPRESS reports those files first. The job is `continue-on-error` and always ends green, writes nothing the gate reads, and its check "Beta checks (beta)"
+is a reserved name: any other job named so fails WF-01. repo-baseline verify fails a harness ruleset (branch or
+review) that requires it (`ruleset.branch.beta_not_required`; other rulesets and classic branch protection
+are not read), and its floor refuses it in `baseline.toml`. When beta checks exist, the gate run ends up to
+10 minutes later, after the `beta` job.
+
+What people see of the beta checks outside the pull request: the nightly's Notices list (on the
+HX-SELFIMPROVE row, switched on or off) and the weekly backlog report (section "Beta checks") give one
+line per beta check this repo runs: its id, its age from `added`, its new findings in the last 30 days
+(from the `beta-results` artefacts of that window; "not known" when they could not be read or
+downloaded), "no result in 30 days" when no beta run reported it in that window ("no result yet" in its
+first 7 days), and "ready for a graduation decision" from 56 days after `added`. Graduation stays a person's action. With no beta check (or on the stable channel)
+there is no line and no section, and nothing is read. The backlog report counts a beta check as due only
+when it is ready for a decision or has no result. The counts are a hint: any job of a pull request run
+can upload an artefact with that name, so only registered beta ids and whole numbers are read and no
+text from an artefact is shown. Self-improvement never reads the beta job's conclusion: the judge of an
+agent's attempt, its "gate green on the head commit" check before a pull request is marked ready, and the
+Dependabot route treat a gate run that is red only because of the job "Beta checks / Beta checks (beta)"
+as green. That holds only when every other job succeeded, was skipped or neutral, and "Final verdict" (or
+"Branch verdict") succeeded; anything else keeps the run red.
+
+Upgrading a product repo to 4.0.0-beta.7: in a person's own pull request run `install-callers --version
+X --apply`, which adds the `beta` job to `pr-gate.yml`. Change no ruleset.
 
 #### `addon-integrity.yml`
 
@@ -809,9 +874,10 @@ repo's own files, added by an agent under the additive rule when the coverage ch
 listed scanning action can read. Triggers: `pull_request`, `push` (the default branch) and `schedule`
 (cron `23 5 * * 1`, Mondays 05:23 UTC). Each job reads the code and writes code scanning results only
 (`contents: read`, `actions: read`, `security-events: write`); no secrets. It reports to code scanning,
-not to the verdict. A person reviews and merges the pull request that adds or extends it. Each job it
-adds has an entry in `harness/config/agent-added.yml` (block-new, D14): EST-07 holds its open alerts until
-the entry's date (the job of 23 Dec 2026: 17 Feb 2027), then applies the normal deadlines. Since
+not to the verdict. A person reviews and merges the pull request that adds or extends it. A job it
+adds gets no hold (4.0.0-beta.7): its alerts count for EST-07 from its first run. The python job of 23 Dec
+2026 keeps its hold as a `harness/config/scan-holds.yml` entry (`where: harness`, harness repo only):
+EST-07 holds its open alerts until 17 Feb 2027, then applies the normal deadlines. Since
 4.0.0-beta.6 it also runs CodeQL `actions` on the workflows and composite actions (HX-COVERAGE found the
 workflows had no pipeline scan). That language has no entry: its first run found no alerts, so its alerts
 count for EST-07 at once.
@@ -1471,9 +1537,9 @@ request; a new route needs a matching Azure rule to page.
 Nightly settings. Keys: `kev` (`max_catalogue_age_days` 14, `min_entries` 1000), `dotnet_currency`
 (`grace_days` 0, `eol_warn_days` 60), `github_alerts` (`deadlines` in days: KEV 2, critical 7, high 30,
 medium 90; `closed_lookback_days` 30; nothing else: code and secret scanning alerts are read when the tier
-variables are true, and any other key is a configuration error; in the harness repo, the open alerts of a code scanning job a self-improvement task added are
-held until the date of its `harness/config/agent-added.yml` entry, listed as held, and warned about from
-14 days before: from that date these deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
+variables are true, and any other key is a configuration error; the open alerts of a code scanning analysis that `harness/config/scan-holds.yml` holds are
+held until its end date, listed as held, and warned about from 14 days before: from that date these
+deadlines apply as for every other scan), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
 `estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS limits: `behind_warn_days` 60,
 `token_warn_days` 14). Change a deadline only with the [Security owner]; the defaults suit most teams. In the harness repo only: `repos` (the product repos), `log_exports`
 (EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG), `hx_release`
@@ -1493,7 +1559,8 @@ the callers are in place (a first install sets it by hand while copying the sett
 1.1): run
 `PYTHONPATH=. python3.12 -P -m harnesslib.channel set --repo-dir /path/to/product-repo --channel beta` (or
 `stable`) from `harness/lib` of a harness clone; it writes the key and pins the callers in one change for
-a pull request ([Beta releases](#beta-releases-opt-in)). WF-02 and HX-VERSIONS fail a beta pin on the
+a pull request ([Beta releases](#beta-releases-opt-in)). Since 4.0.0-beta.7 the beta channel also runs
+the pinned harness's beta checks, which only warn ([`beta.yml`](#betayml)); the stable channel runs none. WF-02 and HX-VERSIONS fail a beta pin on the
 stable channel.
 
 #### `self-improve.yml`
@@ -1560,6 +1627,26 @@ suppression). Harness only: `key_file_extensions`, `pem_private_key_marker`,
 Harness only. Keys: `workflows` (every check per workflow, with owner, response card, job and title) and
 `skip_allowlist` (checks allowed to report SKIPPED, each with a reason and expiry).
 
+Since 4.0.0-beta.7 a check entry may also carry `mode` (pull request gate: `light` for the quick checks
+that run in the light and the full gate, `full` for the full gate only; left out means `full`; it
+records what the gate runs and changes nothing on its own), `stage` (`core`, the default; the folder
+decides it) and, on a core check, `warn_until` with `added`: a check that `rollout.yml` does not list
+warns until that date and blocks from it. The date is at most 90 days after `added` and at most 90 days
+ahead of the run's day; `added` is the day the entry became core (for a graduated check, the day it
+graduated) and is never later than tomorrow. A `rollout.yml` line wins, a check the lock table keeps
+blocking may not have one. `python -m harnesslib.graduate` writes it for a graduated check (by default
+`added` + 56 days, [Graduation](SELF-IMPROVEMENT.md#graduation)).
+
+Two add-only fragment folders hold one check per file, named after its id: `harness/config/checks.d/<id>.yml`
+(a core check: the same keys plus `workflow`, the `checks.yml` section it belongs to) and
+`harness/beta/checks.d/<id>.yml` (a beta check: `stage: beta`, `mode: full`, `added`, `issue` and
+`runner`, one of `module`, `semgrep` or `checkov`; no `warn_until`, `job` or `workflow`). A fragment
+never redefines an id that `checks.yml` or another fragment has (ids are unique ignoring case), a
+fragment id is letters and digits in parts joined by single hyphens (at most 40 characters, never
+HX-POLICY or HX-RESULTS), and a `stage` that does not match its folder is refused. A fragment folder
+holds nothing else: no keep file, no link. A beta check never feeds a verdict: no gate expects it, and its result in a gate
+artifact is refused (HX-RESULTS). Both are configuration errors with the line to write instead.
+
 #### `agent-workflow-actions.yml`
 
 Harness only, agent-locked. The actions an agent may add to a workflow in the harness repo (additive
@@ -1577,20 +1664,29 @@ tree, and only when the repo is the harness repo; every other area still reads t
 `app.yml` `coverage` `exclude` instead. A person changes the list by a reviewed pull request
 (SELF-IMPROVEMENT.md, "What finds the work").
 
-#### `agent-added.yml`
+#### `rules.d/`
 
-Harness only (4.0.0-beta.4, DECISIONS-4.0 D14). What a self-improvement task added, and when its
-existing findings start to block: new findings block at once, existing ones warn until
-`backlog_blocks_from`. Keys: `version`, `checks` (a new check id: an unlisted one runs as block-new
-until the date), `rules` (`check` and `rule`: a Semgrep rule id or a Checkov `HX_` id; its findings in
-code a pull request does not change warn until the date, "(new rule, blocks from <date>)") and `scans`
-(`workflow` and `languages`: EST-07 holds the job's open alerts until the date). Each entry: `added`,
-`backlog_blocks_from`, optional `issue`, `owner`, `note`. An agent writes a new entry with exactly added
-+ 56 days and never changes one; a person may set any `backlog_blocks_from` by a reviewed pull request,
-and a date later than added + 56 days needs an `owner:` (every nightly lists it in the run summary's
-Notices list, and the weekly backlog report issue too). `added` never changes once merged and is never later than tomorrow: the pull request gate
-refuses a changed `added` (a configuration error), so a postponed check is never silent. Read from the
-harness's own config only, never from a repo's settings folder.
+Harness only, agent-locked (4.0.0-beta.7, DECISIONS-4.0 J5). One file per graduated rule check,
+`harness/config/rules.d/<ID>.yml`, written by `python -m harnesslib.graduate`: its existing findings
+warn until `warn_until`, new findings block at once ("(new rule, blocks from <date>)"), even in a locked
+check. Keys: `id` (the graduated beta check's id, also the file name), `check` (PR-02, PR-02-HX, PR-05
+or PR-07), `added`, `issue`, `warn_until` (at most 90 days after `added` and 90 days ahead of the run),
+`rules` (Semgrep `harness-<name>` or Checkov `HX_<NAME>` ids, each in one file only), `note`. Read from
+the harness's own config only; a file that does not load is a configuration error. A person changes one
+by a reviewed pull request with the `harness-integrity-change` label.
+
+#### `scan-holds.yml`
+
+Harness only, agent-locked. Code scanning analyses whose open alerts EST-07 holds for 56 days from
+`start` (alerts created on or after `start` only). Keys: `version`, `holds` (each: `category`, `start`,
+`where`, `note`). `where: every` (the default) holds a harness category (`harness-codeql/<language>`) in
+every repo; `where: harness` holds the harness repo only and is the one place a workflow job's default
+category (`.github/workflows/<file>:<job>/language:<language>`) is allowed (4.0.0-beta.7: the extra
+python scan's hold, moved from the retired `agent-added.yml`, ends 17 Feb 2027).
+
+`agent-added.yml` (4.0.0-beta.4, D14) is retired in 4.0.0-beta.7: a harness copy that still has
+`harness/config/agent-added.yml` gets a configuration error naming where each entry goes (a check's
+date to `checks.d/<ID>.yml` `warn_until`, a rule's to `rules.d/<ID>.yml`, a scan's to `scan-holds.yml`).
 
 #### `fix-hints.yml`
 
@@ -2112,6 +2208,26 @@ the new `rollout.yml` entries and CODEOWNERS lines are added, and the check id i
    tests". They are upstream Gitleaks test values, not keys, and the next nightly EST-07 lists them in
    one notice. Before the repo runs beta.6 they fail EST-07 open or closed; a repo that cannot wait
    closes them and adds one `secret-scanning:<n>` suppression per alert.
+
+**Upgrading from 4.0.0-beta.6 to 4.0.0-beta.7**, for a product repo on the beta channel and for a
+harness copy:
+
+1. Bump the pin with `install-callers --version 4.0.0-beta.7 --apply`, as above.
+2. A product repo with self-improvement in use: run `python -m harnesslib agents-md --write` and merge
+   it. The locked list changed (`agentadded.py` is gone, `harness/config/rules.d/**` is new);
+   HX-SELFIMPROVE reports `agent_instructions_stale` until then.
+3. A harness copy: delete `harness/config/agent-added.yml` if it is still there (the 4.0.0-beta.4
+   registry is retired with no read-only release, and a copy that has it gets a configuration error in
+   every verdict). Move each entry a person added: a check's date to `warn_until` in its
+   `harness/config/checks.d/<ID>.yml`, a rule's date to a `harness/config/rules.d/<ID>.yml` file, a
+   scan's hold to a `harness/config/scan-holds.yml` entry.
+4. Dashboards or queries that read the result reason `agent_rule_window` now read `rule_window`.
+5. An agent's new check or rule is now a beta check under `harness/beta/` that never blocks until a
+   person graduates it, and a code scanning job an agent adds gets no hold (its alerts count for EST-07
+   from its first run). Steps 7 and 8 of the 4.0.0-beta.4 upgrade (an agent-added check is block-new
+   until its date; the nightly names agent-added dates) no longer apply.
+6. Open self-improvement tasks whose plan writes an `agent-added.yml` entry name a retired file:
+   re-plan them (`/replan`) before the next go-ahead.
 
 ### Beta releases (opt in)
 

@@ -6,7 +6,8 @@
 # here because this checkout holds the harness (harness/config/checks.yml).
 # The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the gate's required status check (ruleset); the fix-it summary is on
 # "Security checks / Results and fix-it summary". The `integrity-verdict` job ("Integrity verdict (base checked)", 4.0.0-beta.5) is the
-# second: Group 2, after the gate (harness/docs/INTEGRITY.md).
+# second: Group 2, after the gate (harness/docs/INTEGRITY.md). The `beta` job (4.0.0-beta.7) runs the beta checks,
+# which only warn and are never required.
 name: "Security gate: harness repo (pull requests and main)"
 # The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
 run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || github.event.pull_request.base.ref == github.event.repository.default_branch && 'full checks' || 'full or light checks, see Gate mode') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"
@@ -215,3 +216,15 @@ jobs:
           fi
           [ "$RESULT" = "pass" ] && { echo "integrity: pass"; exit 0; }
           echo "::error title=Integrity verdict::integrity: ${RESULT:-did not finish}"; exit 1
+
+  beta:
+    # The beta run (4.0.0-beta.7): the agent-built beta checks of this pull request's tree, which only warn.
+    # After the gate passed, on a ready pull request, when the policy job counted one to run (skipped at 0).
+    # No secrets, no id-token; never a required check, and no job needs this one (harness/docs/USING.md).
+    name: Beta checks
+    needs: [harness, verdict]
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.harness.outputs.verdict == 'pass' && needs.harness.outputs.beta-count != '' && needs.harness.outputs.beta-count != '0' }}
+    permissions: {contents: read, packages: read}
+    uses: ./.github/workflows/beta.yml
+    with:
+      settings-dir: .harness

@@ -20,11 +20,14 @@ Rules (harness/README.md#reading-the-results):
   `base_switched_off` given (the base commit's switches), a pull request cannot switch off a check
   for itself: the switch counts from the next pull request after it merges.
 - 4.0.0-beta.6: with `base_rollout` given (a pull request), each FAIL is decided with the base commit's gate
-  and with the pull request's gate, both resolved by this code (same unlisted defaults, same agent-added
-  registry); the verdict blocks if either blocks. So a pull request cannot loosen a mode for itself, and a
+  and with the pull request's gate, both resolved by this code (same unlisted defaults, same registry
+  dates); the verdict blocks if either blocks. So a pull request cannot loosen a mode for itself, and a
   tightening applies at once. `rollout_only` (the pull request changes only the settings rollout.yml, so it
   adds no finding) uses the pull request's modes. A base that cannot be read is judged block. Every mode
   change is listed in `Verdict.mode_changes` and named at the top of the comment and the report.
+- 4.0.0-beta.7 (the beta group): a beta check (policy.Registry.beta) is never expected, and its result in a
+  gate artifact is refused (HX-RESULTS). A core check's registry `warn_until` gives it warn-until when
+  rollout.yml does not list it, on both sides of a pull request.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
@@ -38,16 +41,18 @@ keeps that job's rows: there is one policy, not two. The verdict never reads job
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import agentadded, harness_version
+from . import harness_version
 from . import policy as P
 from .result import BASELINE_ALLOWED, FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 from .result import notices as result_notices
 
 HARNESS_TEMPLATE_VIA = "harness-template"   # scanners.HARNESS_IAC_VIA (kept here so aggregate does not import scanners)
+RULE_WINDOW_VIA = "rule-window"            # scanners.RULE_WINDOW_VIA: a graduated rule in its window (rules.d)
 
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
@@ -87,7 +92,7 @@ class Row:
     total: int = 0
     new_findings: int = 0
     backlog_findings: int = 0
-    window_findings: int = 0   # D14: findings of an agent-added rule still in its window (WINDOW_FINDINGS)
+    window_findings: int = 0   # findings of a graduated rule still in its window (rules.d, WINDOW_FINDINGS)
     days_left: int | None = None
     page: bool = False
     severity: str = "high"
@@ -157,8 +162,8 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
         return "ERROR", r.reason or "not_run"
     # FAIL
     if r.new_findings == 0 and r.backlog_findings == 0 and window_count(r) > 0:
-        # D14: only findings of an agent-added rule in code that was already there, before the rule's
-        # date: a warning, whatever the check's mode (even a locked one). A FAIL with no counts blocks.
+        # Only findings of a graduated rule (harness/config/rules.d) in code that was already there, before the
+        # rule's warn_until: a warning, whatever the check's mode (even a locked one). A FAIL with no counts blocks.
         return "WARN", r.reason
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
 
@@ -241,6 +246,29 @@ def window_count(r: Result | None) -> int:
         return 0
 
 
+_UNEXPECTED = re.compile(r"^unexpected result (\S+) in the artifact of job (\S+)$")
+
+
+def beta_refusal(check_id: str, where: str) -> str:
+    return (f"result for beta check {check_id} {where}: a beta check runs in the beta run only and never feeds a "
+            "verdict, so the gate refuses its result")
+
+
+def refuse_beta(results: dict, errors: list[str], beta_ids) -> list[str]:
+    """4.0.0-beta.7: drop every beta check's result from `results` with an error (HX-RESULTS blocks), and name the
+    beta check in read_owned's refusal of an unowned id. Returns the errors list to use."""
+    if not beta_ids:
+        return errors
+    out = []
+    for e in errors:
+        m = _UNEXPECTED.match(e)
+        out.append(beta_refusal(m.group(1), f"in the artifact of job {m.group(2)}") if m and m.group(1) in beta_ids else e)
+    for cid in sorted(set(results) & set(beta_ids)):
+        results.pop(cid)
+        out.append(beta_refusal(cid, "in the gate's results"))
+    return out
+
+
 def _central_for(config_dir: Path) -> Path:
     """Library default for callers that pass one folder (tests, the harness repo layout): that folder
     when it holds checks.yml, else HARNESS_HOME/config. The command line always passes central_dir
@@ -309,7 +337,6 @@ def aggregate(
     light: bool = False,
     base_switched_off: set[str] | None = None,
     base_rollout: "P.Rollout | None" = None,
-    base_agent_added: str | None = None,
     rollout_only: bool = False,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
@@ -327,16 +354,9 @@ def aggregate(
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        added = agentadded.load_central(central_dir)       # D14: what self-improvement added (harness config only)
-        if base_agent_added is not None:
-            # FIX7-4: an entry's added never moves (the harness repo's pull requests; base_agent_added: the
-            # registry text at the base commit).
-            moved = agentadded.added_moved(base_agent_added, (central_dir / agentadded.FILE_NAME).read_text(encoding="utf-8")
-                                           if (central_dir / agentadded.FILE_NAME).is_file() else None)
-            if moved:
-                raise P.PolicyError("; ".join(moved))
-        rollout = P.load_rollout(f("rollout.yml"), now, agent_added=added)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
+        # refuses what the lock table does not allow; the registry's warn_until dates give unlisted checks their mode
+        rollout = P.load_rollout(f("rollout.yml"), now, registry=registry)
         today = rollout.today(now)
         v.today = today.isoformat()
         sup = P.load_suppressions(f("suppressions.yml"), today)
@@ -378,6 +398,8 @@ def aggregate(
                                     "steps must put each job's artifact in its own folder)"]
     else:
         results, read_errors = read_dir(results_dir)
+    # 4.0.0-beta.7: a beta check never feeds a verdict, so its result in a gate artifact is refused (HX-RESULTS).
+    read_errors = refuse_beta(results, read_errors, registry.beta_ids())
     v.errors.extend(read_errors)
     if owned and findings_dir:
         # Findings are display only, but each is attributed through its job's artifact folder name
@@ -393,8 +415,8 @@ def aggregate(
         v.run_id, v.commit = any_r.run_id, any_r.commit
 
     if base_rollout is not None:
-        # R2: the same agent-added registry on both sides, whatever the caller passed; only rollout.yml differs.
-        base_rollout = replace(base_rollout, agent_added=dict(rollout.agent_added))
+        # R2: the same registry dates on both sides, whatever the caller passed; only rollout.yml differs.
+        base_rollout = replace(base_rollout, registry_until=dict(rollout.registry_until))
         v.rollout_only = bool(rollout_only)
         if base_rollout.unreadable:
             v.base_rollout_error = base_rollout.unreadable[:300]
@@ -464,12 +486,12 @@ def aggregate(
         if outcome != "PASS" and r is not None:
             all_found = findings_for(c.id)
             row.findings = all_found[:MAX_REPORT_FINDINGS]
-            # PR-02 findings of a locked rule that moves into PR-02-HX on a date, and findings of an
-            # agent-added rule in its window (via agent-added, D14). Display only.
+            # PR-02 findings of a locked rule that moves into PR-02-HX on a date, and findings of a graduated
+            # rule in its window (via rule-window, harness/config/rules.d). Display only.
             pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from")
-                               and x.get("via") not in (agentadded.VIA, HARNESS_TEMPLATE_VIA)]
+                               and x.get("via") not in (RULE_WINDOW_VIA, HARNESS_TEMPLATE_VIA)]
             pending_window += [{**x, "check_id": c.id} for x in all_found if isinstance(x, dict) and x.get("blocks_from")
-                               and x.get("via") in (agentadded.VIA, HARNESS_TEMPLATE_VIA)]
+                               and x.get("via") in (RULE_WINDOW_VIA, HARNESS_TEMPLATE_VIA)]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
@@ -616,8 +638,8 @@ def locked_announcements(pending: list[dict], today: date) -> list[dict]:
 
 
 def window_announcements(pending: list[dict], today: date) -> list[dict]:
-    """"Blocks soon" for agent-added rules (D14): this run's findings of a rule a self-improvement task
-    added, in code that was already there, which warn until the rule's date. Announced on every run, not
+    """"Blocks soon" for graduated rules (harness/config/rules.d): this run's findings of a rule a person
+    graduated from the beta group, in code that was already there, which warn until the rule's warn_until. Announced on every run, not
     only in the last 14 days, as for the locked rules."""
     by: dict[tuple, int] = {}
     templates: dict[tuple, int] = {}
@@ -633,7 +655,7 @@ def window_announcements(pending: list[dict], today: date) -> list[dict]:
         elif d > today:
             k = (d.isoformat(), str(x.get("check_id") or ""), str(x.get("rule") or "?"))
             by[k] = by.get(k, 0) + 1
-    return [{"kind": "agent-rule", "check_id": cid, "name": f"agent-added rule {rule}", "rule": rule, "date": d,
+    return [{"kind": "rule-window", "check_id": cid, "name": f"graduated rule {rule}", "rule": rule, "date": d,
              "days_left": (date.fromisoformat(d) - today).days, "findings": n, "what": "existing findings", "owner": "[Dev lead]"}
             for (d, cid, rule), n in sorted(by.items())] + [
         {"kind": "harness-template", "check_id": cid, "name": "the harness's own Bicep", "date": d,
@@ -650,9 +672,9 @@ def upcoming_text(u: dict) -> str:
                 f"deserialisation, XXE): {n} finding{'s' if n != 1 else ''} in this run will block then, whatever "
                 f"PR-02's mode or baseline. Fix {'them' if n != 1 else 'it'}, or add a PR-02-HX suppression "
                 f"(python -m harnesslib locked-findings prints the entries)")
-    if u.get("kind") == "agent-rule":
+    if u.get("kind") == "rule-window":
         n = u.get("findings") or 0
-        return (f"{when} the new rule {u.get('rule')} of {u['check_id']} (added by a self-improvement task) starts to "
+        return (f"{when} the new rule {u.get('rule')} of {u['check_id']} (graduated from the beta group) starts to "
                 f"block its {n} existing finding{'s' if n != 1 else ''} in this run (they warn until then)")
     if u.get("kind") == "harness-template":
         n = u.get("findings") or 0

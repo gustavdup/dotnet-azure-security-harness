@@ -1180,7 +1180,7 @@ def warned(results: dict, now: datetime | None = None) -> set:
             continue
         gate = rollout.gate(cid)
         try:
-            from ..aggregate import window_count   # D14: only an agent-added rule's window findings: the gate warns
+            from ..aggregate import window_count   # only a graduated rule's window findings (rules.d): the gate warns
             if not int(r.new_findings or 0) and not int(r.backlog_findings or 0) and window_count(r) > 0:
                 out.add(cid)
                 continue
@@ -1201,6 +1201,10 @@ def classify(run: dict, results: dict | None, jobs: list, findings_dir: Path | N
     change's own failure). Failing unit tests that are all quarantined as flaky count as a flake. A FAIL
     the gate decides as a warning (warned) is not failing: a gate that passed with warnings is green (L47-1)."""
     conclusion = str(run.get("conclusion") or "")
+    # The beta job only warns (4.0.0-beta.7): its conclusion never counts, by its name (ghfacts.BETA_JOB).
+    if ghfacts.only_beta_red(conclusion, jobs):
+        conclusion = "success"
+    jobs = ghfacts.without_beta(jobs)
     if results:
         g = results.get(GUARD_CHECK)
         if g is not None and g.status == "FAIL":
@@ -1317,7 +1321,15 @@ def _judge(step: Step, run_id, results, findings_dir, out: dict) -> None:
     if any(r.kind == "done" and r.fields.get("sha") == sha for r in f.records):
         out["why"] = "already done for this commit"
         return
-    jobs = [] if results else list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
+    # The jobs also when results exist and the run is not green: a run red only from the beta job is green.
+    jobs: list = []
+    if not results or run.get("conclusion") != "success":
+        try:
+            jobs = list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{run_id}/jobs", key="jobs"))
+        except ghmod.GitHubError:
+            if not results:
+                raise          # as before: without result files the jobs are the only facts
+            jobs = []          # judged from the result files, as before (the run reads red)
     v = classify(run, results, jobs, findings_dir)
     confirmed_red = any(r.kind == "confirm" and r.fields.get("sha") == sha for r in f.records)
     # Ready means the harness marked this very commit ready (its record), never just the draft flag: a
@@ -1586,7 +1598,19 @@ def head_green(step: Step, f: ghfacts.Facts) -> bool:
     sha = str((f.pr.get("head") or {}).get("sha", ""))
     runs = [r for r in f.runs if ghfacts.is_gate_run(r) and r.get("head_sha") == sha and r.get("status") == "completed"]
     runs.sort(key=lambda r: (str(r.get("created_at", "")), int(r.get("run_attempt") or 1)))
-    return bool(runs) and runs[-1].get("conclusion") == "success"
+    last = runs[-1] if runs else None
+    if last is None:
+        return False
+    if last.get("conclusion") == "success":
+        return True
+    if last.get("conclusion") != "failure":
+        return False
+    # 4.0.0-beta.7: a run red only from the beta job (it only warns) is green here too, by the same fail-closed rule.
+    try:
+        jobs = list(step.reader.paginate(f"/repos/{step.repo}/actions/runs/{last['id']}/jobs", key="jobs"))
+    except ghmod.GitHubError:
+        return False
+    return ghfacts.only_beta_red("failure", jobs)
 
 
 def _apply_review(step: Step, n: int, raw, out: dict) -> None:

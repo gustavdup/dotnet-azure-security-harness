@@ -10,6 +10,96 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 4.0.0-beta.7 (31 Dec 2026)
+
+The beta group of checks, parts A to E: what a self-improvement agent builds is a beta check that runs
+in its own run, only warns and feeds no verdict, until a person graduates it. The D14 registry
+(`harness/config/agent-added.yml`, 4.0.0-beta.4) is retired.
+
+### Added
+- **The check registry (part A).** `checks.yml` entries gain `mode` (`light` or `full`; pull request
+  gate checks declare it, and a test keeps it in step with the jobs the light gate runs), `stage`
+  (`core`; the folder decides it) and, on core checks, `warn_until` with `added`. An unlisted check with
+  `warn_until` warns until the date, at most 90 days after `added`; a `rollout.yml` line wins, and the
+  lock table wins over both.
+- Two add-only fragment folders, one check per file named after its id: `harness/config/checks.d/<id>.yml`
+  (core, with `workflow`) and `harness/beta/checks.d/<id>.yml` (beta: `stage: beta`, `mode: full`,
+  `added`, `issue`, `runner`). A fragment never redefines an id, and a `stage` that does not match its
+  folder is a configuration error. A beta check never feeds a verdict: no gate expects it, and its result
+  in a gate artifact is refused (HX-RESULTS).
+- **The beta run (part B).** `beta.yml` runs the beta checks in a sandbox (no network, no token,
+  read-only tree) after the gate passed, on ready pull requests. It is skipped when there is none to run,
+  and always in a product repo on the stable channel. It never changes a verdict.
+- `pr-gate.yml` output `beta-count`; caller job `beta` (core part `parts/beta.yml`, optional companion).
+  Companion fragments may say `optional: true`.
+- repo-baseline verify row `ruleset.branch.beta_not_required`; the floor refuses the beta check in
+  `baseline.toml`. WF-01 reserves the check name "Beta checks (beta)".
+- **Graduation (part D).** `python -m harnesslib.graduate <ID>` (a person's command) moves a beta check
+  into core in one change: a module check to `harnesslib` with a core fragment marked `planned: true`
+  (a person wires its job), Semgrep rules and Checkov checks into the owning check's rules folder with a
+  rule window in `harness/config/rules.d/<ID>.yml`, plants and tests into core folders. It refuses, and
+  changes nothing, without an attack plant and a control plant, for a rule id of the wrong shape or one
+  core already uses, a target that exists, or a date past the caps. The default warn window is `added`
+  plus 56 days. For a Checkov check it says to extend the PR-07 canary.
+- `harness/config/rules.d/` (agent-locked, integrity-locked): before its `warn_until`, a graduated
+  rule's finding in code the pull request does not change warns (result reason `rule_window`, "(new
+  rule, blocks from <date>)"), even in a locked check; a new finding blocks at once.
+- **Beta reports (part E).** The nightly notices and the weekly backlog report list each beta check: its
+  age, its new findings in 30 days, "ready for a graduation decision" from 56 days after it was added,
+  and "no result in 30 days". With no beta check there is nothing.
+
+### Changed
+- **An agent's new check is a beta check (part C).** The prompts, the agent instructions and the task
+  issue send a new check or rule to new files under `harness/beta/` (`checks.d/<ID>.yml` with
+  `stage: beta` and `mode: full`, its module, rules, plants and tests). Open task issues keep their old
+  acceptance line until the harness writes them again. HX-BOTPR and the push guard refuse an agent change
+  to an existing beta file, or a beta check with another stage or mode or a `warn_until`.
+- HX-BOTPR and the push guard (harness repo) refuse an agent change outside `harness/beta/` that adds a
+  `checks.yml` entry, a Semgrep rule id in a core rule file, any new file in a core rules folder or the
+  Checkov custom-checks folder, a new class in an existing custom check file, or a licence list entry.
+- `harness/config/checks.d/`, `harness/config/rules.d/`, `betarun.py` and `graduate.py` are agent-locked.
+- New weakening rules: `stage_lowered`, `warn_until_extended` (a date added, moved later, or `added`
+  moved later), `full_to_light` and `light_removed`. Removing a beta check (`beta_removed`) is a notice
+  only.
+- The self-improvement prompts no longer carry the agent-added dates.
+- PR-04 declares `mode: light`. Releases from 4.0.0-beta.7 pin 9 workflows (adds `beta.yml`).
+- Self-improvement never reads the beta job's conclusion. The judge of an agent's attempt, its ready
+  check and the Dependabot route treat a gate run that is red only because of "Beta checks / Beta checks
+  (beta)" as green. This applies only when every other job is green and the verdict job succeeded.
+- A code scanning job an agent adds gets no hold: its alerts count for EST-07 from its first run. The
+  one live hold (the extra python scan of the harness repo, ending 2027-02-17) moved to
+  `harness/config/scan-holds.yml` as an exact category with the new key `where: harness`.
+
+### Fixed
+- **The baseline plant no longer expires with the calendar**: its recorded CodeQL analysis was dated
+  15 Dec 2026, so from 31 Dec the control's `security.code_scanning_recent` row (at most 15 days) failed
+  and every Integrity sentinel base run stopped with "the base is not clean". The applied state now dates
+  that analysis one day before the run.
+- **Self-improvement secret rules catch current token shapes**: the rules that stop a secret from
+  leaving the self-improvement runner now find GitHub's current token formats (including the long
+  installation token), signed tokens written after a prefix, and Azure keys in connection-string,
+  JSON, YAML and command-line form (shared access, account, identifiable and Functions keys, Entra ID
+  client secrets), without flagging long names or public signatures. Each match covers the whole
+  token, and every rule runs in linear time on large input.
+
+### Breaking changes
+- `harness/config/agent-added.yml` (D14, 4.0.0-beta.4) is removed, with no read-only release. A harness
+  copy that still has it gets a configuration error naming where each entry goes: a check's date to
+  `warn_until` in `harness/config/checks.d/<ID>.yml`, a rule's date to `harness/config/rules.d/<ID>.yml`,
+  a scan's hold to `harness/config/scan-holds.yml`.
+- An agent's new check or rule never blocks until a person graduates it.
+- The result reason `agent_rule_window` is now `rule_window`.
+
+### Upgrading from 4.0.0-beta.6
+Follow USING.md, "Upgrading from 4.0.0-beta.6 to 4.0.0-beta.7". In short:
+- `install-callers --version 4.0.0-beta.7 --apply` in a person's own pull request. No ruleset change.
+- With self-improvement in use in a product repo, run `python -m harnesslib agents-md --write` and merge
+  it (new locked paths and the beta rule line); HX-SELFIMPROVE reports `agent_instructions_stale` until
+  then.
+- A harness copy: delete `harness/config/agent-added.yml` if it is still there, and move each entry a
+  person added as above. Re-plan (`/replan`) open self-improvement tasks whose plan writes an
+  `agent-added.yml` entry.
+
 ## 4.0.0-beta.6 (31 Dec 2026)
 
 ### Fixed

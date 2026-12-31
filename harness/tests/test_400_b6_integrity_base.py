@@ -283,13 +283,21 @@ def test_rollout_a_date_compares_as_a_date(tmp_path):
     assert _roll_hits(tmp_path / "u", odd, odd + "  PR-03: { mode: block }\n") == []
 
 
+def policy_paths_checks():
+    from harnesslib import paths
+    return paths.central_config() / "checks.yml"
+
+
 def test_rollout_unlisted_modes_equal_the_gates(monkeypatch):
     """weaken._unlisted reads policy.py as data (the integrity jobs never import policy.py); it must give
     the mode policy.Rollout.gate gives for every check with no rollout.yml entry."""
-    from harnesslib import agentadded, policy
-    added = {e.check: e.backlog_blocks_from for e in agentadded.load_central().of("checks")}
-    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), agent_added=added)
-    ids = set(policy.UNLISTED_4_0) | set(policy.UNLISTED_DATED) | set(added) | {"WF-02", "GH-ACCESS", "PR-02", "PR-04"}
+    from harnesslib import policy
+    # 4.0.0-beta.7 (review of #371, S8): with the shipped registry's warn_until dates too, so this fails the day the
+    # first date ships and weaken._unlisted (locked) does not know it yet.
+    until = policy.load_registry(policy_paths_checks()).warn_until()
+    r = policy.Rollout(0.0, {}, policy.Gate("default", "block"), registry_until=until)
+    ids = (set(policy.UNLISTED_4_0) | set(policy.UNLISTED_DATED) | set(until)
+           | {"WF-02", "GH-ACCESS", "PR-02", "PR-04"})
     for cid in sorted(ids):
         g = r.gate(cid)
         want = {"mode": f"warn-until:{g.until.isoformat()}" if g.kind == "warn-until" else g.kind}
@@ -300,19 +308,19 @@ def test_rollout_unlisted_modes_equal_the_gates(monkeypatch):
         assert got == want, cid
 
 
-def test_rollout_an_agent_added_check_taken_out(tmp_path, monkeypatch):
-    """A check the agent-added registry holds: unlisted it is block-new with the registry's backlog date."""
+def test_rollout_a_graduated_check_taken_out(tmp_path, monkeypatch):
+    """A graduated check with a registry warn_until (harness/config/checks.d, PR D): unlisted it warns until that date,
+    so taking out a rollout.yml line that blocks earlier is a loosening."""
     reg = tmp_path / "cfg"
-    reg.mkdir()
-    (reg / "agent-added.yml").write_text("version: 1\nchecks:\n  - { check: HX-NEW, added: 2026-12-01, "
-                                         "backlog_blocks_from: 2027-04-01 }\nrules:\nscans:\n")
+    (reg / "checks.d").mkdir(parents=True)
+    (reg / "checks.yml").write_text("version: 1\nworkflows: {}\n")
+    (reg / "checks.d" / "HX-NEW.yml").write_text("id: HX-NEW\nname: x\nowner: a\nworkflow: pr-gate\njob: x\n"
+                                                 "added: 2026-12-20\nwarn_until: 2027-02-14\n")
     from harnesslib import paths
     monkeypatch.setattr(paths, "central_config", lambda: reg)
-    assert weaken._unlisted("HX-NEW") == {"mode": "block-new", "backlog_blocks_from": date(2027, 4, 1)}
-    before = ROLL + "  HX-NEW: { mode: block-new, backlog_blocks_from: 2027-02-01 }\n"
+    assert weaken._unlisted("HX-NEW") == {"mode": "warn-until:2027-02-14"}
+    before = ROLL + "  HX-NEW: { mode: block }\n"
     assert _roll_hits(tmp_path / "a", before, _drop(before, "HX-NEW"))
-    before = ROLL + "  HX-NEW: { mode: block-new, backlog_blocks_from: 2027-05-01 }\n"
-    assert _roll_hits(tmp_path / "b", before, _drop(before, "HX-NEW")) == []
 
 
 def test_weaken_never_imports_policy():
@@ -399,11 +407,11 @@ def test_b7r_a_base_marker_does_not_hide_a_further_change(tmp_path):
 def test_unlisted_a_registry_that_does_not_parse_is_unreadable(tmp_path, monkeypatch):
     reg = tmp_path / "cfg"
     reg.mkdir()
-    (reg / "agent-added.yml").write_text("checks: [\n")
+    (reg / "checks.yml").write_text("workflows: [\n")
     from harnesslib import paths
     monkeypatch.setattr(paths, "central_config", lambda: reg)
     found = _found(tmp_path / "r", {".harness/rollout.yml": ROLL}, {".harness/rollout.yml": _drop(ROLL, "PR-02")})
-    assert [w.rule for w in found] == ["unreadable"] and "does not parse" in found[0].detail
+    assert [w.rule for w in found] == ["unreadable"] and "not valid YAML" in found[0].detail
 
 
 def test_b4_an_empty_commit_list_is_an_error(monkeypatch):

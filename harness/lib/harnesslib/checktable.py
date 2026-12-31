@@ -36,15 +36,19 @@ def _cell(text: str) -> str:
 
 
 def load(path: Path = CHECKS) -> list[dict]:
-    """Every check with its workflow, in checks.yml order."""
+    """Every core check with its workflow: checks.yml order, then the core fragments (harness/config/checks.d/,
+    4.0.0-beta.7). Beta checks are never listed: they never feed a verdict."""
+    from . import policy
     from .weaken import strict_load         # SEC11-1: checks.yml is agent-writable (new-gate)
     data = strict_load(path.read_text(encoding="utf-8"))
+    policy.load_registry(path)              # refuses a bad entry or fragment before any table is written
     out = []
     for wf, body in (data.get("workflows") or {}).items():
         for c in (body or {}).get("checks") or []:
             if c.get("planned") is True:   # 4.0.0: registered, not written yet; listed once it is wired
                 continue
             out.append(dict(c, workflow=wf))
+    out += [c for c in policy.fragment_entries(path.parent / policy.CORE_FRAGMENTS) if c.get("planned") is not True]
     return out
 
 
@@ -114,6 +118,9 @@ def reference(checks: list[dict]) -> str:
                 f"- **Owner:** {_cell(c['owner'])}; response card [`{c.get('card', '')}`](USING.md#5-response-cards)"]
         if c.get("job"):
             out.append(f"- **Job:** {_cell(job_names().get(c['job'], c['job']))}")
+        if c["workflow"] == "pr-gate" and c.get("mode") in ("light", "full"):   # only a declared mode is shown
+            light = c["mode"] == "light"
+            out.append("- **Gate mode:** " + ("light and full (one of the quick checks)" if light else "full gate only"))
         if c.get("turn_on"):
             out.append(f"- **Turn it on:** {_cell(c['turn_on'])}")
         if c.get("page_on_fail"):
