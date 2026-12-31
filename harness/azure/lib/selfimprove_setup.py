@@ -246,6 +246,8 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
         else:
             os.environ["HARNESS_SETTINGS_DIR"] = old
     s["repo"] = repo
+    # Defaults shown because the file could not be fetched: not known to be off (C7 stays loud).
+    s["settings_unreadable"] = (d / f"{names.SETTINGS_FILE}.unreadable").exists()
     if switch_unreadable:
         s["switch"], s["switch_reason"] = "off", "switch_unreadable"
     with contextlib.redirect_stdout(io.StringIO()):

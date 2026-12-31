@@ -143,17 +143,35 @@ file types, the same way for every language the tool supports. Anything in the f
 nothing in the second is a gap: for example a repo that gains Go source or Terraform files with no
 check that reads them. A test fails if the detector code names a particular language, tool or repo.
 
-**Paths the harness repo never reports as a build or Dependabot gap.** `harness/config/coverage-exclusions.yml`
-lists the harness repo's templates (what a product repo copies), its fixture app and its test fixtures,
-each with why. In the harness repo only (`HARNESS_CENTRAL`, or the detector's harness repo flag), paths
-there are left out of two areas: build scope (a project or solution outside the `app.yml` solution) and
-package ecosystems (a manifest folder with no Dependabot entry, an ecosystem no gate checks). Every
-other area still reads them. The file is read from the harness tree, never from a repo's settings,
+**Paths the harness repo never reports as a gap.** `harness/config/coverage-exclusions.yml`
+lists the harness repo's templates (what a product repo copies), its fixture app, its test fixtures, the
+PR-07 canary and the sentinel scan corpus, each with why. In the harness repo only (`HARNESS_CENTRAL`, or
+the detector's harness repo flag), each path is left out of the areas its entry names (`areas:`,
+4.0.0-beta.6): build scope (a project or solution outside the `app.yml` solution), package ecosystems (a
+manifest folder with no Dependabot entry, an ecosystem no gate checks), infrastructure (a file no
+infrastructure scan reads) and entry points (a controller or application service no test names). An
+entry without `areas:` applies to build scope and ecosystems. Language, files, pipeline and critical
+paths always read them. The file is read from the harness tree, never from a repo's settings,
 and is agent-locked: a self-improvement task cannot add an entry to close its own finding; a person
-changes it in a reviewed pull request. A product repo has no such list: what it leaves out is
+changes it in a reviewed pull request. Nor can a task add, under a listed path, a file the entry hides:
+a project, solution or package manifest under any entry, an infrastructure file under an entry with
+`infrastructure`, or a .cs, .vb or .fs source under an entry with `entry-point` (HX-BOTPR
+`protected_path`). A product repo has no such list: what it leaves out is
 `app.yml` `coverage.exclude`, a scan scope change that HX-BOTPR reports. A job or step that runs only
 in the harness repo (`if: ... env.HARNESS_CENTRAL == '1'`) counts as coverage for the harness repo
 only, never for a product repo that calls the same reusable workflow.
+
+**A gap that is gone closes its issue (4.0.0-beta.6).** The detect step records which detectors ran
+cleanly (`ran` in the signals file: no error, no part without input, every signal valid). A coverage run
+is partial, so not clean, when `app.yml` (or the solution) exists but does not load, or when the checkout
+has 200,000 files or more (the inventory is cut off there). When the coverage detector ran cleanly,
+triage closes, as completed, each open coverage task issue the harness opened whose gap no coverage
+signal of that scan names, then comments why (a failed close leaves the issue open for the next scan),
+at most 10 per run. This happens on the weekly scan route only, and only with self-improvement on. A signal triage skips (snoozed,
+switched off, over the per-run limit) still counts as reported. Only an issue with the `harness-si`
+label, the harness's marker on its first line and its own tail line naming a coverage identity whose
+fingerprint matches the marker is closed; an issue an engine is working on (`harness-working`) stays
+open. If the gap comes back, the next scan opens a new issue.
 
 Where the fix lands is decided with the gap, by the same rules HX-BOTPR and the push guard apply:
 
@@ -464,7 +482,13 @@ the next run. What was in flight stays as it was, and nothing moves it while off
    review, or close it. Stop a cloud agent session that is still running in the agent's own page (the
    switch cannot stop it). A person's own pull request that fixes a task issue is not activity while
    off (opened by a person, not a bot or agent account); a commit pushed to a leftover agent pull
-   request is reported, whoever it names.
+   request is reported, whoever it names. A pull request opened by `github-actions[bot]` (any
+   workflow's job token, such as the team's own version bump) counts only with a harness sign: a
+   `harness-si/` branch, the harness mark on a `harness-si/` or `copilot/` branch, the `harness-si`
+   label, or a body naming a task issue (a named issue that cannot be read ends the check in ERROR,
+   never quiet). The harness never opens a pull request with the job token. The harness App's login
+   counts on its own when it is listed in `HARNESS_SI_WRITER_LOGINS`. Naming `github-actions[bot]`
+   there does not bring the old rule back.
 6. **Name every account an agent uses.** List in `HARNESS_AGENT_LOGINS` every machine user, and the
    owner of every token, that an agent works with. An agent using a person's token looks like that
    person, and that person's pull requests can then be taken for their own.

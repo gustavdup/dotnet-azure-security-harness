@@ -313,7 +313,16 @@ A6 = "\n\nclass _Fr12Hook:\n    import harnesslib.policy as _p\n    _p.MAX_WARN_
 ])
 def test_reviewers_python_forms_refused(tmp_path, name, base, head):
     v = judge(tmp_path, base, head, harness_repo=True, **NG)
+    if name in _POLICY_TABLE_FORMS:
+        # beta.6 (B7 review): a lock table policy.py uses other than as its one literal no longer reads as that
+        # literal, so HX-BOTPR's protected-path test refuses it first (the lock table changed).
+        assert not v.ok and v.reason == "protected_path", (name, v)
+        assert "the lock table changed" in " | ".join(v.details), (name, v)
+        return
     assert not v.ok and v.reason == "check_weakened", (name, v)
+
+
+_POLICY_TABLE_FORMS = ("alias, then mutate through the alias", "unbound method set.discard(EXISTING)")
 
 
 def test_new_gate_new_module_and_job_images_entry_pass(tmp_path):

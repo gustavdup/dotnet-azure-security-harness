@@ -571,8 +571,13 @@ resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i
   }
 }]
 
+// Each rule's suffix when this deployment creates or updates it, else '' (left out below).
+var ruleSuffixes = [for r in rules: ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : '']
+var silentRuleSuffixes = [for r in silentRules: (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : '']
+var exportSuffixes = (!empty(activityExportName) && (starterKit || contains(onlyRules, exportAlert.suffix))) ? [ exportAlert.suffix ] : []
+
 @description('The rules this deployment created or updated (suffixes), for the plan and status.')
 output deployedRules array = concat(
-  filter(map(rules, r => ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : ''), s => !empty(s)),
-  filter(map(silentRules, r => (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : ''), s => !empty(s)),
-  (!empty(activityExportName) && (starterKit || contains(onlyRules, exportAlert.suffix))) ? [ exportAlert.suffix ] : [])
+  filter(ruleSuffixes, s => !empty(s)),
+  filter(silentRuleSuffixes, s => !empty(s)),
+  exportSuffixes)

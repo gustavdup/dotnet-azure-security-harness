@@ -62,10 +62,13 @@ class DetectRun:
     not_run: list = field(default_factory=list)     # "kind: why"
     failed: list = field(default_factory=list)      # "kind: error" (a detector raised)
     no_input: list = field(default_factory=list)    # "kind: why" (the detector, or a part of it, had nothing to read)
+    # 4.0.0-beta.6: the detectors that ran cleanly (every part had its input, every signal valid). Only for these
+    # may triage take a missing signal as "the gap is gone" (issues.close_resolved_coverage).
+    ran: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {"version": 1, "signals": [s.to_dict() for s in self.signals], "not_run": self.not_run + self.failed,
-                "no_input": [x[:300] for x in self.no_input]}
+                "no_input": [x[:300] for x in self.no_input], "ran": list(self.ran)}
 
 
 def run(ctx: DetectContext, only: list[str] | None = None) -> DetectRun:
@@ -88,6 +91,7 @@ def run(ctx: DetectContext, only: list[str] | None = None) -> DetectRun:
             out.failed.append(f"{kind}: {type(exc).__name__}: {str(exc)[:200]}")
             continue
         out.no_input += [f"{kind}: part not run: {n}" for n in ctx.notes]
+        failed_before = len(out.failed)
         for s in found or []:
             if not isinstance(s, Signal):
                 out.failed.append(f"{kind}: returned {type(s).__name__}, not a Signal")
@@ -101,12 +105,21 @@ def run(ctx: DetectContext, only: list[str] | None = None) -> DetectRun:
                 out.failed.append(f"{kind}: returned a signal of kind {s.kind}")
                 continue
             out.signals.append(s)
+        if not ctx.notes and len(out.failed) == failed_before:
+            out.ran.append(kind)
     return out
 
 
 def write(path: Path, result: DetectRun) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(result.to_dict(), indent=1, sort_keys=True))
+
+
+def read_ran(path: Path) -> set:
+    """The detectors a signals file says ran cleanly (an empty set when it does not say: an older file)."""
+    from .model import SIGNALS_FILE_SCHEMA, check_schema
+    data = check_schema(json.loads(Path(path).read_text()), SIGNALS_FILE_SCHEMA, "signals file")
+    return {str(k) for k in data.get("ran") or []}
 
 
 def read(path: Path) -> list[Signal]:

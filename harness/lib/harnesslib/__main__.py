@@ -192,23 +192,49 @@ def _base_switched_off(explicit_base: str = "") -> tuple[set[str] | None, str]:
 
 
 def _base_rollout(explicit_base: str = "") -> "policy.Rollout | None":
-    """The base commit's rollout modes (4.0.0 FXR2, GATE-7): a check this pull request switches off is
-    judged with the mode it had there, not with block. None on a push, when the settings are not in the
-    repo, when the base had no settings folder, or when the base file cannot be read (then block)."""
+    """The base commit's rollout modes. A check this pull request switches off is judged with the mode it had
+    there (4.0.0 FXR2, GATE-7), and every FAIL is decided with the base mode too, so a pull request cannot
+    loosen a mode for itself (4.0.0-beta.6). Resolved by this code with the same agent-added registry as the
+    head (policy.parse_base_rollout): only the content of rollout.yml differs between the two sides.
+
+    None: no base (a push, settings outside the repo, a base without the settings folder: a first install).
+    A base that cannot be read (not in the checkout, not valid YAML, not a mapping) gives a Rollout with
+    `unreadable` set, and an entry that does not parse is in `unread`: those checks are judged block."""
     try:
         ref = _base(explicit_base)
-        if not ref:
-            return None
-        state, raw = _base_settings_raw("rollout.yml", ref)
-        if state not in ("file", "default") or not isinstance(raw, dict):
-            return None
-        gates_raw = raw.get("gates") or {}
-        if not isinstance(gates_raw, dict):
-            return None
-        gates = {str(cid): policy.parse_mode(str(cid), g) for cid, g in gates_raw.items()}
-        return policy.Rollout(0.0, gates, policy.parse_mode("default", raw.get("default", "block")))
-    except (policy.PolicyError, TypeError, ValueError):
+    except policy.PolicyError as exc:
+        return policy.Rollout(0.0, {}, policy.Gate("default", "block"), unreadable=str(exc)[:300])
+    if not ref:
         return None
+    try:
+        state, raw = _base_settings_raw("rollout.yml", ref)
+    except (policy.PolicyError, OSError, ValueError) as exc:
+        return policy.Rollout(0.0, {}, policy.Gate("default", "block"), unreadable=str(exc)[:300])
+    if state not in ("file", "default"):
+        return None
+    try:
+        added = {e.check: e.backlog_blocks_from for e in agentadded.load_central(CENTRAL).of("checks")}
+    except policy.PolicyError:
+        added = {}      # aggregate reports the registry itself and uses its own on both sides
+    return policy.parse_base_rollout(raw, added)
+
+
+def _only_rollout_change(base_ref: str) -> bool:
+    """True when the pull request changes exactly one file, the settings folder's rollout.yml (4.0.0-beta.6,
+    R3). It changes no code, so it cannot add a finding: its own modes judge it (as the first baseline,
+    3.3.1 F-04). The settings folder is the one the caller names (_settings_rel), in either layout. Any other
+    changed file, no settings folder in the repo, or a diff that cannot be read: False."""
+    if not base_ref:
+        return False
+    try:
+        roll_rel = _rollout_rel()
+    except policy.PolicyError:
+        return False
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
+    if out.returncode != 0 or roll_rel is None:
+        return False
+    changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]
+    return changed == [roll_rel]
 
 
 def _base_agent_added(explicit_base: str = "") -> str | None:
@@ -1029,12 +1055,31 @@ def cmd_parse_checkov(a):
         sup = policy.load_suppressions(S("suppressions.yml"), today)
         # D14: a custom check an agent added warns on files the pull request does not change, until its date.
         windows = {r: d for (_c, r), d in agentadded.load_central(CENTRAL).rule_windows("PR-07", today).items()}
+        harness = _harness_iac_reports(getattr(a, "harness_report", None))
+        changed = _changed_since(base) if ((windows or harness) and base) else None
         o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active,
-                                   windows=windows, changed=_changed_since(base) if (windows and base) else None)
+                                   windows=windows, changed=changed if windows else None)
         # Bicep outside infra_dir (G3): Checkov never saw it. Backlog findings (owner decision 4).
-        return scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
-                                           "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
+        o = scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
+                                        "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
+        if harness:
+            # 4.0.0-beta.6 (#308): the harness's own Bicep, harness repo only; warns first (HARNESS_IAC_UNTIL).
+            o = scanners.with_harness_iac(o, scanners.harness_iac(harness, sup.active, changed, today))
+        return o
     return _with_start("PR-07", run)
+
+
+def _harness_iac_reports(values) -> list[tuple[Path, str]]:
+    """--harness-report REPORT:DIR values (DIR: the folder given to Checkov's -d, empty for -f). Read in the
+    harness repo only (paths.is_central(), never decided by the checkout): a product repo's PR-07 is its
+    infra_dir alone."""
+    if not values or not paths.is_central():
+        return []
+    out = []
+    for v in values:
+        report, _, d = str(v).rpartition(":")
+        out.append((Path(report), d.strip().strip("/")))
+    return out
 
 
 def cmd_checkov_canary(a):
@@ -1272,7 +1317,7 @@ def _rollout_rel() -> str | None:
 def _changed_since(base_ref: str) -> set:
     """The repo-relative files the pull request changes (base commit to HEAD). A diff that cannot be read
     is every file: nothing is treated as untouched (D14 windows then never apply to a pull request)."""
-    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0:
         raise policy.PolicyError(f"the pull request's changed files could not be read from {base_ref[:12]}")
     return {f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f}
@@ -1284,7 +1329,7 @@ def _only_baseline_change(base_ref: str) -> bool:
     only its baselines: key (3.3.1 F-04, owner default). Such a pull request
     changes no code, Bicep or workflow, so every finding it shows was on the base commit already: the
     first baseline may land through a green gate. Anything else, or anything unreadable: False."""
-    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    out = _git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base_ref, "HEAD")
     if out.returncode != 0:
         return False
     changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]
@@ -1317,6 +1362,41 @@ def _only_baseline_change(base_ref: str) -> bool:
     return True
 
 
+def _scope_mode_changes(ref: str) -> list[str]:
+    """4.0.0-beta.6: the rollout modes this pull request loosens, for the scope warning (the base mode judged
+    this run). A rollout-only pull request, a tightening and a base that cannot be read get a notice instead:
+    there the warning's "this run used the base commit's value" would not be true."""
+    base = _base_rollout(ref)
+    if base is None:
+        return []
+    try:
+        head = policy.load_rollout(S("rollout.yml"))
+    except policy.PolicyError:
+        return []       # the verdict reports the configuration error
+    today = head.today()
+    only = _only_rollout_change(ref)
+    if base.unreadable:
+        print(f"::warning title=gate scope::the base commit's rollout.yml could not be read ({base.unreadable[:200]}): "
+              + ("this pull request changes only rollout.yml, so this run used its modes" if only
+                 else "every failing check was judged block"))
+        return []
+    lines = []
+    for c in policy.load_registry(CENTRAL / "checks.yml").workflows.get("pr-gate", []):
+        h = head.gate(c.id)
+        m = A.rollout_change(c.id, A.base_gate(base, c.id), h, today, only)
+        if not m or h.kind == "off":
+            continue        # enabled: false has its own line in the verdict (GATE-7)
+        text = f"rollout.yml {c.id}: {m['base']} -> {m['head']}"
+        if m["applied"] == "head" and m["loosens"]:
+            print(f"::notice title=gate scope::this pull request changes only rollout.yml: this run used its modes "
+                  f"({text}). A code owner must review it")
+        elif m["applied"] == "head":
+            print(f"::notice title=gate scope::{text}: the stricter mode applies at once")
+        else:
+            lines.append(text)
+    return lines
+
+
 def cmd_scope_changes(a):
     """Display only (owner decision 2): what this pull request changes in what the gate checks. The run
     used the base commit's values; the new ones apply from the next pull request after this one merges.
@@ -1339,6 +1419,7 @@ def cmd_scope_changes(a):
             b, h = base_roll.get("timezone_offset_hours", 0), head_roll.get("timezone_offset_hours", 0)
             if b != h:
                 lines.append(f"rollout.yml timezone_offset_hours: {b!r} -> {h!r}")
+        lines += _scope_mode_changes(ref)
         first = _only_baseline_change(ref)
         for name in BASELINE_NAMES:
             if (_base_baseline_text(name, ref) or "") != (_base_baseline_text(name) or ""):
@@ -1806,6 +1887,13 @@ def cmd_aggregate(a):
     if moved:
         print(f"::warning title=rollout.yml::{moved}")
     base_off, note = _base_switched_off(getattr(a, "base_ref", "") or "")
+    base_roll = _base_rollout(getattr(a, "base_ref", "") or "")
+    rollout_only = False
+    if base_roll is not None:
+        try:
+            rollout_only = _only_rollout_change(_base(getattr(a, "base_ref", "") or ""))
+        except policy.PolicyError:
+            rollout_only = False
     if note:
         print(f"::warning title=rollout.yml::{note}")
     try:
@@ -1815,8 +1903,7 @@ def cmd_aggregate(a):
         print(f"::warning title=agent-added.yml::not compared with the base commit: {str(exc)[:200]}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light,
-                    base_switched_off=base_off, base_rollout=_base_rollout(getattr(a, "base_ref", "") or "") if base_off is not None else None,
-                    base_agent_added=base_reg)
+                    base_switched_off=base_off, base_rollout=base_roll, base_agent_added=base_reg, rollout_only=rollout_only)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -2135,6 +2222,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
     s.add_argument("--base-ref", default="", help="pull request base commit: read the dated baseline from it (else HARNESS_BASE_REF)")
     s.add_argument("--dir", help="the folder Checkov scanned (-d), for repo-relative finding paths; default app.yml infra_dir")
+    s.add_argument("--harness-report", action="append", default=[],
+                   help="REPORT:DIR, a Checkov report of the harness's own Bicep (DIR given to -d, empty for -f); "
+                        "read in the harness repo only (4.0.0-beta.6)")
     s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
     s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)

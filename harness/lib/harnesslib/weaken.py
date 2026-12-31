@@ -289,7 +289,13 @@ LOCK_DICTS = ("MAX_LIFE_DAYS", "MAX_LIFE_DAYS_BY_CHECK")
 # check a repo does not list a mode other than block; an agent-added check gets block-new from
 # agent-added.yml instead (D14), never from here.
 LOCK_FROZEN = ("UNLISTED_4_0",)
-LOCK_NAMES = LOCK_SETS_SHRINK + LOCK_SETS_GROW + LOCK_NUMBERS + LOCK_DICTS + LOCK_FROZEN
+# Dated (beta.6, B7): check id -> (date(Y, M, D), note). The check warns until the date when a repo's
+# rollout.yml does not list it. A later date, a new entry, an entry or the table removed, or a value that
+# is not a fixed date(...) is a weakening; an earlier date is not, and the note is not compared.
+# (LOCK_FROZEN alone would not see a date: _literal reads every date(...) call as the same marker.)
+LOCK_DATED = ("UNLISTED_DATED",)
+LOCK_NAMES = LOCK_SETS_SHRINK + LOCK_SETS_GROW + LOCK_NUMBERS + LOCK_DICTS + LOCK_FROZEN + LOCK_DATED
+_NOT_A_DATE = "<not a fixed date>"
 
 
 def policy_constants(text: str | None) -> dict:
@@ -300,7 +306,14 @@ def policy_constants(text: str | None) -> dict:
         tree = ast.parse(text)
     except SyntaxError as exc:
         raise _Unreadable(f"policy.py does not parse ({exc.msg})") from None
+    except (RecursionError, MemoryError, ValueError) as exc:
+        raise _Unreadable(f"policy.py cannot be read ({type(exc).__name__})") from None
     out = {}
+    try:
+        facts = _Bindings(tree)
+    except RecursionError:
+        raise _Unreadable("policy.py cannot be read (nested too deeply)") from None
+    plain_date = facts.date_is_datetimes()
     for node in tree.body:
         targets = []
         if isinstance(node, ast.Assign):
@@ -308,8 +321,182 @@ def policy_constants(text: str | None) -> dict:
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             targets, value = [node.target], node.value
         for t in targets:
-            if isinstance(t, ast.Name) and t.id in LOCK_NAMES:
+            if isinstance(t, ast.Name) and t.id in LOCK_DATED:
+                out[t.id] = _dated(value) if plain_date else _NOT_A_DATE
+            elif isinstance(t, ast.Name) and t.id in LOCK_NAMES:
                 out[t.id] = _literal(value)
+    for name in list(out):
+        if not facts.only_its_literal(name):
+            out[name] = _NOT_A_DATE if name in LOCK_DATED else (_CHANGED,)
+    return out
+
+
+_CHANGED = "<not only its literal>"
+# Builtins that copy or read what they are given (never keep or change it).
+_READERS = frozenset({"sorted", "len", "set", "frozenset"})
+_READ_METHODS = frozenset({"get", "items", "keys", "values"})
+# Anything that can reach a module name without naming it: then no binding count holds.
+_REACHERS = frozenset({"globals", "vars", "locals", "exec", "eval", "setattr", "delattr", "__import__", "compile",
+                       "builtins", "__builtins__", "importlib", "sys"})
+
+
+class _Bindings:
+    """How a module binds and uses its names (beta.6, B7 review): one walk, scope-aware.
+
+    A name is bound at module level by any Store or Del of it outside a function or class body (any
+    statement, nested or not, tuple, walrus and for targets included), an import or a star import, a
+    def or class, an except or match capture, or a `global` statement anywhere. A lock table is read
+    as its literal only when the module binds it exactly once, by one top-level `NAME = literal`, never
+    names it in `global`, and only reads it where it is used (an item, `in`, a read-only method, a copying
+    builtin, iteration, an operator; a number may be read anywhere). A star import or a call that reaches names indirectly (globals(), exec, setattr
+    and the like) makes no name reliable."""
+
+    def __init__(self, tree):
+        self.count: Counter = Counter()          # module-level bindings
+        self.top_literal: Counter = Counter()    # top-level NAME = value / NAME: T = value
+        self.date_import = 0                     # top-level `from datetime import date` (unaliased)
+        self.globals: set = set()
+        self.loose_use: set = set()              # a lock name used where it could be kept or changed
+        self.poisoned = False
+        for node in tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                tg = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if len(tg) == 1 and isinstance(tg[0], ast.Name):
+                    self.top_literal[tg[0].id] += 1
+            if isinstance(node, ast.ImportFrom) and node.module == "datetime" and node.level == 0:
+                self.date_import += sum(1 for a in node.names if a.name == "date" and a.asname is None)
+        self._parents = {}
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                self._parents[child] = parent
+        self._visit(tree, local=False)
+
+    def _bind(self, name: str, local: bool, declared: set):
+        if not local or name in declared:
+            self.count[name] += 1
+
+    def _visit(self, node, local: bool, declared: frozenset = frozenset()):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if not isinstance(node, ast.Lambda):
+                self._bind(node.name, local, declared)
+                for d in node.decorator_list:
+                    self._visit(d, local, declared)
+            if not isinstance(node, ast.ClassDef):
+                for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                    self._visit(d, local, declared)
+            inner = frozenset(n for sub in ast.walk(node) if isinstance(sub, (ast.Global, ast.Nonlocal)) for n in sub.names)
+            body = node.body if isinstance(node.body, list) else [node.body]
+            extra = node.bases + [k.value for k in node.keywords] if isinstance(node, ast.ClassDef) else []
+            for x in extra:
+                self._visit(x, local, declared)
+            for stmt in body:
+                self._visit(stmt, True, inner)
+            return
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            for n in node.names:
+                self.globals.add(n)
+                self.count[n] += 1
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                self._bind(node.id, local, declared)
+            elif node.id in LOCK_NAMES and node.id not in LOCK_NUMBERS and not self._read_only(node):
+                # (a number cannot be changed through another name: any read of it is fine)
+                self.loose_use.add(node.id)
+            elif node.id in _REACHERS:
+                self.poisoned = True
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                if a.name == "*" or a.name.split(".")[0] in _REACHERS or (
+                        isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _REACHERS):
+                    self.poisoned = True
+                else:
+                    self._bind(a.asname or a.name.split(".")[0], local, declared)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            self._bind(node.name, local, declared)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            self._bind(node.name, local, declared)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            self._bind(node.rest, local, declared)
+        elif isinstance(node, ast.Attribute) and node.attr in ("__dict__", "modules", "__globals__", "f_globals",
+                                                               "__builtins__"):
+            self.poisoned = True
+        for child in ast.iter_child_nodes(node):
+            self._visit(child, local, declared)
+
+    def _read_only(self, node) -> bool:
+        """A Load of a lock table that cannot keep or change it."""
+        p = self._parents.get(node)
+        if isinstance(p, ast.Subscript) and p.value is node:
+            return isinstance(p.ctx, ast.Load)
+        if isinstance(p, ast.Compare) and node in p.comparators:
+            return all(isinstance(op, (ast.In, ast.NotIn)) for op in p.ops)
+        if isinstance(p, ast.Attribute) and p.value is node and p.attr in _READ_METHODS:
+            return isinstance(self._parents.get(p), ast.Call) and self._parents[p].func is p
+        if isinstance(p, ast.Call) and node in p.args and isinstance(p.func, ast.Name) and p.func.id in _READERS:
+            return True
+        if isinstance(p, (ast.For, ast.comprehension)) and p.iter is node:
+            return True
+        if isinstance(p, (ast.BinOp, ast.FormattedValue)):
+            return True
+        return False
+
+    def only_its_literal(self, name: str) -> bool:
+        return (not self.poisoned and name not in self.globals and name not in self.loose_use
+                and self.count[name] == 1 and self.top_literal[name] == 1)
+
+    def date_is_datetimes(self) -> bool:
+        """`date` is bound once in the module, by a top-level `from datetime import date`."""
+        return not self.poisoned and "date" not in self.globals and self.count["date"] == 1 and self.date_import == 1
+
+
+def _fixed_date(node):
+    """A date(Y, M, D) call (the bare name, as policy.py imports it) with three whole numbers, as a date;
+    else None."""
+    from datetime import date
+    if not (isinstance(node, ast.Call) and not node.keywords and len(node.args) == 3):
+        return None
+    if not (isinstance(node.func, ast.Name) and node.func.id == "date"):
+        return None
+    if not all(isinstance(a, ast.Constant) and type(a.value) is int for a in node.args):
+        return None
+    try:
+        return date(*(a.value for a in node.args))
+    except ValueError:
+        return None
+
+
+def _dated(node):
+    """A dated table (LOCK_DATED) as {check id: date or _NOT_A_DATE}, or _NOT_A_DATE for the whole table
+    when it is not a dict literal with plain string keys."""
+    if not isinstance(node, ast.Dict) or any(not (isinstance(k, ast.Constant) and isinstance(k.value, str)) for k in node.keys):
+        return _NOT_A_DATE
+    out = {}
+    for k, v in zip(node.keys, node.values):
+        first = v.elts[0] if isinstance(v, ast.Tuple) and v.elts else None
+        out[k.value] = _fixed_date(first) or _NOT_A_DATE
+    return out
+
+
+def _dated_weaker(name: str, bv, hv) -> list:
+    """Why a dated table is weaker on the head: [] when every head date is the base's or earlier and no
+    entry is added or removed."""
+    if not isinstance(hv, dict):
+        return [f"{name}: not a table of fixed dates"]
+    if not isinstance(bv, dict):
+        return [f"{name} changed"] if hv != bv else []
+    out = []
+    for cid in sorted(set(bv) | set(hv)):
+        old, new = bv.get(cid), hv.get(cid)
+        if cid not in hv:
+            out.append(f"{name}[{cid}] removed")
+        elif cid not in bv:
+            out.append(f"{name}[{cid}] added ({new})")
+        elif new == _NOT_A_DATE:
+            out.append(f"{name}[{cid}]: {old} -> {new}")
+        elif old == _NOT_A_DATE:
+            out.append(f"{name}[{cid}]: {old} -> {new} (the base date could not be read)")
+        elif new > old:
+            out.append(f"{name}[{cid}]: {old} -> {new} (later)")
     return out
 
 
@@ -333,10 +520,21 @@ def _rule_policy(rel, base, head, out):
     b, h = policy_constants(base), policy_constants(head)
     for name in LOCK_NAMES:
         bv, hv = b.get(name), h.get(name)
+        if name in LOCK_DATED:
+            if bv is None and hv is None:
+                continue
+            if hv is None:
+                out.append(Weakening("lock_set_smaller", rel, f"{name} removed"))
+                continue
+            for why in _dated_weaker(name, bv if bv is not None else {}, hv):
+                out.append(Weakening("lock_set_smaller", rel, why[:200]))
+            continue
         if bv is None:
             continue
         if hv is None:
             out.append(Weakening("lock_set_smaller", rel, f"{name} removed"))
+        elif isinstance(hv, tuple):
+            out.append(Weakening("lock_set_smaller", rel, f"{name}: not only a literal table ({hv[0]})"))
         elif name in LOCK_SETS_SHRINK and isinstance(bv, frozenset):
             gone = bv - hv if isinstance(hv, frozenset) else bv
             if gone:
@@ -676,11 +874,85 @@ def _looser(base_mode, head_mode) -> bool:
     return h[0] == -1 and b != h
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _as_date(v):
+    """A rollout date as policy.to_date reads it (a YAML date, or YYYY-MM-DD text); None when it is not one."""
+    from datetime import date, datetime
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if isinstance(v, str) and _ISO_DATE.match(v):
+        try:
+            return date.fromisoformat(v)
+        except ValueError:
+            return None
+    return None
+
+
 def _later(b, h) -> bool:
-    """A date moved later or removed."""
+    """A date moved later or removed. Both sides compare as dates (a YAML date and the same day written as
+    text are equal); a head value that is not a date is later (fail closed)."""
     if b is None:
         return False
-    return h is None or str(h) > str(b)
+    if h is None:
+        return True
+    if h == b or str(h) == str(b):
+        return False
+    bd, hd = _as_date(b), _as_date(h)
+    if hd is None:
+        return True
+    if bd is None:
+        return str(h) != str(b)
+    return hd > bd
+
+
+# policy.Rollout.gate's own defaults for two unlisted checks (code, not a lock table). The integrity
+# jobs never import policy.py, so they are repeated here; a test keeps _unlisted equal to Rollout.gate.
+_UNLISTED_IN_CODE = {"WF-02": "block-new", "GH-ACCESS": "block-new"}
+
+
+def _unlisted(gid: str) -> dict:
+    """The mode the gate uses for a check rollout.yml does not list, as a gates entry (beta.6): as
+    policy.Rollout.gate with no entry, in its order: WF-02 and GH-ACCESS block-new, UNLISTED_4_0,
+    UNLISTED_DATED's warn-until date, the agent-added registry's block-new with a backlog date, else block.
+    Read as data from the running (base) code's policy.py and the harness's own registry. An entry taken
+    out of rollout.yml is compared with this, not with `default` (always block)."""
+    from . import paths
+    try:
+        consts = policy_constants(Path(__file__).resolve().with_name("policy.py").read_text(encoding="utf-8"))
+        registry = strict_load((paths.central_config() / "agent-added.yml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, _Unreadable) as exc:
+        raise _Unreadable(f"the unlisted modes cannot be read ({exc})") from None
+    except yaml.YAMLError as exc:
+        raise _Unreadable(f"the agent-added registry does not parse ({type(exc).__name__}): the unlisted modes "
+                          "cannot be read") from None
+    for name in ("UNLISTED_4_0", "UNLISTED_DATED", "LOCKED"):
+        v = consts.get(name)
+        if not isinstance(v, (dict, frozenset)) or (isinstance(v, dict) and _NOT_A_DATE in v.values()):
+            # The running code's own table is not its literal: the unlisted modes are unknown (fail closed).
+            raise _Unreadable(f"the running policy.py's {name} is not a literal table: the unlisted modes cannot be read")
+    gid = str(gid)
+    if gid in _UNLISTED_IN_CODE:
+        return {"mode": _UNLISTED_IN_CODE[gid]}
+    u4 = consts.get("UNLISTED_4_0")
+    if isinstance(u4.get(gid), tuple) and u4[gid]:
+        return {"mode": str(u4[gid][0])}
+    ud = consts.get("UNLISTED_DATED")
+    if isinstance(ud, dict) and gid in ud:
+        d = ud[gid]
+        return {"mode": f"warn-until:{d.isoformat()}"}
+    locked = consts.get("LOCKED")
+    if gid not in locked:
+        found = None
+        for e in (registry.get("checks") if isinstance(registry, dict) else None) or []:
+            if isinstance(e, dict) and str(e.get("check") or "") == gid:
+                found = e
+        if found is not None:
+            return {"mode": "block-new", "backlog_blocks_from": found.get("backlog_blocks_from")}
+    return {"mode": "block"}
 
 
 def _rule_rollout(rel, base, head, out):
@@ -698,8 +970,8 @@ def _rule_rollout(rel, base, head, out):
         out.append(Weakening("rollout_loosened", rel, "timezone_offset_hours changed"))
     bg, hg = b.get("gates") or {}, h.get("gates") or {}
     for gid in sorted(set(bg) | set(hg)):
-        bm = (bg.get(gid) or {}) if gid in bg else {"mode": b.get("default", "block")}
-        hm = (hg.get(gid) or {}) if gid in hg else {"mode": h.get("default", "block")}
+        bm = (bg.get(gid) or {}) if gid in bg else _unlisted(gid)
+        hm = (hg.get(gid) or {}) if gid in hg else _unlisted(gid)
         if not isinstance(bm, dict) or not isinstance(hm, dict):
             raise _Unreadable(f"rollout.yml gates.{gid} is not a mapping")
         if _looser(bm.get("mode"), hm.get("mode")):

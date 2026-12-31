@@ -152,25 +152,42 @@ def test_m6_a_summary_carrying_the_explanation_mark_is_screened_whole(tmp_path):
 # ---------------------------------------------------------------- M7: the commit cap
 
 
-def test_m7_the_commit_cap_is_an_error(monkeypatch):
+def _event():
+    return {"repository": {"full_name": "o/r"},
+            "pull_request": {"number": 1, "title": "t", "body": "b", "head": {"ref": "x", "sha": "a" * 40},
+                             "base": {"sha": "b" * 40}}}
+
+
+def test_m7_the_commit_cap_is_read_in_full(monkeypatch):
+    """beta.6 (B4): prclass.commits gets the event and reads past the cap (compare API); a complete
+    list of 260 is no error. A list it cannot read in full is still an error (ApiError)."""
     from harnesslib import prclass
-    listed = [{"sha": f"{i:040x}", "commit": {"message": "ok"}} for i in range(prclass.COMMIT_CAP)]
-    monkeypatch.setattr(prclass, "commits", lambda gh, repo, n: listed)
-    ctx = SimpleNamespace(pr={"title": "t", "body": "b", "number": 1, "head": {"ref": "x"}}, gh=None,
-                          repo_name="o/r", number=1)
+    from harnesslib.ghread import ApiError
+    listed = [{"sha": f"{i:040x}", "commit": {"message": "ok"}} for i in range(prclass.COMMIT_CAP + 10)]
+    seen = []
+    monkeypatch.setattr(prclass, "commits", lambda gh, repo, n, event=None: seen.append(event) or listed)
+    ev = _event()
+    ctx = SimpleNamespace(pr=ev["pull_request"], event=ev, gh=None, repo_name="o/r", number=1)
     _events, error = pinject.events_of(ctx)
-    assert "not read" in error
+    assert error == "" and seen == [ev]
+
+    def short(gh, repo, n, event=None):
+        raise ApiError("the commit list is not complete")
+    monkeypatch.setattr(prclass, "commits", short)
+    _events, error = pinject.events_of(ctx)
+    assert "could not be read" in error
 
 
 # ---------------------------------------------------------------- should-fixes taken
 
 
 def test_s_the_branch_name_is_scanned():
-    ctx = SimpleNamespace(pr={"title": "t", "body": "", "head": {"ref": "fix-" + RLO + "x"}}, gh=None,
-                          repo_name="o/r", number=1)
+    ev = _event()
+    ev["pull_request"]["head"]["ref"] = "fix-" + RLO + "x"
+    ctx = SimpleNamespace(pr=ev["pull_request"], event=ev, gh=None, repo_name="o/r", number=1)
     import harnesslib.prclass as prclass
     orig = prclass.commits
-    prclass.commits = lambda gh, repo, n: []
+    prclass.commits = lambda gh, repo, n, event=None: []
     try:
         events, _ = pinject.events_of(ctx)
     finally:
