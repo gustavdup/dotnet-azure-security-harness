@@ -131,21 +131,80 @@ def quote(name: str, value, mark: str) -> str:
 # ------------------------------------------------------------------ secrets rules
 # High-signal patterns only (a hit refuses the call, so a noisy rule would stop real work). The
 # gate's own secret scanning (PR-04) still covers the repo; this list guards what leaves the runner.
+# beta.6: a token is found after "_", "=" or a quote (a word boundary fails after "_", as in NAME_<token>),
+# a prefixed token has no upper length cap, and a match spans the whole token, so a redaction built on
+# these rules leaves no tail. Key names and Azure key shapes follow the repo's provider-format scan
+# (tests/test_b6_no_provider_literals.py). Every rule stays linear on large input: a rule whose body
+# repeats its own first characters starts only where that run of characters starts.
+_URL64 = "[A-Za-z0-9_-]"
+_AAD = "[A-Za-z0-9_~.-]"
+_NOT_AFTER_ALNUM = "(?<![A-Za-z0-9])"
+# A base64 character as written, or as System.Text.Json writes it ("+" as \u002B) or JSON escapes "/".
+_V = r"(?:[A-Za-z0-9+/]|\\u002[Bb]|\\/)"
+_PLUS = r"(?:\+|\\u002[Bb])"
+_EDGE_L, _EDGE_R = r"(?<![A-Za-z0-9+/\\])", "(?![A-Za-z0-9+/=])"     # not inside a longer base64 run (or an escape)
+# Between a key name and its value: =, : (JSON, YAML), quoted or JSON-escaped quotes, or a space (a CLI flag).
+_SEP = r"""\\?["']?(?:\s*[:=]\s*|\s+)\\?["']?"""
+
+
+def _sigs(*parts: str) -> str:
+    """An alternation of key signatures, each given in pieces so this file holds none whole."""
+    return "(?:" + "|".join(parts) + ")"
+
+
 SECRET_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((rid, re.compile(rx)) for rid, rx in (
     ("private-key", r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----"),
-    ("aws-access-key-id", r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"),
-    ("github-token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
-    ("github-fine-grained-token", r"\bgithub_pat_[A-Za-z0-9_]{50,}\b"),
-    ("anthropic-api-key", r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
-    ("openai-api-key", r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}"),
-    ("slack-token", r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    ("google-api-key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
-    ("azure-storage-key", r"(?i)AccountKey=[A-Za-z0-9+/]{40,}={0,2}"),
-    ("azure-sas-signature", r"(?i)[?&]sig=[A-Za-z0-9%+/]{30,}={0,2}"),
-    ("connection-string-password", r"(?i)(?:server|data source|host|user id|uid)\s*=[^;\"'\n]*;[^\"'\n]*?(?:password|pwd)\s*=\s*[^;\"'\s]{4,}"),
-    ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-    ("npm-token", r"\bnpm_[A-Za-z0-9]{36}\b"),
-    ("nuget-api-key", r"\boy2[a-z0-9]{43}\b"),
+    ("aws-access-key-id", _NOT_AFTER_ALNUM + r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![0-9A-Za-z])"),
+    # Classic, OAuth, user-to-server, refresh and server-to-server tokens, and the stateless installation
+    # token (an app id and a signed token after the prefix): any length. "_", "." and "-" only when a
+    # digit or capital comes early, so a long name that starts with the prefix is not a hit.
+    ("github-token", _NOT_AFTER_ALNUM + r"gh[pousr]_(?:(?=[a-z_.-]{0,36}[0-9A-Z])[0-9A-Za-z_.-]{36,}+|[0-9A-Za-z]{36,}+)"),
+    ("github-fine-grained-token", _NOT_AFTER_ALNUM + r"github_pat_[0-9A-Za-z_]{50,}+"),
+    ("anthropic-api-key", _NOT_AFTER_ALNUM + r"sk-ant-[A-Za-z0-9_-]{20,}+"),
+    # Starts only where its run of token characters starts (the first "sk-" in it settles it), then
+    # takes the whole run.
+    ("openai-api-key", "(?<!" + _URL64 + ")(?=(?>" + _URL64 + "*?sk-)" + _URL64 + "{20,}?T3BlbkFJ" + _URL64 + "{20})"
+     + _URL64 + "++"),
+    ("slack-token", _NOT_AFTER_ALNUM + r"xox[abposr]-[A-Za-z0-9-]{10,}+"),
+    ("google-api-key", _NOT_AFTER_ALNUM + r"AIza[0-9A-Za-z_-]{35,}+"),
+    # AccountKey= in a connection string: 40 or more. Other names and forms (account_key:, StorageKey=,
+    # --account-key VALUE, JSON): the real length, 86 then ==.
+    ("azure-storage-key", r"(?i)(?:accountkey=" + _V + r"{40,}+={0,2}|(?:account|storage)[_-]?key" + _SEP + _V + "{86}==)"),
+    # Shared Access, SignalR and Web PubSub keys: 86 then ==, or 43 then =.
+    ("azure-shared-access-key", r"(?i)access[_-]?key" + _SEP + "(?:" + _V + "{86}==|" + _V + "{43}=)"),
+    # In a query string (?sig=, &sig=, &amp;sig=, \u0026sig=): 30 or more. At the start of a token or in
+    # JSON: the real shape, 43 then = or %3D, so a public signature ("sig" in a signed envelope, a hex
+    # signature in a log) is not a hit.
+    ("azure-sas-signature", r"""(?i)(?:(?:[?&]|&amp;|\\u0026)sig=[A-Za-z0-9%+/]{30,}+={0,2}"""
+     r"""|(?:(?<![A-Za-z0-9_.-])sig=|["']sig["']\s*:\s*["'])(?:[A-Za-z0-9+/]|%2[BF]){43}(?:=|%3D)(?![A-Za-z0-9+/=%]))"""),
+    # Entra ID client secrets in the recognizable format: a digit, then Q~, at a fixed offset; after "_" or
+    # before a full stop too.
+    ("azure-ad-client-secret", _AAD + "{3}[0-9]Q~" + _AAD + "{31,34}"),
+    # Microsoft's identifiable keys carry a signature at a fixed offset (microsoft/security-utilities).
+    # 88: storage, Cosmos DB, API Management, Batch, Machine Learning classic.
+    ("azure-identifiable-key", _EDGE_L + _V + "{76}"
+     + _sigs(_PLUS + "AS" + "t", "AC" + "Db", "AP" + "IM", _PLUS + "AB" + "a", _PLUS + "AM" + "C") + _V + "{5}[AQgw]==" + _EDGE_R),
+    # 44: Service Bus, Event Hubs, Relay, IoT Hub and DPS, Event Grid, Azure Cache for Redis.
+    ("azure-identifiable-sas-key", _EDGE_L + _V + "{33}"
+     + _sigs(_PLUS + "AS" + "b", _PLUS + "AE" + "h", _PLUS + "AR" + "m", "AI" + "oT", "AZ" + "EG", "Az" + "Ca")
+     + _V + "{5}[AEIMQUYcgkosw048]=" + _EDGE_R),
+    # 52: Container Registry, AI Search.
+    ("azure-identifiable-52-key", _EDGE_L + _V + "{42}" + _sigs(_PLUS + "AC" + "R", "Az" + "Se") + "[A-D]" + _V + "{5}" + _EDGE_R),
+    # 84: annotated keys (Azure OpenAI and AI services, App Configuration, Maps, Communication Services, DevOps PATs).
+    ("azure-annotated-key", _NOT_AFTER_ALNUM + "[A-Za-z0-9]{52}" + "JQ" + "QJ9" + "[A-Za-z0-9]{27}(?![A-Za-z0-9])"),
+    # Azure Functions keys, after "_" or "-" too; == or %3D%3D.
+    ("azure-function-key", _NOT_AFTER_ALNUM + _URL64 + "{44}Az" + "Fu" + _URL64 + "{5}[AQgw](?:==|%3[Dd]%3[Dd])"),
+    # Starts only where a stretch without quotes or line breaks starts. The first "key word =" in the
+    # stretch settles it, and its value is taken without giving back, so no part of the stretch is scanned
+    # twice; the match runs on to the last password in the stretch.
+    ("connection-string-password", r"(?i)(?<![^\"'\n])(?>[^\"'\n]*?(?:server|data source|host|user id|uid)\s*=)[^;\"'\n]*+;"
+     r"[^\"'\n]*?(?:password|pwd)\s*=\s*[^;\"'\s]{4,}(?:[^\"'\n]*(?:password|pwd)\s*=\s*[^;\"'\s]{4,})?"),
+    # A JSON web token anywhere in a run of token characters (after a prefix such as an app id too):
+    # starts only where the run starts, takes the whole run, then the two dotted parts.
+    ("jwt", "(?<!" + _URL64 + ")(?=" + _URL64 + "*?eyJ" + _URL64 + "{10})" + _URL64 + "++\\.eyJ" + _URL64
+     + "{10,}+\\." + _URL64 + "{10,}+"),
+    ("npm-token", _NOT_AFTER_ALNUM + r"npm_[A-Za-z0-9]{36,}+"),
+    ("nuget-api-key", _NOT_AFTER_ALNUM + r"oy2[a-z0-9]{43}(?![A-Za-z0-9])"),
 ))
 
 

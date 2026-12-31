@@ -61,6 +61,12 @@ changes in any position (3.4.0 does), and each one is listed under its "Breaking
   TOML strings with the first letter escaped: the same allowlist, no literal key. EST-07 does not count a
   `google_api_key` alert resolved as false positive or used in tests whose first location is one of
   those two files and whose value is one of the 16 upstream test values; one notice names them.
+- **Self-improvement secret rules catch current token shapes**: the rules that stop a secret from
+  leaving the self-improvement runner now find GitHub's current token formats (including the long
+  installation token), signed tokens written after a prefix, and Azure keys in connection-string,
+  JSON, YAML and command-line form (shared access, account, identifiable and Functions keys, Entra ID
+  client secrets), without flagging long names or public signatures. Each match covers the whole
+  token, and every rule runs in linear time on large input.
 - **HX-COVERAGE #310**: `code-scan-extra.yml` runs CodeQL `actions` on the harness repo's workflows and
   composite actions. Its first run found no alerts, so its alerts count for EST-07 at once.
 - **HX-COVERAGE #308** (harness repo only): PR-07 also runs Checkov on `harness/azure` and the
