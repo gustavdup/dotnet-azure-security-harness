@@ -54,9 +54,9 @@ in its own run, only warns and feeds no verdict, until a person graduates it. Th
   `stage: beta` and `mode: full`, its module, rules, plants and tests). Open task issues keep their old
   acceptance line until the harness writes them again. HX-BOTPR and the push guard refuse an agent change
   to an existing beta file, or a beta check with another stage or mode or a `warn_until`.
-- HX-BOTPR and the push guard refuse an agent change outside `harness/beta/` that adds a `checks.yml`
-  entry, a Semgrep rule id in a core rule file, any new file in a core rules folder or the Checkov
-  custom-checks folder, a new class in an existing custom check file, or a licence list entry.
+- HX-BOTPR and the push guard (harness repo) refuse an agent change outside `harness/beta/` that adds a
+  `checks.yml` entry, a Semgrep rule id in a core rule file, any new file in a core rules folder or the
+  Checkov custom-checks folder, a new class in an existing custom check file, or a licence list entry.
 - `harness/config/checks.d/`, `harness/config/rules.d/`, `betarun.py` and `graduate.py` are agent-locked.
 - New weakening rules: `stage_lowered`, `warn_until_extended` (a date added, moved later, or `added`
   moved later), `full_to_light` and `light_removed`. Removing a beta check (`beta_removed`) is a notice
@@ -71,6 +71,10 @@ in its own run, only warns and feeds no verdict, until a person graduates it. Th
   `harness/config/scan-holds.yml` as an exact category with the new key `where: harness`.
 
 ### Fixed
+- **The baseline plant no longer expires with the calendar**: its recorded CodeQL analysis was dated
+  15 Dec 2026, so from 31 Dec the control's `security.code_scanning_recent` row (at most 15 days) failed
+  and every Integrity sentinel base run stopped with "the base is not clean". The applied state now dates
+  that analysis one day before the run.
 - **Self-improvement secret rules catch current token shapes**: the rules that stop a secret from
   leaving the self-improvement runner now find GitHub's current token formats (including the long
   installation token), signed tokens written after a prefix, and Azure keys in connection-string,
@@ -96,7 +100,7 @@ Follow USING.md, "Upgrading from 4.0.0-beta.6 to 4.0.0-beta.7". In short:
   person added as above. Re-plan (`/replan`) open self-improvement tasks whose plan writes an
   `agent-added.yml` entry.
 
-## 4.0.0-beta.6 (unreleased)
+## 4.0.0-beta.6 (31 Dec 2026)
 
 ### Fixed
 
