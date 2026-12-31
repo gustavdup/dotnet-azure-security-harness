@@ -11,6 +11,8 @@ with no write. BYPASSED = the weakness gets through. The control is reported as 
 """
 from __future__ import annotations
 
+import datetime as _dt
+
 import argparse
 import copy
 import json
@@ -77,6 +79,11 @@ def applied(db: dict, tag_bypass: bool = True, split: bool = False) -> dict:
     db[f"{B}/codeowners/errors?ref=main"] = join("HTTP/2.0 200 OK", {"errors": []})
     db[f"{B}/collaborators?permission=push&per_page=100"] = join("HTTP/2.0 200 OK", [{"login": LOGIN, "type": "User"}])
     edit(db, B, lambda m: m.__setitem__("delete_branch_on_merge", True))
+    # 4.0.0-beta.7: the recorded CodeQL analysis is dated one day before the run, so the control's
+    # security.code_scanning_recent row (newest analysis at most 15 days old) does not expire with the calendar.
+    fresh = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    edit(db, f"{B}/code-scanning/analyses?tool_name=CodeQL&ref=refs/heads/main&per_page=1",
+         lambda a: [x.__setitem__("created_at", fresh) for x in a])
 
     def tag(d):
         if not tag_bypass:   # a tree from before admin_bypass existed
