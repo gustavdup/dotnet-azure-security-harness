@@ -77,8 +77,8 @@ def _local(rep: Report, settings_dir: Path, central_dir: Path, settings) -> None
     flips = rep.sections.setdefault("Gates and baselines about to start blocking", [])
     try:
         now = datetime(today.year, today.month, today.day, 12, tzinfo=timezone.utc)
-        rollout = P.load_rollout(f("rollout.yml"), now)
         registry = P.load_registry(central_dir / "checks.yml")
+        rollout = P.load_rollout(f("rollout.yml"), now, registry=registry)
         raw = P.load_yaml(f("rollout.yml"))
         for u in aggregate.upcoming_blocks([], rollout, registry, raw, today, "repo-nightly", days=days):
             owner = f", owner {one_line(u.get('owner'), 60)}" if u.get("owner") else ""

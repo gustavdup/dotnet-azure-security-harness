@@ -25,6 +25,9 @@ Rules (harness/README.md#reading-the-results):
   tightening applies at once. `rollout_only` (the pull request changes only the settings rollout.yml, so it
   adds no finding) uses the pull request's modes. A base that cannot be read is judged block. Every mode
   change is listed in `Verdict.mode_changes` and named at the top of the comment and the report.
+- 4.0.0-beta.7 (the beta group): a beta check (policy.Registry.beta) is never expected, and its result in a
+  gate artifact is refused (HX-RESULTS). A core check's registry `warn_until` gives it warn-until when
+  rollout.yml does not list it, on both sides of a pull request.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
@@ -38,6 +41,7 @@ keeps that job's rows: there is one policy, not two. The verdict never reads job
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -241,6 +245,29 @@ def window_count(r: Result | None) -> int:
         return 0
 
 
+_UNEXPECTED = re.compile(r"^unexpected result (\S+) in the artifact of job (\S+)$")
+
+
+def beta_refusal(check_id: str, where: str) -> str:
+    return (f"result for beta check {check_id} {where}: a beta check runs in the beta run only and never feeds a "
+            "verdict, so the gate refuses its result")
+
+
+def refuse_beta(results: dict, errors: list[str], beta_ids) -> list[str]:
+    """4.0.0-beta.7: drop every beta check's result from `results` with an error (HX-RESULTS blocks), and name the
+    beta check in read_owned's refusal of an unowned id. Returns the errors list to use."""
+    if not beta_ids:
+        return errors
+    out = []
+    for e in errors:
+        m = _UNEXPECTED.match(e)
+        out.append(beta_refusal(m.group(1), f"in the artifact of job {m.group(2)}") if m and m.group(1) in beta_ids else e)
+    for cid in sorted(set(results) & set(beta_ids)):
+        results.pop(cid)
+        out.append(beta_refusal(cid, "in the gate's results"))
+    return out
+
+
 def _central_for(config_dir: Path) -> Path:
     """Library default for callers that pass one folder (tests, the harness repo layout): that folder
     when it holds checks.yml, else HARNESS_HOME/config. The command line always passes central_dir
@@ -335,8 +362,9 @@ def aggregate(
                                            if (central_dir / agentadded.FILE_NAME).is_file() else None)
             if moved:
                 raise P.PolicyError("; ".join(moved))
-        rollout = P.load_rollout(f("rollout.yml"), now, agent_added=added)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
+        # refuses what the lock table does not allow; the registry's warn_until dates give unlisted checks their mode
+        rollout = P.load_rollout(f("rollout.yml"), now, agent_added=added, registry=registry)
         today = rollout.today(now)
         v.today = today.isoformat()
         sup = P.load_suppressions(f("suppressions.yml"), today)
@@ -378,6 +406,8 @@ def aggregate(
                                     "steps must put each job's artifact in its own folder)"]
     else:
         results, read_errors = read_dir(results_dir)
+    # 4.0.0-beta.7: a beta check never feeds a verdict, so its result in a gate artifact is refused (HX-RESULTS).
+    read_errors = refuse_beta(results, read_errors, registry.beta_ids())
     v.errors.extend(read_errors)
     if owned and findings_dir:
         # Findings are display only, but each is attributed through its job's artifact folder name
@@ -394,7 +424,8 @@ def aggregate(
 
     if base_rollout is not None:
         # R2: the same agent-added registry on both sides, whatever the caller passed; only rollout.yml differs.
-        base_rollout = replace(base_rollout, agent_added=dict(rollout.agent_added))
+        base_rollout = replace(base_rollout, agent_added=dict(rollout.agent_added),
+                               registry_until=dict(rollout.registry_until))
         v.rollout_only = bool(rollout_only)
         if base_rollout.unreadable:
             v.base_rollout_error = base_rollout.unreadable[:300]
