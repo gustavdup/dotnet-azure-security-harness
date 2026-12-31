@@ -20,6 +20,7 @@ from .issues import (_ensure_labels, _labels, _repo_env, _settings, code_span, c
                      run_command, status_fields, writer)
 
 WINDOW_DAYS = 30
+BETA = "Beta checks"        # 4.0.0-beta.7: only present when this repo runs a beta check (plan J7)
 TITLE = "Harness exception and backlog report"
 _DUE = re.compile(r"; due (\d{4}-\d{2}-\d{2})")
 
@@ -33,7 +34,10 @@ class Report:
 
     @property
     def due(self) -> int:
-        return sum(len(v) for k, v in self.sections.items() if k != "Open self-improvement tasks")
+        from .. import betareport
+        n = sum(len(v) for k, v in self.sections.items() if k not in ("Open self-improvement tasks", BETA))
+        # A beta check is due only when it waits for a person: ready for a graduation decision, or silent.
+        return n + sum(1 for x in self.sections.get(BETA, []) if betareport.needs_a_person(x))
 
     def markdown(self) -> str:
         out = [names.MARK_BACKLOG, f"# {TITLE}", "",
@@ -151,13 +155,31 @@ def _github(rep: Report, gh, repo: str, dismissed_fps: set) -> None:
                 overdue.append(f"{ref}: due {_when(date.fromisoformat(m.group(1)), today)}")
 
 
+def _beta(rep: Report, api, repo: str) -> None:
+    """The beta checks (harnesslib.betareport): each id, its age, new findings in 30 days, "ready for a
+    graduation decision" from 56 days, "no result in 30 days". No section at all without a beta check (J7)."""
+    from .. import betareport
+    try:
+        found = betareport.lines(rep.today, api, repo)
+    except Exception as exc:  # noqa: BLE001 - listed as unreadable, never a crash of the report
+        rep.problems.append(f"beta checks: {one_line(exc, 300)}")
+        return
+    if found:
+        rep.sections[BETA] = [one_line(x, 400) for x in found]
+
+
+_DEFAULT = object()
+
+
 def build(today: date, days: int = WINDOW_DAYS, settings=None, settings_dir: Path | None = None,
-          central_dir: Path | None = None, gh=None, repo: str = "") -> Report:
-    from .. import paths
+          central_dir: Path | None = None, gh=None, repo: str = "", beta_api=_DEFAULT) -> Report:
+    from .. import betareport, paths
     rep = Report(today=today, days=days)
     settings_dir = Path(settings_dir or paths.settings_dir())
     central_dir = Path(central_dir or paths.central_config())
     _local(rep, settings_dir, central_dir, settings)
+    _beta(rep, betareport.default_api() if beta_api is _DEFAULT else beta_api,
+          repo or os.environ.get("GITHUB_REPOSITORY", "").strip())
     if gh is not None and repo:
         try:
             ign = config.load_ignores(settings_dir / names.IGNORES_FILE, today)

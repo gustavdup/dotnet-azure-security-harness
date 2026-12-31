@@ -827,6 +827,27 @@ def stale_instructions(home: Path, root: Path) -> str | None:
         "the agent instructions block in AGENTS.md is stale: run `python -m harnesslib agents-md --write` and merge the change")
 
 
+def beta_notes(today=None, room: int | None = None) -> list:
+    """4.0.0-beta.7 (the beta group): one line per beta check this repo runs, its age, its new findings in
+    30 days, "ready for a graduation decision" from 56 days and "no result in 30 days" (harnesslib.betareport).
+    Nothing when there is no beta check (plan J7), switched on or off, decided before anything else is read.
+    room: the notices left by the other lines (result.MAX_NOTICES). Never a FAIL."""
+    from .. import betareport, betarun
+    from .. import policy as P
+    try:
+        if not betarun.checks():
+            return []                      # J7: nothing at 0, also when rollout.yml cannot be read
+    except P.PolicyError:
+        return []                          # as betareport.lines: the gate reports an unreadable registry
+    try:
+        today = today or P.today_local(P.load_rollout(paths.setting("rollout.yml")).offset_hours)
+        return betareport.nightly(betareport.lines(today, betareport.default_api(),
+                                                   os.environ.get("GITHUB_REPOSITORY", "").strip()),
+                                  betareport.NIGHTLY_LINES if room is None else room)
+    except Exception as exc:  # noqa: BLE001 - shown, never a crash of the health check
+        return [f"the beta checks could not be listed: {str(exc)[:200]}"]
+
+
 OFF_REASON = "self_improve_off"     # NOT_RUN, a not-configured reason (result.NOT_CONFIGURED_REASONS)
 
 
@@ -909,7 +930,11 @@ def cmd_health(a) -> int:
     if s.get("tasks", {}).get("needs_human"):
         notes.append(f"{s['tasks']['needs_human']} task(s) stopped and waiting for a person")
     notes += off_notes(s)
-    notice: dict = {}
+    # The beta checks' lines (4.0.0-beta.7), also as the result's NOTICE, which the report shows on every run,
+    # also on PASS (a PASS row's detail is shown nowhere).
+    aa = beta_notes(room=result.MAX_NOTICES)
+    notes += aa
+    notice = {"notice": result.notice_value(aa)} if aa else {}
     result.write_findings(findings_dir, CHECK_ID, [
         {"file": None, "line": None, "rule": f"{CHECK_ID}:{r}", "message": d} for r, d in fails])
     detail = "; ".join([d for _r, d in fails] + notes)[:900]

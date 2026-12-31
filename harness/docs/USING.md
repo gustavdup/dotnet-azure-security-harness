@@ -643,8 +643,9 @@ nightly finding, with the label `harness-finding`:
 
 On Mondays the same job keeps one **backlog report** issue current: suppressions and dated baselines
 expiring, gates about to start blocking, accepted gaps expiring, dismissals due for review or expired,
-snoozes ending, dismissals waiting for their ignores entry, open self-improvement tasks and overdue
-finding issues. It comments only when something is due. The product repo's `repo-nightly.yml` caller
+snoozes ending, dismissals waiting for their ignores entry, open self-improvement tasks, overdue
+finding issues and, when the repo runs a beta check, the beta checks ([`beta.yml`](#betayml)). It
+comments only when something is due. The product repo's `repo-nightly.yml` caller
 must grant `issues: write` for this (the 4.0.0 caller template does); without it GitHub refuses the
 whole nightly run.
 
@@ -748,6 +749,21 @@ is a reserved name: any other job named so fails WF-01. repo-baseline verify fai
 review) that requires it (`ruleset.branch.beta_not_required`; other rulesets and classic branch protection
 are not read), and its floor refuses it in `baseline.toml`. When beta checks exist, the gate run ends up to
 10 minutes later, after the `beta` job.
+
+What people see of the beta checks outside the pull request: the nightly's Notices list (on the
+HX-SELFIMPROVE row, switched on or off) and the weekly backlog report (section "Beta checks") give one
+line per beta check this repo runs: its id, its age from `added`, its new findings in the last 30 days
+(from the `beta-results` artefacts of that window; "not known" when they could not be read or
+downloaded), "no result in 30 days" when no beta run reported it in that window ("no result yet" in its
+first 7 days), and "ready for a graduation decision" from 56 days after `added`. Graduation stays a person's action. With no beta check (or on the stable channel)
+there is no line and no section, and nothing is read. The backlog report counts a beta check as due only
+when it is ready for a decision or has no result. The counts are a hint: any job of a pull request run
+can upload an artefact with that name, so only registered beta ids and whole numbers are read and no
+text from an artefact is shown. Self-improvement never reads the beta job's conclusion: the judge of an
+agent's attempt, its "gate green on the head commit" check before a pull request is marked ready, and the
+Dependabot route treat a gate run that is red only because of the job "Beta checks / Beta checks (beta)"
+as green. That holds only when every other job succeeded, was skipped or neutral, and "Final verdict" (or
+"Branch verdict") succeeded; anything else keeps the run red.
 
 Upgrading a product repo to 4.0.0-beta.7: in a person's own pull request run `install-callers --version
 X --apply`, which adds the `beta` job to `pr-gate.yml`. Change no ruleset.
