@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.7 (unreleased)
+## 4.0.0-beta.7 (31 Dec 2026)
 
 The beta group of checks, parts A to E: what a self-improvement agent builds is a beta check that runs
 in its own run, only warns and feeds no verdict, until a person graduates it. The D14 registry
